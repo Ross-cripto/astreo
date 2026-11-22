@@ -3,9 +3,15 @@ use gpui::{
     WindowOptions, div, prelude::*, px, rgb, size,
 };
 
-const APP_NAME: &str = "Astreo";
 const INITIAL_WINDOW_WIDTH: f32 = 720.0;
 const INITIAL_WINDOW_HEIGHT: f32 = 480.0;
+
+fn app_name() -> &'static str {
+    match option_env!("ASTREO_CHANNEL") {
+        Some("dev") => "Astreo Dev",
+        _ => "Astreo",
+    }
+}
 
 struct AstreoView;
 
@@ -24,7 +30,7 @@ impl Render for AstreoView {
             .bg(rgb(background))
             .text_color(rgb(foreground))
             .text_2xl()
-            .child(APP_NAME)
+            .child(app_name())
     }
 }
 
@@ -43,7 +49,7 @@ fn main() {
         app.open_window(
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some(APP_NAME.into()),
+                    title: Some(app_name().into()),
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
