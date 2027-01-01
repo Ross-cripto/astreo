@@ -1,3 +1,5 @@
+use gpui::App;
+
 use super::texts;
 
 texts! {
@@ -13,6 +15,12 @@ texts! {
 	terminal = "Terminal" / "Terminal";
 	limit = "Limit" / "Límite";
 	stopped = "stopped" / "parado";
+	read = "Read" / "Leer";
+	search = "Search" / "Buscar";
+	web = "Web" / "Web";
+	tool = "Tool" / "Herramienta";
+	looked_files[count] = "1 file" | "{count} files" / "1 archivo" | "{count} archivos";
+	looked_searches[count] = "1 search" | "{count} searches" / "1 búsqueda" | "{count} búsquedas";
 
 	unchecked[count] = "1 not checked" | "{count} not checked" / "1 sin comprobar" | "{count} sin comprobar";
 	open_pull_request = "Open the PR" / "Abrir el PR";
@@ -32,4 +40,16 @@ texts! {
 	next_file = "Next file" / "Archivo siguiente";
 	read_of(read: usize, total: usize) = "{read} of {total} read" / "{read} de {total} leídos";
 	same_lines[count] = "1 unchanged line" | "{count} unchanged lines" / "1 línea igual" | "{count} líneas iguales";
+}
+
+pub fn looked(files: usize, searches: usize, cx: &App) -> String {
+	match (files, searches) {
+		(files, 0) => looked_files(files, cx),
+		(0, searches) => looked_searches(searches, cx),
+		_ => format!(
+			"{}, {}",
+			looked_files(files, cx),
+			looked_searches(searches, cx)
+		),
+	}
 }
