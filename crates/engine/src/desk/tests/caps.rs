@@ -20,12 +20,13 @@ update() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"session
 says() { update '{"sessionUpdate":"agent_message_chunk","messageId":"'$1'","content":{"type":"text","text":"'$2'"}}'; }
 spends() { update '{"sessionUpdate":"token_usage","usage":{"totalTokens":'$1'}}'; }
 fails() { update '{"sessionUpdate":"tool_call","toolCallId":"'$1'","title":"make","kind":"execute","status":"failed","rawInput":{"command":"make"},"content":[{"type":"content","content":{"type":"text","text":"no rule"}}]}'; }
+session='{"sessionId":"s1","configOptions":[{"id":"mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"default"}]}]}'
 turn=0
 while IFS= read -r line; do
 	printf '%s\n' "$line" >> "$ACCOUNT/asked"
 	case "$line" in
 		*'"method":"initialize"'*) reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
-		*'"method":"session/new"'*) reply "$line" '{"sessionId":"s1"}' ;;
+		*'"method":"session/new"'*|*'"method":"session/resume"'*) reply "$line" "$session" ;;
 		*'"method":"session/cancel"'*) reply "$prompt" '{"stopReason":"cancelled"}' ;;
 		*'"method":"session/prompt"'*)
 			prompt=$line
