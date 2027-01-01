@@ -274,8 +274,9 @@ struct Words(Vec<Word>);
 struct Word {
 	/// Its letters can be apart in a name.
 	name: Scale,
-	/// In a folder they are together, because in a long path any few letters are somewhere.
-	more: Scale,
+	/// In a folder they are together, because in a long path any few letters are somewhere. One
+	/// letter alone is in all of them, so it is not looked for.
+	more: Option<Scale>,
 }
 
 /// A match, next to what the same letters would get.
@@ -321,7 +322,7 @@ impl Words {
 			};
 			Word {
 				name: Scale::new(word, AtomKind::Fuzzy, &mut matcher),
-				more: Scale::new(word, in_more, &mut matcher),
+				more: (word.chars().count() > 1).then(|| Scale::new(word, in_more, &mut matcher)),
 			}
 		});
 		Self(words.collect())
@@ -347,7 +348,7 @@ impl Words {
 		if missing > 0 {
 			for word in &self.0 {
 				if word.name.of(name, matcher).is_none() {
-					sum += word.more.of(entry.more.slice(..), matcher)? * IN_MORE;
+					sum += word.more.as_ref()?.of(entry.more.slice(..), matcher)? * IN_MORE;
 				}
 			}
 		}
@@ -481,6 +482,7 @@ mod tests {
 		assert!(found(&question(shelf(path), "photo")).is_empty());
 		assert!(found(&question(shelf(path), "rcps")).is_empty());
 		assert_eq!(found(&question(shelf(path), "app/list")), path);
+		assert!(found(&question(shelf(["src/one.rs"]), "s")).is_empty());
 		// Each word can be in a place of its own.
 		let all = found(&question(shelf(names), "photo mod"));
 		assert_eq!(all, ["src/photo/mod.rs"]);
