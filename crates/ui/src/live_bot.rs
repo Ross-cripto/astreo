@@ -7,8 +7,7 @@ use std::f32::consts::{PI, TAU};
 
 use gpui::{
 	Bounds, ContentMask, Corners, Hsla, LineCap, Path, PathBuilder, PathStyle, Pixels, Point,
-	StrokeOptions, Window, fill, linear_color_stop, linear_gradient_stops, point, prelude::*, px,
-	size, white,
+	StrokeOptions, Window, fill, linear_color_stop, linear_gradient_stops, point, px, size, white,
 };
 
 use crate::{BotColor, Theme, bot::blend_over};

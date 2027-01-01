@@ -6,8 +6,8 @@ use std::{collections::BTreeSet, f32::consts::PI};
 
 use astreo_ui::{launch, swell};
 use gpui::{
-	Bounds, Hsla, LineCap, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Window,
-	point, px, rgb, white,
+	Bounds, Hsla, LineCap, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Window, point, px,
+	rgb, white,
 };
 
 /// A place, or how far one is from another.
@@ -85,9 +85,17 @@ impl Figure {
 					.chain(through(&[21, 8, 18]))
 					.chain(through(&[0, 11, 12, 13, 14, 15, 16, 17, 18, 19, 10]))
 					.chain(
-						[[11, 1], [13, 3], [14, 4], [15, 5], [16, 6], [17, 7], [19, 9]]
-							.iter()
-							.flat_map(|pair| through(pair)),
+						[
+							[11, 1],
+							[13, 3],
+							[14, 4],
+							[15, 5],
+							[16, 6],
+							[17, 7],
+							[19, 9],
+						]
+						.iter()
+						.flat_map(|pair| through(pair)),
 					)
 					.collect(),
 			},
@@ -442,7 +450,8 @@ impl Constellation {
 			&& (now < self.done + 0.4
 				|| !self.old_lines.is_empty()
 				|| now - self.fire.2 < 0.4
-				|| burns || flies)
+				|| burns
+				|| flies)
 	}
 
 	/// Forgets what can no longer be seen. It goes before each picture.
@@ -523,9 +532,21 @@ impl Constellation {
 			};
 			let radius = (1.2 + lit * 1.5) * scale.max(0.8);
 			if lit > 0. {
-				circle(bounds, *spot, radius * 3.2, light.opacity(0.16 * lit), window);
+				circle(
+					bounds,
+					*spot,
+					radius * 3.2,
+					light.opacity(0.16 * lit),
+					window,
+				);
 			}
-			circle(bounds, *spot, radius, white().opacity(0.6 + 0.4 * lit), window);
+			circle(
+				bounds,
+				*spot,
+				radius,
+				white().opacity(0.6 + 0.4 * lit),
+				window,
+			);
 		}
 	}
 }
@@ -593,7 +614,10 @@ mod tests {
 		assert!(sky.tip(1.).is_some());
 		let done = sky.done();
 		sky.build(Figure::Wheel, true, done);
-		assert!(!sky.old_lines.is_empty(), "the bridge goes little by little");
+		assert!(
+			!sky.old_lines.is_empty(),
+			"the bridge goes little by little"
+		);
 		sky.step(done + 0.5);
 		assert!(sky.old_lines.is_empty());
 		let end = sky.done() + 0.5;

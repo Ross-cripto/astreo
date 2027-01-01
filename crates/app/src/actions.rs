@@ -14,6 +14,7 @@ actions!(
 		NextFile,
 		PreviousFile,
 		MarkRead,
+		Continue,
 		UndoClose,
 		Quit,
 	]
@@ -21,6 +22,8 @@ actions!(
 
 /// Where the keys of the changed files work, so they don't get in the way of writing.
 pub const CHANGES: &str = "Changes";
+/// The first time.
+pub const WELCOME: &str = "Welcome";
 /// What is over the screen.
 pub const LAYER: &str = "Layer";
 
@@ -36,6 +39,7 @@ pub fn init(cx: &mut App) {
 		key("j", NextFile, Some(CHANGES), cx),
 		key("k", PreviousFile, Some(CHANGES), cx),
 		key("v", MarkRead, Some(CHANGES), cx),
+		key("enter", Continue, Some(WELCOME), cx),
 	]);
 	cx.on_action(|_: &Quit, cx| cx.quit());
 }

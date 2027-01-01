@@ -10,6 +10,7 @@ pub mod failure;
 pub mod project;
 pub mod sidebar;
 pub mod task;
+pub mod welcome;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {

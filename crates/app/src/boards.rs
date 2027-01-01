@@ -30,7 +30,7 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task()].into_iter().flatten().collect()
+	[task(), welcome()].into_iter().flatten().collect()
 }
 
 fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App)) -> Board {
@@ -57,6 +57,17 @@ fn task() -> Vec<Board> {
 			cx.set_global(ShownHint("toggle-panel".into()));
 		}),
 	]
+}
+
+fn welcome() -> Vec<Board> {
+	vec![board("Intro", |workspace, _, cx| {
+		open(workspace, Screen::Welcome, cx)
+	})]
+}
+
+fn open(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| state.open(screen, cx));
 }
 
 /// Opens the task most boards start from.
