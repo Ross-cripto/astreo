@@ -6,9 +6,32 @@ rust-version = "1.88"
 publish = false
 
 [dependencies]
+dirs = "7.0.0"
 gpui = { path = "vendor/gpui" }
+notify = "8.2.1"
 objc = "0.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+similar = { version = "3.2.1", features = ["inline"] }
+tree-sitter = "0.26.13"
+tree-sitter-c = "0.24.2"
+tree-sitter-c-sharp = "0.24.0"
+tree-sitter-cpp = "0.23.4"
+tree-sitter-go = "0.25.0"
+tree-sitter-highlight = "0.26.13"
+tree-sitter-java = "0.23.5"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-kotlin-ng = "1.1.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-ruby = "0.23.1"
+tree-sitter-rust = "0.24.2"
+tree-sitter-swift = "0.7.4"
+tree-sitter-typescript = "0.23.2"
+unicode-segmentation = "1.13.3"
 
 [workspace]
 members = [".", "vendor/gpui"]
 resolver = "3"
+
+[dev-dependencies]
+tempfile = "3.27.0"

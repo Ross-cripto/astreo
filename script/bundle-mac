@@ -56,9 +56,11 @@ ASTREO_CHANNEL="$channel" CARGO_TARGET_DIR="$repo_root/target" cargo build --loc
 
 app_path="$output_dir/$app_name.app"
 rm -rf "$app_path"
-mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources"
+mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources/bin"
 cp "$repo_root/target/aarch64-apple-darwin/$profile/astreo" "$app_path/Contents/MacOS/astreo"
 cp "$repo_root/assets/brand/Astreo.icns" "$app_path/Contents/Resources/Astreo.icns"
+sed -e "s/@APP_NAME@/$app_name/g" "$repo_root/packaging/cli/astreo.in" > "$app_path/Contents/Resources/bin/astreo"
+chmod +x "$app_path/Contents/Resources/bin/astreo"
 sed -e "s/@NAME@/$app_name/g" -e "s/@BUNDLE_ID@/$bundle_id/g" -e "s/@VERSION@/$version/g" \
     "$repo_root/packaging/macos/Info.plist.in" > "$app_path/Contents/Info.plist"
 

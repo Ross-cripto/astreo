@@ -11,6 +11,7 @@ cask "astreo" do
   depends_on macos: ">= :ventura"
 
   app "Astreo.app"
+  binary "#{appdir}/Astreo.app/Contents/Resources/bin/astreo"
 
   # Unsigned until there is a Developer ID (brief D49): let macOS open it without the quarantine prompt.
   postflight do

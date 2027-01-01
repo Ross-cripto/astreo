@@ -373,7 +373,7 @@ Grises neutros sobre cristal, tres familias semánticas para el diff y un único
 **Character:** La fuente del sistema hace que Astreo parezca de macOS. La monoespaciada es de líneas abiertas y se lee bien en diffs largos. Cada fuente tiene su papel: los nombres de símbolo, rutas, hashes y cifras del diff van en mono, y todo lo demás en SF.
 
 ### Hierarchy
-- **Display** (600, 32 px, 1.15, −0,024 em): titulares del inicio, de la introducción y del resumen. La primera frase va en `ink-dim` y la segunda en `ink`: "Buenas tardes. Tus agentes dejaron 4 cambios por revisar."
+- **Display** (600, 32 px, 1.15, −0,024 em): titulares del inicio, de la introducción y del resumen. La primera frase va en `ink` y la segunda en `ink-dim`: "Buenas tardes. Tus agentes dejaron 4 cambios por revisar."
 - **Title large** (600, 19 px): título de un estado vacío.
 - **Title** (600, 17 px): nombre del worktree en el héroe del inicio.
 - **Heading** (600, 15 px): encabezados de grupo en el inicio ("Más worktrees").
@@ -479,7 +479,7 @@ La forma propia de Astreo es la **muesca de la nota**: un cuadrado de 9 px girad
 
 ### Lateral (recorrido)
 - Etiqueta de grupo en micro y `faint`, con aire de 10 px arriba y 6 px abajo.
-- **Fila de archivo:** 28 px, icono de 15 px, nombre con puntos suspensivos y una columna de estado de 12 px (`M` ámbar, `A` verde o check si está visto).
+- **Fila de archivo:** 28 px, icono de 15 px, nombre con puntos suspensivos y una columna de estado de 96 px alineada a la derecha (`M` ámbar, `A` verde, check si está visto, las etiquetas "cambió" o "ya sin cambios" y el punto en vivo). Mide lo mismo en todas las filas, así un cambio de estado nunca cambia el recorte del nombre.
   - Vista: `muted`.
   - Actual: `fill` y tinta.
   - Si cambió después de verla: pierde el check y muestra la etiqueta "cambió" (D41).
