@@ -294,6 +294,7 @@ impl RenderOnce for Menu {
 			)
 		});
 		let has_items = at.is_some();
+		let keyed = open.clone();
 		div()
 			.id(self.id)
 			.relative()
@@ -303,6 +304,17 @@ impl RenderOnce for Menu {
 			.aria_expanded(has_items)
 			.child(self.trigger)
 			.children(list)
+			// A click with the keys is only for what has the focus, which is inside the trigger.
+			.on_key_down(move |event: &KeyDownEvent, window, cx| {
+				let stroke = &event.keystroke;
+				if !has_items
+					&& !stroke.modifiers.modified()
+					&& matches!(stroke.key.as_str(), "enter" | "space" | "down")
+				{
+					cx.stop_propagation();
+					Open::open(&keyed, chosen, window, cx);
+				}
+			})
 			.on_click(move |_, window, cx| {
 				cx.stop_propagation();
 				if open.read(cx).at.is_none() {

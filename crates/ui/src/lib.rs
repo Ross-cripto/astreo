@@ -16,8 +16,10 @@ mod markdown;
 mod menu;
 mod motion;
 mod search_field;
+mod select;
 mod shape;
 mod sheen;
+mod switch;
 mod terminal;
 mod text;
 mod theme;
@@ -40,8 +42,10 @@ pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use motion::curve;
 pub use search_field::{SearchField, Searched};
+pub use select::select;
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
+pub use switch::{Switch, switch};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,
 	TermSelection, TerminalInput, TerminalPicture, TerminalView,

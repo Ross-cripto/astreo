@@ -102,6 +102,7 @@ pub struct CodeLine {
 	words: Arc<[Range<usize>]>,
 	change: LineChange,
 	lit: bool,
+	fails: bool,
 	height: f32,
 }
 
@@ -117,6 +118,7 @@ pub fn code_line(
 		words: Arc::default(),
 		change: LineChange::default(),
 		lit: false,
+		fails: false,
 		height: 21.,
 	}
 }
@@ -131,6 +133,12 @@ impl CodeLine {
 	/// A note talks about this line.
 	pub fn lit(mut self, lit: bool) -> Self {
 		self.lit = lit;
+		self
+	}
+
+	/// Something goes wrong in this line.
+	pub fn fails(mut self, fails: bool) -> Self {
+		self.fails = fails;
 		self
 	}
 
@@ -165,6 +173,8 @@ impl RenderOnce for CodeLine {
 		};
 		let (ground, gutter, number) = if self.lit {
 			(theme.lit, clear, theme.accent_ink)
+		} else if self.fails {
+			(theme.bad_soft, clear, number)
 		} else {
 			(ground, gutter, number)
 		};

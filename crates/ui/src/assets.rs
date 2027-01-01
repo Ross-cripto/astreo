@@ -92,6 +92,7 @@ IconName, ICONS, {
 	Popout => "icons/popout.svg",
 	Rows => "icons/rows.svg",
 	Search => "icons/search.svg",
+	SearchCheck => "icons/search-check.svg",
 	Settings => "icons/settings.svg",
 	Shield => "icons/shield.svg",
 	Sidebar => "icons/sidebar.svg",
