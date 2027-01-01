@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
 	Agent, Changes, Command, Conversation, Engine, Entry, Need, ProjectId, Question, QuestionId,
-	TaskId, TaskState, Update, World,
+	Settings, TaskId, TaskState, TasksAtOnce, Update, World,
 	agent::{Mode, Now, Trouble},
 	engine::Message,
 	project::{Period, Summary},
@@ -339,6 +339,39 @@ fn a_task_goes_on_by_itself_when_the_person_signs_in() {
 		seen.conversations[&task].entries.len() > 1
 	});
 	assert_eq!(trial.said(), ["> hello", "closed"]);
+}
+
+#[test]
+fn a_task_waits_for_a_place_and_starts_by_itself() {
+	let mut trial = Trial::new(raise_fake);
+	let first = trial.task();
+	trial.send(Command::SetSettings(Settings {
+		tasks_at_once: TasksAtOnce(1),
+		..Settings::default()
+	}));
+	trial.say("RUN true");
+	trial.until("the first works", |seen| {
+		seen.desks
+			.get(&first)
+			.is_some_and(|desk| desk.now == Now::Starting)
+	});
+	let other = |text: &str| Command::StartTask {
+		project: trial.project(),
+		text: text.into(),
+		agent: Agent::Claude,
+	};
+	trial.send(other("second"));
+	trial.until("the second waits", |seen| {
+		seen.desks.values().any(|desk| desk.waits)
+	});
+	trial.until("the second has its answer", |seen| {
+		let mut talks = seen
+			.conversations
+			.iter()
+			.filter(|(task, _)| **task != first);
+		talks.any(|(_, talk)| talk.entries.len() > 1)
+	});
+	assert!(trial.seen.desks.values().all(|desk| !desk.waits));
 }
 
 #[test]

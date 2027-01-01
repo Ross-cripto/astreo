@@ -415,6 +415,7 @@ impl State {
 			Command::SetSettings(settings) => {
 				let photo = self.settings.photo.clone();
 				self.set_settings(Settings { photo, ..settings });
+				self.start_waiting();
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
 			Command::OpenSummary { project, period } => self.open_summary(project, period),

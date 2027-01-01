@@ -34,6 +34,7 @@ use crate::{
 		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
 		Spent, Start, Trouble,
 	},
+	board::places,
 	engine::State,
 	sandbox::{Enclosure, WallError},
 };
@@ -53,6 +54,8 @@ pub struct Desk {
 	pub unsent: usize,
 	/// Why it did not start. It is tried again with the next message, or with a retry.
 	pub halt: Option<Halt>,
+	/// It starts when another task ends: the person says how many work at once.
+	pub waits: bool,
 }
 
 impl Default for Desk {
@@ -65,6 +68,7 @@ impl Default for Desk {
 			models: Arc::default(),
 			unsent: 0,
 			halt: None,
+			waits: false,
 		}
 	}
 }
@@ -168,6 +172,8 @@ pub(crate) struct Place {
 
 enum Stage {
 	Off,
+	/// Until there is a place for it.
+	Waiting,
 	Starting,
 	On(Session),
 }
@@ -329,12 +335,15 @@ impl State {
 	pub(crate) fn stop_agent(&mut self, task: TaskId) {
 		match self.places.of.get(&task).map(|place| &place.stage) {
 			Some(Stage::On(session)) => session.stop(),
-			Some(Stage::Starting) => {
+			Some(Stage::Starting | Stage::Waiting) => {
 				if let Some(place) = self.places.of.get_mut(&task) {
 					place.turn = 0;
 					place.stage = Stage::Off;
 				}
-				self.show_desk(task, |desk| desk.now = Now::Gone { trouble: None });
+				self.show_desk(task, |desk| {
+					desk.now = Now::Gone { trouble: None };
+					desk.waits = false;
+				});
 				self.set_state(task, TaskState::Paused);
 			}
 			Some(Stage::Off) | None => {}
@@ -414,6 +423,7 @@ impl State {
 		self.show_desk(task, |desk| {
 			desk.now = Now::Gone { trouble: None };
 			desk.ask = None;
+			desk.waits = false;
 		});
 		let state = self.data.world.task(task).map(|task| &task.state);
 		if matches!(state, Some(TaskState::Working { .. })) {
@@ -454,21 +464,55 @@ impl State {
 		let Some(place) = self.place(task) else {
 			return;
 		};
-		if !matches!(place.stage, Stage::Off) {
+		if !matches!(place.stage, Stage::Off | Stage::Waiting) {
 			return;
 		}
-		place.stage = Stage::Starting;
-		place.turn = turn;
-		self.places.turns = turn;
-		self.show_desk(task, |desk| {
-			desk.now = Now::Starting;
-			desk.ask = None;
-			desk.halt = None;
-		});
+		// From here on it wants a place, and the first that wanted one has it.
 		let doing = String::new();
 		self.set_state(task, TaskState::Working { doing });
+		let fits = self.running().contains(&task);
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		if fits {
+			place.stage = Stage::Starting;
+			place.turn = turn;
+			self.places.turns = turn;
+		} else {
+			place.stage = Stage::Waiting;
+		}
+		self.show_desk(task, |desk| {
+			desk.now = if fits {
+				Now::Starting
+			} else {
+				Now::Gone { trouble: None }
+			};
+			desk.ask = None;
+			desk.halt = None;
+			desk.waits = !fits;
+		});
+		if !fits {
+			return;
+		}
 		self.raise_wall(task);
 		self.bring_agent(task);
+	}
+
+	fn running(&self) -> Vec<TaskId> {
+		places(&self.data.world, self.settings.tasks_at_once).running
+	}
+
+	/// Starts the tasks that waited for a place and have one now.
+	pub(crate) fn start_waiting(&mut self) {
+		let waits = |place: &Place| matches!(place.stage, Stage::Waiting);
+		if !self.places.of.values().any(waits) {
+			return;
+		}
+		for task in self.running() {
+			if self.places.of.get(&task).is_some_and(waits) {
+				self.start(task);
+			}
+		}
 	}
 
 	/// Brings the copy of the task and puts its wall up, if it is not there nor coming. What waits for
@@ -942,6 +986,9 @@ impl State {
 			}
 			task.state = state;
 		});
+		if !is_same_kind {
+			self.start_waiting();
+		}
 	}
 
 	/// Nothing runs when Astreo opens, whatever it was doing when it closed.
