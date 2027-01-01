@@ -30,6 +30,7 @@ the same design.
 - Boxes are painted on whole pixels of the screen, but text keeps the fraction where layout put it, also through lists and cached views (`LostBySnapping` in `gpui/src/taffy.rs`). Before, text in the middle or at the end of a row was off by up to a pixel.
 - A space at the end of a line no longer pushes its word to the next one.
 - macOS no longer thickens the glyphs.
+- Quitting waits for what has to end for up to 3 seconds, not 0.2.
 - `.SystemUIFont` also works as a fallback font on macOS, in every weight.
 - Gradients take up to four stops, sheets of glass blur what is behind them, letters can be spaced, a light can cross a text, and round corners clip what is inside. Both renderers have all of it.
 - On Linux, glyphs sit at their exact position on screens of 2x, and by default text has no hinting, no added contrast and gray edges, as on macOS.

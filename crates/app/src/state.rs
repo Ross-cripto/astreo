@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	BotId, Changes, Command, Computer, Conversation, Engine, Failure, Place, ProjectId, Settings,
-	Task, TaskId, Update, World,
+	Agents, Board, BotId, Changes, Command, Computer, Conversation, Desk, Engine, Failure, Place,
+	ProjectId, Settings, Task, TaskId, Update, World,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -19,8 +19,12 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	desks: HashMap<TaskId, Arc<Desk>>,
 	pub settings: Arc<Settings>,
 	pub computer: Arc<Computer>,
+	pub agents: Arc<Agents>,
+	/// Empty until a screen asks for it.
+	pub board: Arc<Board>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -111,9 +115,13 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	/// Its agent is not as it was.
+	Desk(TaskId),
 	Settings,
 	/// What is in this computer, or how much of it is in use.
 	Computer,
+	Agents,
+	Board,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -143,13 +151,18 @@ impl AppState {
 			}
 		})
 		.detach();
+		// Nothing that runs in a task is left behind.
+		cx.on_app_quit(|state, _| state.engine.close()).detach();
 		Self {
 			engine,
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			desks: HashMap::new(),
 			settings: Arc::default(),
 			computer: Arc::default(),
+			agents: Arc::default(),
+			board: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -177,6 +190,10 @@ impl AppState {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
 			}
+			Update::Desk(task, desk) => {
+				self.desks.insert(task, desk);
+				cx.emit(Changed::Desk(task));
+			}
 			Update::Settings(settings) => {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
@@ -191,6 +208,14 @@ impl AppState {
 				if self.screen == Screen::default() && self.exists(screen) {
 					self.open(screen, cx);
 				}
+			}
+			Update::Agents(agents) => {
+				self.agents = agents;
+				cx.emit(Changed::Agents);
+			}
+			Update::Board(board) => {
+				self.board = board;
+				cx.emit(Changed::Board);
 			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
@@ -215,6 +240,10 @@ impl AppState {
 
 	pub fn conversation(&self, task: TaskId) -> Arc<Conversation> {
 		self.conversations.get(&task).cloned().unwrap_or_default()
+	}
+
+	pub fn desk(&self, task: TaskId) -> Arc<Desk> {
+		self.desks.get(&task).cloned().unwrap_or_default()
 	}
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {

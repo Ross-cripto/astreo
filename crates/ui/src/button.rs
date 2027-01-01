@@ -24,6 +24,8 @@ pub struct Button {
 	label: SharedString,
 	kind: ButtonKind,
 	height: f32,
+	padding: Option<f32>,
+	roomy: bool,
 	key: Option<SharedString>,
 	icon: Option<IconName>,
 	color: Option<Hsla>,
@@ -37,6 +39,8 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		label: label.into(),
 		kind: ButtonKind::default(),
 		height: 26.,
+		padding: None,
+		roomy: false,
 		key: None,
 		icon: None,
 		color: None,
@@ -54,6 +58,18 @@ impl Button {
 	/// 26 without it. From 40 on, the button is one for phones, with bigger words.
 	pub fn height(mut self, height: f32) -> Self {
 		self.height = height;
+		self
+	}
+
+	/// The room at each side of the words, where the usual one is short.
+	pub fn padding(mut self, padding: f32) -> Self {
+		self.padding = Some(padding);
+		self
+	}
+
+	/// For what stands alone in the middle of a screen: wider, with the words of a phone.
+	pub fn roomy(mut self) -> Self {
+		self.roomy = true;
 		self
 	}
 
@@ -109,11 +125,19 @@ impl RenderOnce for Button {
 			.justify_center()
 			.gap(px(6.))
 			.h(px(self.height))
-			.px(px(if big { 16. } else { 10. }))
-			.rounded(px(if big { 12. } else { 7. }))
+			.px(px(self.padding.unwrap_or(match (self.roomy, big) {
+				(true, _) => 20.,
+				(false, true) => 16.,
+				(false, false) => 10.,
+			})))
+			.rounded(px(match (self.roomy, big) {
+				(true, _) => 10.,
+				(false, true) => 12.,
+				(false, false) => 7.,
+			}))
 			.bg(background)
 			.text_color(self.color.unwrap_or(color))
-			.type_size(if big { 15. } else { 13. }, 16.)
+			.type_size(if big || self.roomy { 15. } else { 13. }, 16.)
 			.weight(500.)
 			.whitespace_nowrap()
 			.hover(move |style| style.bg(over))

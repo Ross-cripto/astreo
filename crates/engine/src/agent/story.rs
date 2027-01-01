@@ -13,6 +13,7 @@ use agent_client_protocol_schema::v1::{
 use serde_json::Value;
 
 use super::{
+	ask::Shown,
 	lines::Lines,
 	live::Doing,
 	outcome::{failure, outcome, without_colours},
@@ -250,12 +251,7 @@ impl Story {
 		}
 	}
 
-	pub fn ask(
-		&mut self,
-		text: String,
-		options: Vec<String>,
-		about: Option<CodeLine>,
-	) -> QuestionId {
+	pub fn ask(&mut self, shown: Shown, about: Option<CodeLine>) -> QuestionId {
 		self.count();
 		self.close_work();
 		let ids = self
@@ -269,8 +265,9 @@ impl Story {
 		let id = QuestionId(ids.max().unwrap_or_default() + 1);
 		self.push(Entry::Question(Question {
 			id,
-			text,
-			options,
+			text: shown.text,
+			options: shown.options,
+			details: shown.details,
 			about,
 			answer: None,
 		}));

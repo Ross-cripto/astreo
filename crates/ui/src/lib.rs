@@ -16,6 +16,7 @@ mod hint;
 mod icon;
 mod markdown;
 mod menu;
+mod search_field;
 mod shape;
 mod sheen;
 mod terminal;
@@ -25,8 +26,8 @@ mod theme;
 pub use assets::{AgentMark, Assets, IconName, ServiceMark, TileName};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
-pub use code_look::{code_family, set_code_look};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
+pub use code_look::{code_family, set_code_look};
 pub use composer::{Composer, composer, pill};
 pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,
@@ -43,6 +44,7 @@ pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, service_mark, tile};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
+pub use search_field::{SearchField, Searched};
 pub use shape::{card, dashes, edge, float, pane, ring};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{

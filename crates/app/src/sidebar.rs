@@ -2,7 +2,9 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use astreo_engine::{Bot, BotState, Need, Origin, Project, ProjectId, Task, TaskState};
+use astreo_engine::{
+	BoardCommand, Bot, BotState, Command, Need, Origin, Project, ProjectId, Task, TaskId, TaskState,
+};
 use astreo_ui::{
 	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, agent_mark, button, dot, icon,
 	icon_button, kbd, row_label, segmented, sheen, tile,
@@ -59,6 +61,8 @@ impl Sidebar {
 	pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
 		let subscription = cx.subscribe(&state, |_, _, event, cx| match event {
 			Changed::World | Changed::Screen | Changed::Time | Changed::Failure => cx.notify(),
+			// Which of the tasks side by side is in focus is on the board.
+			Changed::Board => cx.notify(),
 			_ => {}
 		});
 		Self {
@@ -314,7 +318,8 @@ impl Sidebar {
 		}
 		let id = project.id;
 		let folded = tasks.is_empty() || self.folded.contains(&id);
-		let has_open = tasks.iter().any(|task| open == Screen::Task(task.id));
+		let in_view = self.in_view(cx);
+		let has_open = tasks.iter().any(|task| in_view == Some(task.id));
 		let selected = matches!(open, Screen::Project(project, _) if project == id);
 		let chevron = if folded {
 			IconName::ChevronRight
@@ -394,7 +399,7 @@ impl Sidebar {
 		let rows = (!folded).then(|| {
 			tasks
 				.iter()
-				.map(|task| self.task_row(task, now, open == Screen::Task(task.id), cx))
+				.map(|task| self.task_row(task, now, in_view == Some(task.id), cx))
 				.collect::<Vec<_>>()
 		});
 		Some(
@@ -515,13 +520,32 @@ impl Sidebar {
 							)
 							.children(note),
 					)
-					.on_click(cx.listener(move |this, _, _, cx| {
-						this.state
-							.update(cx, |state, cx| state.open(Screen::Task(id), cx));
+					.on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+						// With the key of commands, the task goes beside the others.
+						let beside = event.modifiers().secondary(cx);
+						this.state.update(cx, |state, cx| {
+							if beside {
+								let command = BoardCommand::ShowBeside(id);
+								state.send(Command::Board(command));
+								state.open(Screen::Tasks, cx);
+							} else {
+								state.open(Screen::Task(id), cx);
+							}
+						});
 					})),
 			)
 			.children(close)
 			.into_any_element()
+	}
+
+	/// The task whose conversation the person is in.
+	fn in_view(&self, cx: &Context<Self>) -> Option<TaskId> {
+		let state = self.state.read(cx);
+		match state.screen {
+			Screen::Task(task) => Some(task),
+			Screen::Tasks => state.board.side.in_focus(),
+			_ => None,
+		}
 	}
 
 	fn closed_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -668,6 +692,7 @@ impl Render for Sidebar {
 				icon_button("board", IconName::Board, text::board(cx))
 					.size(22., 13.)
 					.hint(HintSide::Below, HintAlign::Right)
+					.selected(self.state.read(cx).screen == Screen::Board)
 					.on_click(cx.listener(|this, _, _, cx| {
 						this.state
 							.update(cx, |state, cx| state.open(Screen::Board, cx));
@@ -690,7 +715,10 @@ impl Render for Sidebar {
 			.pb(px(6.))
 			.child(self.head(window, cx))
 			.child(self.start_row(cx))
-			.child(self.filters(cx))
+			.when(world.tasks().next().is_some(), |column| {
+				// With no task there is nothing to tell apart.
+				column.child(self.filters(cx))
+			})
 			.child(
 				div()
 					.id("projects")

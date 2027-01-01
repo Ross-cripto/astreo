@@ -821,9 +821,17 @@ impl Painter {
 		bounds.size.width = line.width;
 		window.paint_quad(fill(bounds, self.theme.pane));
 		let mut origin = bounds.origin;
-		origin.y += baseline - ((px(self.grid.line) - line.ascent - line.descent) / 2. + line.ascent);
-		line.paint(origin, px(self.grid.line), TextAlign::Left, None, window, cx)
-			.ok();
+		origin.y +=
+			baseline - ((px(self.grid.line) - line.ascent - line.descent) / 2. + line.ascent);
+		line.paint(
+			origin,
+			px(self.grid.line),
+			TextAlign::Left,
+			None,
+			window,
+			cx,
+		)
+		.ok();
 		let style = UnderlineStyle {
 			thickness: px(1.),
 			color: Some(color),
@@ -940,13 +948,21 @@ impl Painter {
 			let line = self.shape(part.to_string().into(), run, color, in_cells, window);
 			let cell = self.grid.cell_bounds(column, row, cells);
 			let mut origin = cell.origin;
-			origin.y += baseline - ((px(self.grid.line) - line.ascent - line.descent) / 2. + line.ascent);
+			origin.y +=
+				baseline - ((px(self.grid.line) - line.ascent - line.descent) / 2. + line.ascent);
 			if !in_cells && cells > 1 {
 				origin.x += (cell.size.width - line.width).max(px(0.)) / 2.;
 			}
 			// A line that can't be painted leaves its cells empty; the next frame tries again.
-			line.paint(origin, px(self.grid.line), TextAlign::Left, None, window, cx)
-				.ok();
+			line.paint(
+				origin,
+				px(self.grid.line),
+				TextAlign::Left,
+				None,
+				window,
+				cx,
+			)
+			.ok();
 		};
 
 		if !in_cells {

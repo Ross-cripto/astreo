@@ -22,6 +22,7 @@ mod trouble;
 
 pub use adapter::{Adapter, AdapterError, prepare};
 pub use attachment::{Attachment, AttachmentError};
+pub(crate) use find::person_path;
 pub use find::{FindError, Installed, SignIn, find};
 pub(crate) use find::{ask, places};
 pub use live::{Ask, AskKind, Choice, Doing, Live, Mode, Model, Now, Start};

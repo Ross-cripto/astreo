@@ -74,10 +74,31 @@ pub enum Entry {
 	Files {
 		paths: Vec<PathBuf>,
 	},
+	/// A plan that waits to be approved before anything is done.
+	Proposal(Proposal),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposal {
+	/// About how many files it will change.
+	pub files: usize,
+	/// Why it has to be approved, in a few words.
+	pub reason: Option<String>,
+	pub steps: Vec<ProposedStep>,
+	/// What it leaves as it is.
+	pub untouched: Option<String>,
+	pub approved: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedStep {
+	pub text: String,
+	pub detail: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Work {
+	/// Zero while it is still at it.
 	pub seconds: u64,
 	/// How many files it changed.
 	pub files: usize,
@@ -122,6 +143,26 @@ pub enum Step {
 		/// There is none while it runs, nor when nobody told how it ended.
 		outcome: Option<Outcome>,
 		seconds: f32,
+	},
+	Search {
+		query: String,
+		places: usize,
+		files: usize,
+		seconds: f32,
+	},
+	/// A command that runs tests, whose results are counted.
+	Tests {
+		line: String,
+		passed: usize,
+		failed: usize,
+		seconds: f32,
+	},
+	/// A file it is writing now.
+	Writing {
+		path: String,
+		added: usize,
+		/// The last lines written, with their numbers.
+		lines: Vec<(u32, CodeText)>,
 	},
 	/// A limit of the harness stopped it.
 	Stopped {
@@ -175,6 +216,9 @@ pub struct Question {
 	pub id: QuestionId,
 	pub text: String,
 	pub options: Vec<String>,
+	/// What each option means. Empty, or as long as `options`.
+	#[serde(default)]
+	pub details: Vec<String>,
 	/// The line of code it talks about.
 	pub about: Option<CodeLine>,
 	/// Empty when it was left without an answer and nobody waits for one.

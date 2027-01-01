@@ -29,6 +29,7 @@ pub struct Settings {
 	pub keep_awake: bool,
 	/// The keys the person changed: the name of an action and its keys.
 	pub keys: BTreeMap<String, String>,
+	pub tasks_at_once: crate::TasksAtOnce,
 }
 
 impl Default for Settings {
@@ -48,6 +49,7 @@ impl Default for Settings {
 			sound: false,
 			keep_awake: true,
 			keys: BTreeMap::new(),
+			tasks_at_once: Default::default(),
 		}
 	}
 }

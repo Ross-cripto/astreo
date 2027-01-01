@@ -1,0 +1,354 @@
+//! The wall around a task: what runs inside writes in its copy of the project and nowhere else.
+//!
+//! [`Wall`] says what is inside. [`Enclosure::raise`] puts it up, and from then on
+//! [`Enclosure::command`] makes each program of the task start behind it: the agent, a terminal, a
+//! server. All that they start is inside too, and all of it ends with the [`Enclosure`].
+//!
+//! What holds it is the system, not us: Seatbelt on macOS and namespaces, through bubblewrap, on
+//! Linux. If it can't be put up there is an error and nothing starts.
+
+mod environment;
+mod git;
+mod hosts;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+mod proxy;
+#[cfg(test)]
+mod tests;
+mod tls;
+mod toolchains;
+
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(target_os = "macos")]
+use macos as system;
+
+use std::{
+	collections::BTreeMap,
+	ffi::{OsStr, OsString},
+	fs,
+	hash::{BuildHasher, RandomState},
+	io,
+	net::SocketAddr,
+	os::unix::fs::DirBuilderExt,
+	path::{Path, PathBuf},
+	process::Command,
+};
+
+use async_channel::Receiver;
+
+use git::Repository;
+use proxy::{Proxy, Ways};
+use toolchains::{Toolchains, outermost};
+
+pub use hosts::{HostRule, NotAHost};
+pub use proxy::{Refusal, Why};
+
+/// What a task has inside its wall.
+#[derive(Clone, Debug)]
+pub struct Wall {
+	/// The task's copy of the project, where it works.
+	pub copy: PathBuf,
+	/// The branch of the task, such as `astreo/fix`: when the copy is a worktree, the only one of the
+	/// project that it can move. It isn't read from the copy, because there the task can change it.
+	pub branch: Option<String>,
+	/// A folder only for this task, that stays: its home, with the caches of its package managers.
+	pub private: PathBuf,
+	/// What it may reach outside. Nothing else, and never this computer or its network.
+	pub hosts: Vec<HostRule>,
+	/// More to read, such as the folder of the agent's adapter.
+	pub readable: Vec<PathBuf>,
+	/// More to write, such as the folder where the agent keeps its sign-in.
+	pub writable: Vec<PathBuf>,
+	/// The `PATH` of the person, where their tools are looked for. An app that was opened from the
+	/// desktop doesn't have it: it has to come from their shell.
+	pub path: OsString,
+	/// What is added to the variables, which are made from nothing. None of the person's gets in by
+	/// itself, not even who signs the commits: `GIT_AUTHOR_NAME` and its like come here.
+	pub environment: Vec<(OsString, OsString)>,
+}
+
+impl Wall {
+	/// Without hosts nor branch, and with the tools in the `PATH` of this process.
+	pub fn new(copy: impl Into<PathBuf>, private: impl Into<PathBuf>) -> Self {
+		Self {
+			copy: copy.into(),
+			branch: None,
+			private: private.into(),
+			hosts: Vec::new(),
+			readable: Vec::new(),
+			writable: Vec::new(),
+			path: std::env::var_os("PATH").unwrap_or_default(),
+			environment: Vec::new(),
+		}
+	}
+}
+
+/// Why there is no wall. Nothing has started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WallError {
+	/// The program of the system that puts it up isn't here: `bwrap` has to be installed.
+	ToolMissing(&'static str),
+	/// The system doesn't let people who aren't administrators make namespaces (Linux).
+	NamespacesDisabled,
+	/// Astreo itself runs inside a sandbox, and another one can't be put up in it.
+	AlreadyInside,
+	/// The system didn't take the wall. What it said, for a report.
+	Rejected(String),
+	/// It went up, but something outside could be read from inside.
+	Leaks,
+	/// It doesn't exist, or it isn't a folder.
+	NoFolder(PathBuf),
+	/// It has the person's home inside, and to write in it would be to write in everything.
+	TooWide(PathBuf),
+	/// The `.git` of the copy doesn't lead to a project that knows it, or that isn't the name of a branch.
+	UnknownRepository,
+	/// There is no such program among what the wall opens.
+	NoProgram(PathBuf),
+	Io(io::ErrorKind),
+}
+
+impl From<io::Error> for WallError {
+	fn from(error: io::Error) -> Self {
+		Self::Io(error.kind())
+	}
+}
+
+/// The places of a wall, as real paths: what the system compares is where things are.
+struct Places {
+	copy: PathBuf,
+	private: PathBuf,
+	/// Of this wall and not of the task: it goes when the wall does. Only what is inside is opened.
+	base: PathBuf,
+	/// Its temporary folder, inside `base`.
+	temporary: PathBuf,
+	readable: Vec<PathBuf>,
+	writable: Vec<PathBuf>,
+	repository: Repository,
+}
+
+/// A wall that is up. Dropping it kills everything that is inside, which can take a moment: not in a
+/// thread that someone waits for.
+pub struct Enclosure {
+	// They end in this order: first what runs, then its way out, then its temporary folder.
+	system: system::System,
+	proxy: Proxy,
+	_base: Base,
+	refusals: Receiver<Refusal>,
+	environment: BTreeMap<OsString, OsString>,
+	path: Vec<PathBuf>,
+	places: Places,
+	ports: Vec<u16>,
+}
+
+impl Enclosure {
+	/// Puts the wall up and checks that it holds. It waits for the disk and for a process.
+	pub fn raise(wall: Wall) -> Result<Self, WallError> {
+		Self::raise_with(wall, Ways::real)
+	}
+
+	fn raise_with(
+		wall: Wall,
+		ways: impl FnOnce(Box<proxy::OwnServer>) -> Ways,
+	) -> Result<Self, WallError> {
+		let home = std::env::home_dir().and_then(|home| home.canonicalize().ok());
+		let home = home.as_deref().unwrap_or(Path::new("/"));
+		let to_write = |folder: &Path| {
+			let real = real_folder(folder)?;
+			if home.starts_with(&real) {
+				Err(WallError::TooWide(real))
+			} else {
+				Ok(real)
+			}
+		};
+		let copy = to_write(&wall.copy)?;
+		let private = to_write(&wall.private)?;
+		let writable = wall
+			.writable
+			.iter()
+			.map(|folder| to_write(folder))
+			.collect::<Result<Vec<_>, _>>()?;
+		let repository = git::of(&copy, wall.branch.as_deref())
+			.map_err(|git::Unknown| WallError::UnknownRepository)?;
+
+		let person = |name: &str| std::env::var_os(name);
+		let Toolchains {
+			mut readable,
+			mut path,
+			environment: of_tools,
+		} = toolchains::find(&wall.path, home, person);
+		for place in &wall.readable {
+			readable.push(
+				place
+					.canonicalize()
+					.map_err(|_| WallError::NoFolder(place.clone()))?,
+			);
+		}
+
+		let base = Base::new()?;
+		let places = Places {
+			temporary: base.0.join("t"),
+			base: base.0.clone(),
+			copy,
+			private,
+			readable: outermost(readable),
+			writable: outermost(writable),
+			repository,
+		};
+		fs::DirBuilder::new()
+			.mode(0o700)
+			.create(&places.temporary)?;
+		let task_home = places.private.join("home");
+		fs::create_dir_all(&task_home)?;
+
+		let beginning = system::Beginning::new(&places)?;
+		let (proxy, refusals) =
+			Proxy::open(beginning.door()?, wall.hosts, ways(beginning.own_server()))?;
+		let system = beginning.finish(&places)?;
+		system.check()?;
+
+		path.splice(0..0, system.own_tools());
+		path.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
+		let inside = environment::Inside {
+			home: &task_home,
+			temporary: &places.temporary,
+			path: &path,
+			shell: system::SHELL,
+			proxy: system.proxy_port(),
+			direct: system::DIRECT,
+			ports: system.ports(),
+		};
+		let mut environment = environment::build(&inside, person);
+		environment.extend(
+			of_tools
+				.into_iter()
+				.map(|(name, value)| (name.into(), value)),
+		);
+		environment.extend(system.environment(&places));
+		environment.extend(wall.environment);
+
+		let ports = system.ports().to_vec();
+		Ok(Self {
+			system,
+			proxy,
+			_base: base,
+			refusals,
+			environment,
+			path,
+			places,
+			ports,
+		})
+	}
+
+	/// The program, ready to start behind the wall in the copy. Where it reads and writes is for who
+	/// starts it: pipes, or a terminal, whose session is also for them to begin.
+	///
+	/// The rest of the command has to stay as it is: with other variables or another program, what
+	/// starts is still behind the wall, but may not work.
+	pub fn command<S: AsRef<OsStr>>(
+		&self,
+		program: impl AsRef<Path>,
+		arguments: impl IntoIterator<Item = S>,
+	) -> Result<Command, WallError> {
+		let program = self.find(program.as_ref())?;
+		let mut command = self.system.command(&program, &self.places);
+		command
+			.args(arguments)
+			.env_clear()
+			.envs(&self.environment)
+			.current_dir(&self.places.copy);
+		Ok(command)
+	}
+
+	fn find(&self, program: &Path) -> Result<PathBuf, WallError> {
+		let missing = || WallError::NoProgram(program.to_owned());
+		if program.is_absolute() {
+			return program
+				.is_file()
+				.then(|| program.to_owned())
+				.ok_or_else(missing);
+		}
+		if program.components().count() > 1 {
+			let program = self.places.copy.join(program);
+			return program.is_file().then_some(program).ok_or_else(missing);
+		}
+		self.path
+			.iter()
+			.map(|folder| folder.join(program))
+			.find(|program| program.is_file())
+			.ok_or_else(missing)
+	}
+
+	pub fn hosts(&self) -> Vec<HostRule> {
+		self.proxy.rules()
+	}
+
+	/// Changes what the task may reach, from now on and for what it already has open.
+	pub fn set_hosts(&self, hosts: Vec<HostRule>) {
+		self.proxy.set_rules(hosts);
+	}
+
+	/// What the task asked for and was not opened, each thing once until the hosts change.
+	pub fn refusals(&self) -> Receiver<Refusal> {
+		self.refusals.clone()
+	}
+
+	/// Where the person's browser finds a server of the task.
+	pub fn reach(&self, port: u16) -> io::Result<SocketAddr> {
+		self.system.reach(port)
+	}
+
+	/// The ports of this computer that the task can use for anything. In the others it can listen, and
+	/// reach itself by HTTP. Empty when it can use them all.
+	pub fn ports(&self) -> &[u16] {
+		&self.ports
+	}
+
+	/// The temporary folder of the task, which goes with the wall.
+	pub fn temporary(&self) -> &Path {
+		&self.places.temporary
+	}
+
+	/// Whether the task can commit. In a worktree on Linux it can't, because there it isn't possible to
+	/// let it add to the objects of the project without letting it remove them. It can in a copy with a
+	/// repository of its own, such as `git clone --shared` makes, if the objects of the project are in
+	/// [`Wall::readable`].
+	pub fn can_commit(&self) -> bool {
+		self.system.can_commit(&self.places.repository)
+	}
+}
+
+fn real_folder(folder: &Path) -> Result<PathBuf, WallError> {
+	folder
+		.canonicalize()
+		.ok()
+		.filter(|real| real.is_dir())
+		.ok_or_else(|| WallError::NoFolder(folder.to_owned()))
+}
+
+/// A folder with a new name that nobody else can enter.
+struct Base(PathBuf);
+
+impl Base {
+	fn new() -> io::Result<Self> {
+		let parent = std::env::temp_dir().canonicalize()?;
+		// Short, because the sockets that programs leave in it have a limit of a hundred letters.
+		let base = parent.join(format!("astreo-{:08x}", unique() as u32));
+		fs::DirBuilder::new().mode(0o700).create(&base)?;
+		Ok(Self(base))
+	}
+}
+
+impl Drop for Base {
+	fn drop(&mut self) {
+		// The system empties it some day if something in it can't be removed.
+		let _ = fs::remove_dir_all(&self.0);
+	}
+}
+
+fn unique() -> u64 {
+	// Each one of these has keys of its own, made from what the system gives as random.
+	RandomState::new().hash_one(std::process::id())
+}

@@ -6,11 +6,14 @@
 //! window, a phone or a test.
 
 pub mod agent;
+mod agents;
 pub mod audit;
+mod board;
 mod changes;
 mod code;
 mod computer;
 mod conversation;
+mod desk;
 mod engine;
 mod failure;
 pub mod forge;
@@ -24,12 +27,22 @@ pub mod project;
 mod roles;
 #[cfg(feature = "sample")]
 pub mod sample;
+pub mod sandbox;
 mod store;
 mod syntax;
 pub mod terminal;
 mod tidy;
 mod world;
 
+pub use agents::{
+	AgentRequest, Agents, Face, Finding, FindingStatus, Found, Included, Installed, Listing,
+	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
+	Trial, TrialRow, compare,
+};
+pub use board::{
+	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, Places, SideBySide,
+	TasksAtOnce, places,
+};
 pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};
 pub use computer::{
@@ -37,8 +50,10 @@ pub use computer::{
 	Other, Program, ProgramTrouble, Service, Share, Signing,
 };
 pub use conversation::{
-	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
+	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Proposal, ProposedStep,
+	Question, Ready, Step, Work,
 };
+pub use desk::{Desk, Halt};
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
