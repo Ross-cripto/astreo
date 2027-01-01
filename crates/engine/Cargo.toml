@@ -13,5 +13,6 @@ sample = []
 
 [dependencies]
 async-channel.workspace = true
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true

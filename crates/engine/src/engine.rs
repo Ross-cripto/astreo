@@ -1,9 +1,17 @@
-use std::{collections::HashMap, sync::Arc, thread, time::SystemTime};
+use std::{
+	collections::HashMap,
+	path::{Path, PathBuf},
+	sync::Arc,
+	thread,
+	time::SystemTime,
+};
 
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	BotId, Changes, Conversation, Entry, Need, QuestionId, Task, TaskId, TaskState, World,
+	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
+	StoreError, Task, TaskId, TaskState, World,
+	store::{Ids, Store},
 };
 
 /// What the window asks for.
@@ -35,6 +43,29 @@ pub enum Command {
 		bot: BotId,
 		pinned: bool,
 	},
+	/// Make a folder of the disk a project. One that already is changes nothing.
+	AddProject {
+		path: PathBuf,
+	},
+	/// Forget a project. Its folder is not touched.
+	RemoveProject(ProjectId),
+	RenameProject {
+		project: ProjectId,
+		name: String,
+	},
+	/// Put a project at another place in the list, counting from 0.
+	MoveProject {
+		project: ProjectId,
+		to: usize,
+	},
+	NewTask {
+		project: ProjectId,
+		title: String,
+		agent: Agent,
+	},
+	/// Look again whether the projects' folders are there.
+	CheckFolders,
+	SetSettings(Settings),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -43,12 +74,14 @@ pub enum Update {
 	World(Arc<World>),
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
+	Settings(Arc<Settings>),
+	Failed(Failure),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
 #[derive(Clone)]
 pub struct Engine {
-	inbox: Sender<Message>,
+	pub(crate) inbox: Sender<Message>,
 }
 
 pub(crate) enum Message {
@@ -59,10 +92,29 @@ pub(crate) enum Message {
 
 impl Engine {
 	pub fn start(data: Data) -> (Self, Receiver<Update>) {
+		Self::spawn(data, None, Settings::default(), Ids::default())
+	}
+
+	/// Starts with what is kept in the database at `path`, made if it is not there, and keeps it
+	/// saved. The settings are told first, then the world.
+	pub fn open(path: &Path) -> Result<(Self, Receiver<Update>), StoreError> {
+		let (store, data, settings, ids) = Store::open(path)?;
+		Ok(Self::spawn(data, Some(store), settings, ids))
+	}
+
+	fn spawn(
+		data: Data,
+		store: Option<Store>,
+		settings: Settings,
+		ids: Ids,
+	) -> (Self, Receiver<Update>) {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
 		let state = State {
 			data,
+			store,
+			settings,
+			ids,
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
@@ -92,6 +144,10 @@ pub struct Data {
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
 pub(crate) struct State {
 	pub(crate) data: Data,
+	/// Before `updates`: once the window sees that channel close, the database is free.
+	pub(crate) store: Option<Store>,
+	pub(crate) settings: Settings,
+	pub(crate) ids: Ids,
 	updates: Sender<Update>,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
@@ -113,19 +169,26 @@ impl Back {
 
 /// A task that was just closed, and where it was.
 struct Closed {
-	project: usize,
+	project: ProjectId,
 	position: usize,
 	task: Arc<Task>,
 }
 
 impl State {
 	fn run(mut self, messages: &Receiver<Message>) {
+		if self.store.is_some() {
+			self.tell_settings();
+		}
 		self.tell_world();
+		if self.store.is_some() {
+			self.check_folders();
+		}
 		while let Ok(message) = messages.recv_blocking() {
 			match message {
 				Message::Command(command) => self.handle(command),
 				Message::Apply(change) => change(&mut self),
 			}
+			self.save();
 		}
 	}
 
@@ -154,6 +217,7 @@ impl State {
 	fn handle(&mut self, command: Command) {
 		match command {
 			Command::OpenTask(task) => {
+				self.load_conversation(task);
 				self.tell_conversation(task);
 				self.tell_changes(task);
 			}
@@ -178,15 +242,26 @@ impl State {
 					self.tell_world();
 				}
 			}
+			Command::AddProject { path } => self.add_project(path),
+			Command::RemoveProject(project) => self.remove_project(project),
+			Command::RenameProject { project, name } => self.rename_project(project, &name),
+			Command::MoveProject { project, to } => self.move_project(project, to),
+			Command::NewTask {
+				project,
+				title,
+				agent,
+			} => self.new_task(project, &title, agent),
+			Command::CheckFolders => self.check_folders(),
+			Command::SetSettings(settings) => self.set_settings(settings),
 		}
 	}
 
 	fn close(&mut self, id: TaskId) {
-		for (project, known) in self.data.world.projects.iter_mut().enumerate() {
+		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
 				self.closed = Some(Closed {
-					project,
+					project: known.id,
 					position,
 					task,
 				});
@@ -205,20 +280,33 @@ impl State {
 		else {
 			return;
 		};
-		if let Some(project) = self.data.world.projects.get_mut(project) {
+		let projects = &mut self.data.world.projects;
+		if let Some(project) = projects.iter_mut().find(|known| known.id == project) {
 			let tasks = &mut Arc::make_mut(project).tasks;
 			tasks.insert(position.min(tasks.len()), task);
 			self.tell_world();
 		}
 	}
 
+	/// The closed task of a project that is gone has nowhere to come back to.
+	pub(crate) fn forget_closed(&mut self, project: ProjectId) {
+		if let Some(closed) = self.closed.take_if(|closed| closed.project == project) {
+			self.data.conversations.remove(&closed.task.id);
+			self.data.changes.remove(&closed.task.id);
+		}
+	}
+
 	fn say(&mut self, task: TaskId, text: String) {
+		if !self.load_conversation(task) {
+			return;
+		}
 		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());
 		conversation.entries.push(Arc::new(Entry::Person { text }));
 		self.tell_conversation(task);
 	}
 
 	fn answer(&mut self, task: TaskId, question: QuestionId, text: String) {
+		self.load_conversation(task);
 		let Some(conversation) = self.data.conversations.get_mut(&task) else {
 			return;
 		};
@@ -253,6 +341,7 @@ impl State {
 			.find(|file| file.path == path)
 		{
 			Arc::make_mut(file).read = read;
+			self.save_mark(task, path, read);
 			self.tell_changes(task);
 		}
 	}
@@ -312,6 +401,8 @@ mod tests {
 			path: "/recetario".into(),
 			look: Look::ALL[0],
 			origin: Origin::Own,
+			missing: false,
+			git: false,
 			tasks: vec![task(1, "one"), task(2, "two"), task(3, "three")],
 		};
 		let world = World {

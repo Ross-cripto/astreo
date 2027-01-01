@@ -1,0 +1,84 @@
+use rusqlite::{Connection, TransactionBehavior};
+
+use super::StoreError;
+
+/// Applied in order, and each exactly once. One that was released is never edited: add another.
+pub(super) const MIGRATIONS: &[&str] = &[
+	// Ids are AUTOINCREMENT so that of a removed project or task is never given to another: other
+	// things, such as folders on disk, are named after them.
+	"CREATE TABLE projects (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		path BLOB NOT NULL UNIQUE,
+		name TEXT NOT NULL,
+		look TEXT NOT NULL,
+		origin TEXT NOT NULL,
+		position INTEGER NOT NULL
+	);
+	CREATE TABLE tasks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+		title TEXT NOT NULL,
+		agent TEXT NOT NULL,
+		state TEXT NOT NULL,
+		changed_at INTEGER NOT NULL,
+		branch TEXT,
+		copy_path BLOB,
+		base_commit TEXT,
+		closed_at INTEGER,
+		position INTEGER NOT NULL
+	);
+	CREATE INDEX tasks_of_project ON tasks (project);
+	CREATE TABLE conversations (
+		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
+		model TEXT NOT NULL,
+		context TEXT NOT NULL,
+		ready TEXT NOT NULL
+	);
+	CREATE TABLE entries (
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		position INTEGER NOT NULL,
+		content TEXT NOT NULL,
+		PRIMARY KEY (task, position)
+	) WITHOUT ROWID;
+	CREATE TABLE bots (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		purpose TEXT NOT NULL,
+		shape TEXT NOT NULL,
+		color INTEGER NOT NULL,
+		state TEXT NOT NULL,
+		last TEXT NOT NULL,
+		changed_at INTEGER NOT NULL,
+		pinned INTEGER NOT NULL,
+		position INTEGER NOT NULL
+	);
+	CREATE TABLE read_files (
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		path TEXT NOT NULL,
+		hash INTEGER NOT NULL,
+		PRIMARY KEY (task, path)
+	) WITHOUT ROWID;
+	CREATE TABLE settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	) WITHOUT ROWID;",
+];
+
+pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
+	Ok(db.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
+
+/// Brings the database up to the last of `migrations`, each in a transaction of its own, so one that
+/// fails leaves what the one before it left.
+pub(super) fn migrate(db: &mut Connection, migrations: &[&str]) -> Result<(), StoreError> {
+	for (number, sql) in (1u32..).zip(migrations) {
+		let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		if version(&transaction)? >= number {
+			continue;
+		}
+		transaction.execute_batch(sql)?;
+		transaction.pragma_update(None, "user_version", number)?;
+		transaction.commit()?;
+	}
+	Ok(())
+}

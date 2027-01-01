@@ -39,6 +39,12 @@ pub struct Project {
 	pub path: PathBuf,
 	pub look: Look,
 	pub origin: Origin,
+	/// There is no folder at `path` now. The project is kept: it may come back.
+	#[serde(default)]
+	pub missing: bool,
+	/// The folder is a git repository.
+	#[serde(default)]
+	pub git: bool,
 	/// The open ones, in the order they are shown.
 	pub tasks: Vec<Arc<Task>>,
 }

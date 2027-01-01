@@ -1,0 +1,183 @@
+//! What Astreo knows, kept in one SQLite file.
+//!
+//! Nothing has to ask for its work to be saved: after each message the engine's thread handles,
+//! what is no longer the same `Arc` as the last time is written again.
+
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "linux.rs")]
+mod place;
+mod projects;
+mod records;
+mod schema;
+mod settings;
+mod state;
+#[cfg(test)]
+mod tests;
+
+use std::{
+	collections::{HashMap, HashSet},
+	fs::{self, File, OpenOptions, TryLockError},
+	io,
+	os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+	path::{Path, PathBuf},
+	sync::Arc,
+	time::Duration,
+};
+
+use rusqlite::{Connection, ErrorCode, config::DbConfig};
+
+pub(crate) use projects::Ids;
+pub use projects::ProjectFailure;
+pub use settings::{Appearance, Language, Settings};
+
+use crate::{Changes, Conversation, Data, TaskId, World};
+
+/// Why what Astreo knows could not be read or written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoreError {
+	/// A newer Astreo wrote the database. It was left as it was.
+	Newer { found: u32, known: u32 },
+	/// Another Astreo has it open.
+	InUse,
+	/// It is not a database, or part of it can't be read.
+	Damaged { detail: String },
+	/// There is no room on the disk.
+	Full,
+	/// The system does not let Astreo read or write there.
+	Denied { detail: String },
+	/// `detail` is what the system said, for a log.
+	Other { detail: String },
+}
+
+impl From<rusqlite::Error> for StoreError {
+	fn from(error: rusqlite::Error) -> Self {
+		let detail = error.to_string();
+		if matches!(
+			error,
+			rusqlite::Error::FromSqlConversionFailure(..)
+				| rusqlite::Error::InvalidColumnType(..)
+				| rusqlite::Error::IntegralValueOutOfRange(..)
+		) {
+			return Self::Damaged { detail };
+		}
+		match error.sqlite_error_code() {
+			Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Self::InUse,
+			Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => Self::Damaged { detail },
+			Some(ErrorCode::DiskFull) => Self::Full,
+			Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen) => {
+				Self::Denied { detail }
+			}
+			_ => Self::Other { detail },
+		}
+	}
+}
+
+impl From<io::Error> for StoreError {
+	fn from(error: io::Error) -> Self {
+		let detail = error.to_string();
+		match error.kind() {
+			io::ErrorKind::StorageFull => Self::Full,
+			io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+				Self::Denied { detail }
+			}
+			_ => Self::Other { detail },
+		}
+	}
+}
+
+/// Where the database of this person is, or `None` when the system does not say where home is.
+pub fn default_database() -> Option<PathBuf> {
+	place::data_folder(|name| std::env::var_os(name)).map(|folder| folder.join("astreo.db"))
+}
+
+/// The open database and what it is known to hold.
+pub(crate) struct Store {
+	db: Connection,
+	saved: Saved,
+	/// Conversations that could not be read, which nothing may write over.
+	unreadable: HashSet<TaskId>,
+	/// The last save failed and the window was told.
+	failing: bool,
+	/// Held while the store lives; the system lets it go if the process dies.
+	_lock: File,
+}
+
+/// What was last written. Holding these `Arc`s makes any change to the state a new one.
+#[derive(Default)]
+struct Saved {
+	world: World,
+	conversations: HashMap<TaskId, Arc<Conversation>>,
+	changes: HashMap<TaskId, Arc<Changes>>,
+}
+
+impl Store {
+	/// For the parts that keep tables of their own, added as migrations in `schema.rs`.
+	#[allow(dead_code)]
+	pub(crate) fn db(&self) -> &Connection {
+		&self.db
+	}
+
+	pub(crate) fn open(path: &Path) -> Result<(Self, Data, Settings, Ids), StoreError> {
+		// The conversations and the paths in there are nobody else's business.
+		if let Some(folder) = path
+			.parent()
+			.filter(|folder| !folder.as_os_str().is_empty())
+		{
+			fs::DirBuilder::new()
+				.recursive(true)
+				.mode(0o700)
+				.create(folder)?;
+		}
+		let mut lock = path.as_os_str().to_owned();
+		lock.push(".lock");
+		let lock = private_file(Path::new(&lock))?;
+		match lock.try_lock() {
+			Ok(()) => {}
+			Err(TryLockError::WouldBlock) => return Err(StoreError::InUse),
+			Err(TryLockError::Error(error)) => return Err(error.into()),
+		}
+		// SQLite gives its other files the permissions of this one.
+		private_file(path)?;
+
+		let mut db = Connection::open(path)?;
+		db.busy_timeout(Duration::from_secs(2))?;
+		let known = schema::MIGRATIONS.len() as u32;
+		let found = schema::version(&db)?;
+		if found > known {
+			db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+			return Err(StoreError::Newer { found, known });
+		}
+		db.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+		db.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
+		schema::migrate(&mut db, schema::MIGRATIONS)?;
+
+		let world = records::world(&db)?;
+		let settings = records::settings(&db)?;
+		let ids = records::last_ids(&db)?;
+		let store = Self {
+			db,
+			saved: Saved {
+				world: world.clone(),
+				..Saved::default()
+			},
+			unreadable: HashSet::new(),
+			failing: false,
+			_lock: lock,
+		};
+		let data = Data {
+			world,
+			..Data::default()
+		};
+		Ok((store, data, settings, ids))
+	}
+}
+
+fn private_file(path: &Path) -> io::Result<File> {
+	OpenOptions::new()
+		.read(true)
+		.write(true)
+		.create(true)
+		.truncate(false)
+		.mode(0o600)
+		.open(path)
+}

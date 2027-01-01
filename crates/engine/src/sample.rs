@@ -59,6 +59,8 @@ fn world(now: SystemTime) -> World {
 				path: format!("/home/ana/{name}").into(),
 				look,
 				origin,
+				missing: false,
+				git: true,
 				tasks,
 			})
 		};
