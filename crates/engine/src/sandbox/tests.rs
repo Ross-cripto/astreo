@@ -139,6 +139,17 @@ fn it_reads_its_copy_and_nothing_of_the_person() {
 }
 
 #[test]
+fn the_rest_of_its_project_is_not_there() {
+	let scene = Scene::new();
+	let wall = scene.raise();
+	let tried = run(&scene, &wall, "LC_ALL=C cat \"$1/project/a.txt\"");
+	assert!(!tried.status.success());
+	let error = String::from_utf8_lossy(&tried.stderr);
+	assert!(error.contains("No such file"), "{error}");
+	works(&scene, &wall, "git log -1 && cat a.txt");
+}
+
+#[test]
 fn it_writes_in_its_copy_and_nowhere_else() {
 	let scene = Scene::new();
 	let wall = scene.raise();
@@ -183,6 +194,46 @@ fn it_writes_in_its_copy_and_nowhere_else() {
 	let output = run(&scene, &wall, &format!("echo x > /tmp/{name}"));
 	assert!(cfg!(target_os = "linux") || !output.status.success());
 	assert!(!Path::new("/tmp").join(name).exists());
+}
+
+#[test]
+fn what_is_sealed_can_only_be_read() {
+	let scene = Scene::new();
+	let account = scene.root.join("account");
+	fs::create_dir_all(account.join("rules")).unwrap();
+	fs::write(account.join("config.toml"), "asks").unwrap();
+	let mut wall = scene.wall();
+	wall.writable.push(account.clone());
+	wall.sealed = vec![account.join("config.toml"), account.join("rules")];
+	let wall = Enclosure::raise(wall).unwrap();
+	works(
+		&scene,
+		&wall,
+		r#"cd "$1/account"; cat config.toml; ls rules; echo x > auth.json; mv auth.json other"#,
+	);
+	all_fail(
+		&scene,
+		&wall,
+		&[
+			r#"echo x > "$1/account/config.toml""#,
+			r#"echo x > "$1/account/CONFIG.toml"; test "$(cat "$1/account/config.toml")" != asks"#,
+			r#"rm -f "$1/account/config.toml""#,
+			r#"mv "$1/account/config.toml" "$1/account/other""#,
+			r#"echo x > new; mv -f new "$1/account/config.toml""#,
+			r#"ln "$1/account/config.toml" "$1/account/same"; echo x >> "$1/account/same"; test "$(cat "$1/account/config.toml")" != asks"#,
+			r#"ln -s "$1/account/config.toml" link; echo x > link"#,
+			r#"chmod 777 "$1/account/config.toml""#,
+			r#"echo x > "$1/account/rules/default.rules""#,
+			r#"rmdir "$1/account/rules""#,
+			r#"mv "$1/account/rules" "$1/account/away""#,
+			r#"mv "$1/account" "$1/private/account""#,
+		],
+	);
+	drop(wall);
+	assert_eq!(
+		fs::read_to_string(account.join("config.toml")).unwrap(),
+		"asks"
+	);
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> String {
@@ -624,6 +675,10 @@ fn what_can_not_be_a_wall_is_an_error() {
 	));
 	assert!(matches!(
 		raise(&|wall| wall.copy = scene.root.join("key")),
+		WallError::NoFolder(_)
+	));
+	assert!(matches!(
+		raise(&|wall| wall.sealed = vec![scene.root.join("key")]),
 		WallError::NoFolder(_)
 	));
 	assert!(matches!(

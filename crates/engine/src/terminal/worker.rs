@@ -42,6 +42,7 @@ pub(super) enum Message {
 	Wheel(Wheel),
 	Select(Select),
 	SelectedText(mpsc::Sender<Option<String>>),
+	LastText(usize, mpsc::Sender<Option<(Instant, String)>>),
 	Resize(Size),
 	Focus(bool),
 	Colors([u8; 3], [u8; 3]),
@@ -115,6 +116,7 @@ pub(super) fn start(
 		colors: None,
 		last: None,
 		dirty: true,
+		heard: None,
 		open: true,
 		writable: false,
 		pointer: None,
@@ -162,6 +164,8 @@ struct Worker {
 	colors: Option<([u8; 3], [u8; 3])>,
 	last: Option<Arc<Screen>>,
 	dirty: bool,
+	/// When the program last wrote.
+	heard: Option<Instant>,
 	/// Somebody still holds the other side of the pseudo-terminal.
 	open: bool,
 	writable: bool,
@@ -244,6 +248,9 @@ impl Worker {
 				Message::Select(select) => self.select(select),
 				Message::SelectedText(reply) => {
 					reply.send(self.term.selection_to_string()).ok();
+				}
+				Message::LastText(lines, reply) => {
+					reply.send(self.last_text(lines)).ok();
 				}
 				Message::Resize(size) => {
 					let size = sane(size);
@@ -402,6 +409,7 @@ impl Worker {
 			Ok(read) => {
 				self.parser.advance(&mut self.term, &buffer[..read]);
 				self.dirty = true;
+				self.heard = Some(Instant::now());
 				self.answer();
 				return true;
 			}
@@ -411,6 +419,18 @@ impl Worker {
 			Err(_) => self.hung_up(),
 		}
 		false
+	}
+
+	fn last_text(&self, lines: usize) -> Option<(Instant, String)> {
+		let at = self.heard?;
+		let end = Point::new(self.term.bottommost_line(), self.term.last_column());
+		let cursor = self.term.grid().cursor.point.line;
+		let first = (cursor - lines.saturating_sub(1)).max(self.term.topmost_line());
+		let text = self
+			.term
+			.bounds_to_string(Point::new(first, Column(0)), end);
+		let text = text.trim_end();
+		(!text.is_empty()).then(|| (at, text.to_owned()))
 	}
 
 	fn hung_up(&mut self) {

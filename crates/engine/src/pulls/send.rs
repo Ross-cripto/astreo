@@ -144,7 +144,7 @@ impl State {
 		}
 		let Some(at) = self.resting_copy(task) else {
 			// An agent at work takes it as one more message.
-			return self.say(task, text);
+			return self.say(task, text.into());
 		};
 		let base = self.pulls.of.get(&task).and_then(|held| {
 			let read = held.view.opened.as_ref()?.read.as_ref()?;
@@ -161,7 +161,7 @@ impl State {
 			move || fetch(&github, &at.copy, base.as_deref()),
 			move |state, ()| {
 				state.change_pull(task, |pull| pull.step = None);
-				state.say(task, text);
+				state.say(task, text.into());
 			},
 		);
 	}

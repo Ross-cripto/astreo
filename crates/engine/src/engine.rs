@@ -11,8 +11,8 @@ use async_channel::{Receiver, Sender, WeakSender};
 use crate::{
 	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
 	Computer, Conversation, Desk, DeviceId, Entry, Failure, GitError, Need, Place, ProjectId,
-	QuestionId, Review, ReviewCommand, ReviewData, Service, Settings, Start, StoreError, Task,
-	TaskId, TaskState, World, Writer,
+	QuestionId, Reach, Reached, Review, ReviewCommand, ReviewData, Service, Settings, Start,
+	StoreError, Task, TaskId, TaskState, World, Writer, Written,
 	agent::Mode,
 	board::BoardState,
 	bots::{self, BotCommand, Bots, Mind},
@@ -23,6 +23,7 @@ use crate::{
 	limits::{Area, GuardrailId, Proposal, Scope},
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
+	reach::{self, AtHand, Beside, ProjectFile},
 	store::{Ids, Store},
 	terminal::{Session, TerminalCommand},
 	web::{Web, WebCommand, Webs},
@@ -41,7 +42,7 @@ pub enum Command {
 	/// Say something to the agent of a task, which starts if it is not at work.
 	Say {
 		task: TaskId,
-		text: String,
+		text: Written,
 	},
 	/// Stop what the agent is doing, or its start. What it did stays.
 	Stop(TaskId),
@@ -142,6 +143,8 @@ pub enum Command {
 	OpenTasks(ProjectId),
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	/// Something to look for, or to bring into a message.
+	Reach(Reach),
 	Web(TaskId, WebCommand),
 	/// Look for the agents that write code, and whether the person is signed in to them.
 	FindWriters,
@@ -201,6 +204,7 @@ pub enum Update {
 	Place(Place),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
+	Reached(Reached),
 	Web(TaskId, Arc<Web>),
 	Writers(Arc<Vec<Writer>>),
 	Code(CodeOf, CodeUpdate),
@@ -279,6 +283,7 @@ impl Engine {
 			looks: Looks::default(),
 			pages: Pages::default(),
 			board: BoardState::default(),
+			reach: reach::Kept::default(),
 			webs,
 			writers: Writers::default(),
 			pulls: Pulls::default(),
@@ -338,6 +343,10 @@ pub struct Data {
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	pub agents: Agents,
 	pub board: BoardData,
+	/// The files of each project and of the copy of each task, since somebody looked for one.
+	pub files: HashMap<Beside, Arc<[ProjectFile]>>,
+	/// What a message of each task can bring, since somebody wrote one.
+	pub at_hand: HashMap<TaskId, Arc<AtHand>>,
 	/// What [`Command::FindAgents`] finds when there is no database, and so nothing is looked for.
 	pub available: Arc<[Available]>,
 	pub reviews: HashMap<TaskId, ReviewData>,
@@ -369,6 +378,7 @@ pub(crate) struct State {
 	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
+	pub(crate) reach: reach::Kept,
 	pub(crate) webs: Webs,
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
@@ -541,6 +551,7 @@ impl State {
 			Command::Bot(command) => self.handle_bots(command),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::Reach(asked) => self.reach(asked),
 			Command::Web(task, command) => self.web_command(task, command),
 			Command::FindWriters => self.find_writers(),
 			Command::SignIn(agent) => self.sign_in(agent),
@@ -606,6 +617,10 @@ impl State {
 		else {
 			return;
 		};
+		// It may have come back from the list of the closed ones.
+		if self.data.world.task(task.id).is_some() {
+			return;
+		}
 		let projects = &mut self.data.world.projects;
 		if let Some(project) = projects.iter_mut().find(|known| known.id == project) {
 			let tasks = &mut Arc::make_mut(project).tasks;
@@ -628,8 +643,9 @@ impl State {
 		}
 	}
 
-	pub(crate) fn say(&mut self, task: TaskId, text: String) {
-		if !self.load_conversation(task) {
+	pub(crate) fn say(&mut self, task: TaskId, text: Written) {
+		let text = text.trimmed();
+		if text.is_empty() || !self.load_conversation(task) {
 			return;
 		}
 		self.note_changes_asked(task);

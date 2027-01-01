@@ -14,8 +14,6 @@ pub(crate) struct Ground {
 	pub wall: Arc<Enclosure>,
 	/// The folder of the project in the copy of the task.
 	pub folder: PathBuf,
-	/// Of Astreo and only for this task, and what is behind the wall can read it.
-	pub private: PathBuf,
 }
 
 /// Why there is no such place.
@@ -68,7 +66,6 @@ impl State {
 			Ok(Ground {
 				wall: Arc::new(Enclosure::raise(wall).map_err(NoGround::Wall)?),
 				folder: copy.folder,
-				private,
 			})
 		};
 		self.work("web", work, apply);

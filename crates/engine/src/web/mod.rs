@@ -21,9 +21,10 @@ use std::{
 };
 
 use crate::{
-	ProjectId, StoreError, TaskId, Update,
+	Part, ProjectId, StoreError, TaskId, Update, Written,
 	browser::{self, Hands, OpenError, Options, Page, Pointed, Viewport},
 	engine::State,
+	reach::{Dropped, keep},
 };
 
 use ground::Ground;
@@ -117,7 +118,6 @@ struct Place {
 	web: Web,
 	/// Which start this is: what an older one tells is for nobody.
 	turn: u64,
-	private: Option<PathBuf>,
 	running: Option<Running>,
 	/// The last that was told to stop, which has the folder of the browser until it ends.
 	before: Option<JoinHandle<()>>,
@@ -306,7 +306,6 @@ impl State {
 	fn run_web(&mut self, task: TaskId, turn: u64, ground: Ground, run: Run, browser: Options) {
 		let (tell, notes) = mpsc::channel();
 		let before = self.webs.of.entry(task).or_default().before.take();
-		let private = ground.private.clone();
 		let job = Job {
 			ground,
 			run,
@@ -332,7 +331,6 @@ impl State {
 			.spawn(move || serve::serve(job, show))
 			.expect("the system can start a thread");
 		let place = self.webs.of.entry(task).or_default();
-		place.private = Some(private);
 		place.running = Some(Running { tell, thread });
 	}
 
@@ -391,18 +389,33 @@ impl State {
 		}
 	}
 
-	fn say_pointed(&mut self, task: TaskId, pointed: Arc<Pointed>, address: String, text: String) {
-		let private = self
-			.webs
-			.of
-			.get(&task)
-			.and_then(|place| place.private.clone());
-		let save = move || {
-			// Without its picture it still says what it is.
-			let picture = private.and_then(|folder| pointed.save_picture(&folder).ok().flatten());
-			let about = pointed.for_agent(&address, picture.as_deref());
-			format!("{text}\n\n{about}").trim().to_owned()
-		};
-		self.work("web", save, move |state, text| state.say(task, text));
+	/// What the browser of a task shows, while it is on.
+	pub(crate) fn page_of(&self, task: TaskId) -> Option<Arc<Page>> {
+		self.webs.of.get(&task)?.web.page.clone()
 	}
+
+	fn say_pointed(&mut self, task: TaskId, pointed: Arc<Pointed>, address: String, text: String) {
+		let copies = self.copies();
+		self.work(
+			"web",
+			move || about(&pointed, &address, &text, &copies),
+			move |state, text| state.say(task, text),
+		);
+	}
+}
+
+/// What the person said of something of a page, with what it is and its picture.
+fn about(pointed: &Pointed, address: &str, text: &str, copies: &Path) -> Written {
+	let told = pointed.for_agent(address);
+	let mut parts = vec![Part::Text(format!("{text}\n\n{told}"))];
+	let picture = pointed.picture.as_deref().map(|bytes| Dropped::Picture {
+		name: "pointed.png".into(),
+		bytes: bytes.into(),
+	});
+	// Without its picture it still says what it is.
+	if let Some(Ok(picture)) = picture.map(|picture| keep(&picture, None, copies)) {
+		parts.push(Part::Text("\nPicture: ".into()));
+		parts.push(Part::Brought(picture));
+	}
+	Written::new(parts)
 }

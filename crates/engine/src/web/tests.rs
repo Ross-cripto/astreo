@@ -9,7 +9,7 @@ use std::{
 use async_channel::Receiver;
 
 use super::*;
-use crate::{Agent, Command, Engine, Repository, Start, engine::Message};
+use crate::{Agent, Brought, Command, Engine, Repository, Start, browser::Spot, engine::Message};
 
 const VIEW: Viewport = Viewport {
 	width: 300,
@@ -108,6 +108,14 @@ impl Scene {
 		self.engine.send(Command::Web(self.task, command));
 	}
 
+	fn run<T: Send + 'static>(&self, apply: impl FnOnce(&mut State) -> T + Send + 'static) -> T {
+		let (tell, told) = mpsc::channel();
+		let apply = move |state: &mut State| tell.send(apply(state)).unwrap();
+		let message = Message::Apply(Box::new(apply));
+		self.engine.inbox.try_send(message).unwrap();
+		told.recv().unwrap()
+	}
+
 	/// The next web that is as it should.
 	fn web(&self, wanted: impl Fn(&Web) -> bool) -> Arc<Web> {
 		let until = Instant::now() + Duration::from_secs(60);
@@ -156,6 +164,32 @@ fn the_web_of_a_task_goes_on_and_off() {
 	let outside = served.outside.as_deref().unwrap();
 	let outside = outside.strip_prefix("http://").unwrap();
 	assert!(TcpStream::connect(outside).is_ok());
+
+	// What is said of the page goes with its picture, and so does the page when it is brought.
+	let pointed = page.pick(Spot { x: 12., y: 15. }, &served.folder).unwrap();
+	let (task, address) = (scene.task, served.address.clone());
+	let handed = scene.run(move |state| {
+		let said = about(&pointed, &address, "Say bye", &state.copies());
+		let shown = Written::new([Part::Brought(Brought::Preview)]);
+		[said, shown].map(|text| (state.source_of(task, &text), text))
+	});
+	let [said, shown] = handed.map(|(source, text)| source.hand(&text));
+	assert!(
+		said.text.starts_with("Say bye\n\nPointed at"),
+		"{}",
+		said.text
+	);
+	assert!(
+		said.text.ends_with("\nPicture: pointed.png"),
+		"{}",
+		said.text
+	);
+	for handed in [said, shown] {
+		let [picture] = &handed.files[..] else {
+			panic!("{handed:?}");
+		};
+		assert!(fs::read(picture).unwrap().starts_with(b"\x89PNG"));
+	}
 
 	scene.ask(WebCommand::Stop);
 	scene.web(|web| web.stage == WebStage::Off && web.page.is_none());

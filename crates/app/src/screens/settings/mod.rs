@@ -378,6 +378,28 @@ fn groups(state: &Entity<AppState>, cx: &App) -> Vec<(Option<SharedString>, Vec<
 	]
 }
 
+/// A page of the menu, for whoever looks for it from outside.
+pub struct Listed {
+	pub page: SettingsPage,
+	pub icon: IconName,
+	pub name: SharedString,
+	/// The names of what can be changed in it.
+	pub settings: Vec<SharedString>,
+}
+
+/// The pages there are now.
+pub fn listed(state: &Entity<AppState>, cx: &App) -> Vec<Listed> {
+	let entries = groups(state, cx).into_iter().flat_map(|group| group.1);
+	entries
+		.map(|Entry { page, icon, name }| Listed {
+			page,
+			icon,
+			name,
+			settings: settings_of(page, state, cx),
+		})
+		.collect()
+}
+
 /// The names of what can be changed in a page, to find it.
 fn settings_of(page: SettingsPage, state: &Entity<AppState>, cx: &App) -> Vec<SharedString> {
 	match page {

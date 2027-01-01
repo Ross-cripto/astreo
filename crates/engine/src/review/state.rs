@@ -7,6 +7,7 @@ use crate::{
 	engine::State,
 	limits::Hit,
 	plan::{Plan, PlanState},
+	reach::{Found, hand},
 	store::Store,
 };
 
@@ -241,7 +242,7 @@ impl State {
 				.entries
 				.iter()
 				.find_map(|entry| match &**entry {
-					Entry::Person { text } => Some(text.clone()),
+					Entry::Person { text } => Some(hand(text, |_| Found::Named).text),
 					_ => None,
 				});
 			facts.asked = asked.unwrap_or_default();
@@ -455,6 +456,6 @@ impl State {
 			records::save_sent(store.db(), task, &text, &sent)
 		});
 		self.tell_review(task);
-		self.say(task, text);
+		self.say(task, text.into());
 	}
 }

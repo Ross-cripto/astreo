@@ -2,7 +2,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CodeText, QuestionId, limits::Area};
+use crate::{BotShape, CodeText, QuestionId, Written, limits::Area};
 
 /// Everything said and done in a task, from the first message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -56,7 +56,7 @@ pub struct Ready {
 pub enum Entry {
 	/// What the person wrote.
 	Person {
-		text: String,
+		text: Written,
 	},
 	/// What the agent did between two messages.
 	Work(Work),
@@ -74,6 +74,8 @@ pub enum Entry {
 	Files {
 		paths: Vec<PathBuf>,
 	},
+	/// What a bot that was called into the task said.
+	Called(Called),
 	/// A guardrail that came out of what was said.
 	Guardrail {
 		area: Area,
@@ -81,6 +83,23 @@ pub enum Entry {
 		/// It was tried with something that it has to stop, and it did.
 		tried: bool,
 	},
+}
+
+/// How the bot looks is kept with what it said, because it may be gone when this is read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Called {
+	pub name: String,
+	pub shape: BotShape,
+	/// As 0xRRGGBB.
+	pub color: u32,
+	pub said: Vec<Said>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Said {
+	Text(String),
+	Picture(Preview),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

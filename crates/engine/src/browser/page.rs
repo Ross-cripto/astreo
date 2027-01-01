@@ -736,7 +736,18 @@ impl Page {
 		Some(pointed)
 	}
 
-	/// A picture of the page, or of a part of it, in PNG. It waits for the browser.
+	/// A picture of the page for someone who was told of it, in PNG. It waits for the browser.
+	pub(crate) fn picture(&self) -> Option<Vec<u8>> {
+		let view = lock(&self.state).view;
+		self.photo(Some(Area {
+			x: 0.,
+			y: 0.,
+			width: view.width.into(),
+			height: view.height.into(),
+		}))
+	}
+
+	/// A picture of the page as it is drawn, or of a part of it, in PNG. It waits for the browser.
 	pub(super) fn photo(&self, part: Option<Area>) -> Option<Vec<u8>> {
 		use base64::{Engine as _, prelude::BASE64_STANDARD};
 
@@ -746,6 +757,8 @@ impl Page {
 		let mut options = json!({"format": "png", "optimizeForSpeed": true});
 		if let Some(part) = part {
 			const AROUND: f64 = 8.;
+			// The companies make smaller what is longer, and don't take what weighs too much.
+			const LONGEST: f64 = 1600.;
 			let (left, top) = ((part.x - AROUND).max(0.), (part.y - AROUND).max(0.));
 			let right = (part.x + part.width + AROUND).min(view.width.into());
 			let bottom = (part.y + part.height + AROUND).min(view.height.into());
@@ -764,7 +777,7 @@ impl Page {
 				"y": top + scrolled(1),
 				"width": right - left,
 				"height": bottom - top,
-				"scale": 1,
+				"scale": (LONGEST / (right - left).max(bottom - top) / f64::from(self.scale)).min(1.),
 			});
 		}
 		let wait = Duration::from_secs(10);

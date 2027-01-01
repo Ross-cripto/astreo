@@ -36,8 +36,9 @@ const NO_QUOTA: i64 = -32003;
 pub(super) const NOT_FOUND: i64 = -32002;
 
 impl Trouble {
-	pub(super) fn from_failure(failure: &Failure) -> Self {
-		let said = said(failure);
+	/// `told` is what it said before it failed, when the failure itself says nothing.
+	pub(super) fn from_failure(failure: &Failure, told: Option<&str>) -> Self {
+		let said = told.map_or_else(|| said(failure), short);
 		match failure.code {
 			SIGNED_OUT => return Self::SignedOut,
 			NO_QUOTA => {
@@ -52,15 +53,22 @@ impl Trouble {
 			.unwrap_or_default()
 		{
 			"authentication_failed" | "oauth_org_not_allowed" | "unauthorized" => Self::SignedOut,
-			"billing_error" | "usageLimitExceeded" => Self::NoQuota {
+			"billing_error"
+			| "usageLimitExceeded"
+			| "gatewaySpendLimitExceeded"
+			| "sessionBudgetExceeded" => Self::NoQuota {
 				resets_at: resets_at(&failure.data),
 			},
+			// Its company answered, with too many requests or with an error of its own.
+			_ if matches!(codex_status(&failure.data), Some(429 | 500..)) => Self::Busy,
 			// Before the next, because for Claude not to get there is an error of the server.
 			_ if sounds_offline(&said) => Self::Offline,
 			"rate_limit"
 			| "overloaded"
 			| "server_error"
 			| "serverOverloaded"
+			| "rateLimitExceeded"
+			| "flexUnavailable"
 			| "internalServerError" => Self::Busy,
 			"httpConnectionFailed"
 			| "responseStreamConnectionFailed"
@@ -68,7 +76,8 @@ impl Trouble {
 			| "responseTooManyFailedAttempts" => Self::Offline,
 			"contextWindowExceeded" => Self::Full,
 			"max_output_tokens" => Self::CutShort,
-			"model_not_found" => Self::NotAvailable { said },
+			"model_not_found" | "modelNotFound" => Self::NotAvailable { said },
+			"cyberPolicy" | "bioPolicy" | "misalignmentPolicyViolation" => Self::Refused,
 			"transport_lost" | "worker_shutdown" => Self::Died { said },
 			_ if said.to_lowercase().contains("prompt is too long") => Self::Full,
 			_ => Self::Other { said },
@@ -87,11 +96,11 @@ fn said(failure: &Failure) -> String {
 		}
 		_ => &failure.message,
 	};
-	said.trim_start_matches("Internal error: ")
-		.trim()
-		.chars()
-		.take(500)
-		.collect()
+	short(said.trim_start_matches("Internal error: "))
+}
+
+fn short(said: &str) -> String {
+	said.trim().chars().take(500).collect()
 }
 
 fn claude_kind(data: &Value) -> Option<&str> {
@@ -107,12 +116,18 @@ fn codex_kind(data: &Value) -> Option<&str> {
 	}
 }
 
+fn codex_status(data: &Value) -> Option<u64> {
+	let kind = data["codexErrorInfo"].as_object()?;
+	kind.values().next()?["httpStatusCode"].as_u64()
+}
+
 /// Neither agent says with a code that there is no network.
 fn sounds_offline(said: &str) -> bool {
 	let said = said.to_lowercase();
 	[
 		"unable to connect",
 		"connection error",
+		"error sending request",
 		"connection refused",
 		"connectionrefused",
 		"enotfound",
@@ -174,11 +189,12 @@ mod tests {
 	use super::*;
 
 	fn trouble(code: i64, message: &str, data: Value) -> Trouble {
-		Trouble::from_failure(&Failure {
+		let failure = Failure {
 			code,
 			message: message.into(),
 			data,
-		})
+		};
+		Trouble::from_failure(&failure, None)
 	}
 
 	#[test]
@@ -243,7 +259,40 @@ mod tests {
 			message: "Internal error: API Error: Connection refused (ECONNREFUSED)".into(),
 			data: json!({ "errorKind": "server_error" }),
 		};
-		assert_eq!(Trouble::from_failure(&failure), Trouble::Offline);
+		assert_eq!(Trouble::from_failure(&failure, None), Trouble::Offline);
+	}
+
+	#[test]
+	fn codex_says_why_before_it_fails() {
+		let trouble = |info: Value, told: &str| {
+			let data = json!({ "message": "Codex turn failed.", "codexErrorInfo": info });
+			let failure = Failure {
+				code: -32603,
+				message: "Internal error".into(),
+				data,
+			};
+			Trouble::from_failure(&failure, Some(told))
+		};
+		let status =
+			|status: u64| json!({ "responseTooManyFailedAttempts": { "httpStatusCode": status } });
+		assert_eq!(trouble(status(429), "429 Too Many Requests"), Trouble::Busy);
+		assert_eq!(trouble(status(503), "503"), Trouble::Busy);
+		assert_eq!(
+			trouble("other".into(), "stream disconnected: error sending request"),
+			Trouble::Offline
+		);
+		assert_eq!(
+			trouble("modelNotFound".into(), "The model does not exist."),
+			Trouble::NotAvailable {
+				said: "The model does not exist.".into()
+			}
+		);
+		assert_eq!(
+			trouble("other".into(), "Something odd.\n\n"),
+			Trouble::Other {
+				said: "Something odd.".into()
+			}
+		);
 	}
 
 	#[test]

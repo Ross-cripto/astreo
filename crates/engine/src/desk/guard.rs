@@ -41,6 +41,8 @@ pub(super) struct Scene {
 	pub place: Place,
 	/// Where the agent leaves what it hands in.
 	pub private: PathBuf,
+	/// Where it writes the plan that it shows before it starts.
+	pub plans: Option<PathBuf>,
 }
 
 impl Scene {
@@ -59,7 +61,14 @@ impl Scene {
 				protected,
 			},
 			private: private.to_owned(),
+			plans: None,
 		}
+	}
+
+	pub fn plans_in(mut self, folder: Option<PathBuf>) -> Self {
+		self.place.writable.extend(folder.clone());
+		self.plans = folder;
+		self
 	}
 }
 
@@ -177,9 +186,16 @@ impl Rules {
 		match attempt {
 			Attempt::Read(_) => true,
 			Attempt::Run(line) => limits::only_looks(line, &scene.place),
-			// What it hands in, such as a plan, is not a change of the project.
-			Attempt::Write(file) => path::join(Some(&scene.place.folder), file)
-				.is_some_and(|file| path::real(&file).starts_with(path::real(&scene.private))),
+			// What it hands in, such as a plan, is not a change of the project. Its home is not that:
+			// each shell it opens begins with what is there.
+			Attempt::Write(file) => {
+				path::join(Some(&scene.place.folder), file).is_some_and(|file| {
+					let file = path::real(&file);
+					let is_in = |folder: &Path| file.starts_with(path::real(folder));
+					scene.plans.as_deref().is_some_and(is_in)
+						|| is_in(&scene.private) && !is_in(&scene.place.home)
+				})
+			}
 			Attempt::Reach { sends, .. } => self.searches && !sends,
 			_ => false,
 		}
@@ -202,7 +218,7 @@ mod tests {
 	use crate::limits::{Deed, tests::Computer};
 
 	struct Trial {
-		_computer: Computer,
+		computer: Computer,
 		rules: Rules,
 		scene: Scene,
 	}
@@ -213,12 +229,16 @@ mod tests {
 			let place = computer.place();
 			let private = place.writable[0].clone();
 			Self {
-				_computer: computer,
+				computer,
 				rules: Rules {
 					harness: Some(Harness::default()),
 					..Rules::default()
 				},
-				scene: Scene { place, private },
+				scene: Scene {
+					place,
+					private,
+					plans: None,
+				},
 			}
 		}
 
@@ -265,6 +285,21 @@ mod tests {
 		assert_eq!(trial.run("git status", Mode::Careful), Ruling::Go);
 		let plan = trial.scene.private.join(Plan::FILE);
 		assert_eq!(trial.write(plan.to_str().unwrap(), Mode::Plan), Ruling::Go);
+		trial.scene.place.home = trial.scene.private.join("home");
+		let home = trial.scene.place.home.join(".zshenv");
+		assert_eq!(trial.write(home.to_str().unwrap(), Mode::Plan), Ruling::Ask);
+	}
+
+	#[test]
+	fn the_plan_it_shows_is_written_without_asking() {
+		let mut trial = Trial::new();
+		let account = trial.computer.folder.join("account");
+		let file = |name: &str| account.join(name).to_string_lossy().into_owned();
+		let plan = file("plans/quiet-river.md");
+		assert!(stopped(&trial.write(&plan, Mode::Plan)));
+		trial.scene = trial.scene.plans_in(Some(account.join("plans")));
+		assert_eq!(trial.write(&plan, Mode::Plan), Ruling::Go);
+		assert!(stopped(&trial.write(&file("settings.json"), Mode::Free)));
 	}
 
 	#[test]

@@ -93,11 +93,11 @@ impl RenderOnce for Composer {
 				.child(label().absolute().right_0().bottom(px(3.)).child(total))
 		});
 		// The boxes of the mentions already leave room around their rows.
-		let has_mentions = self
+		let is_roomy = self
 			.field
 			.as_ref()
-			.is_some_and(|field| field.read(cx).has_mentions());
-		let (above, below) = if has_mentions { (12., 8.) } else { (13., 11.) };
+			.is_some_and(|field| field.read(cx).is_roomy());
+		let (above, below) = if is_roomy { (12., 8.) } else { (13., 11.) };
 		let writing = match self.field {
 			Some(field) => field_area(&field, cx).child(field),
 			None => div()
@@ -116,14 +116,26 @@ impl RenderOnce for Composer {
 						div()
 							.flex()
 							.items_center()
-							.gap(px(10.))
 							.pr(px(10.))
 							.pb(px(10.))
-							.pl(px(14.))
-							.children(self.children)
+							// With little room it is what is on the left that is cut, and a pill
+							// starts a little before the text.
+							.pl(px(8.))
 							.child(
 								div()
-									.ml_auto()
+									.flex_1()
+									.min_w_0()
+									.overflow_x_hidden()
+									.flex()
+									.items_center()
+									.gap(px(10.))
+									.pl(px(6.))
+									.children(self.children),
+							)
+							.child(
+								div()
+									.flex_none()
+									.pl(px(10.))
 									.flex()
 									.items_center()
 									.gap(px(4.))

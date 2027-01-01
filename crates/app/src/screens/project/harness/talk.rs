@@ -16,7 +16,9 @@ use gpui::{
 
 use super::pieces::{area_icon, made};
 use crate::{
-	AppState, Changed, look,
+	AppState, Changed,
+	bring::mention::text_of,
+	look,
 	text::{harness as text, task},
 };
 
@@ -187,7 +189,7 @@ impl Talk {
 			return div();
 		};
 		match &*entry {
-			Entry::Person { text } => bubble(text, cx),
+			Entry::Person { text } => bubble(text_of(text), cx),
 			Entry::Agent { text } => {
 				let said = self.said(index, text, cx);
 				self.spoken(said, cx)
@@ -196,9 +198,11 @@ impl Talk {
 				self.spoken(made(*area, name, *tried, cx), cx)
 			}
 			// What it does to make them shows where the whole of its conversation is.
-			Entry::Files { .. } | Entry::Work(_) | Entry::Result { .. } | Entry::Question(_) => {
-				div()
-			}
+			Entry::Called(_)
+			| Entry::Files { .. }
+			| Entry::Work(_)
+			| Entry::Result { .. }
+			| Entry::Question(_) => div(),
 		}
 	}
 
@@ -293,7 +297,7 @@ impl Render for Talk {
 	}
 }
 
-fn bubble(text: &str, cx: &App) -> Div {
+fn bubble(text: String, cx: &App) -> Div {
 	div().flex().justify_end().child(
 		div()
 			.min_w_0()
@@ -307,6 +311,6 @@ fn bubble(text: &str, cx: &App) -> Div {
 			.bg(cx.theme().bubble)
 			.type_size(14., 20.)
 			.text_pretty()
-			.child(text.to_owned()),
+			.child(text),
 	)
 }

@@ -30,6 +30,7 @@ mod place;
 pub mod plan;
 pub mod project;
 mod pulls;
+pub mod reach;
 pub mod release;
 mod review;
 mod roles;
@@ -61,7 +62,8 @@ pub use computer::{
 	Other, Program, ProgramTrouble, Service, Share, Signing,
 };
 pub use conversation::{
-	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
+	Called, CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready,
+	Said, Step, Work,
 };
 pub use desk::{Desk, Halt};
 pub use engine::{Command, Data, Engine, Update};
@@ -72,6 +74,7 @@ pub use ids::{BotId, JobId, LineId, NoteId, ProjectId, QuestionId, TaskId};
 pub use notices::{Channel, Channels, Notice, Notices, Quiet, TimeOfDay};
 pub use place::Place;
 pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
+pub use reach::{Brought, Part, Reach, Reached, Written};
 pub use review::{
 	Columns, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };

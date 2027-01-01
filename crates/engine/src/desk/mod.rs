@@ -31,10 +31,10 @@ use terminals::Held;
 
 use crate::{
 	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, StoreError,
-	Task, TaskId, TaskState, Update, Watching, WorkCopy,
+	Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
-		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
-		Spent, Start, Trouble,
+		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
+		Session, Spent, Start, Told, Trouble,
 	},
 	audit::What,
 	board::places,
@@ -313,13 +313,28 @@ impl State {
 
 	/// Gives what the person says to the agent, which adds it to the conversation. False if it is not
 	/// at work.
-	pub(crate) fn say_at_work(&mut self, task: TaskId, text: &str) -> bool {
+	pub(crate) fn say_at_work(&mut self, task: TaskId, text: &Written) -> bool {
+		if !matches!(self.places.of.get(&task), Some(place) if matches!(place.stage, Stage::On(_)))
+		{
+			return false;
+		}
+		let source = self.source_of(task, text);
 		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
 			return false;
 		};
-		session.say(text.to_owned(), Vec::new());
+		session.say(Told {
+			written: text.clone(),
+			source,
+			attachments: Vec::new(),
+		});
 		self.expect_hand_ins(task);
 		true
+	}
+
+	/// The folder where its agent works, once it has a copy of its own.
+	pub(crate) fn folder_of_copy(&mut self, task: TaskId) -> Option<PathBuf> {
+		let copy = self.place(task)?.kept.copy.as_ref()?;
+		Some(copy.folder.clone())
 	}
 
 	/// Starts the agent of a task for the last message of its conversation.
@@ -723,6 +738,16 @@ impl State {
 			.get(&task)
 			.cloned()
 			.unwrap_or_default();
+		let unsent = self
+			.places
+			.of
+			.get(&task)
+			.map_or(0, |place| place.kept.unsent);
+		let (conversation, said) = take_unsent(&conversation, unsent);
+		let said: Vec<_> = said
+			.into_iter()
+			.map(|(written, files)| (self.source_of(task, &written), written, files))
+			.collect();
 		let writes = &self.settings.roles.writes;
 		let writes = (writes.agent == agent).then(|| writes.clone());
 		let Some(place) = self.at_turn(task, turn) else {
@@ -735,7 +760,8 @@ impl State {
 			return;
 		};
 		let private = Folders::new(at.data.clone(), task).private;
-		let mut scene = Scene::new(project, &at.copy, &private);
+		let plans = Account::of(agent, &at.data).plans();
+		let mut scene = Scene::new(project, &at.copy, &private).plans_in(plans);
 		scene.place.writable.push(wall.temporary().to_owned());
 		place
 			.guard
@@ -758,7 +784,6 @@ impl State {
 			.as_ref()
 			.map(|copy| copy.folder.clone())
 			.unwrap_or_default();
-		let (conversation, said) = take_unsent(&conversation, place.kept.unsent);
 		let attached = |files: Vec<PathBuf>| {
 			// One that is gone is not in the conversation that comes back, so it is seen.
 			files
@@ -768,7 +793,11 @@ impl State {
 		};
 		let said = said
 			.into_iter()
-			.map(|(text, files)| (text, attached(files)))
+			.map(|(source, written, files)| Told {
+				written,
+				source,
+				attachments: attached(files),
+			})
 			.collect();
 		let session = Session::open(
 			command,
@@ -1098,7 +1127,7 @@ fn same(one: &Conversation, other: &Conversation) -> bool {
 }
 
 /// What the person said, and the files they attached.
-type Message = (String, Vec<PathBuf>);
+type Message = (Written, Vec<PathBuf>);
 
 /// Takes the last messages of the person from a conversation, with what was attached to them.
 fn take_unsent(

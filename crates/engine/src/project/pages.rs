@@ -172,11 +172,7 @@ impl State {
 				changed.extend(copies.into_iter().filter_map(|(task, copy)| {
 					Some((task, lines_since(&copy.folder, &copy.base).ok()?))
 				}));
-				let models = if models.is_empty() {
-					installed()
-				} else {
-					models
-				};
+				let models = with_installed(models, agent::is_there);
 				(changed, models, checked_out(&folder))
 			},
 			move |state, (changed, models, branch)| {
@@ -436,14 +432,34 @@ fn look(github: &GitHub, folder: &Path, branch: &str) -> Look {
 		.transpose()
 }
 
-/// Before any task has worked, the agents there are.
-fn installed() -> Vec<Model> {
-	[Agent::Claude, Agent::Codex]
-		.into_iter()
-		.filter(|agent| agent::is_there(*agent))
-		.map(|agent| Model {
-			agent,
-			name: String::new(),
-		})
-		.collect()
+/// The agents that have worked, the last one first, and then the others there are.
+fn with_installed(mut models: Vec<Model>, is_there: impl Fn(Agent) -> bool) -> Vec<Model> {
+	for agent in [Agent::Claude, Agent::Codex] {
+		if models.iter().all(|known| known.agent != agent) && is_there(agent) {
+			models.push(Model {
+				agent,
+				name: String::new(),
+			});
+		}
+	}
+	models
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn who_has_not_worked_yet_can_be_chosen() {
+		let worked = Model {
+			agent: Agent::Codex,
+			name: "6.2 Sol".into(),
+		};
+		let agents = |is_there: fn(Agent) -> bool| {
+			let models = with_installed(vec![worked.clone()], is_there);
+			models.iter().map(|model| model.agent).collect::<Vec<_>>()
+		};
+		assert_eq!(agents(|_| true), [Agent::Codex, Agent::Claude]);
+		assert_eq!(agents(|agent| agent == Agent::Codex), [Agent::Codex]);
+	}
 }

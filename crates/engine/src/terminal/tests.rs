@@ -151,6 +151,19 @@ fn a_flood_keeps_bounded_history_and_few_pictures() {
 }
 
 #[test]
+fn the_last_it_wrote_is_read_with_its_history() {
+	let mut running = sh("seq 1 30; read a");
+	running.shows("30");
+	let (_, text) = running.terminal.last_text(10).unwrap();
+	assert_eq!(text.lines().next(), Some("22"));
+	assert_eq!(text.lines().last(), Some("30"));
+	let (_, all) = running.terminal.last_text(1000).unwrap();
+	assert_eq!(all.lines().count(), 30);
+
+	assert_eq!(sh("read a").terminal.last_text(10), None);
+}
+
+#[test]
 fn history_scrolls_and_selects() {
 	let mut running = sh("seq 1 30; read a");
 	running.shows("30");

@@ -1,10 +1,6 @@
 //! Pointing at something of the page, to talk about it.
 
-use std::{
-	fs,
-	io::{self, Write},
-	path::{Component, Path, PathBuf},
-};
+use std::path::{Component, Path};
 
 use serde_json::{Value, json};
 
@@ -155,9 +151,8 @@ impl Kind {
 }
 
 impl Pointed {
-	/// What the agent is told of it, to go after the words of the person. `picture` is where its
-	/// picture is.
-	pub fn for_agent(&self, address: &str, picture: Option<&Path>) -> String {
+	/// What the agent is told of it, to go after the words of the person.
+	pub fn for_agent(&self, address: &str) -> String {
 		// What comes from the page is quoted, so that it can't be taken for something the person said.
 		let quoted = |text: &str| json!(text).to_string();
 		let mut lines = vec![format!(
@@ -179,31 +174,14 @@ impl Pointed {
 			}
 			lines.push(format!("Source: {}", quoted(&place)));
 		}
-		if let Some(picture) = picture {
-			lines.push(format!("Picture: {}", picture.display()));
-		}
 		lines.join("\n")
-	}
-
-	/// Leaves its picture in a folder, where the agent can open it. The agent may write in that folder,
-	/// but not choose where it leads.
-	pub fn save_picture(&self, folder: &Path) -> io::Result<Option<PathBuf>> {
-		let Some(picture) = &self.picture else {
-			return Ok(None);
-		};
-		let file = folder.join(format!("pointed-{:08x}.png", super::unique() as u32));
-		// It never goes through a link that was waiting there.
-		let mut new = fs::File::options()
-			.write(true)
-			.create_new(true)
-			.open(&file)?;
-		new.write_all(picture)?;
-		Ok(Some(file))
 	}
 }
 
 #[cfg(test)]
 mod tests {
+	use std::fs;
+
 	use super::*;
 
 	#[test]
@@ -235,7 +213,7 @@ mod tests {
 			"place": {"x": 1, "y": 2, "width": 3, "height": 4},
 			"selector": "#save",
 		});
-		let told = read(&found).unwrap().for_agent("http://localhost/", None);
+		let told = read(&found).unwrap().for_agent("http://localhost/");
 		assert_eq!(told.lines().count(), 4);
 	}
 }
