@@ -71,6 +71,42 @@ fn before(line: &str, word: &str) -> Option<u64> {
 	None
 }
 
+/// What a program said but for how long it took and when, which are never the same.
+pub(super) fn without_times(said: &str) -> String {
+	const UNITS: [&str; 7] = ["s", "ms", "sec", "secs", "seconds", "min", "minutes"];
+	let said = without_colours(said);
+	let words: Vec<&str> = said.split_whitespace().collect();
+	let bare = |word: &str| -> String {
+		let word = word.trim_matches(|it: char| !it.is_alphanumeric());
+		word.to_lowercase()
+	};
+	let is_number = |word: &str| {
+		word.starts_with(|it: char| it.is_ascii_digit())
+			&& word
+				.chars()
+				.all(|it| it.is_ascii_digit() || ".,".contains(it))
+	};
+	let is_time = |at: usize| {
+		let word = bare(words[at]);
+		let unit = |word: &str| UNITS.contains(&word);
+		let next = words.get(at + 1).map(|next| bare(next));
+		let with_unit = word
+			.trim_end_matches(|it: char| it.is_ascii_alphabetic())
+			.len();
+		let (number, its_unit) = word.split_at(with_unit);
+		let is_clock =
+			word.starts_with(|it: char| it.is_ascii_digit()) && word.matches(':').count() >= 2;
+		is_clock
+			|| is_number(number) && unit(its_unit)
+			|| is_number(&word) && next.is_some_and(|next| unit(&next))
+	};
+	let kept: Vec<&str> = (0..words.len())
+		.filter(|at| !is_time(*at))
+		.map(|at| words[at])
+		.collect();
+	kept.join(" ")
+}
+
 /// Programs write colours for a terminal, which here would be noise.
 pub(super) fn without_colours(text: &str) -> String {
 	let mut clean = String::with_capacity(text.len());
@@ -127,6 +163,15 @@ mod tests_of_outcome {
 		);
 		assert_eq!(outcome("The check has passed\n", true), "");
 		assert_eq!(failure(&"x".repeat(80)).chars().count(), 61);
+	}
+
+	#[test]
+	fn the_time_it_took_does_not_make_it_another() {
+		let first = "12:30:01 error[E0308]: 3 failed in 0.12s (took 1.5 seconds)";
+		let again = "12:31:44 error[E0308]: 3 failed in 2.07s (took 9 seconds)";
+		assert_eq!(without_times(first), without_times(again));
+		let other = "12:31:44 error[E0308]: 2 failed in 2.07s (took 9 seconds)";
+		assert_ne!(without_times(first), without_times(other));
 	}
 
 	#[test]

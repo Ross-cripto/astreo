@@ -1,5 +1,7 @@
 //! A task from the first message to another day, behind a real wall and with an agent that is not one.
 
+mod caps;
+
 use std::{
 	collections::HashMap,
 	fs,
@@ -91,6 +93,8 @@ fn bring_fake(job: &Job) -> Result<Brought, Halt> {
 /// What the window would know.
 #[derive(Default)]
 struct Seen {
+	accounts: Vec<crate::AccountUse>,
+	marks: Vec<crate::AccountNews>,
 	world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
@@ -190,6 +194,8 @@ impl Trial {
 				Ok(Update::Terminals(task, it)) => {
 					self.seen.terminals.insert(task, it);
 				}
+				Ok(Update::Accounts(it)) => self.seen.accounts = it.to_vec(),
+				Ok(Update::AccountNews(it)) => self.seen.marks.push(it),
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {

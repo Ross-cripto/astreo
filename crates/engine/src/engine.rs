@@ -23,6 +23,7 @@ use crate::{
 	pulls::{PullCommand, Pulls},
 	store::{Ids, Store},
 	terminal::{Session, TerminalCommand},
+	usage::{AccountNews, AccountUse, Accounts, Usage},
 	welcome::Writers,
 };
 
@@ -134,6 +135,8 @@ pub enum Command {
 	},
 	/// Send the tasks of a project with their pull requests, and again when something of it changes.
 	OpenTasks(ProjectId),
+	/// Send what was spent in all, and again each time something else is.
+	OpenUsage(Period),
 	Agents(AgentRequest),
 	Board(BoardCommand),
 	/// Look for the agents that write code, and whether the person is signed in to them.
@@ -206,6 +209,10 @@ pub enum Update {
 	Available(Arc<[Available]>),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
+	Usage(Arc<Usage>),
+	/// The accounts whose agent has said how much of its plan is used.
+	Accounts(Arc<[AccountUse]>),
+	AccountNews(AccountNews),
 	Harnesses(Arc<Harnesses>),
 	/// The conversation where the harness of a project is made.
 	HarnessTalk(ProjectId, Arc<Conversation>),
@@ -265,6 +272,7 @@ impl Engine {
 			board: BoardState::default(),
 			writers: Writers::default(),
 			pulls: Pulls::default(),
+			accounts: Accounts::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -299,6 +307,8 @@ pub struct Data {
 	pub computer: Arc<Computer>,
 	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
+	pub usage: HashMap<Period, Arc<Usage>>,
+	pub accounts: Arc<[AccountUse]>,
 	pub agents: Agents,
 	pub board: BoardData,
 	/// What [`Command::FindAgents`] finds when there is no database, and so nothing is looked for.
@@ -329,6 +339,7 @@ pub(crate) struct State {
 	pub(crate) board: BoardState,
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
+	pub(crate) accounts: Accounts,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -364,6 +375,7 @@ impl State {
 		if *self.data.computer != Computer::default() {
 			self.tell_computer();
 		}
+		self.load_accounts();
 		if self.store.is_some() {
 			self.tell_place();
 			self.check_folders();
@@ -476,6 +488,7 @@ impl State {
 				let photo = self.settings.photo.clone();
 				self.set_settings(Settings { photo, ..settings });
 				self.start_waiting();
+				self.settle_accounts(SystemTime::now());
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
 			Command::LookAtComputer => self.look_at_computer(),
@@ -490,6 +503,7 @@ impl State {
 			Command::RememberPlace(place) => self.remember_place(place),
 			Command::OpenSummary { project, period } => self.open_summary(project, period),
 			Command::OpenTasks(project) => self.open_tasks(project),
+			Command::OpenUsage(period) => self.open_usage(period),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::FindWriters => self.find_writers(),

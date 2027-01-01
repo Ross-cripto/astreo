@@ -7,14 +7,14 @@ use std::{
 		mpsc::{Receiver, RecvTimeoutError, Sender, channel},
 	},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use agent_client_protocol_schema::v1::{ContentBlock, SessionUpdate, TextContent};
 use serde_json::{Value, json};
 
 use super::{
-	Attachment, Trouble,
+	Attachment, Quota, Trouble,
 	ask::{Asked, What},
 	judge::Ruling,
 	link::{Failure, Heard, Link},
@@ -95,6 +95,17 @@ impl Session {
 		self.order(Event::Retry);
 	}
 
+	/// Cuts what it is doing and sends nothing else until [`go_on`](Self::go_on). A question that is
+	/// open stays, and what is said meanwhile waits.
+	pub fn hold(&self) {
+		self.order(Event::Hold);
+	}
+
+	/// Goes on from where [`hold`](Self::hold), or the end of the plan, cut it.
+	pub fn go_on(&self) {
+		self.order(Event::GoOn);
+	}
+
 	fn order(&self, event: Event) {
 		// Without a thread, the engine is closing.
 		_ = self.orders.send(event);
@@ -115,6 +126,8 @@ enum Event {
 	Model(Arc<str>),
 	Mode(Mode),
 	Retry,
+	Hold,
+	GoOn,
 	Close,
 	/// From the program that was started the given time: another can have taken its place.
 	Heard(u32, Heard),
@@ -194,6 +207,7 @@ enum Expected {
 	},
 	End,
 	Steer(Vec<Message>),
+	Quota,
 }
 
 struct Worker<T> {
@@ -214,6 +228,7 @@ struct Worker<T> {
 	/// Something was said in this session, so there is something to come back to.
 	spoken: bool,
 	can_steer: bool,
+	can_tell_quota: bool,
 	/// This turn does not take more messages.
 	closed: bool,
 	settings: Settings,
@@ -225,6 +240,11 @@ struct Worker<T> {
 	queue: VecDeque<Message>,
 	/// The queue waits until the person says something else.
 	held: bool,
+	/// Nothing is sent, whatever the person says.
+	on_hold: bool,
+	/// There is a turn to go on with, before anything else.
+	unfinished: bool,
+	quota: Option<Quota>,
 	/// The last message that was sent, and whether anything came back.
 	last: Vec<Message>,
 	progress: bool,
@@ -257,6 +277,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			ready: false,
 			spoken: start.session.is_some(),
 			can_steer: false,
+			can_tell_quota: false,
 			closed: false,
 			settings: Settings::default(),
 			changes: VecDeque::new(),
@@ -266,6 +287,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			asks: VecDeque::new(),
 			queue: VecDeque::new(),
 			held: false,
+			on_hold: false,
+			unfinished: start.unfinished && start.session.is_some(),
+			quota: None,
 			last: Vec::new(),
 			progress: false,
 			greeting: None,
@@ -323,6 +347,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.change_mode();
 			}
 			Event::Retry => self.retry(),
+			Event::Hold => self.on_hold = true,
+			Event::GoOn => self.go_on(),
 			// Of one that was let go there is nothing to hear, and its end says nothing new.
 			Event::Heard(life, heard) if life == self.life && self.link.is_some() => {
 				self.hear(heard)
@@ -365,6 +391,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		self.can_steer = answer["_meta"]["steering"]["supported"] == true;
 		let can = &answer["agentCapabilities"];
+		self.can_tell_quota = can["quota"].is_object();
 		let resumes = can["sessionCapabilities"]["resume"].is_object();
 		let loads = can["loadSession"] == true;
 		// Only the whole session brings what was said, for who does not have it.
@@ -396,6 +423,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		self.start.session = None;
 		self.spoken = false;
 		self.progress = false;
+		self.unfinished = false;
 		// The person decides what to say to somebody who remembers nothing.
 		self.held = true;
 		self.open_new();
@@ -430,6 +458,16 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		self.changes.extend(self.start.effort.map(Change::effort));
 		self.change_mode();
 		self.learn_settings();
+		if self.can_tell_quota {
+			self.ask("quota/status", &json!({}), Expected::Quota);
+		}
+	}
+
+	fn hear_quota(&mut self, answer: &Value) {
+		if let Some(quota) = Quota::read(answer, SystemTime::now()) {
+			self.quota.get_or_insert_default().hear(quota);
+			self.dirty = true;
+		}
 	}
 
 	// What the person does.
@@ -461,6 +499,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	}
 
 	fn send(&mut self, message: Message) {
+		if !message.is_note {
+			self.story.forgive();
+		}
 		self.queue.push_back(message);
 		self.held = false;
 		if matches!(self.phase, Phase::Gone { .. }) {
@@ -486,6 +527,14 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let Some(mut ask) = self.asks.pop_front() else {
 			return;
 		};
+		if self.on_hold && !ask.is_permission() {
+			// The turn is cut with the answer, which could get lost with it: it goes in the next.
+			if let Some(link) = &self.link {
+				link.reply(&ask.request, &ask.nobody());
+			}
+			self.answer_late(question, &said);
+			return self.show_ask();
+		}
 		let answered = ask.answer(&answers);
 		self.story.answer(question, said);
 		match answered.reply {
@@ -552,20 +601,46 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn stop(&mut self) {
 		self.held = true;
+		self.unfinished = false;
 		match self.phase {
-			Phase::Working { prompted, .. } => {
-				self.cancel();
-				self.withdraw_all();
-				self.story.interrupt();
-				if prompted {
-					self.phase = Phase::Stopping {
-						until: Instant::now() + self.limits.stop,
-					};
-				} else {
-					self.rest(None);
-				}
-			}
+			Phase::Working { prompted, .. } => self.interrupt(prompted),
 			Phase::Stopping { .. } => self.lose(None),
+			_ => {}
+		}
+	}
+
+	fn interrupt(&mut self, prompted: bool) {
+		self.cancel();
+		self.withdraw_all();
+		self.story.interrupt();
+		if prompted {
+			self.phase = Phase::Stopping {
+				until: Instant::now() + self.limits.stop,
+			};
+		} else {
+			self.rest(None);
+		}
+	}
+
+	/// The same as to stop it, but there is something to go on with.
+	fn cut(&mut self, prompted: bool) {
+		if self.progress {
+			self.unfinished = true;
+		} else {
+			let last = mem::take(&mut self.last);
+			self.put_back(last);
+		}
+		self.interrupt(prompted);
+		self.dirty = true;
+	}
+
+	fn go_on(&mut self) {
+		self.on_hold = false;
+		self.held = false;
+		self.story.forgive();
+		match &mut self.phase {
+			Phase::Idle { trouble } => *trouble = None,
+			Phase::Gone { .. } if self.unfinished || !self.queue.is_empty() => self.begin(),
 			_ => {}
 		}
 	}
@@ -582,14 +657,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		};
 		if trouble.is_some() && self.queue.is_empty() && !self.last.is_empty() {
 			if self.progress {
-				let text = "Continue from where you left off.".into();
-				self.queue.push_back(Message {
-					text,
-					attachments: Vec::new(),
-					is_note: false,
-				});
+				self.unfinished = true;
 			} else {
-				self.queue.extend(self.last.clone());
+				self.put_back(self.last.clone());
 			}
 		}
 		self.held = false;
@@ -611,6 +681,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			Heard::Note { method, params } => match method.as_str() {
 				"session/update" => self.hear_update(params),
 				"$/cancel_request" => self.withdraw(&params["requestId"]),
+				"quota/status_update" => self.hear_quota(&params),
 				_ => {}
 			},
 			// What it complained about can still be on its way.
@@ -644,6 +715,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				Some("injected" | "startedNewTurn") => {}
 				_ => self.not_steered(messages),
 			},
+			Expected::Quota => self.hear_quota(answer),
 		}
 	}
 
@@ -673,6 +745,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				trouble => self.rest(Some(trouble)),
 			},
 			Expected::Steer(messages) => self.not_steered(messages),
+			Expected::Quota => {}
 		}
 	}
 
@@ -687,7 +760,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn put_back(&mut self, messages: Vec<Message>) {
 		for message in messages.into_iter().rev() {
-			self.queue.push_front(message);
+			if message.is_note && message.text == CONTINUE {
+				self.unfinished = true;
+			} else {
+				self.queue.push_front(message);
+			}
 		}
 	}
 
@@ -960,7 +1037,15 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			};
 			self.dirty = true;
 		}
-		if self.queue.is_empty() || self.held {
+		if self.on_hold {
+			if let Phase::Working { prompted, .. } = self.phase
+				&& !self.is_asking()
+			{
+				self.cut(prompted);
+			}
+			return;
+		}
+		if self.held || (self.queue.is_empty() && !self.unfinished) {
 			return;
 		}
 		match self.phase {
@@ -971,7 +1056,18 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	}
 
 	fn prompt(&mut self) {
-		let messages: Vec<_> = self.queue.drain(..).collect();
+		let mut messages: Vec<_> = self.queue.drain(..).collect();
+		if mem::take(&mut self.unfinished) {
+			let text = CONTINUE.into();
+			messages.insert(
+				0,
+				Message {
+					text,
+					attachments: Vec::new(),
+					is_note: true,
+				},
+			);
+		}
 		let params = json!({ "sessionId": self.start.session, "prompt": blocks(&messages) });
 		self.last = messages;
 		self.progress = false;
@@ -1009,6 +1105,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		self.story.end_turn();
 		self.closed = false;
 		self.held |= trouble.is_some();
+		if let Some(Trouble::NoQuota { .. }) = trouble {
+			self.unfinished |= self.progress;
+		}
 		self.phase = Phase::Idle { trouble };
 	}
 
@@ -1189,6 +1288,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				tokens: self.tokens,
 				worked: self.story.worked(),
 			},
+			quota: self.quota,
+			failing: self.story.failing(),
+			unfinished: self.unfinished,
 		}
 	}
 
@@ -1218,6 +1320,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 }
 
 const CANCELLED: i64 = -32800;
+const CONTINUE: &str = "Continue from where you left off.";
 
 /// Without a box, nothing is done without asking.
 fn from_person<'a>(messages: impl IntoIterator<Item = &'a Message>) -> usize {

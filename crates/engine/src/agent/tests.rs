@@ -57,6 +57,8 @@ fn fake_agent() {
 		"quota" => play_quota(&mut fake),
 		"offline" => play_offline(&mut fake),
 		"alone" => play_alone(&mut fake),
+		"hold" => play_hold(&mut fake),
+		"fails" => play_fails(&mut fake),
 		"mute" => loop {
 			thread::sleep(Duration::from_secs(1));
 		},
@@ -134,7 +136,7 @@ impl Fake {
 					&message,
 					json!({
 						"protocolVersion": 1,
-						"agentCapabilities": { "loadSession": true, "sessionCapabilities": { "resume": {} } },
+						"agentCapabilities": { "loadSession": true, "sessionCapabilities": { "resume": {} }, "quota": {} },
 						"_meta": { "steering": { "supported": true } },
 					}),
 				),
@@ -160,6 +162,7 @@ impl Fake {
 					self.reply(&message, settings("default"));
 				}
 				"session/resume" => self.reply(&message, settings("default")),
+				"quota/status" => self.reply(&message, quota("five_hour", "PT5H", 40.)),
 				"session/set_config_option" => {
 					self.reply(
 						&message,
@@ -170,6 +173,13 @@ impl Fake {
 			}
 		}
 	}
+}
+
+fn quota(meter: &str, window: &str, used: f64) -> Value {
+	let meter = json!({
+		"meterId": meter, "usedPercent": used, "window": window, "resetsAt": "2100-01-01T00:00:00Z",
+	});
+	json!({ "pools": [{ "poolId": "plan", "meters": [meter] }] })
 }
 
 fn settings(mode: &str) -> Value {
@@ -405,6 +415,43 @@ fn play_alone(fake: &mut Fake) {
 	fake.says("m1", "The server is up.");
 }
 
+/// It works until it is stopped, and says what it is told to go on with.
+fn play_hold(fake: &mut Fake) {
+	let prompt = fake.wait("session/prompt");
+	let week = quota("seven_day", "P7D", 96.);
+	fake.send(json!({ "jsonrpc": "2.0", "method": "quota/status_update", "params": week }));
+	fake.says("m1", "half");
+	fake.wait("session/cancel");
+	fake.reply(&prompt, json!({ "stopReason": "cancelled" }));
+	let prompt = fake.wait("session/prompt");
+	let parts = prompt["params"]["prompt"].as_array().unwrap();
+	let parts: Vec<_> = (parts.iter())
+		.filter_map(|part| part["text"].as_str())
+		.collect();
+	fake.says("m2", &parts.join(" | "));
+	fake.end(&prompt);
+}
+
+/// The same command fails twice, with other times, and another does once. Then the first goes well.
+fn play_fails(fake: &mut Fake) {
+	let runs = |fake: &Fake, id: &str, command: &str, status: &str, said: &str| {
+		let said = json!([{ "type": "content", "content": { "type": "text", "text": said } }]);
+		fake.tell(json!({
+			"sessionUpdate": "tool_call", "toolCallId": id, "title": command, "kind": "execute",
+			"status": status, "rawInput": { "command": command }, "content": said,
+		}));
+	};
+	let prompt = fake.wait("session/prompt");
+	runs(fake, "c1", "npm test", "failed", "3 failed in 2.1s");
+	runs(fake, "c2", "make", "failed", "no rule");
+	runs(fake, "c3", "npm test", "failed", "3 failed in 4.7s");
+	fake.says("m1", "again");
+	fake.wait("_session/steering");
+	runs(fake, "c4", "npm test", "completed", "all good");
+	fake.says("m2", "well");
+	fake.end(&prompt);
+}
+
 fn play_history(fake: &Fake) {
 	let text = |text: &str| json!({ "type": "text", "text": text });
 	fake.tell(
@@ -438,6 +485,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		conversation: Arc::default(),
 		answered: Vec::new(),
 		said: Vec::new(),
+		unfinished: false,
 	}
 }
 
@@ -1052,4 +1100,53 @@ fn what_it_does_by_itself_ends_when_it_is_quiet() {
 		entries(&live),
 		[person("Start the server"), agent("The server is up.")]
 	);
+}
+
+#[test]
+fn what_is_cut_goes_on_from_where_it_was() {
+	let trial = open("hold");
+	trial.say("Do it all");
+	let live = trial.until(|live| entries(live).contains(&agent("half")));
+	let quota = live.quota.unwrap();
+	assert_eq!(
+		quota.hours.map(|hours| hours.used),
+		Some(40.),
+		"it was asked"
+	);
+	assert_eq!(quota.week.map(|week| week.used), Some(96.), "it said so");
+
+	trial.session.hold();
+	let live = trial.until(|live| matches!(live.now, Now::Idle { .. }));
+	assert!(live.unfinished);
+	// What is said meanwhile waits, and nothing is sent.
+	trial.say("And this");
+	trial.until(|live| live.unsent == 1);
+	thread::sleep(Duration::from_millis(100));
+	assert_eq!(trial.received("session/prompt").len(), 1);
+
+	trial.session.go_on();
+	let live = trial.until(|live| live.now == WELL && !live.unfinished && live.unsent == 0);
+	let said = [
+		person("Do it all"),
+		agent("half"),
+		person("And this"),
+		agent("Continue from where you left off. | And this"),
+	];
+	let talk: Vec<_> = (entries(&live).into_iter())
+		.filter(|entry| !matches!(entry, Entry::Work(_)))
+		.collect();
+	assert_eq!(talk, said);
+}
+
+#[test]
+fn counts_how_many_times_the_same_fails() {
+	let trial = open("fails");
+	trial.say("Test it");
+	let live = trial.until(|live| entries(live).contains(&agent("again")));
+	let failing = live.failing.unwrap();
+	assert_eq!((failing.what.as_str(), failing.times), ("npm test", 2));
+	// What a person says is a new start, and that it goes well too.
+	trial.say("Use node 24");
+	let live = trial.until(|live| entries(live).contains(&agent("well")));
+	assert_eq!(live.failing, None);
 }

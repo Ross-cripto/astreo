@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Agent, Conversation, Effort, QuestionId};
 
-use super::{Attachment, Judge, Trouble};
+use super::{Attachment, Judge, Quota, Trouble};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,20 @@ pub struct Live {
 	/// How many messages the person wrote and the agent has not received.
 	pub unsent: usize,
 	pub spent: Spent,
+	/// The last its agent said of the account, if it has said anything.
+	pub quota: Option<Quota>,
+	/// What has failed more times in the same way since the person last said something.
+	pub failing: Option<Failing>,
+	/// A turn was cut before its end, and goes on with [`Session::go_on`](super::Session::go_on).
+	pub unfinished: bool,
+}
+
+/// Something that fails again and again in the same way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failing {
+	/// The command, or what the tool was going to touch.
+	pub what: String,
+	pub times: u32,
 }
 
 /// What a session has spent since it was opened.
@@ -163,4 +177,6 @@ pub struct Start {
 	pub answered: Vec<(QuestionId, String)>,
 	/// What the person said since then, which is not in the conversation. It gets it first.
 	pub said: Vec<(String, Vec<Attachment>)>,
+	/// [`Live::unfinished`] of the last time: it goes on with that first.
+	pub unfinished: bool,
 }

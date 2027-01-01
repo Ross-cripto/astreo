@@ -1,6 +1,7 @@
 use std::{
 	collections::{HashMap, HashSet},
 	fs,
+	hash::{DefaultHasher, Hash, Hasher},
 	path::{Path, PathBuf},
 	sync::Arc,
 	time::{Duration, Instant},
@@ -15,8 +16,8 @@ use serde_json::Value;
 use super::{
 	ask::Shown,
 	lines::Lines,
-	live::Doing,
-	outcome::{failure, outcome, without_colours},
+	live::{Doing, Failing},
+	outcome::{failure, outcome, without_colours, without_times},
 };
 use crate::{
 	CodeLine, CodeText, Context, Conversation, Entry, Outcome, PlanStep, Question, QuestionId,
@@ -52,6 +53,8 @@ pub(super) struct Story {
 	focus: Focus,
 	/// It is being told what was said another day.
 	remembering: bool,
+	/// How many times each failure came: what failed, and with what.
+	failures: HashMap<(String, u64), Failing>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -122,6 +125,7 @@ impl Story {
 			thought: String::new(),
 			focus: Focus::Thinking,
 			remembering: false,
+			failures: HashMap::new(),
 		}
 	}
 
@@ -557,7 +561,8 @@ impl Story {
 			refused,
 		);
 		let is_over = call.end.is_some();
-		if call.until.is_none() && is_over {
+		let ends = call.until.is_none() && is_over;
+		if ends {
 			call.until = Some(now);
 		}
 		if is_hidden(call) && !call.compacts {
@@ -578,6 +583,53 @@ impl Story {
 			self.focus = Focus::Call(id.clone());
 		}
 		self.draw(&id);
+		if ends && !self.remembering {
+			self.note_failure(&id);
+		}
+	}
+
+	/// The same failure is the same command, or the same tool over the same thing, that ends badly
+	/// saying the same, times apart, without having gone well in between.
+	fn note_failure(&mut self, id: &str) {
+		let Some(call) = self.calls.get(id) else {
+			return;
+		};
+		let what = call.command.clone().unwrap_or_else(|| {
+			let subject = call.subject(&self.folder);
+			format!("{:?} {subject}", call.kind)
+		});
+		if call.went_well() {
+			self.failures.retain(|(failed, _), _| *failed != what);
+			return;
+		}
+		let said = match call.output.trim() {
+			"" => &call.said,
+			output => output,
+		};
+		let said = without_times(said);
+		// One that says nothing, such as a search without results, is not a failure to anybody.
+		if said.is_empty() || matches!(call.end, Some(End::Refused | End::Interrupted)) {
+			return;
+		}
+		let mut hasher = DefaultHasher::new();
+		said.hash(&mut hasher);
+		let failing = (self.failures.entry((what, hasher.finish()))).or_insert(Failing {
+			what: call.subject(&self.folder),
+			times: 0,
+		});
+		failing.times += 1;
+	}
+
+	pub fn failing(&self) -> Option<Failing> {
+		self.failures
+			.values()
+			.max_by_key(|failing| failing.times)
+			.cloned()
+	}
+
+	/// What failed until now does not count any more.
+	pub fn forgive(&mut self) {
+		self.failures.clear();
 	}
 
 	fn think(&mut self) {
@@ -958,7 +1010,7 @@ impl Call {
 
 	fn outcome(&self) -> Option<Outcome> {
 		let end = self.end?;
-		let good = end == End::Well && self.exit.unwrap_or_default() == 0;
+		let good = self.went_well();
 		let text = match end {
 			End::Interrupted => String::new(),
 			_ if self.command.is_some() => outcome(&self.output, good),
@@ -966,6 +1018,10 @@ impl Call {
 			_ => failure(&self.said),
 		};
 		Some(Outcome { text, good })
+	}
+
+	fn went_well(&self) -> bool {
+		self.end == Some(End::Well) && self.exit.unwrap_or_default() == 0
 	}
 
 	fn line(&self) -> String {

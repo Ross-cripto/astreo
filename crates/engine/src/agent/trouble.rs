@@ -137,7 +137,7 @@ fn resets_at(data: &Value) -> Option<i64> {
 }
 
 /// An RFC 3339 date to seconds since 1970.
-fn seconds(date: &str) -> Option<i64> {
+pub(super) fn seconds(date: &str) -> Option<i64> {
 	let number = |from: usize, to: usize| date.get(from..to)?.parse::<i64>().ok();
 	let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
 	let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);

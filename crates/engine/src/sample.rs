@@ -16,6 +16,7 @@ pub mod pulls;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod usage;
 mod welcome;
 
 pub use audit::{audit, facts};
@@ -30,6 +31,8 @@ pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
 pub use settings::{computer, settings};
+use usage::{accounts, usage};
+pub use usage::{all_at_work, nothing_spent};
 pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 
 use std::{
@@ -68,6 +71,8 @@ pub fn data(now: SystemTime) -> Data {
 			.map(|period| ((RECETARIO, period), Arc::new(summary_of(period))))
 			.into(),
 		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
+		usage: usage(),
+		accounts: accounts(now),
 		agents: agents::sample(now),
 		harnesses: harnesses(now),
 		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness_talk()))]),

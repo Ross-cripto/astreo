@@ -16,6 +16,7 @@ use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
 	FileChange, Look, Project, ProjectId, Question, QuestionId, TaskState, Update, Welcome,
 	engine::{Message, State},
+	usage::Spender,
 };
 
 /// A folder that goes away with the test.
@@ -321,9 +322,11 @@ fn a_removed_project_leaves_its_folder_and_its_ids_are_not_given_again() {
 		task,
 		text: "hi".into(),
 	});
+	open.run(move |state| state.spend(Spender::Project(project), Agent::Claude, 7));
 	open.send(Command::RemoveProject(project));
 	// Work still going for the removed task must not stop the rest from being saved.
 	open.run(move |state| {
+		assert_eq!(state.store.as_ref().unwrap().spending().unwrap(), []);
 		state.data.conversations.entry(task).or_default();
 	});
 	open.world(|world| world.projects.is_empty());

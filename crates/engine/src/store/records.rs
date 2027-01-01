@@ -12,10 +12,10 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{Ids, Settings, StoreError};
+use super::{Ids, Settings, StoreError, spending::forget_spending};
 use crate::{
 	Bot, BotId, Conversation, FileChange, Project, ProjectId, Row as ChangeRow, Task, TaskId,
-	World, desk::Kept,
+	World, desk::Kept, usage::Spender,
 };
 
 pub(super) fn to_json(value: &impl Serialize) -> String {
@@ -128,6 +128,7 @@ pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<()
 	for project in &old.projects {
 		if !kept.contains(&project.id) {
 			db.execute("DELETE FROM projects WHERE id = ?1", [project.id.0])?;
+			forget_spending(db, Spender::Project(project.id))?;
 		}
 	}
 	for task in old.tasks() {
@@ -200,6 +201,7 @@ pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<()
 		for bot in &old.bots {
 			if !kept.contains(&bot.id) {
 				db.execute("DELETE FROM bots WHERE id = ?1", [bot.id.0])?;
+				forget_spending(db, Spender::Bot(bot.id))?;
 			}
 		}
 		for (position, bot) in new.bots.iter().enumerate() {
