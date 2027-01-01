@@ -1,5 +1,15 @@
 //! The projects, bots and tasks drawn in the design.
 
+mod project_code;
+mod project_history;
+mod project_summary;
+mod project_tasks;
+
+pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
+pub use project_history::history;
+pub use project_summary::summary;
+pub use project_tasks::{pull_request, tasks_page};
+
 use std::{
 	collections::HashMap,
 	sync::Arc,

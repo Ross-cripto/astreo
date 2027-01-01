@@ -54,7 +54,7 @@ impl Tree {
 		Ok(Self::from_paths(split(&listed)))
 	}
 
-	fn from_paths(mut paths: Vec<Box<str>>) -> Self {
+	pub(crate) fn from_paths(mut paths: Vec<Box<str>>) -> Self {
 		paths.sort_unstable();
 		paths.dedup();
 		Self { paths }
