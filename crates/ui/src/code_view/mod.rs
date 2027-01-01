@@ -83,7 +83,8 @@ pub enum CodeShape {
 impl CodeShape {
 	fn size(self) -> Pixels {
 		match self {
-			Self::File => px(13.),
+			// 13 px, with the letter as wide as in a browser, which counts it in 256ths rounded up.
+			Self::File => px(13.0013),
 			Self::Change => px(12.5),
 		}
 	}
@@ -170,6 +171,8 @@ pub struct CodeView {
 	aside: Option<Aside>,
 	/// The room left under the last line.
 	below: f64,
+	/// The highest number beside a line, when it is not how many rows there are.
+	highest: usize,
 	/// How far it is scrolled. A file can be longer than what an `f32` tells apart.
 	scroll: f64,
 	scroll_x: f64,
@@ -212,6 +215,7 @@ impl CodeView {
 			under: None,
 			aside: None,
 			below: 0.,
+			highest: 0,
 			scroll: 0.,
 			scroll_x: 0.,
 			widest: 0.,
@@ -320,6 +324,12 @@ impl CodeView {
 		cx.notify();
 	}
 
+	/// Says the highest number beside a line, for the rows that do not go from one to the last.
+	pub fn set_highest(&mut self, number: usize, cx: &mut Context<Self>) {
+		self.highest = number;
+		cx.notify();
+	}
+
 	/// Leaves room under the last line, for what floats over it not to cover it.
 	pub fn set_below(&mut self, height: f32, cx: &mut Context<Self>) {
 		self.below = f64::from(height);
@@ -406,7 +416,7 @@ impl CodeView {
 	/// Where the numbers end and where the code starts. Numbers of many figures push the code.
 	fn columns(&self) -> (Pixels, Pixels) {
 		let (number, code) = self.shape.columns();
-		let figures = self.count.max(1).ilog10() + 1;
+		let figures = self.count.max(self.highest).max(1).ilog10() + 1;
 		let more = self.shape.size() * (0.55 * figures.saturating_sub(4) as f32);
 		let before = self.aside_width() + more.ceil();
 		(number + before, code + before)

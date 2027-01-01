@@ -180,7 +180,8 @@ fn a_long_line_is_reached_at_its_end(cx: &mut TestAppContext) {
 		desk.wheel(-9000., 0.);
 	}
 	let end = desk.view.read_with(desk.cx, |view, _| view.scroll_x + 334.);
-	assert!((end - (1_000_000. * 7.8 + 24.)).abs() < 1., "{end}");
+	let wide = 1_000_000. * 0.6 * f64::from(CodeShape::File.size());
+	assert!((end - (wide + 24.)).abs() < 1., "{end}");
 	let (from, to) = (desk.place(0., 20.), desk.place(0., 41.));
 	desk.drag(from, to);
 	let taken = desk.selected();
