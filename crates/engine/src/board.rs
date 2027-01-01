@@ -6,8 +6,8 @@ use std::{collections::HashMap, sync::Arc, time::SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	BotId, Changes, Conversation, Entry, ProjectId, QuestionId, Step, Task, TaskId, TaskState,
-	Update, World, engine::State,
+	BotId, Changes, Conversation, Entry, Need, ProjectId, QuestionId, Step, Task, TaskId,
+	TaskState, Update, World, engine::State,
 };
 
 /// How many tasks run at the same time.
@@ -279,6 +279,7 @@ impl State {
 		Arc::make_mut(project).tasks.push(task);
 		self.data.board.closed.remove(at);
 		self.tell_world();
+		self.follow_pull(id);
 	}
 
 	fn decide(&mut self, task: TaskId, approve: bool) {
@@ -361,11 +362,18 @@ impl State {
 			}
 			cards.insert(task.id, read[&task.id].card.clone());
 		}
+		// A card that was given as it is stays as it is.
+		let read = cards
+			.iter_mut()
+			.filter(|(task, _)| !data.board.cards.contains_key(task));
+		for (task, card) in read {
+			self.mark_pull(*task, card);
+		}
 		let mut side = data.board.side.clone();
 		side.tasks.retain(|task| data.world.task(*task).is_some());
 		let closed = data.board.closed.iter();
 		let bot_tasks = data.board.bot_tasks.iter();
-		Board {
+		let mut board = Board {
 			cards,
 			closed: closed
 				.filter(|closed| data.world.project(closed.task.project).is_some())
@@ -376,6 +384,26 @@ impl State {
 				.cloned()
 				.collect(),
 			side,
+		};
+		for closed in &mut board.closed {
+			self.mark_pull(closed.task.id, &mut closed.card);
+		}
+		board
+	}
+
+	/// What the card says of its pull request.
+	fn mark_pull(&self, task: TaskId, card: &mut Arc<Card>) {
+		let merged = card.merged || self.is_merged(task);
+		let waits = self
+			.data
+			.world
+			.task(task)
+			.is_some_and(|task| matches!(task.state, TaskState::Waiting(Need::Review { .. })));
+		let can_open = card.can_open || (waits && card.changed.is_some() && !self.has_pull(task));
+		if (merged, can_open) != (card.merged, card.can_open) {
+			let card = Arc::make_mut(card);
+			card.merged = merged;
+			card.can_open = can_open;
 		}
 	}
 }

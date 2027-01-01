@@ -118,6 +118,13 @@ impl Places {
 	}
 }
 
+pub(crate) struct CopyAt {
+	pub project: PathBuf,
+	/// The folder of Astreo.
+	pub data: PathBuf,
+	pub copy: WorkCopy,
+}
+
 struct Tools {
 	data: PathBuf,
 	bring: fn(&Job) -> Result<Brought, Halt>,
@@ -182,6 +189,33 @@ impl State {
 			self.places.of.insert(task, place);
 		}
 		self.places.of.get_mut(&task)
+	}
+
+	/// Where the copy of a task is, if it has one.
+	pub(crate) fn copy_of(&mut self, task: TaskId) -> Option<CopyAt> {
+		let data = self.places.tools.as_ref()?.data.clone();
+		let project = self.data.world.task(task)?.project;
+		let project = self.data.world.project(project)?.path.clone();
+		let copy = self.place(task)?.kept.copy.clone()?;
+		Some(CopyAt {
+			project,
+			data,
+			copy,
+		})
+	}
+
+	#[cfg(test)]
+	pub(crate) fn put_copy(&mut self, task: TaskId, copy: WorkCopy) {
+		if let Some(place) = self.place(task) {
+			place.kept.copy = Some(copy);
+		}
+	}
+
+	/// The same, but not while the agent is writing in it.
+	pub(crate) fn resting_copy(&mut self, task: TaskId) -> Option<CopyAt> {
+		let at = self.copy_of(task)?;
+		let now = &self.places.of.get(&task)?.desk.now;
+		matches!(now, Now::Idle { .. } | Now::Gone { .. }).then_some(at)
 	}
 
 	/// The task is on screen: what it changed is looked at from now on.
@@ -303,6 +337,7 @@ impl State {
 	pub(crate) fn forget_place(&mut self, task: TaskId) {
 		self.leave_place(task);
 		self.places.of.remove(&task);
+		self.forget_pull(task);
 	}
 
 	/// Waits until nothing of any task runs.
@@ -492,6 +527,12 @@ impl State {
 			self.tell_conversation(task);
 		}
 		self.follow_agent(task);
+		if matches!(
+			self.places.of.get(&task).map(|place| &place.desk.now),
+			Some(Now::Idle { .. } | Now::Gone { .. })
+		) {
+			self.look_for_unsent(task);
+		}
 	}
 
 	/// Looks at what the task changes, from now until it is closed.
@@ -552,6 +593,7 @@ impl State {
 				if self.set_ready(task) {
 					self.tell_conversation(task);
 				}
+				self.look_for_unsent(task);
 				if let Some(Stage::On(_)) = self.places.of.get(&task).map(|place| &place.stage) {
 					self.follow_agent(task);
 				}
@@ -591,6 +633,7 @@ impl State {
 
 	/// Puts the task in the state its agent is in.
 	fn follow_agent(&mut self, task: TaskId) {
+		let pull = self.pull_says(task);
 		let Some(place) = self.places.of.get(&task) else {
 			return;
 		};
@@ -608,11 +651,13 @@ impl State {
 			}),
 			Now::Idle { trouble: Some(_) } | Now::Gone { trouble: Some(_) } => TaskState::Paused,
 			Now::Idle { trouble: None } | Now::Gone { trouble: None } if desk.unsent == 0 => {
-				TaskState::Waiting(if has_changes {
-					Need::Review { question: asks }
-				} else {
-					Need::Answer
-				})
+				// With a pull request, what is left to do is there.
+				pull.filter(|_| !asks)
+					.unwrap_or(TaskState::Waiting(if has_changes {
+						Need::Review { question: asks }
+					} else {
+						Need::Answer
+					}))
 			}
 			Now::Starting | Now::Stopping | Now::Idle { .. } | Now::Gone { .. } => return,
 		};
@@ -651,7 +696,7 @@ impl State {
 		}
 	}
 
-	fn set_state(&mut self, task: TaskId, state: TaskState) {
+	pub(crate) fn set_state(&mut self, task: TaskId, state: TaskState) {
 		let Some(known) = self.data.world.task(task) else {
 			return;
 		};

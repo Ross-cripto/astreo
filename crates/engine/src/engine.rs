@@ -15,6 +15,7 @@ use crate::{
 	agent::Mode,
 	board::BoardState,
 	desk::Places,
+	pulls::{PullCommand, Pulls},
 	store::{Ids, Store},
 };
 
@@ -85,6 +86,7 @@ pub enum Command {
 	SetSettings(Settings),
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	Pull(PullCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -97,6 +99,7 @@ pub enum Update {
 	Settings(Arc<Settings>),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
+	Pull(TaskId, Arc<crate::Pull>),
 	Failed(Failure),
 }
 
@@ -147,6 +150,7 @@ impl Engine {
 			inbox: inbox.downgrade(),
 			closed: None,
 			board: BoardState::default(),
+			pulls: Pulls::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -195,6 +199,7 @@ pub(crate) struct State {
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
 	pub(crate) board: BoardState,
+	pub(crate) pulls: Pulls,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -227,6 +232,7 @@ impl State {
 		if self.store.is_some() {
 			self.check_folders();
 			self.load_board();
+			self.load_pulls();
 		}
 		// It is let go at the end, after the database.
 		let mut _closing = None;
@@ -277,6 +283,7 @@ impl State {
 				self.tell_conversation(task);
 				self.tell_changes(task);
 				self.open_place(task);
+				self.show_pull(task);
 			}
 			Command::CloseTask(task) => self.close(task),
 			Command::UndoClose => self.undo_close(),
@@ -316,11 +323,13 @@ impl State {
 			Command::SetSettings(settings) => self.set_settings(settings),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::Pull(command) => self.pull_command(command),
 		}
 	}
 
 	fn close(&mut self, id: TaskId) {
 		self.leave_place(id);
+		self.leave_pull(id);
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
@@ -335,6 +344,13 @@ impl State {
 				return;
 			}
 		}
+	}
+
+	/// Takes a task out of the list without anybody asking, so there is nothing to undo.
+	pub(crate) fn close_by_itself(&mut self, id: TaskId) {
+		let last = self.closed.take();
+		self.close(id);
+		self.closed = last;
 	}
 
 	fn undo_close(&mut self) {
@@ -353,6 +369,7 @@ impl State {
 			tasks.insert(position.min(tasks.len()), task);
 			self.forget_kept(id);
 			self.tell_world();
+			self.follow_pull(id);
 		}
 	}
 
