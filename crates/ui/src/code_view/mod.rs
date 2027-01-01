@@ -168,6 +168,8 @@ pub struct CodeView {
 	folds: Option<Folds>,
 	under: Option<Under>,
 	aside: Option<Aside>,
+	/// The room left under the last line.
+	below: f64,
 	/// How far it is scrolled. A file can be longer than what an `f32` tells apart.
 	scroll: f64,
 	scroll_x: f64,
@@ -209,6 +211,7 @@ impl CodeView {
 			folds: None,
 			under: None,
 			aside: None,
+			below: 0.,
 			scroll: 0.,
 			scroll_x: 0.,
 			widest: 0.,
@@ -317,6 +320,13 @@ impl CodeView {
 		cx.notify();
 	}
 
+	/// Leaves room under the last line, for what floats over it not to cover it.
+	pub fn set_below(&mut self, height: f32, cx: &mut Context<Self>) {
+		self.below = f64::from(height);
+		self.scroll_to(self.scroll, cx);
+		cx.notify();
+	}
+
 	fn shown(&self, row: usize) -> Rc<Shown> {
 		let mut kept = self.shown.borrow_mut();
 		if kept.len() > KEPT && !kept.contains_key(&row) {
@@ -370,7 +380,7 @@ impl CodeView {
 	}
 
 	fn height(&self) -> f64 {
-		self.top_of(self.count) + self.shape.top()
+		self.top_of(self.count) + self.shape.top() + self.below
 	}
 
 	fn rows_in_sight(&self) -> Range<usize> {
