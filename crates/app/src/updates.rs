@@ -1,0 +1,55 @@
+//! Astreo keeping itself up to date: the engine does it, and this says from where and restarts.
+
+use std::path::PathBuf;
+
+use astreo_engine::release::{Releases, installed_at};
+use gpui::{App, Global};
+
+/// The public half of the key that signs releases, and the comments around it.
+const KEY: &str = include_str!("../../../packaging/update.pub");
+
+/// The program that runs, as it was found before anything took its place.
+struct Program(PathBuf);
+
+impl Global for Program {}
+
+fn key(file: &str) -> Option<&str> {
+	file.lines()
+		.map(str::trim)
+		.find(|line| !line.is_empty() && !line.starts_with("untrusted comment"))
+}
+
+/// Where to look for newer versions, if this copy is one that updates itself: it was built with a
+/// key and the person installed it.
+pub fn releases(cx: &mut App) -> Option<Releases> {
+	let program = std::env::current_exe().ok()?;
+	cx.set_global(Program(program.clone()));
+	Some(Releases {
+		from: concat!(env!("CARGO_PKG_REPOSITORY"), "/releases").into(),
+		key: key(KEY)?.into(),
+		current: env!("CARGO_PKG_VERSION").into(),
+		installed: installed_at(&program)?,
+	})
+}
+
+/// Quits, which waits for what runs in the tasks, and opens the new one.
+pub fn restart(cx: &mut App) {
+	// macOS opens the bundle again by itself, and that is already the new one.
+	if cfg!(not(target_os = "macos"))
+		&& let Some(Program(program)) = cx.try_global::<Program>()
+	{
+		cx.set_restart_path(program.clone());
+	}
+	cx.restart();
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_key_is_the_line_that_is_not_a_comment() {
+		assert_eq!(key("untrusted comment: a\n\n"), None);
+		assert_eq!(key("untrusted comment: a\nRWQabc\n"), Some("RWQabc"));
+	}
+}

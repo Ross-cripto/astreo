@@ -15,7 +15,7 @@ pub(crate) mod path;
 pub(crate) mod programs;
 mod proposal;
 mod rule;
-mod secret;
+pub(crate) mod secret;
 pub(crate) mod shell;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -31,3 +31,4 @@ pub use rule::{
 	Act, Attempt, BranchUse, Branches, Deed, Hit, Limit, Measure, PathUse, Place, SecretKind,
 	Service, Watch,
 };
+pub(crate) use secret::find as secrets;

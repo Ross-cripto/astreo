@@ -5,13 +5,15 @@ use astreo_ui::IconName;
 use gpui::{Action, App, FocusHandle, Window};
 
 use crate::{
-	AppState,
+	AppState, Screen,
 	actions::{
-		MarkRead, NewTask, NextFile, OpenSettings, OpenTerminal, PreviousFile, Quit, TogglePanel,
-		ToggleSidebar, UndoClose,
+		About, AddProject, ChooseBackground, MarkRead, NewTask, NextFile, OpenHelp, OpenSettings,
+		OpenTerminal, PreviousFile, Quit, ReportProblem, ShowNotices, TogglePanel, ToggleSidebar,
+		UndoClose,
 	},
 	chrome::keys_of,
-	text::{search as text, sidebar},
+	screens::about::NOTICES,
+	text::{app as words, search as text, sidebar},
 };
 
 pub struct Order {
@@ -26,7 +28,6 @@ pub struct Order {
 
 pub enum Act {
 	StartTask(ProjectId),
-	AddProject,
 	/// It is done where the keyboard was before looking for it.
 	Dispatch(fn() -> Box<dyn Action>),
 }
@@ -99,17 +100,30 @@ pub fn orders(
 	dispatch(IconName::Sidebar, sidebar.to_owned(), || {
 		Box::new(ToggleSidebar)
 	});
-	let settings = text::open_settings(cx).to_owned();
-	dispatch(IconName::Settings, settings, || Box::new(OpenSettings));
-	dispatch(IconName::Close, text::quit(cx).to_owned(), || {
-		Box::new(Quit)
-	});
-	orders.push(Order {
-		key: "add-project".to_owned(),
-		icon: IconName::Folder,
-		name: sidebar::add_project(cx).to_owned(),
-		keys: None,
-		act: Act::AddProject,
-	});
+	let mut of_the_app: Vec<(IconName, &str, fn() -> Box<dyn Action>)> = vec![
+		(IconName::Settings, text::open_settings(cx), || {
+			Box::new(OpenSettings)
+		}),
+		(IconName::Close, text::quit(cx), || Box::new(Quit)),
+		(IconName::Folder, sidebar::add_project(cx), || {
+			Box::new(AddProject)
+		}),
+	];
+	if state.screen != Screen::Welcome {
+		of_the_app.push((IconName::Palette, text::background(cx), || {
+			Box::new(ChooseBackground)
+		}));
+	}
+	of_the_app.push((IconName::Question, words::about(cx), || Box::new(About)));
+	if !NOTICES.is_empty() {
+		of_the_app.push((IconName::Note, words::notices(cx), || Box::new(ShowNotices)));
+	}
+	of_the_app.push((IconName::Globe, words::on_github(cx), || Box::new(OpenHelp)));
+	of_the_app.push((IconName::Warning, words::report(cx), || {
+		Box::new(ReportProblem)
+	}));
+	for (icon, name, action) in of_the_app {
+		dispatch(icon, name.to_owned(), action);
+	}
 	orders
 }

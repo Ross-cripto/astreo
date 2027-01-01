@@ -1,9 +1,9 @@
 //! What to say when something did not work, and what the person can do about it.
 
-use astreo_engine::{Failure, ProjectFailure, StoreError, reach::CopyFailure};
+use astreo_engine::{Failure, PhotoFailure, ProjectFailure, StoreError, reach::CopyFailure};
 use gpui::App;
 
-use super::texts;
+use super::{harness, texts};
 
 texts! {
 	close = "Close" / "Cerrar";
@@ -29,6 +29,10 @@ texts! {
 	not_a_file = "A folder can't be brought" / "Una carpeta no se puede traer";
 	too_big = "That file is too big" / "Ese archivo es demasiado grande";
 	not_copied = "It could not be brought" / "No se ha podido traer";
+	no_photo = "That photo is not there" / "Esa foto no está";
+	photo_unreadable = "Astreo can't read that photo" / "Astreo no puede leer esa foto";
+	not_a_picture = "Astreo can't open that as a picture" / "Astreo no puede abrir eso como imagen";
+	photo_too_big = "That photo is too big" / "Esa foto es demasiado grande";
 }
 
 /// What happened, in one line, and a second one with what to do or what the system said.
@@ -52,6 +56,16 @@ pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
 			CopyFailure::TooBig { path } => (too_big(cx), Some(path.display().to_string())),
 			CopyFailure::Failed { detail } => (not_copied(cx), Some(detail.clone())),
 		},
+		Failure::Harness(failure) => (harness::failure(failure, cx), None),
+		Failure::Photo(failure) => {
+			let (what, path) = match failure {
+				PhotoFailure::NotFound { path } => (no_photo(cx), path),
+				PhotoFailure::Unreadable { path } => (photo_unreadable(cx), path),
+				PhotoFailure::NotAPicture { path } => (not_a_picture(cx), path),
+				PhotoFailure::TooBig { path } => (photo_too_big(cx), path),
+			};
+			(what, Some(path.display().to_string()))
+		}
 	}
 }
 

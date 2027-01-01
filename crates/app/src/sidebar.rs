@@ -20,7 +20,8 @@ use crate::{
 	chrome::{key_name, title_bar, window_buttons},
 	look,
 	state::{ProjectPage, Side},
-	text::{common, failure, sidebar as text},
+	text::{app, common, failure, sidebar as text},
+	updates,
 };
 
 /// Which tasks and bots show.
@@ -61,6 +62,7 @@ impl Sidebar {
 	pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
 		let subscription = cx.subscribe(&state, |_, _, event, cx| match event {
 			Changed::World | Changed::Screen | Changed::Time | Changed::Failure => cx.notify(),
+			Changed::Release | Changed::Background => cx.notify(),
 			// Which of the tasks side by side is in focus is on the board.
 			Changed::Board => cx.notify(),
 			_ => {}
@@ -597,6 +599,49 @@ impl Sidebar {
 		)
 	}
 
+	/// A newer version is in place. It is there until Astreo starts again.
+	fn release_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+		let theme = cx.theme();
+		let version = self.state.read(cx).release.clone()?;
+		Some(
+			div()
+				.id("release")
+				.role(Role::Status)
+				.flex_none()
+				.flex()
+				.items_center()
+				.gap(px(9.))
+				.mt(px(6.))
+				.mb(px(2.))
+				.py(px(8.))
+				.pl(px(9.))
+				.pr(px(4.))
+				.rounded(px(8.))
+				.bg(theme.fill_2)
+				.child(dot(theme.accent, 7.).mx(px(4.)))
+				.child(
+					div()
+						.flex_1()
+						.min_w_0()
+						.child(div().truncate().child(app::ready(&version, cx)))
+						.child(
+							div()
+								.mt(px(1.))
+								.truncate()
+								.text_size(px(12.))
+								.text_color(theme.text_3)
+								.child(app::ready_when(cx)),
+						),
+				)
+				.child(
+					button("restart", app::restart(cx))
+						.kind(ButtonKind::Bare)
+						.height(24.)
+						.on_click(|_, _, cx| updates::restart(cx)),
+				),
+		)
+	}
+
 	fn failed_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
 		let (what, detail) = failure::say(self.state.read(cx).failure.as_ref()?, cx);
@@ -642,6 +687,9 @@ impl Sidebar {
 
 	fn settings_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
+		let state = self.state.read(cx);
+		// What goes behind the window is one of the settings.
+		let lit = state.behind.is_choosing() || state.screen == Screen::Backgrounds;
 		div()
 			.flex_none()
 			.mt(px(6.))
@@ -662,7 +710,12 @@ impl Sidebar {
 					.pr(px(8.))
 					.rounded(px(7.))
 					.text_color(theme.text_2)
-					.hover(|style| style.bg(theme.fill_1).text_color(theme.text_1))
+					.when(lit, |row| row.bg(theme.fill_3).text_color(theme.text_1))
+					.hover(|style| {
+						style
+							.bg(if lit { theme.fill_3 } else { theme.fill_1 })
+							.text_color(theme.text_1)
+					})
 					.child(icon(IconName::Settings).color(theme.text_3))
 					.child(text::settings(cx))
 					.child(kbd(key_name(","), cx).ml_auto())
@@ -737,6 +790,7 @@ impl Render for Sidebar {
 			)
 			.children(self.failed_notice(cx))
 			.children(self.closed_notice(cx))
+			.children(self.release_notice(cx))
 			.child(self.settings_row(cx))
 	}
 }

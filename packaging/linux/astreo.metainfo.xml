@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+	<id>io.github.ross_cripto.astreo</id>
+	<name>Astreo</name>
+	<summary>Work with coding agents</summary>
+	<summary xml:lang="es">Trabaja con agentes de programación</summary>
+	<metadata_license>CC0-1.0</metadata_license>
+	<project_license>GPL-3.0-only</project_license>
+	<developer id="io.github.ross_cripto">
+		<name>The Astreo authors</name>
+	</developer>
+	<description>
+		<p>Astreo puts coding agents to work on your projects, each task in its own copy and fenced in, and shows you what they change before it goes anywhere.</p>
+		<p xml:lang="es">Astreo pone agentes de programación a trabajar en tus proyectos, cada tarea en su propia copia y cercada, y te enseña lo que cambian antes de que vaya a ningún sitio.</p>
+	</description>
+	<launchable type="desktop-id">astreo.desktop</launchable>
+	<url type="homepage">https://github.com/Ross-cripto/astreo</url>
+	<url type="bugtracker">https://github.com/Ross-cripto/astreo/issues</url>
+	<content_rating type="oars-1.1"/>
+	<releases>
+		<release version="@VERSION@" date="@DATE@"/>
+	</releases>
+</component>

@@ -5,11 +5,11 @@ use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, dot, hint, icon_button, pane, progress_dashes,
 };
 use gpui::{
-	AnyElement, App, Context, Entity, EventEmitter, Render, Subscription, Window, div, prelude::*,
-	px,
+	AnyElement, App, Context, Entity, EventEmitter, Focusable, Render, Subscription, Window, div,
+	prelude::*, px,
 };
 
-use super::changes::ChangesView;
+use super::{changes::ChangesView, files::TaskFiles};
 use crate::{AppState, Changed, text::task as text};
 
 /// What the panel can show. Each has its own file beside this one.
@@ -64,6 +64,8 @@ pub struct Panel {
 	view: PanelView,
 	expanded: bool,
 	changes: Entity<ChangesView>,
+	/// Made when the person first looks at them.
+	files: Option<Entity<TaskFiles>>,
 	_subscription: Subscription,
 }
 
@@ -82,6 +84,7 @@ impl Panel {
 		});
 		Self {
 			changes: cx.new(|cx| ChangesView::new(task, state.clone(), cx)),
+			files: None,
 			task,
 			state,
 			view: PanelView::default(),
@@ -92,11 +95,28 @@ impl Panel {
 
 	pub fn show(&mut self, view: PanelView, cx: &mut Context<Self>) {
 		self.view = view;
+		if let Some(files) = &self.files {
+			files.update(cx, |files, cx| {
+				files.set_in_sight(view == PanelView::Files, cx);
+			});
+		}
 		if view != PanelView::Changes {
 			self.expanded = false;
 		}
 		cx.emit(PanelEvent::Moved);
 		cx.notify();
+	}
+
+	/// Goes to the files of the task's copy.
+	pub fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TaskFiles> {
+		let (task, state) = (self.task, self.state.clone());
+		let files = self
+			.files
+			.get_or_insert_with(|| cx.new(|cx| TaskFiles::new(task, state, window, cx)))
+			.clone();
+		window.focus(&files.focus_handle(cx), cx);
+		self.show(PanelView::Files, cx);
+		files
 	}
 
 	pub fn is_expanded(&self) -> bool {
@@ -129,7 +149,10 @@ impl Panel {
 					.radius(6.)
 					.selected(on)
 					.hint(HintSide::Above, align)
-					.on_click(cx.listener(move |this, _, _, cx| this.show(view, cx))),
+					.on_click(cx.listener(move |this, _, window, cx| match view {
+						PanelView::Files => _ = this.show_files(window, cx),
+						_ => this.show(view, cx),
+					})),
 			)
 			.when(attention, |tab| {
 				let dot = dot(cx.theme().warn, 5.);
@@ -199,7 +222,8 @@ impl Render for Panel {
 			.children(tabs)
 			.child(div().ml_auto().children(self.tools(cx)));
 		let view = match self.view {
-			PanelView::Changes => Some(self.changes.clone()),
+			PanelView::Changes => Some(self.changes.clone().into_any_element()),
+			PanelView::Files => self.files.clone().map(|files| files.into_any_element()),
 			_ => None,
 		};
 		pane(false, cx)

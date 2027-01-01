@@ -1,9 +1,14 @@
-use std::path::Path;
+use std::{fs, path::Path};
 
 use super::{
 	Error,
 	cli::{checked_revision, git},
 };
+
+/// Folders of a project without git that nobody wrote by hand.
+const NOT_SEEN: [&str; 3] = [".git", "node_modules", "__pycache__"];
+/// Without git a folder can be anything, even the whole disk.
+const MOST_FILES: usize = 200_000;
 
 /// The files of a project, without what git ignores.
 ///
@@ -27,18 +32,7 @@ impl Tree {
 	/// The files as they are in `folder` now, or as `revision` has them.
 	pub fn read(folder: &Path, revision: Option<&str>) -> Result<Self, Error> {
 		let Some(revision) = revision else {
-			let present = git(
-				folder,
-				&["ls-files", "-z", "-c", "-o", "--exclude-standard"],
-			)?;
-			let deleted = git(folder, &["ls-files", "-z", "-d"])?;
-			let mut paths = split(&present);
-			paths.sort_unstable();
-			paths.dedup();
-			let mut deleted = split(&deleted);
-			deleted.sort_unstable();
-			paths.retain(|path| deleted.binary_search(path).is_err());
-			return Ok(Self { paths });
+			return Self::present(folder).map(|(tree, _)| tree);
 		};
 		let listed = git(
 			folder,
@@ -52,6 +46,72 @@ impl Tree {
 			],
 		)?;
 		Ok(Self::from_paths(split(&listed)))
+	}
+
+	/// The files as they are in `folder` now, and apart those that git does not keep yet.
+	pub(crate) fn present(folder: &Path) -> Result<(Self, Vec<Box<str>>), Error> {
+		let listed = git(
+			folder,
+			&[
+				"ls-files",
+				"-z",
+				"-t",
+				"-c",
+				"-o",
+				"-d",
+				"--exclude-standard",
+			],
+		)?;
+		let (mut paths, mut gone, mut new) = (Vec::new(), Vec::new(), Vec::new());
+		for path in split(&listed) {
+			match path.split_at_checked(2) {
+				Some(("R ", path)) => gone.push(Box::from(path)),
+				Some(("? ", path)) => {
+					new.push(Box::from(path));
+					paths.push(Box::from(path));
+				}
+				// Left out of the folder on purpose, in a repository that is not whole in it.
+				Some(("S ", _)) | None => {}
+				Some((_, path)) => paths.push(Box::from(path)),
+			}
+		}
+		gone.sort_unstable();
+		let mut tree = Self::from_paths(paths);
+		tree.paths.retain(|path| gone.binary_search(path).is_err());
+		Ok((tree, new))
+	}
+
+	/// The files of a folder without git, which does not say what is not worth seeing.
+	pub(crate) fn walk(folder: &Path) -> Result<Self, Error> {
+		let mut paths = Vec::new();
+		let mut folders = vec![String::new()];
+		while let Some(inside) = folders.pop() {
+			let entries = match fs::read_dir(folder.join(&inside)) {
+				Ok(entries) => entries,
+				Err(_) if inside.is_empty() => return Err(Error::NotFound),
+				// One that is closed, or that has just gone, is not a reason to show none.
+				Err(_) => continue,
+			};
+			for entry in entries.flatten() {
+				let Ok(name) = entry.file_name().into_string() else {
+					continue;
+				};
+				let path = format!("{inside}{name}");
+				match entry.file_type() {
+					Ok(kind) if kind.is_dir() => {
+						if !NOT_SEEN.contains(&name.as_str()) {
+							folders.push(path + "/");
+						}
+					}
+					Ok(_) if paths.len() < MOST_FILES => paths.push(path.into()),
+					_ => {}
+				}
+			}
+			if paths.len() == MOST_FILES {
+				break;
+			}
+		}
+		Ok(Self::from_paths(paths))
 	}
 
 	pub(crate) fn from_paths(mut paths: Vec<Box<str>>) -> Self {
@@ -190,6 +250,20 @@ mod tests {
 		let committed = Tree::read(project.path(), Some("HEAD")).unwrap();
 		assert!(names(&committed, "").contains(&"gone.txt".to_owned()));
 		assert!(!names(&committed, "src").contains(&"new.ts".to_owned()));
+	}
+
+	#[test]
+	fn a_folder_without_git_is_walked() {
+		let project = Folder::new();
+		for path in ["a/b/c", "a/d", "e", "node_modules/x/y"] {
+			project.write(path, "x");
+		}
+		std::os::unix::fs::symlink(project.path(), project.path().join("a/loop")).unwrap();
+		let tree = Tree::walk(project.path()).unwrap();
+		assert_eq!(
+			tree.files().collect::<Vec<_>>(),
+			["a/b/c", "a/d", "a/loop", "e"]
+		);
 	}
 
 	#[test]

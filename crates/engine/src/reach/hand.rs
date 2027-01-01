@@ -235,12 +235,18 @@ impl Source {
 					}
 				}
 			},
+			Ok(Content::Image { bytes }) if bytes.len() as u64 <= BIGGEST_PICTURE => {
+				Found::Apart(self.folder.join(path))
+			}
 			Ok(Content::Binary { size }) if size <= BIGGEST_PICTURE => {
 				Found::Apart(self.folder.join(path))
 			}
-			Ok(Content::Binary { .. } | Content::TooBig { .. } | Content::Submodule) => {
-				Found::TooLong
-			}
+			Ok(
+				Content::Image { .. }
+				| Content::Binary { .. }
+				| Content::TooBig { .. }
+				| Content::Submodule,
+			) => Found::TooLong,
 			// A link can lead anywhere.
 			Ok(Content::Link { .. }) => Found::Named,
 			Err(_) => Found::Gone,

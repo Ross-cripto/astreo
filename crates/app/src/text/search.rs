@@ -28,6 +28,7 @@ texts! {
 	new_task_in(project: &str) = "New task in {project}" / "Nueva tarea en {project}";
 	terminal_in(project: &str) = "Terminal in {project}" / "Terminal en {project}";
 	open_settings = "Open the settings" / "Abrir los ajustes";
+	background = "Change the background" / "Cambiar el fondo";
 	hide_sidebar = "Hide the sidebar" / "Esconder la barra";
 	show_sidebar = "Show the sidebar" / "Enseñar la barra";
 	toggle_panel = "Show or hide the panel" / "Enseñar o esconder el panel";

@@ -1,11 +1,15 @@
 //! The one thing here that writes with git: pushing a task's branch.
 
-use std::{ffi::OsStr, path::Path, process::Command, time::Duration};
+use std::{path::Path, process::Command, time::Duration};
 
 use super::{Error, GitHub, Repository, Slug, remote};
-use crate::project::{
-	self,
-	cli::{RunError, git, git_command, run},
+use crate::{
+	GitError,
+	git::run::Git,
+	project::{
+		self,
+		cli::{RunError, git, run},
+	},
 };
 
 const PUSH_TIMEOUT: Duration = Duration::from_secs(180);
@@ -16,6 +20,7 @@ fn of_git(error: project::Error) -> Error {
 		project::Error::TimedOut => Error::TimedOut,
 		project::Error::NotARepository | project::Error::NotFound => Error::NoRemote,
 		project::Error::Outside => Error::Failed("outside the project".into()),
+		project::Error::NotOwned => Error::Failed("the repository is of another user".into()),
 		project::Error::Failed(detail) => Error::Failed(detail),
 	}
 }
@@ -154,11 +159,13 @@ fn check_branch(
 }
 
 fn push_ref(folder: &Path, remote: &str, branch: &str) -> Result<(), Error> {
-	let mut command = git_command(OsStr::new("git"), folder);
-	command
-		// A mirror would force every ref there is.
-		.args(["-c", &format!("remote.{remote}.mirror=false")])
-		.args([
+	// A mirror would force every ref there is.
+	let no_mirror = format!("remote.{remote}.mirror=false");
+	let reference = format!("refs/heads/{branch}:refs/heads/{branch}");
+	let command = Git::going_out(folder)
+		.command([
+			"-c",
+			&no_mirror,
 			"push",
 			"--porcelain",
 			"--no-verify",
@@ -168,8 +175,13 @@ fn push_ref(folder: &Path, remote: &str, branch: &str) -> Result<(), Error> {
 			"--set-upstream",
 			"--end-of-options",
 			remote,
+			&reference,
 		])
-		.arg(format!("refs/heads/{branch}:refs/heads/{branch}"));
+		.map_err(|error| match error {
+			GitError::NoGit => Error::NoGit,
+			GitError::NotARepository | GitError::Gone => Error::NoRemote,
+			error => Error::Failed(format!("{error:?}")),
+		})?;
 	let output = run(command, None, PUSH_TIMEOUT).map_err(|error| match error {
 		RunError::NotFound => Error::NoGit,
 		RunError::TimedOut => Error::TimedOut,

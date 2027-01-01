@@ -422,7 +422,6 @@ impl Search {
 				Thing::File(at) => state.open_file(at.project, at.file().path.to_string(), cx),
 				Thing::Order(order) => match &order.act {
 					Act::StartTask(project) => state.start_task_in(*project, cx),
-					Act::AddProject => state.choose_project(cx),
 					Act::Dispatch(action) => return Some(action()),
 				},
 				Thing::Project(_) | Thing::Task(_) | Thing::Bot(_) => {

@@ -7,20 +7,27 @@
 //! Each drawing is `design/<name>.png`, at twice its size.
 
 mod search;
+use std::{cell::Cell, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	AgentRequest, Command, Data, Desk, Update,
+	AgentRequest, BotState, Command, Data, Desk, ProjectId, Pull, Update,
 	agent::{Doing, Now, Trouble},
+	limits::{Area, GuardrailId},
 	sample,
 };
-use std::{sync::Arc, time::SystemTime};
-
-use astreo_ui::{Appearance, ShownHint};
-use gpui::{App, AppContext, Entity, Global, Window};
+use astreo_ui::{ActiveTheme, Appearance, ShownHint};
+use gpui::{App, AppContext, Entity, Focusable, Global, Window};
+use jiff::civil::{Date, date};
 
 use crate::{
 	Changed, Screen, Workspace,
-	screens::bots::market::MarketScreen,
+	screens::{
+		bots::market::MarketScreen,
+		project::{
+			code::{CodeScreen, FileView},
+			harness::{HarnessScreen, Page},
+		},
+	},
 	state::{MarketPage, ProjectPage, Side},
 };
 
@@ -36,6 +43,8 @@ pub struct Board {
 	pub appearance: Appearance,
 	/// What there is in the app, at the time of the drawing.
 	pub data: fn(SystemTime) -> Data,
+	/// The day it is in the drawing, when it says one.
+	pub day: Option<Date>,
 	/// Leaves the window as it is in the drawing. It runs once what it opens has arrived.
 	pub set: fn(&Entity<Workspace>, &mut Window, &mut App),
 }
@@ -46,9 +55,13 @@ const WINDOW: (f32, f32) = (1440., 900.);
 pub fn all() -> Vec<Board> {
 	[
 		task(),
+		pull_request(),
 		agents(),
 		board_screens(),
 		project(),
+		code(),
+		harness(),
+		backgrounds(),
 		search::boards(),
 	]
 	.into_iter()
@@ -62,6 +75,7 @@ fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App))
 		size: WINDOW,
 		appearance: Appearance::Dark,
 		data: sample::data,
+		day: None,
 		set,
 	}
 }
@@ -72,6 +86,41 @@ fn with_desk(workspace: &Entity<Workspace>, desk: Desk, cx: &mut App) {
 	state.update(cx, |state, cx| {
 		state.apply(Update::Desk(sample::PDF, Arc::new(desk)), cx);
 	});
+}
+
+fn with_pull(workspace: &Entity<Workspace>, pull: Pull, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.apply(Update::Pull(sample::PDF, Arc::new(pull)), cx);
+	});
+}
+
+/// The line of the pull request at each step of its way. None of them has a drawing.
+fn pull_request() -> Vec<Board> {
+	vec![
+		board("PrSubiendo", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::sending(), cx)
+		}),
+		board("PrSinNombre", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::stopped(), cx)
+		}),
+		board("PrComprobando", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::waiting(), cx)
+		}),
+		board("PrFallando", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::failing(), cx)
+		}),
+		board("PrConCambios", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::changed(), cx)
+		}),
+		board("PrMezclado", |workspace, _, cx| {
+			let now = workspace.read(cx).state().read(cx).now;
+			with_pull(workspace, sample::pulls::merged(now), cx)
+		}),
+		board("PrCerrado", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::closed(), cx)
+		}),
+	]
 }
 
 fn task() -> Vec<Board> {
@@ -140,6 +189,46 @@ fn project() -> Vec<Board> {
 			data: sample::new_project,
 			..board("VacioResumen", |workspace, _, cx| {
 				show(ProjectPage::Summary, workspace, cx);
+			})
+		},
+	]
+}
+
+fn code() -> Vec<Board> {
+	// A Thursday: what was done on Monday is of this week.
+	const DAY: Date = date(2026, 12, 31);
+	vec![
+		Board {
+			day: Some(DAY),
+			..board("Codigo", |workspace, window, cx| {
+				open_code(workspace, window, cx, |screen, window, cx| {
+					screen.update(cx, |screen, cx| {
+						for path in sample::OPEN {
+							screen.open(path.into(), window, cx);
+						}
+						screen.open(sample::OPEN[0].into(), window, cx);
+					});
+					let file = screen.read(cx).file().unwrap().clone();
+					window.focus(&file.focus_handle(cx), cx);
+					let was_set = Cell::new(false);
+					window
+						.observe(&file, cx, move |file, window, cx| {
+							if file.read(cx).has_lines() && !was_set.replace(true) {
+								choose_lines(&file, window, cx);
+							}
+						})
+						.detach();
+				});
+			})
+		},
+		Board {
+			day: Some(DAY),
+			..board("Historial", |workspace, window, cx| {
+				open_code(workspace, window, cx, |screen, window, cx| {
+					screen.update(cx, |screen, cx| screen.show_history(window, cx));
+					let commit = screen.read(cx).commit().focus_handle(cx);
+					window.focus(&commit, cx);
+				});
 			})
 		},
 	]
@@ -226,6 +315,141 @@ fn board_screens() -> Vec<Board> {
 fn open(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
 	let state = workspace.read(cx).state().clone();
 	cx.update_entity(&state, |state, cx| state.open(screen, cx));
+}
+
+/// As when the person asks for a change in some lines.
+fn choose_lines(file: &Entity<FileView>, window: &mut Window, cx: &mut App) {
+	let code = file.read(cx).code().clone();
+	code.update(cx, |code, cx| code.select_rows(4..11, cx));
+	let file = file.clone();
+	window.defer(cx, move |window, cx| {
+		let written = "Corta por la altura de la hoja, no por 12 pasos";
+		file.update(cx, |file, cx| file.write(written, window, cx));
+	});
+}
+
+fn open_code(
+	workspace: &Entity<Workspace>,
+	window: &mut Window,
+	cx: &mut App,
+	then: fn(&Entity<CodeScreen>, &mut Window, &mut App),
+) {
+	let here = Screen::Project(ProjectId(1), ProjectPage::Code);
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| state.open(here, cx));
+	let workspace = workspace.clone();
+	// The window hears that it is in another screen first.
+	window.defer(cx, move |window, cx| {
+		then(&workspace.read(cx).screen(here).unwrap(), window, cx);
+	});
+}
+
+fn harness() -> Vec<Board> {
+	vec![
+		board("Harness", |workspace, _, cx| {
+			open_harness(workspace, Page::Front, cx);
+			ayudante_says(workspace, "¿Pongo 13 como mínimo?", BotState::Waiting, cx);
+		}),
+		board("HarnessTodos", |workspace, _, cx| {
+			open_harness(workspace, Page::All, cx);
+			ayudante_says(workspace, "¿Pongo 13 como mínimo?", BotState::Waiting, cx);
+		}),
+		board("HarnessRegla", |workspace, _, cx| {
+			let page = Page::Kind {
+				area: Area::Interface,
+				from: Some(GuardrailId("colors".into())),
+			};
+			open_harness(workspace, page, cx);
+			ayudante_says(workspace, "Puesto, 13 como mínimo", BotState::Calm, cx);
+			let state = workspace.read(cx).state().clone();
+			state.update(cx, |state, cx| {
+				let harnesses = sample::harnesses_after(state.now);
+				state.apply(Update::Harnesses(Arc::new(harnesses)), cx);
+				let talk = Arc::new(sample::harness_talk_after());
+				state.apply(Update::HarnessTalk(sample::RECETARIO, talk), cx);
+			});
+		}),
+	]
+}
+
+fn open_harness(workspace: &Entity<Workspace>, page: Page, cx: &mut App) {
+	let screen = Screen::Project(sample::RECETARIO, ProjectPage::Harness);
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| state.open(screen, cx));
+	// The screen is made once the workspace hears that the person went there.
+	let workspace = workspace.clone();
+	cx.defer(move |cx| {
+		if let Some(view) = workspace.read(cx).screen::<HarnessScreen>(screen) {
+			view.update(cx, |view, cx| view.go(page, cx));
+		}
+	});
+}
+
+/// The last words of Ayudante, the first of the bots.
+fn ayudante_says(workspace: &Entity<Workspace>, last: &str, bot_state: BotState, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		let mut world = (*state.world).clone();
+		let mut ayudante = (*world.bots[0]).clone();
+		(ayudante.state, ayudante.last) = (bot_state, last.into());
+		ayudante.changed_at = state.now;
+		world.bots[0] = ayudante.into();
+		state.apply(Update::World(Arc::new(world)), cx);
+	});
+}
+
+fn backgrounds() -> Vec<Board> {
+	vec![
+		board("Fondo", |workspace, _, cx| {
+			choose_background(workspace, "rowing", cx);
+			open(workspace, Screen::Home, cx);
+			let state = workspace.read(cx).state().clone();
+			state.update(cx, |state, cx| state.show_background_menu(true, cx));
+		}),
+		board("FondoTodos", |workspace, _, cx| {
+			choose_background(workspace, "rowing", cx);
+			open(workspace, Screen::Backgrounds, cx);
+		}),
+		board("FondoEntero", |workspace, _, cx| {
+			choose_background(workspace, "paestum", cx);
+			open(workspace, Screen::Home, cx);
+		}),
+		board("FondoDeporte", |workspace, _, cx| {
+			choose_background(workspace, "footrace", cx);
+			open(workspace, Screen::Home, cx);
+		}),
+		board("FondoFrase", |workspace, _, cx| {
+			choose_background(workspace, "horace", cx);
+			open(workspace, Screen::Home, cx);
+		}),
+		board("FondoDibujo", |workspace, _, cx| {
+			choose_background(workspace, "paestum", cx);
+			let screen = workspace.read(cx).task(sample::PDF);
+			if let Some(screen) = screen {
+				screen.update(cx, |screen, cx| screen.set_panel_open(false, cx));
+			}
+		}),
+		board("FondoCodigo", |workspace, _, cx| {
+			choose_background(workspace, "paestum", cx);
+		}),
+	]
+}
+
+/// The settings a board changes arrive whole, so they say again what the window already was.
+fn choose_background(workspace: &Entity<Workspace>, id: &str, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	let dark = cx.theme().is_dark;
+	state.update(cx, |state, _| {
+		state.change_settings(|settings| {
+			settings.language = astreo_engine::Language::Es;
+			settings.appearance = if dark {
+				astreo_engine::Appearance::Dark
+			} else {
+				astreo_engine::Appearance::Light
+			};
+			settings.background = astreo_engine::Background::Picture(id.into());
+		});
+	});
 }
 
 /// Opens the task most boards start from.

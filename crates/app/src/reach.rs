@@ -102,8 +102,8 @@ pub struct AtReach {
 	pub closed: Arc<[Arc<Task>]>,
 	files: HashMap<Beside, Files>,
 	at_hand: HashMap<TaskId, Arc<AtHand>>,
-	/// The file that was looked for last, which the code of its project shows when it is there.
-	pub file: Option<(ProjectId, String)>,
+	/// The file that was chosen last, until the code of its project shows it.
+	file: Option<(ProjectId, String)>,
 	/// The lines of the last file that was asked for.
 	pub lines: Option<LinesOf>,
 	copied: HashMap<u64, Option<Brought>>,
@@ -140,6 +140,12 @@ impl AtReach {
 
 	pub fn at_hand(&self, task: TaskId) -> Arc<AtHand> {
 		self.at_hand.get(&task).cloned().unwrap_or_default()
+	}
+
+	/// The file that was chosen in a project, for the one that shows it.
+	pub fn take_file(&mut self, project: ProjectId) -> Option<String> {
+		let (_, path) = self.file.take_if(|(of, _)| *of == project)?;
+		Some(path)
 	}
 }
 
