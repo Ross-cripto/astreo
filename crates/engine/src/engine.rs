@@ -214,6 +214,9 @@ pub struct Data {
 	/// Code that is drawn and in no disk.
 	#[cfg(feature = "sample")]
 	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
+	/// Webs that no program serves.
+	#[cfg(feature = "sample")]
+	pub webs: HashMap<TaskId, crate::web::Web>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.

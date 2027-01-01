@@ -11,8 +11,7 @@ mod tests;
 
 use std::{
 	collections::HashMap,
-	fs,
-	io,
+	fs, io,
 	path::{Path, PathBuf},
 	sync::{
 		Arc,
@@ -23,12 +22,12 @@ use std::{
 
 use crate::{
 	ProjectId, StoreError, TaskId, Update,
-	browser::{self, OpenError, Options, Page, Pointed, Viewport},
+	browser::{self, Hands, OpenError, Options, Page, Pointed, Viewport},
 	engine::State,
 };
 
-pub use ground::NoGround;
 use ground::Ground;
+pub use ground::NoGround;
 pub use run::Run;
 use serve::{Job, Note};
 
@@ -62,6 +61,8 @@ pub struct Served {
 	pub address: String,
 	/// For a browser of the person, which doesn't go through the wall.
 	pub outside: Option<String>,
+	/// Where its code is.
+	pub folder: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,6 +148,11 @@ impl State {
 		if self.data.world.task(task).is_none() {
 			return;
 		}
+		#[cfg(feature = "sample")]
+		if let Some(web) = self.data.webs.get(&task) {
+			let web = Arc::new(web.clone());
+			return self.tell(Update::Web(task, web));
+		}
 		match command {
 			WebCommand::Look => self.look_for_runs(task),
 			WebCommand::Start { run, scale, view } => self.start_web(task, run, scale, view),
@@ -169,7 +175,12 @@ impl State {
 		let Some(project) = self.project_of(task) else {
 			return;
 		};
-		let Some(folder) = self.data.world.project(project).map(|known| known.path.clone()) else {
+		let Some(folder) = self
+			.data
+			.world
+			.project(project)
+			.map(|known| known.path.clone())
+		else {
 			return;
 		};
 		self.work(
@@ -183,7 +194,10 @@ impl State {
 	}
 
 	fn set_runs(&mut self, task: TaskId, mut runs: Vec<Run>) {
-		if let Some(chosen) = self.project_of(task).and_then(|project| self.chosen(project)) {
+		if let Some(chosen) = self
+			.project_of(task)
+			.and_then(|project| self.chosen(project))
+		{
 			runs.retain(|run| *run != chosen);
 			runs.insert(0, chosen);
 		}
@@ -193,9 +207,11 @@ impl State {
 	/// What the person chose for the project another day.
 	fn chosen(&self, project: ProjectId) -> Option<Run> {
 		let db = self.store.as_ref()?.db();
-		let chosen = db.query_row("SELECT run FROM webs WHERE project = ?1", [project.0], |row| {
-			row.get::<_, String>(0)
-		});
+		let chosen = db.query_row(
+			"SELECT run FROM webs WHERE project = ?1",
+			[project.0],
+			|row| row.get::<_, String>(0),
+		);
 		serde_json::from_str(&chosen.ok()?).ok()
 	}
 
@@ -229,7 +245,10 @@ impl State {
 		place.turn = turn;
 		place.web.page = None;
 		place.web.stage = WebStage::Starting {
-			run: run.clone().or_else(|| place.web.runs.first().cloned()).unwrap_or_default(),
+			run: run
+				.clone()
+				.or_else(|| place.web.runs.first().cloned())
+				.unwrap_or_default(),
 			said: String::new(),
 		};
 		let before = place.running.take().map(Running::stop);
@@ -240,7 +259,11 @@ impl State {
 			if let Ok(runs) = runs {
 				state.set_runs(task, runs);
 			}
-			let current = state.webs.of.get(&task).map(|place| (place.turn, place.web.runs.first()));
+			let current = state
+				.webs
+				.of
+				.get(&task)
+				.map(|place| (place.turn, place.web.runs.first()));
 			let Some((_, first)) = current.filter(|(now, _)| *now == turn) else {
 				state.webs.ending.extend(before);
 				return;
@@ -260,6 +283,7 @@ impl State {
 						},
 						scale,
 						view,
+						hands: Hands::Person,
 					};
 					return state.run_web(task, turn, ground, run, browser, before);
 				}
@@ -365,7 +389,11 @@ impl State {
 	}
 
 	fn say_pointed(&mut self, task: TaskId, pointed: Arc<Pointed>, address: String, text: String) {
-		let private = self.webs.of.get(&task).and_then(|place| place.private.clone());
+		let private = self
+			.webs
+			.of
+			.get(&task)
+			.and_then(|place| place.private.clone());
 		let save = move || {
 			// Without its picture it still says what it is.
 			let picture = private.and_then(|folder| pointed.save_picture(&folder).ok().flatten());

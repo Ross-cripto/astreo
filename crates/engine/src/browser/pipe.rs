@@ -77,6 +77,16 @@ struct CastParams<'a> {
 }
 
 impl Line {
+	/// Of no browser.
+	#[cfg(feature = "sample")]
+	pub fn to_nobody() -> Self {
+		Self {
+			out: mpsc::channel().0,
+			waiting: Mutex::new(None),
+			next: AtomicU64::new(0),
+		}
+	}
+
 	pub fn send(&self, session: &str, method: &str, params: Value) {
 		self.ask(session, method, params, |_| {});
 	}

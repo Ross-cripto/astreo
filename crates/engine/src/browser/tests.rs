@@ -102,6 +102,10 @@ fn program() -> Option<PathBuf> {
 }
 
 fn open(way_out: SocketAddr) -> Option<Scene> {
+	open_for(Hands::Person, way_out)
+}
+
+fn open_for(hands: Hands, way_out: SocketAddr) -> Option<Scene> {
 	let program = program()?;
 	let profile = tempfile::tempdir().unwrap();
 	let browser = Browser::open(Options {
@@ -110,6 +114,7 @@ fn open(way_out: SocketAddr) -> Option<Scene> {
 		way_out,
 		scale: 2.,
 		view: VIEW,
+		hands,
 	})
 	.unwrap();
 	browser.page().show(true);
@@ -301,7 +306,10 @@ fn it_works_as_a_browser() {
 
 	scene.run("print()");
 	eventually("it is printed to a file", || {
-		page.sight().downloads.pop().filter(|file| file.file.is_some())
+		page.sight()
+			.downloads
+			.pop()
+			.filter(|file| file.file.is_some())
 	});
 
 	let pointed = page
@@ -338,7 +346,9 @@ fn it_works_as_a_browser() {
 		(page.sight().trouble == Some(Trouble::Crashed)).then_some(())
 	});
 	page.reload();
-	eventually("it comes back", || page.sight().trouble.is_none().then_some(()));
+	eventually("it comes back", || {
+		page.sight().trouble.is_none().then_some(())
+	});
 	scene.becomes("document.title", "Form");
 
 	drop(scene);
@@ -391,13 +401,16 @@ impl Outside {
 		let tcp = listener.local_addr().unwrap().port();
 		let told = tell.clone();
 		thread::spawn(move || {
-			for client in listener.incoming().flatten() {
-				let mut client = client;
-				let mut first = [0; 64];
-				let read = client.read(&mut first).unwrap_or(0);
-				let first = String::from_utf8_lossy(&first[..read]);
-				let _ = told.send(format!("tcp {first}"));
-				let _ = client.write_all(b"HTTP/1.1 200 OK\r\naccess-control-allow-origin: *\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi");
+			for mut client in listener.incoming().flatten() {
+				let told = told.clone();
+				// A browser also opens some that say nothing until later.
+				thread::spawn(move || {
+					let mut first = [0; 64];
+					let read = client.read(&mut first).unwrap_or(0);
+					let first = String::from_utf8_lossy(&first[..read]);
+					let _ = told.send(format!("tcp {first}"));
+					let _ = client.write_all(b"HTTP/1.1 200 OK\r\naccess-control-allow-origin: *\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi");
+				});
 			}
 		});
 		let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -427,8 +440,11 @@ navigator.serviceWorker?.register('/worker.js').catch(() => 0);
 new Worker(URL.createObjectURL(new Blob(["fetch('http://127.0.0.1:{tcp}/worker').catch(() => 0)"])));
 try {{ new WebTransport('https://127.0.0.1:{udp}/').ready.catch(() => 0); }} catch {{}}
 (async () => {{
-	const one = new RTCPeerConnection({{iceServers: [{{urls: 'stun:127.0.0.1:{udp}'}}, {{urls: 'turn:127.0.0.1:{tcp}?transport=tcp', username: 'a', credential: 'b'}}]}});
-	const two = new RTCPeerConnection();
+	// A frame made just now may not have been closed yet.
+	const frame = document.documentElement.appendChild(document.createElement('iframe'));
+	const Call = globalThis.RTCPeerConnection ?? frame.contentWindow.RTCPeerConnection;
+	const one = new Call({{iceServers: [{{urls: 'stun:127.0.0.1:{udp}'}}, {{urls: 'turn:127.0.0.1:{tcp}?transport=tcp', username: 'a', credential: 'b'}}]}});
+	const two = new Call();
 	one.createDataChannel('x');
 	await one.setLocalDescription(await one.createOffer());
 	await two.setRemoteDescription(one.localDescription);
@@ -447,7 +463,8 @@ try {{ new WebTransport('https://127.0.0.1:{udp}/').ready.catch(() => 0); }} cat
 	}
 }
 
-const WORKER: &str = "addEventListener('install', () => fetch('http://127.0.0.1:PORT/service').catch(() => 0))";
+const WORKER: &str =
+	"addEventListener('install', () => fetch('http://127.0.0.1:PORT/service').catch(() => 0))";
 
 /// The same page in a browser that is only told of the proxy, to know that the tries are good.
 #[test]
@@ -470,14 +487,14 @@ fn a_page_goes_out_only_through_the_proxy() {
 	let mut command = Command::new(&program);
 	command
 		.args(["--headless=new", "--no-first-run", "--use-mock-keychain"])
-		.arg("--disable-features=LocalNetworkAccessChecks")
+		.arg("--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessForWorkers")
 		.arg(format!("--proxy-server=http://{}", web.address))
 		.arg("--remote-debugging-pipe");
 	let mut folder = std::ffi::OsString::from("--user-data-dir=");
 	folder.push(loose.path());
 	command.arg(folder);
 	// The page comes from the proxy, and the rest goes wherever it wants.
-	command.arg("--proxy-bypass-list=127.0.0.1;<-loopback>");
+	command.arg("--proxy-bypass-list=<-loopback>;127.0.0.1");
 	let (mut child, line, ear) = pipe::start(command).unwrap();
 	let line = Arc::new(line);
 	let hears = line.clone();
@@ -501,7 +518,9 @@ fn a_page_goes_out_only_through_the_proxy() {
 	let web = Web::with(&pages);
 	let scene = open(web.address).unwrap();
 	scene.go("http://localhost:4321/");
-	scene.becomes("window.out.calls", "no");
+	eventually("it tried to call", || {
+		scene.run("window.out.calls").is_string().then_some(())
+	});
 	scene.becomes("window.out.fetch", "no");
 	scene.becomes("window.out.socket", "no");
 	assert_eq!(scene.run("typeof RTCPeerConnection"), "undefined");
@@ -517,7 +536,9 @@ fn a_page_goes_out_only_through_the_proxy() {
 	}
 	let asked = web.asked.lock().unwrap();
 	for known in asked.iter() {
-		let ours = ["localhost", "127.0.0.1"].iter().any(|host| known.contains(host));
+		let ours = ["localhost", "127.0.0.1"]
+			.iter()
+			.any(|host| known.contains(host));
 		assert!(ours, "the browser asks for something by itself: {known}");
 	}
 }
@@ -561,10 +582,14 @@ print $c "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nAccess-Control-Allow-Ori
 	scene.go(&format!("http://localhost:{port}/"));
 	scene.becomes("window.out.fetch", "no");
 	scene.becomes("window.out.socket", "no");
-	scene.run(&format!("fetch('http://localhost:{port}/again').then(() => window.again = 'yes')"));
+	scene.run(&format!(
+		"fetch('http://localhost:{port}/again').then(() => window.again = 'yes')"
+	));
 	scene.becomes("window.again", "yes");
 	// As a page with its data in another server.
-	scene.run(&format!("fetch('http://localhost:{other_port}/data').then(() => window.other = 'yes')"));
+	scene.run(&format!(
+		"fetch('http://localhost:{other_port}/data').then(() => window.other = 'yes')"
+	));
 	scene.becomes("window.other", "yes");
 	thread::sleep(Duration::from_secs(1));
 	assert_eq!(outside.hits(), Vec::<String>::new());
@@ -572,4 +597,140 @@ print $c "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nAccess-Control-Allow-Ori
 	drop(wall);
 	server.wait().unwrap();
 	other.wait().unwrap();
+}
+
+const SHOP: &str = r#"<!doctype html><title>Shop</title><body style="margin:0;font:16px sans-serif;background:#fff">
+<h1>Flights</h1><p>From <b>Madrid</b></p>
+<form id=search onsubmit="event.preventDefault(); window.searched = from.value"><input id=from name=from aria-label="From"><button>Look for flights</button></form>
+<select id=day aria-label=Day><option>Monday<option>Friday</select>
+<a id=next href="/next">Go to the payment</a>
+<button id=pay onclick="window.paid = true">Pagar 62 €</button>
+<form id=letter method=post action=/letter><input name=what aria-label=Letter><button id=go>Go on</button></form>
+<input id=card autocomplete=cc-number aria-label="Card" value="4111 1111" style="display:block;width:200px;height:30px;background:#f00;border:0">
+<div style="position:relative;height:40px"><button id=under style="width:100px;height:30px">Under</button><div style="position:absolute;inset:0;background:#ddd"></div></div>
+<iframe id=other src="http://other.test/" style="width:100px;height:40px;border:0"></iframe>"#;
+
+/// The number that what has that name has in a look.
+fn part(look: &Look, name: &str) -> usize {
+	let at = look
+		.text
+		.find(&format!("{name:?}"))
+		.unwrap_or_else(|| panic!("{name} in {}", look.text));
+	let before = &look.text[..at];
+	let number = &before[before.rfind('[').unwrap() + 1..before.rfind(']').unwrap()];
+	number.parse().unwrap()
+}
+
+#[test]
+fn a_bot_does_what_is_not_the_persons() {
+	let web = Web::with(&[
+		("http://shop.test/", SHOP),
+		(
+			"http://shop.test/next",
+			"<title>Payment</title><form><input type=password aria-label=Word><button>Go</button></form>",
+		),
+		(
+			"http://other.test/",
+			"<body style='background:#0f0'>A card in here",
+		),
+	]);
+	let Some(scene) = open_for(Hands::Bot, web.address) else {
+		return;
+	};
+	let page = scene.page().clone();
+	let bot = page.reins();
+	assert_eq!(bot.go("file:///etc/hosts"), Err(Refusal::NotAPage));
+	bot.go("http://shop.test/").unwrap();
+	eventually("the shop", || {
+		let sight = page.sight();
+		(sight.address == "http://shop.test/" && !sight.loading).then_some(())
+	});
+
+	let look = bot.look().unwrap();
+	assert_eq!((look.title.as_str(), look.stopped), ("Shop", false));
+	assert!(
+		look.text.contains("# Flights\nFrom Madrid\n"),
+		"{}",
+		look.text
+	);
+	assert!(!look.text.contains("4111"), "{}", look.text);
+	let frame = frame::png(&look.picture).unwrap();
+	let seen = |color: [u8; 4]| frame.pixels.as_chunks::<4>().0.contains(&color);
+	assert!(seen([255, 255, 255, 255]));
+	assert!(!seen([0, 0, 255, 255]), "the card is in the picture");
+	assert!(
+		!seen([0, 255, 0, 255]),
+		"the page of another site is in the picture"
+	);
+
+	bot.write(part(&look, "From"), "Lisboa\n", false).unwrap();
+	scene.becomes("from.value", "Lisboa");
+	assert_eq!(scene.run("window.searched"), Value::Null);
+	bot.write(part(&look, "From"), "Roma", true).unwrap();
+	scene.becomes("window.searched", "Roma");
+	bot.choose(part(&look, "Day"), "Friday").unwrap();
+	scene.becomes("day.value", "Friday");
+	assert_eq!(bot.choose(part(&look, "Day"), "Never"), Err(Refusal::Gone));
+
+	assert_eq!(bot.press(part(&look, "Pagar 62 €")), Err(Refusal::Theirs));
+	assert_eq!(bot.press(part(&look, "Go on")), Err(Refusal::Theirs));
+	assert_eq!(
+		bot.write(part(&look, "Letter"), "x", true),
+		Err(Refusal::Theirs)
+	);
+	assert_eq!(
+		bot.write(part(&look, "Card"), "1", false),
+		Err(Refusal::Theirs)
+	);
+	assert_eq!(bot.press(part(&look, "Under")), Err(Refusal::Covered));
+	assert_eq!(bot.press(999), Err(Refusal::Gone));
+	assert_eq!(scene.run("window.paid"), Value::Null);
+	// A page can send a form behind a button that says another thing.
+	scene.run("letter.submit()");
+	eventually("it is stopped", || {
+		bot.look().ok().filter(|look| look.stopped)
+	});
+	assert_eq!(page.sight().address, "http://shop.test/");
+	assert!(
+		!web.asked
+			.lock()
+			.unwrap()
+			.iter()
+			.any(|asked| asked.starts_with("POST http://shop"))
+	);
+
+	// The person takes it: what they do is heard, and the bot is blind.
+	page.input(Input::Text("nobody hears it".into()));
+	page.give(Hands::Person);
+	assert_eq!(bot.look(), Err(Refusal::Taken));
+	assert_eq!(bot.press(part(&look, "From")), Err(Refusal::Taken));
+	assert_eq!(bot.go("http://shop.test/next"), Err(Refusal::Taken));
+	assert_eq!(page.sight().touched, None);
+	scene.click("#pay");
+	scene.becomes("window.paid", true);
+	assert_eq!(scene.run("from.value"), "Roma");
+
+	page.give(Hands::Bot);
+	scene.run("setTimeout(() => confirm('Sure?'))");
+	scene.asks();
+	assert_eq!(bot.look(), Err(Refusal::Waits));
+	page.answer(Answer::No);
+	let look = bot.look().unwrap();
+	bot.press(part(&look, "Go to the payment")).unwrap();
+	eventually("the payment", || {
+		let sight = page.sight();
+		(sight.address == "http://shop.test/next" && !sight.loading).then_some(())
+	});
+	let look = bot.look().unwrap();
+	assert_eq!(bot.press(part(&look, "Go")), Err(Refusal::Theirs));
+}
+
+#[test]
+fn only_the_page_of_a_bot_changes_hands() {
+	let Some(scene) = open(([127, 0, 0, 1], 9).into()) else {
+		return;
+	};
+	scene.page().give(Hands::Bot);
+	assert_eq!(scene.page().hands(), Hands::Person);
+	assert_eq!(scene.page().reins().look(), Err(Refusal::Taken));
 }

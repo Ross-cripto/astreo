@@ -11,13 +11,19 @@ const APPS: [(&str, &str); 7] = [
 ];
 
 pub(super) fn all() -> Vec<(&'static str, PathBuf)> {
-	let folders = [Some("/Applications".into()), env::home_dir().map(|home| home.join("Applications"))];
+	let folders = [
+		Some("/Applications".into()),
+		env::home_dir().map(|home| home.join("Applications")),
+	];
 	let folders: Vec<PathBuf> = folders.into_iter().flatten().collect();
 	APPS.iter()
 		.flat_map(|(name, app)| {
-			folders
-				.iter()
-				.map(move |folder| (*name, folder.join(format!("{app}.app/Contents/MacOS/{app}"))))
+			folders.iter().map(move |folder| {
+				(
+					*name,
+					folder.join(format!("{app}.app/Contents/MacOS/{app}")),
+				)
+			})
 		})
 		.collect()
 }

@@ -7,6 +7,7 @@
 //! The browser runs outside the wall of the task, with its own sandbox up, and everything that its
 //! pages ask for goes to the proxy of that wall: a page reaches what its task reaches.
 
+mod control;
 mod find;
 mod frame;
 mod input;
@@ -30,6 +31,7 @@ use std::{
 
 use serde_json::json;
 
+pub use control::{Look, Refusal, Reins, Touch};
 pub use find::{Installed, installed};
 pub use frame::Frame;
 pub use input::{Input, Key, Modifiers, MouseButton, Spot};
@@ -54,6 +56,8 @@ pub struct Options {
 	/// How many pixels of the screen there are in one of the page.
 	pub scale: f32,
 	pub view: Viewport,
+	/// Who has the page first. Only the one of a bot can change hands.
+	pub hands: Hands,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,12 +86,7 @@ impl Browser {
 		let _ = std::fs::remove_dir_all(&downloads);
 		std::fs::create_dir_all(&downloads).map_err(folder)?;
 		let scale = options.scale.clamp(1., 4.);
-		let command = launch::command(
-			&options.program,
-			&options.profile,
-			options.way_out,
-			scale,
-		);
+		let command = launch::command(&options.program, &options.profile, options.way_out, scale);
 		let started = |error: io::Error| OpenError::Start(error.kind());
 		let (child, line, ear) = pipe::start(command).map_err(started)?;
 
@@ -97,8 +96,14 @@ impl Browser {
 			page: script(include_str!("page.js")),
 			world: script(include_str!("world.js")),
 		};
-		let (page, pictures) =
-			Page::new(line, scripts, downloads.clone(), scale, options.view);
+		let (page, pictures) = Page::new(
+			line,
+			scripts,
+			downloads.clone(),
+			scale,
+			options.view,
+			options.hands,
+		);
 		let mut browser = Self {
 			page: page.clone(),
 			child,

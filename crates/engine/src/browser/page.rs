@@ -14,6 +14,7 @@ use async_channel::{Receiver, Sender};
 use serde_json::{Value, json};
 
 use super::{
+	control::{Refusal, Touch},
 	frame::{self, Frame},
 	input::{Input, Key, MouseButton, Spot},
 	pipe::{CallError, Heard, Line, lock},
@@ -68,6 +69,8 @@ pub struct Sight {
 	pub asks: Option<Asks>,
 	/// What is under the pointer while the person points at something.
 	pub pointed: Option<Arc<Pointed>>,
+	/// What the bot that has the page touched last.
+	pub touched: Option<Touch>,
 	pub downloads: Vec<Download>,
 	pub trouble: Option<Trouble>,
 }
@@ -75,14 +78,25 @@ pub struct Sight {
 /// What the page waits for. In a browser with a window, it would be a window of its own.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asks {
-	Alert { text: String },
-	Confirm { text: String },
-	Prompt { text: String, value: String },
+	Alert {
+		text: String,
+	},
+	Confirm {
+		text: String,
+	},
+	Prompt {
+		text: String,
+		value: String,
+	},
 	/// It has something unsaved and the person is leaving.
 	Leave,
 	List(List),
-	Color { value: String },
-	Files { several: bool },
+	Color {
+		value: String,
+	},
+	Files {
+		several: bool,
+	},
 }
 
 /// The options of a field where one is chosen.
@@ -152,6 +166,10 @@ pub struct Page {
 	scripts: Scripts,
 	downloads: PathBuf,
 	scale: f32,
+	/// It is the page of a bot, now or when the person gives it back.
+	of_bot: bool,
+	/// Held by whoever acts as the bot, so the page doesn't change hands in the middle.
+	acting: Mutex<()>,
 }
 
 pub(super) struct Picture {
@@ -170,6 +188,10 @@ pub(super) struct Scripts {
 struct State {
 	sight: Sight,
 	hands: Hands,
+	/// How many times the page changed hands.
+	turn: u64,
+	/// The bot was stopped from sending a form, and it doesn't know yet.
+	stopped: bool,
 	/// What is open, the last one on screen: a page can open another that closes by itself.
 	tabs: Vec<Tab>,
 	view: Viewport,
@@ -181,7 +203,10 @@ struct State {
 	pressed: Spot,
 	asked_by: Option<AskedBy>,
 	flows: [Flow; 3],
-	pointing: bool,
+	/// Where the person points.
+	pointing: Option<Spot>,
+	/// The browser is saying what is at some place.
+	looking: bool,
 	copied: Option<String>,
 }
 
@@ -246,13 +271,16 @@ impl Page {
 		downloads: PathBuf,
 		scale: f32,
 		view: Viewport,
+		hands: Hands,
 	) -> (Arc<Self>, mpsc::Receiver<Picture>) {
 		let (pictures, taken) = mpsc::channel();
 		let page = Arc::new(Self {
 			line,
 			state: Mutex::new(State {
 				sight: Sight::default(),
-				hands: Hands::default(),
+				hands,
+				turn: 0,
+				stopped: false,
 				tabs: Vec::new(),
 				view,
 				shown: false,
@@ -261,7 +289,8 @@ impl Page {
 				pressed: Spot::default(),
 				asked_by: None,
 				flows: Default::default(),
-				pointing: false,
+				pointing: None,
+				looking: false,
 				copied: None,
 			}),
 			frame: Mutex::default(),
@@ -270,8 +299,36 @@ impl Page {
 			scripts,
 			downloads,
 			scale,
+			of_bot: hands == Hands::Bot,
+			acting: Mutex::default(),
 		});
 		(page, taken)
+	}
+
+	/// One that no browser moves, with its picture in PNG.
+	#[cfg(feature = "sample")]
+	pub(crate) fn still(picture: &[u8], scale: f32, hands: Hands, sight: Sight) -> Arc<Self> {
+		let scripts = Scripts {
+			page: String::new(),
+			world: String::new(),
+		};
+		let view = Viewport {
+			width: 1,
+			height: 1,
+			phone: false,
+			dark: true,
+		};
+		let (page, _) = Self::new(
+			Line::to_nobody(),
+			scripts,
+			PathBuf::new(),
+			scale,
+			view,
+			hands,
+		);
+		lock(&page.state).sight = sight;
+		*lock(&page.frame) = super::frame::png(picture);
+		page
 	}
 
 	pub(super) fn is_there(&self) -> bool {
@@ -322,9 +379,55 @@ impl Page {
 		lock(&self.state).hands
 	}
 
-	pub(super) fn give(&self, hands: Hands) {
-		lock(&self.state).hands = hands;
+	/// Gives the page to the person or to its bot. Who had it can't do anything more with it.
+	pub fn give(&self, hands: Hands) {
+		if !self.of_bot {
+			return;
+		}
+		let _acting = lock(&self.acting);
+		let mut state = lock(&self.state);
+		if state.hands == hands {
+			return;
+		}
+		state.hands = hands;
+		state.turn += 1;
+		state.sight.touched = None;
+		drop(state);
 		self.changed();
+	}
+
+	/// Which turn of the bot it is, if it has the page and, with one given, if it is still that one.
+	pub(super) fn bot_turn(&self, turn: Option<u64>) -> Result<u64, Refusal> {
+		let state = lock(&self.state);
+		let same = turn.is_none_or(|turn| turn == state.turn);
+		if state.hands == Hands::Bot && same {
+			Ok(state.turn)
+		} else {
+			Err(Refusal::Taken)
+		}
+	}
+
+	/// Does something as the bot, whole or not at all. It must not wait for the browser.
+	pub(super) fn as_bot<T>(
+		self: &Arc<Self>,
+		turn: u64,
+		act: impl FnOnce(&Arc<Self>) -> T,
+	) -> Result<T, Refusal> {
+		let _acting = lock(&self.acting);
+		self.bot_turn(Some(turn))?;
+		Ok(act(self))
+	}
+
+	/// Whether the bot tried to send a form since the last time this was asked.
+	pub(super) fn take_stopped(&self) -> bool {
+		mem::take(&mut lock(&self.state).stopped)
+	}
+
+	pub(super) fn touched_by_bot(&self, turn: u64, touch: Option<Touch>) -> Result<(), Refusal> {
+		self.bot_turn(Some(turn))?;
+		lock(&self.state).sight.touched = touch;
+		self.changed();
+		Ok(())
 	}
 
 	pub fn resize(self: &Arc<Self>, view: Viewport) {
@@ -398,7 +501,10 @@ impl Page {
 					return;
 				};
 				let at = history["currentIndex"].as_i64().unwrap_or_default() + by;
-				match usize::try_from(at).ok().and_then(|at| history["entries"].get(at)) {
+				match usize::try_from(at)
+					.ok()
+					.and_then(|at| history["entries"].get(at))
+				{
 					Some(entry) => page.line.send(
 						&of,
 						"Page.navigateToHistoryEntry",
@@ -554,7 +660,8 @@ impl Page {
 					Answer::Yes(Some(color)) => format!("astreo.color({})", Value::from(color)),
 					_ => return,
 				};
-				let script = json!({"expression": script, "contextId": context, "userGesture": true});
+				let script =
+					json!({"expression": script, "contextId": context, "userGesture": true});
 				self.line.send(&session, "Runtime.evaluate", script);
 			}
 		}
@@ -563,24 +670,42 @@ impl Page {
 	/// Starts or stops following the pointer to tell what is under it.
 	pub fn point(self: &Arc<Self>, at: Option<Spot>) {
 		let mut state = lock(&self.state);
-		state.pointing = at.is_some();
-		let Some(at) = at else {
-			if state.sight.pointed.take().is_some() {
+		state.pointing = at;
+		match at {
+			Some(at) if !state.looking => {
+				state.looking = true;
 				drop(state);
-				self.changed();
+				self.look_under(at);
 			}
-			return;
-		};
-		drop(state);
+			Some(_) => {}
+			None => {
+				if state.sight.pointed.take().is_some() {
+					drop(state);
+					self.changed();
+				}
+			}
+		}
+	}
+
+	fn look_under(self: &Arc<Self>, at: Spot) {
 		let page = self.clone();
 		self.in_page(point::under(at), move |found| {
-			let found = found.ok().and_then(|found| point::read(&found));
+			let pointed = found.ok().and_then(|found| point::read(&found));
 			let mut state = lock(&page.state);
-			let pointed = found.map(Arc::new);
-			if state.pointing && state.sight.pointed != pointed {
+			// The pointer may have gone on meanwhile.
+			let next = state.pointing.filter(|last| *last != at);
+			state.looking = next.is_some();
+			let pointed = pointed.map(Arc::new);
+			let new = state.pointing.is_some() && state.sight.pointed != pointed;
+			if new {
 				state.sight.pointed = pointed;
-				drop(state);
+			}
+			drop(state);
+			if new {
 				page.changed();
+			}
+			if let Some(next) = next {
+				page.look_under(next);
 			}
 		});
 	}
@@ -596,7 +721,8 @@ impl Page {
 		let mut pointed = point::read(&told.recv_timeout(wait).ok()?.ok()?)?;
 		let session = lock(&self.state).top()?;
 		// Only the world of the page knows what its framework notes in it.
-		let script = json!({"expression": point::source(at), "returnByValue": true, "silent": true});
+		let script =
+			json!({"expression": point::source(at), "returnByValue": true, "silent": true});
 		if let Ok(found) = self.line.call(&session, "Runtime.evaluate", script, wait) {
 			point::add_source(&mut pointed, &found["result"]["value"], project);
 		}
@@ -664,13 +790,14 @@ impl Page {
 		script: String,
 		done: impl FnOnce(Result<Value, CallError>) + Send + 'static,
 	) {
-		let state = lock(&self.state);
-		let Some(top) = state.tabs.last() else {
+		let top = lock(&self.state)
+			.tabs
+			.last()
+			.map(|top| (top.session.clone(), top.target.clone()));
+		let Some((session, target)) = top else {
 			return done(Err(CallError::Ended));
 		};
-		let session = top.session.clone();
-		let world = json!({"frameId": top.target, "worldName": WORLD});
-		drop(state);
+		let world = json!({"frameId": target, "worldName": WORLD});
 		let page = self.clone();
 		let of = session.clone();
 		// It gives the one that is there, which changes with each page that loads.
@@ -683,15 +810,16 @@ impl Page {
 					"returnByValue": true,
 					"awaitPromise": true,
 				});
-				page.line.ask(&of, "Runtime.evaluate", script, move |found| {
-					done(found.and_then(|mut found| {
-						if found.get("exceptionDetails").is_some() {
-							let why = found["exceptionDetails"].to_string();
-							return Err(CallError::Refused(why));
-						}
-						Ok(found["result"]["value"].take())
-					}));
-				});
+				page.line
+					.ask(&of, "Runtime.evaluate", script, move |found| {
+						done(found.and_then(|mut found| {
+							if found.get("exceptionDetails").is_some() {
+								let why = found["exceptionDetails"].to_string();
+								return Err(CallError::Refused(why));
+							}
+							Ok(found["result"]["value"].take())
+						}));
+					});
 			}
 		};
 		self.line
@@ -720,6 +848,11 @@ impl Page {
 			let flow = &mut state.flows[stream as usize];
 			flow.busy = false;
 			let next = flow.next.take();
+			if matches!(stream, Stream::Size) && next.is_none() && state.cast != Cast::Off {
+				// The browser can forget to send the picture with the new size.
+				let cast = state.cast;
+				page.cast(&mut state, cast);
+			}
 			drop(state);
 			if let Some(next) = next {
 				page.stream(stream, next);
@@ -816,6 +949,19 @@ impl Page {
 					self.ask_person(Asks::Files { several }, AskedBy::Files { session, node });
 				}
 			}
+			"Fetch.requestPaused" => {
+				let method = params["request"]["method"].as_str().unwrap_or_default();
+				let request = &params["requestId"];
+				let mut state = lock(&self.state);
+				if state.hands == Hands::Person || ["GET", "HEAD"].contains(&method) {
+					let go_on = json!({"requestId": request});
+					return self.line.send(&session, "Fetch.continueRequest", go_on);
+				}
+				// It is a form that sends what it has, however it was made to.
+				state.stopped = true;
+				let stop = json!({"requestId": request, "errorReason": "Aborted"});
+				self.line.send(&session, "Fetch.failRequest", stop);
+			}
 			"Runtime.bindingCalled" => self.page_tells(session, &params),
 			"Browser.downloadWillBegin" => {
 				let (id, name) = (text(&params["guid"]), short(&params["suggestedFilename"]));
@@ -900,9 +1046,16 @@ impl Page {
 			"Page.setInterceptFileChooserDialog",
 			json!({"enabled": true}),
 		);
+		if self.of_bot {
+			let pages = json!([{"resourceType": "Document", "requestStage": "Request"}]);
+			send("Fetch.enable", json!({"patterns": pages}));
+		}
 		if kind == "page" {
 			send("Inspector.enable", json!({}));
-			send("Emulation.setFocusEmulationEnabled", json!({"enabled": true}));
+			send(
+				"Emulation.setFocusEmulationEnabled",
+				json!({"enabled": true}),
+			);
 			let mut state = lock(&self.state);
 			let (view, before) = (state.view, state.top());
 			send("Emulation.setDeviceMetricsOverride", metrics(view));
@@ -964,6 +1117,7 @@ impl Page {
 		state.asked_by = None;
 		state.sight.caret = None;
 		state.sight.pointed = None;
+		state.sight.touched = None;
 		state.flows = Default::default();
 		state.refresh();
 		state.cast = Cast::Off;
@@ -1009,6 +1163,7 @@ impl Page {
 				}
 				state.sight.caret = None;
 				state.sight.pointed = None;
+				state.sight.touched = None;
 				state.sight.pointer = "".into();
 			}
 		}
@@ -1055,7 +1210,18 @@ impl Page {
 			AskedBy::Script { session, .. } => session,
 		};
 		// A frame of another site has a session of its own, which isn't in the list.
-		let hidden = state.tabs.iter().rev().skip(1).any(|tab| tab.session == *session);
+		let hidden = state
+			.tabs
+			.iter()
+			.rev()
+			.skip(1)
+			.any(|tab| tab.session == *session);
+		// A bot has other ways for these, and files are not its to give.
+		let of_person = matches!(
+			asks,
+			Asks::List(_) | Asks::Color { .. } | Asks::Files { .. }
+		);
+		let hidden = hidden || (of_person && state.hands == Hands::Bot);
 		let before = (state.sight.asks.take(), state.asked_by.take());
 		if hidden {
 			(state.sight.asks, state.asked_by) = before;
@@ -1177,7 +1343,12 @@ impl Page {
 
 	fn downloaded(&self, id: &str, file: Option<PathBuf>) {
 		let mut state = lock(&self.state);
-		if let Some(known) = state.sight.downloads.iter_mut().find(|known| known.id == id) {
+		if let Some(known) = state
+			.sight
+			.downloads
+			.iter_mut()
+			.find(|known| known.id == id)
+		{
 			known.failed = file.is_none();
 			known.file = file;
 			drop(state);
@@ -1185,13 +1356,18 @@ impl Page {
 		}
 	}
 
+	/// Starting to send them also sends the one there is now.
 	fn cast(&self, state: &mut State, cast: Cast) {
-		state.cast = cast;
+		let before = mem::replace(&mut state.cast, cast);
 		let Some(session) = state.top() else {
 			return;
 		};
+		if before != Cast::Off {
+			// It doesn't change how it sends them while it does.
+			self.line.send(&session, "Page.stopScreencast", json!({}));
+		}
 		if cast == Cast::Off {
-			return self.line.send(&session, "Page.stopScreencast", json!({}));
+			return;
 		}
 		let mut options = json!({"maxWidth": 16384, "maxHeight": 16384});
 		if cast == Cast::Quick {
@@ -1279,8 +1455,12 @@ impl State {
 pub(super) fn web_address(address: &str) -> Option<String> {
 	let address = address.trim();
 	let (scheme, rest) = address.split_once("://")?;
-	let web = ["http", "https"].iter().any(|web| scheme.eq_ignore_ascii_case(web));
-	let clean = !address.chars().any(|letter| letter.is_control() || letter.is_whitespace());
+	let web = ["http", "https"]
+		.iter()
+		.any(|web| scheme.eq_ignore_ascii_case(web));
+	let clean = !address
+		.chars()
+		.any(|letter| letter.is_control() || letter.is_whitespace());
 	(web && clean && !rest.is_empty()).then(|| address.to_owned())
 }
 
@@ -1295,7 +1475,11 @@ fn metrics(view: Viewport) -> Value {
 }
 
 fn click(kind: &str, at: Spot, button: MouseButton, clicks: usize, modifiers: u8) -> Value {
-	let held = if kind == "mousePressed" { button.bit() } else { 0 };
+	let held = if kind == "mousePressed" {
+		button.bit()
+	} else {
+		0
+	};
 	json!({
 		"type": kind,
 		"x": at.x,

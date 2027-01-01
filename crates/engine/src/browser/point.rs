@@ -8,7 +8,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{input::Spot, page::{Area, area}};
+use super::{
+	input::Spot,
+	page::{Area, area},
+};
 
 /// Something of the page that the person points at.
 ///
@@ -190,7 +193,10 @@ impl Pointed {
 		};
 		let file = folder.join(format!("pointed-{:08x}.png", super::unique() as u32));
 		// It never goes through a link that was waiting there.
-		let mut new = fs::File::options().write(true).create_new(true).open(&file)?;
+		let mut new = fs::File::options()
+			.write(true)
+			.create_new(true)
+			.open(&file)?;
 		new.write_all(picture)?;
 		Ok(Some(file))
 	}
@@ -210,7 +216,13 @@ mod tests {
 		for known in ["/src/App.tsx", "src/App.tsx", whole.to_str().unwrap()] {
 			assert_eq!(inside(known).as_deref(), Some("src/App.tsx"), "{known}");
 		}
-		for other in ["/etc/hosts", "../secret", "/src/Other.tsx", "src/../../x", ""] {
+		for other in [
+			"/etc/hosts",
+			"../secret",
+			"/src/Other.tsx",
+			"src/../../x",
+			"",
+		] {
 			assert_eq!(inside(other), None, "{other}");
 		}
 	}

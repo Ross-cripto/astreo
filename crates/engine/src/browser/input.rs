@@ -120,7 +120,12 @@ impl Key {
 			_ if plain => self.text.as_deref(),
 			_ => None,
 		};
-		event["type"] = if text.is_some() { "keyDown" } else { "rawKeyDown" }.into();
+		event["type"] = if text.is_some() {
+			"keyDown"
+		} else {
+			"rawKeyDown"
+		}
+		.into();
 		event["autoRepeat"] = held.into();
 		if let Some(text) = text {
 			event["text"] = text.into();

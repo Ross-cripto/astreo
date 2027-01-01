@@ -43,7 +43,15 @@ impl Scene {
 		for arguments in [
 			&["init", "-q"][..],
 			&["add", "."],
-			&["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "one"],
+			&[
+				"-c",
+				"user.name=a",
+				"-c",
+				"user.email=a@b",
+				"commit",
+				"-qm",
+				"one",
+			],
 		] {
 			let mut git = Process::new("git");
 			let done = git.args(arguments).current_dir(&project).status();
@@ -74,7 +82,10 @@ impl Scene {
 		let change = move |state: &mut State| {
 			state.change_task(task, |task| task.branch = Some(copy.branch));
 		};
-		engine.inbox.try_send(Message::Apply(Box::new(change))).unwrap();
+		engine
+			.inbox
+			.try_send(Message::Apply(Box::new(change)))
+			.unwrap();
 		Self {
 			engine,
 			updates,

@@ -12,6 +12,7 @@ mod project_summary;
 mod project_tasks;
 #[cfg(test)]
 mod tests;
+mod web;
 
 pub use audit::{audit, facts};
 pub use board::empty_board;
@@ -22,6 +23,7 @@ pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
+pub use web::{flights, payment, pointed, web, web_at};
 
 use std::{
 	collections::HashMap,
@@ -59,6 +61,7 @@ pub fn data(now: SystemTime) -> Data {
 		agents: agents::sample(now),
 		board: Default::default(),
 		code: browse::code(now),
+		webs: HashMap::new(),
 	};
 	board::add(&mut data, now);
 	data

@@ -191,9 +191,9 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 				None => word.clone(),
 			})
 			.collect();
-		let (program, arguments) = words.split_first().ok_or_else(|| {
-			End::Trouble(WebTrouble::Start(io::ErrorKind::InvalidInput))
-		})?;
+		let (program, arguments) = words
+			.split_first()
+			.ok_or_else(|| End::Trouble(WebTrouble::Start(io::ErrorKind::InvalidInput)))?;
 		let folder = self.folder(run).map_err(trouble)?;
 		// A program of the project is found from where it starts.
 		let program = if program.contains('/') && !program.starts_with('/') {
@@ -324,7 +324,11 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 		while self.browser.is_none() {
 			self.hear(Duration::from_secs(60))?;
 		}
-		let scheme = if talk == Talk::Secure { "https" } else { "http" };
+		let scheme = if talk == Talk::Secure {
+			"https"
+		} else {
+			"http"
+		};
 		let address = format!("{scheme}://localhost:{port}");
 		if let Some(browser) = &self.browser {
 			// It is an address of the web: it was just written.
@@ -332,13 +336,21 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 		}
 		let outside = self.ground.wall.reach(port).ok();
 		let outside = outside.map(|at| format!("{scheme}://localhost:{}", at.port()));
-		self.show(WebStage::On(Served { address, outside }))
+		self.show(WebStage::On(Served {
+			address,
+			outside,
+			folder: self.ground.folder.clone(),
+		}))
 	}
 
 	/// Until the server ends.
 	fn stay(&mut self, port: u16) -> Result<(), End> {
 		const LONG: Duration = Duration::from_secs(24 * 3600);
-		let mut wait = if self.program.is_some() { LONG } else { 8 * LOOK };
+		let mut wait = if self.program.is_some() {
+			LONG
+		} else {
+			8 * LOOK
+		};
 		loop {
 			let note = self.hear(wait)?;
 			if matches!(note, Some(Note::Silent)) {
@@ -547,7 +559,8 @@ impl Drop for Program {
 		// Nothing is left of it if this fails.
 		let _ = kill_process_group(self.group, Signal::TERM);
 		let until = Instant::now() + GOODBYE;
-		let is_silent = |reads: &Option<JoinHandle<()>>| reads.as_ref().is_none_or(JoinHandle::is_finished);
+		let is_silent =
+			|reads: &Option<JoinHandle<()>>| reads.as_ref().is_none_or(JoinHandle::is_finished);
 		while Instant::now() < until && !(self.has_ended() && is_silent(&self.reads)) {
 			thread::sleep(Duration::from_millis(20));
 		}
@@ -590,7 +603,8 @@ mod tests {
 
 	#[test]
 	fn a_line_is_read_without_its_colours() {
-		let line = "\x1b[2K\x1b[1G  \x1b[32m➜\x1b[39m  Local:\x1b]8;;http://x\x07 here\x1b]8;;\x07\r\n";
+		let line =
+			"\x1b[2K\x1b[1G  \x1b[32m➜\x1b[39m  Local:\x1b]8;;http://x\x07 here\x1b]8;;\x07\r\n";
 		assert_eq!(plain(line), "  ➜  Local: here");
 		assert_eq!(plain("10%\r 20%\r 30%\n"), " 30%");
 	}
@@ -599,8 +613,14 @@ mod tests {
 	fn the_port_with_a_page_wins() {
 		let page = b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n";
 		assert_eq!(read(page), Talk::Page);
-		assert_eq!(read(b"HTTP/1.1 302 Found\r\nLocation: /in\r\n\r\n"), Talk::Page);
-		assert_eq!(read(b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n\r\n"), Talk::Http);
+		assert_eq!(
+			read(b"HTTP/1.1 302 Found\r\nLocation: /in\r\n\r\n"),
+			Talk::Page
+		);
+		assert_eq!(
+			read(b"HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n\r\n"),
+			Talk::Http
+		);
 		assert_eq!(read(b"\x15\x03\x01"), Talk::Secure);
 		assert_eq!(read(b"220 mail"), Talk::Nothing);
 

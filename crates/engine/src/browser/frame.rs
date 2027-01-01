@@ -41,7 +41,7 @@ fn jpeg(bytes: &[u8]) -> Option<Frame> {
 	whole(width as u32, height as u32, pixels)
 }
 
-fn png(bytes: &[u8]) -> Option<Frame> {
+pub(super) fn png(bytes: &[u8]) -> Option<Frame> {
 	let mut decoder = png::Decoder::new(Cursor::new(bytes));
 	decoder.set_transformations(png::Transformations::ALPHA | png::Transformations::STRIP_16);
 	// It comes from a pipe and not from a disk that could have damaged it.
@@ -57,6 +57,21 @@ fn png(bytes: &[u8]) -> Option<Frame> {
 		pixel.swap(0, 2);
 	}
 	whole(info.width, info.height, pixels)
+}
+
+pub(super) fn to_png(frame: &Frame) -> Option<Vec<u8>> {
+	let mut pixels = frame.pixels.clone();
+	for pixel in pixels.as_chunks_mut::<4>().0 {
+		pixel.swap(0, 2);
+	}
+	let mut file = Cursor::new(Vec::new());
+	let mut encoder = png::Encoder::new(&mut file, frame.width, frame.height);
+	encoder.set_color(png::ColorType::Rgba);
+	encoder.set_compression(png::Compression::Fast);
+	let mut writer = encoder.write_header().ok()?;
+	writer.write_image_data(&pixels).ok()?;
+	writer.finish().ok()?;
+	Some(file.into_inner())
 }
 
 fn whole(width: u32, height: u32, pixels: Vec<u8>) -> Option<Frame> {

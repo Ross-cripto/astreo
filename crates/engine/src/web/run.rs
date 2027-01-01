@@ -29,7 +29,9 @@ impl fmt::Display for Run {
 			if index > 0 {
 				out.write_str(" ")?;
 			}
-			if !word.is_empty() && !word.contains(|c: char| c.is_whitespace() || "'\"\\".contains(c)) {
+			if !word.is_empty()
+				&& !word.contains(|c: char| c.is_whitespace() || "'\"\\".contains(c))
+			{
 				out.write_str(word)?;
 			} else {
 				write!(out, "'{}'", word.replace('\'', r"'\''"))?;
@@ -322,12 +324,18 @@ impl Folder<'_> {
 				self.has("index.php") && !self.has("artisan"),
 				"php -S 127.0.0.1:$PORT",
 			),
-			(self.has("mix.exs") && self.is_there("assets"), "mix phx.server"),
+			(
+				self.has("mix.exs") && self.is_there("assets"),
+				"mix phx.server",
+			),
 			(self.has("Trunk.toml"), "trunk serve"),
 			(self.has("Dioxus.toml"), "dx serve"),
 			(of_web.iter().any(|name| cargo.contains(name)), "cargo run"),
 			(self.has("go.mod") && self.has("main.go"), "go run ."),
-			(self.has("hugo.toml") || self.has("hugo.yaml"), "hugo server"),
+			(
+				self.has("hugo.toml") || self.has("hugo.yaml"),
+				"hugo server",
+			),
 			(self.has("gradlew") && java, "./gradlew bootRun"),
 			(self.has("pom.xml") && java, "mvn spring-boot:run"),
 		];
@@ -384,9 +392,22 @@ mod tests {
 		let words = |text: &str| Run::read(text).map(|run| run.words);
 		assert_eq!(
 			words(r#" npm  run dev -- --name "two words" 'it''s' a\ b "" "#).unwrap(),
-			["npm", "run", "dev", "--", "--name", "two words", "its", "a b", ""]
+			[
+				"npm",
+				"run",
+				"dev",
+				"--",
+				"--name",
+				"two words",
+				"its",
+				"a b",
+				""
+			]
 		);
-		assert_eq!(words("PORT=1 npm start").unwrap(), ["env", "PORT=1", "npm", "start"]);
+		assert_eq!(
+			words("PORT=1 npm start").unwrap(),
+			["env", "PORT=1", "npm", "start"]
+		);
 		assert_eq!(words("  "), None);
 		assert_eq!(words("npm 'run"), None);
 		let run = Run::read(r#"a 'b c' "d'e" '' "#).unwrap();

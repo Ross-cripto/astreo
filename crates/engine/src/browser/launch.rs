@@ -62,9 +62,21 @@ pub(super) fn command(program: &Path, profile: &Path, way_out: SocketAddr, scale
 	folder.push(profile);
 	command.arg(folder);
 	// A proxy or keys of the person that are in the environment are not for it.
-	let keep = ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "PATH", "XDG_RUNTIME_DIR"];
+	let keep = [
+		"HOME",
+		"USER",
+		"LOGNAME",
+		"LANG",
+		"LC_ALL",
+		"TMPDIR",
+		"PATH",
+		"XDG_RUNTIME_DIR",
+	];
 	command.env_clear();
-	command.envs(keep.iter().filter_map(|name| Some((name, std::env::var_os(name)?))));
+	command.envs(
+		keep.iter()
+			.filter_map(|name| Some((name, std::env::var_os(name)?))),
+	);
 	command
 }
 
