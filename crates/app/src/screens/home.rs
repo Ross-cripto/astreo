@@ -1,7 +1,6 @@
 //! Where a task starts: what to do, in which project and with which agent.
 
 pub mod empty_project;
-pub mod not_started;
 pub mod starter;
 
 use std::sync::Arc;

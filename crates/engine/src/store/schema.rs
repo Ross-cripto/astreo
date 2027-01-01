@@ -62,14 +62,21 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	) WITHOUT ROWID;",
-	// What a task starts with, and what is being written for a project and is not a task yet.
-	"CREATE TABLE starts (
-		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
-		base TEXT NOT NULL,
-		model TEXT,
-		copy TEXT
+	// The agents the person uses, and the tools whose agents may be read.
+	"CREATE TABLE specialists (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		data TEXT NOT NULL
 	);
-	CREATE TABLE drafts (
+	CREATE TABLE agent_sources (
+		tool TEXT PRIMARY KEY
+	) WITHOUT ROWID;",
+	"CREATE TABLE places (
+		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
+	"CREATE TABLE side_by_side (id INTEGER PRIMARY KEY CHECK (id = 0), value TEXT NOT NULL);",
+	// What is being written for a project and is not a task yet.
+	"CREATE TABLE drafts (
 		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
 		text TEXT NOT NULL
 	);",

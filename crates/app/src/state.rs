@@ -8,8 +8,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Available, Bases, BotId, Changes, Command, Conversation, Engine, Failure, Project, ProjectId,
-	Settings, StartFailure, Task, TaskId, Update, World,
+	Agents, Available, Bases, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure,
+	GitError, Project, ProjectId, Settings, Task, TaskId, Update, World,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -22,7 +22,11 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	desks: HashMap<TaskId, Arc<Desk>>,
 	pub settings: Arc<Settings>,
+	pub agents: Arc<Agents>,
+	/// Empty until a screen asks for it.
+	pub board: Arc<Board>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -42,9 +46,9 @@ pub struct AppState {
 	home_project: Option<ProjectId>,
 	/// What is being written for each project, which is not a task yet.
 	drafts: HashMap<ProjectId, String>,
-	bases: HashMap<ProjectId, Result<Bases, StartFailure>>,
+	bases: HashMap<ProjectId, Result<Bases, GitError>>,
 	/// The agents of this computer, once the engine has looked.
-	pub agents: Option<Arc<[Available]>>,
+	pub available: Option<Arc<[Available]>>,
 	/// What is being said to add a project, when a bot does it.
 	pub adding: Option<Arc<Adding>>,
 	/// What the times on screen count from. It moves on its own.
@@ -130,7 +134,11 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	/// Its agent is not as it was.
+	Desk(TaskId),
 	Settings,
+	Agents,
+	Board,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -183,12 +191,17 @@ impl AppState {
 			}
 		})
 		.detach();
+		// Nothing that runs in a task is left behind.
+		cx.on_app_quit(|state, _| state.engine.close()).detach();
 		Self {
 			engine,
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			desks: HashMap::new(),
 			settings: Arc::default(),
+			agents: Arc::default(),
+			board: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -201,7 +214,7 @@ impl AppState {
 			home_project: None,
 			drafts: HashMap::new(),
 			bases: HashMap::new(),
-			agents: None,
+			available: None,
 			adding: None,
 			now: SystemTime::now(),
 		}
@@ -222,9 +235,21 @@ impl AppState {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
 			}
+			Update::Desk(task, desk) => {
+				self.desks.insert(task, desk);
+				cx.emit(Changed::Desk(task));
+			}
 			Update::Settings(settings) => {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
+			}
+			Update::Agents(agents) => {
+				self.agents = agents;
+				cx.emit(Changed::Agents);
+			}
+			Update::Board(board) => {
+				self.board = board;
+				cx.emit(Changed::Board);
 			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
@@ -242,8 +267,8 @@ impl AppState {
 				self.bases.insert(project, bases);
 				cx.emit(Changed::Start);
 			}
-			Update::Agents(agents) => {
-				self.agents = Some(agents);
+			Update::Available(agents) => {
+				self.available = Some(agents);
 				cx.emit(Changed::Start);
 			}
 		}
@@ -312,6 +337,10 @@ impl AppState {
 		self.conversations.get(&task).cloned().unwrap_or_default()
 	}
 
+	pub fn desk(&self, task: TaskId) -> Arc<Desk> {
+		self.desks.get(&task).cloned().unwrap_or_default()
+	}
+
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
 	}
@@ -377,7 +406,7 @@ impl AppState {
 	}
 
 	/// The branches a task of a project can start from, once the engine has looked.
-	pub fn bases(&self, project: ProjectId) -> Option<&Result<Bases, StartFailure>> {
+	pub fn bases(&self, project: ProjectId) -> Option<&Result<Bases, GitError>> {
 		self.bases.get(&project)
 	}
 

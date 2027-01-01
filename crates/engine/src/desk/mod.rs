@@ -1,0 +1,761 @@
+//! A task at work: its copy of the project, the wall around it, and the session of its agent inside.
+//!
+//! What the person says starts all of it, in this order, and each step that fails leaves the task
+//! stopped with its [`Halt`]. Nothing of an agent ever runs without the wall.
+
+mod bring;
+#[cfg(test)]
+mod tests;
+
+use std::{
+	collections::HashMap,
+	mem,
+	path::{Path, PathBuf},
+	sync::Arc,
+	thread::{self, JoinHandle},
+	time::SystemTime,
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, Task,
+	TaskId, TaskState, Ticks, Update, Watching, WorkCopy,
+	agent::{
+		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
+		Start,
+	},
+	engine::State,
+	sandbox::{Enclosure, WallError},
+};
+
+use bring::{Brought, Folders, Job, bring};
+
+/// How the agent of a task is right now: what its conversation does not say.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Desk {
+	pub now: Now,
+	/// How to draw the open question of the conversation, while the agent waits for its answer.
+	pub ask: Option<Ask>,
+	pub mode: Mode,
+	/// The id of the one in use. Its name is in the conversation.
+	pub model: Option<Arc<str>>,
+	/// Empty until the agent has started once.
+	pub models: Arc<[Model]>,
+	/// How many messages the agent has not received.
+	pub unsent: usize,
+	/// Why it did not start. It is tried again with the next message, or with a retry.
+	pub halt: Option<Halt>,
+}
+
+impl Default for Desk {
+	fn default() -> Self {
+		Self {
+			now: Now::Gone { trouble: None },
+			ask: None,
+			mode: Mode::default(),
+			model: None,
+			models: Arc::default(),
+			unsent: 0,
+			halt: None,
+		}
+	}
+}
+
+/// What a task needs to start and is not there.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Halt {
+	/// Its copy of the project could not be made, or found.
+	Copy(GitError),
+	/// The agent is not in this computer, or is not one that Astreo can work with.
+	Agent(FindError),
+	Adapter(AdapterError),
+	/// The wall did not go up, and without it nothing runs.
+	Wall(WallError),
+}
+
+/// What a task has to remember to go on another day.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Kept {
+	copy: Option<WorkCopy>,
+	session: Option<Arc<str>>,
+	mode: Mode,
+	model: Option<Arc<str>>,
+	/// What the copy is made from.
+	base: Option<crate::Start>,
+	/// How many of the last messages of the person the agent never received.
+	unsent: usize,
+	/// What was answered with no agent at work, until one has it.
+	answers: Vec<(QuestionId, String)>,
+}
+
+/// The places of the tasks that were opened, or had something said to them.
+#[derive(Default)]
+pub(crate) struct Places {
+	/// Without it nothing starts: what is said only goes to the conversation.
+	tools: Option<Tools>,
+	pub(crate) of: HashMap<TaskId, Place>,
+	turns: u64,
+	/// What is still ending, which goes before the engine does.
+	ending: Vec<JoinHandle<()>>,
+}
+
+impl Places {
+	/// `data` is the folder of Astreo.
+	pub(crate) fn new(data: &Path) -> Self {
+		Self {
+			tools: Some(Tools {
+				data: data.to_owned(),
+				bring,
+			}),
+			..Self::default()
+		}
+	}
+
+	/// Ending what is behind a wall takes a moment, which nobody has to wait for.
+	fn end(&mut self, what: impl Send + 'static) {
+		self.ending.retain(|thread| !thread.is_finished());
+		self.ending.push(thread::spawn(move || drop(what)));
+	}
+}
+
+struct Tools {
+	data: PathBuf,
+	bring: fn(&Job) -> Result<Brought, Halt>,
+}
+
+pub(crate) struct Place {
+	/// Which start this is: what an older one finds out is for nobody. It is 0 when there is none.
+	turn: u64,
+	stage: Stage,
+	watch: Watch,
+	desk: Arc<Desk>,
+	pub(crate) kept: Kept,
+	/// What of it is in the database.
+	pub(crate) saved: Kept,
+}
+
+enum Stage {
+	Off,
+	Starting,
+	On(Running),
+}
+
+/// They end in this order: the agent is asked to, and then the wall ends all that is left.
+struct Running {
+	session: Session,
+	_wall: Enclosure,
+}
+
+enum Watch {
+	Off,
+	Starting,
+	/// It looks for as long as this is here.
+	On(#[expect(dead_code)] Watching),
+}
+
+impl State {
+	/// The place of an open task, with what is known of it from other days.
+	fn place(&mut self, task: TaskId) -> Option<&mut Place> {
+		self.data.world.task(task)?;
+		if !self.places.of.contains_key(&task) {
+			let kept = match self.stored_place(task) {
+				Ok(kept) => kept,
+				Err(error) => {
+					self.tell(Update::Failed(error.into()));
+					return None;
+				}
+			};
+			let desk = Desk {
+				mode: kept.mode,
+				model: kept.model.clone(),
+				unsent: kept.unsent,
+				..Desk::default()
+			};
+			let place = Place {
+				turn: 0,
+				stage: Stage::Off,
+				watch: Watch::Off,
+				desk: Arc::new(desk),
+				saved: kept.clone(),
+				kept,
+			};
+			self.places.of.insert(task, place);
+		}
+		self.places.of.get_mut(&task)
+	}
+
+	/// The task is on screen: what it changed is looked at from now on.
+	pub(crate) fn open_place(&mut self, task: TaskId) {
+		if self.places.tools.is_none() {
+			return;
+		}
+		if let Some(place) = self.place(task) {
+			let desk = place.desk.clone();
+			self.tell(Update::Desk(task, desk));
+			self.watch(task);
+		}
+	}
+
+	/// Gives what the person says to the agent, which adds it to the conversation. False if it is not
+	/// at work.
+	pub(crate) fn say_at_work(&self, task: TaskId, text: &str) -> bool {
+		let Some(Stage::On(running)) = self.places.of.get(&task).map(|place| &place.stage) else {
+			return false;
+		};
+		running.session.say(text.to_owned(), Vec::new());
+		true
+	}
+
+	/// Starts the agent of a task for the last message of its conversation.
+	pub(crate) fn start_agent(&mut self, task: TaskId) {
+		if self.places.tools.is_none() {
+			return;
+		}
+		if let Some(place) = self.place(task) {
+			place.kept.unsent += 1;
+			self.start(task);
+		}
+	}
+
+	/// Starts the agent of a new task for its first message, in a copy made from `base`.
+	pub(crate) fn start_agent_from(
+		&mut self,
+		task: TaskId,
+		base: crate::Start,
+		model: Option<Arc<str>>,
+	) {
+		if let Some(place) = self.place(task) {
+			place.kept.base = Some(base);
+			place.kept.model.clone_from(&model);
+			self.show_desk(task, |desk| desk.model = model);
+			self.start_agent(task);
+		}
+	}
+
+	/// Gives an answer to the agent, which writes it in the conversation. False if it is not at work.
+	pub(crate) fn answer_at_work(&self, task: TaskId, question: QuestionId, text: &str) -> bool {
+		let Some(Stage::On(running)) = self.places.of.get(&task).map(|place| &place.stage) else {
+			return false;
+		};
+		running.session.answer(question, vec![text.to_owned()]);
+		true
+	}
+
+	/// Starts the agent of a task for an answer that is already in its conversation.
+	pub(crate) fn start_agent_with(&mut self, task: TaskId, question: QuestionId, text: String) {
+		if self.places.tools.is_none() {
+			return;
+		}
+		if let Some(place) = self.place(task) {
+			place.kept.answers.push((question, text));
+			self.start(task);
+		}
+	}
+
+	pub(crate) fn stop_agent(&mut self, task: TaskId) {
+		match self.places.of.get(&task).map(|place| &place.stage) {
+			Some(Stage::On(running)) => running.session.stop(),
+			Some(Stage::Starting) => {
+				self.leave_place(task);
+				self.show_desk(task, |desk| desk.now = Now::Gone { trouble: None });
+				self.set_state(task, TaskState::Paused);
+			}
+			Some(Stage::Off) | None => {}
+		}
+	}
+
+	/// Goes on after something that was in the way.
+	pub(crate) fn retry_agent(&mut self, task: TaskId) {
+		if let Some(Stage::On(running)) = self.places.of.get(&task).map(|place| &place.stage) {
+			running.session.retry();
+		} else if self.load_conversation(task) {
+			self.start(task);
+		}
+	}
+
+	pub(crate) fn set_agent_mode(&mut self, task: TaskId, mode: Mode) {
+		let Some(place) = self.place(task) else {
+			return;
+		};
+		place.kept.mode = mode;
+		if let Stage::On(running) = &place.stage {
+			running.session.set_mode(mode);
+		}
+		self.show_desk(task, |desk| desk.mode = mode);
+	}
+
+	pub(crate) fn set_agent_model(&mut self, task: TaskId, model: Arc<str>) {
+		let Some(place) = self.place(task) else {
+			return;
+		};
+		place.kept.model = Some(model.clone());
+		if let Stage::On(running) = &place.stage {
+			running.session.set_model(model.clone());
+		}
+		self.show_desk(task, |desk| desk.model = Some(model));
+	}
+
+	/// Ends what runs in a task and stops looking at its copy, which stays where it is.
+	pub(crate) fn leave_place(&mut self, task: TaskId) {
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		place.turn = 0;
+		place.watch = Watch::Off;
+		if let Stage::On(running) = mem::replace(&mut place.stage, Stage::Off) {
+			self.places.end(running);
+		}
+		self.show_desk(task, |desk| {
+			desk.now = Now::Gone { trouble: None };
+			desk.ask = None;
+		});
+		let state = self.data.world.task(task).map(|task| &task.state);
+		if matches!(state, Some(TaskState::Working { .. })) {
+			self.set_state(task, TaskState::Paused);
+		}
+	}
+
+	pub(crate) fn forget_place(&mut self, task: TaskId) {
+		self.leave_place(task);
+		self.places.of.remove(&task);
+	}
+
+	/// Waits until nothing of any task runs.
+	pub(crate) fn leave_places(&mut self) {
+		for (_, place) in self.places.of.drain() {
+			if let Stage::On(running) = place.stage {
+				self.places
+					.ending
+					.push(thread::spawn(move || drop(running)));
+			}
+		}
+		for thread in self.places.ending.drain(..) {
+			// One that failed has ended too.
+			_ = thread.join();
+		}
+	}
+
+	fn start(&mut self, task: TaskId) {
+		let Some(data) = self.places.tools.as_ref().map(|tools| tools.data.clone()) else {
+			return;
+		};
+		let Some((project, title)) = self.data.world.task(task).and_then(|task| {
+			let project = self.data.world.project(task.project)?;
+			Some((project.path.clone(), task.title.clone()))
+		}) else {
+			return;
+		};
+		let turn = self.places.turns + 1;
+		let Some(place) = self.place(task) else {
+			return;
+		};
+		if !matches!(place.stage, Stage::Off) {
+			return;
+		}
+		place.stage = Stage::Starting;
+		place.turn = turn;
+		let known = place.kept.copy.clone();
+		let base = place.kept.base.unwrap_or(crate::Start::CheckedOut);
+		self.places.turns = turn;
+		self.show_desk(task, |desk| {
+			desk.now = Now::Starting;
+			desk.ask = None;
+			desk.halt = None;
+		});
+		let doing = String::new();
+		self.set_state(task, TaskState::Working { doing });
+		let folders = Folders::new(data, task);
+		let copies = folders.copies.clone();
+		self.work(
+			"copy",
+			move || bring::copy(&project, &copies, &title, base, known),
+			move |state, copy| state.copied(task, turn, folders, copy),
+		);
+	}
+
+	fn copied(
+		&mut self,
+		task: TaskId,
+		turn: u64,
+		folders: Folders,
+		copy: Result<WorkCopy, GitError>,
+	) {
+		if let (Ok(copy), Some(place)) = (&copy, self.places.of.get_mut(&task))
+			&& place.kept.copy.is_none()
+		{
+			// Stopped or not, the next start goes on with it.
+			place.kept.copy = Some(copy.clone());
+		}
+		let Some(place) = self.at_turn(task, turn) else {
+			return;
+		};
+		let copy = match copy {
+			Ok(copy) => copy,
+			Err(error) => return self.halt(task, Halt::Copy(error)),
+		};
+		place.kept.copy = Some(copy.clone());
+		let Some(known) = self.data.world.task(task) else {
+			return;
+		};
+		let agent = known.agent;
+		if known.branch.as_ref() != Some(&copy.branch) {
+			let branch = copy.branch.clone();
+			self.change_task(task, |task| task.branch = Some(branch));
+		}
+		self.watch(task);
+		let job = Job {
+			agent,
+			copy,
+			folders,
+		};
+		let Some(bring) = self.places.tools.as_ref().map(|tools| tools.bring) else {
+			return;
+		};
+		self.work(
+			"agent",
+			move || bring(&job),
+			move |state, brought| state.brought(task, turn, agent, brought),
+		);
+	}
+
+	fn brought(&mut self, task: TaskId, turn: u64, agent: Agent, brought: Result<Brought, Halt>) {
+		let back = self.back();
+		let conversation = self
+			.data
+			.conversations
+			.get(&task)
+			.cloned()
+			.unwrap_or_default();
+		let Some(place) = self.at_turn(task, turn) else {
+			if let Ok(Brought { wall, .. }) = brought {
+				self.places.end(wall);
+			}
+			return;
+		};
+		let Brought { command, wall } = match brought {
+			Ok(brought) => brought,
+			Err(halt) => return self.halt(task, halt),
+		};
+		let folder = place
+			.kept
+			.copy
+			.as_ref()
+			.map(|copy| copy.folder.clone())
+			.unwrap_or_default();
+		let (conversation, said) = take_unsent(&conversation, place.kept.unsent);
+		let attached = |files: Vec<PathBuf>| {
+			// One that is gone is not in the conversation that comes back, so it is seen.
+			files
+				.iter()
+				.filter_map(|file| Attachment::read(file, &folder).ok())
+				.collect()
+		};
+		let said = said
+			.into_iter()
+			.map(|(text, files)| (text, attached(files)))
+			.collect();
+		let session = Session::open(
+			command,
+			Start {
+				agent,
+				folder: folder.clone(),
+				boxed: true,
+				mode: place.kept.mode,
+				model: place.kept.model.clone(),
+				session: place.kept.session.clone(),
+				conversation,
+				answered: place.kept.answers.clone(),
+				said,
+			},
+			move |live| back.apply(move |state| state.heard(task, turn, live)),
+		);
+		place.stage = Stage::On(Running {
+			session,
+			_wall: wall,
+		});
+	}
+
+	fn heard(&mut self, task: TaskId, turn: u64, live: Live) {
+		let Some(place) = self.at_turn(task, turn) else {
+			return;
+		};
+		place.kept.session = live.session;
+		place.kept.mode = live.mode;
+		place.kept.model.clone_from(&live.model);
+		// What was answered goes first.
+		place.kept.unsent = live.unsent.saturating_sub(place.kept.answers.len());
+		if live.unsent == 0 {
+			place.kept.answers.clear();
+		}
+		let old = self.data.conversations.get(&task);
+		let is_new = old.is_none_or(|old| !same(old, &live.conversation));
+		if is_new {
+			let mut conversation = live.conversation;
+			if let Some(ready) = old.and_then(|old| old.ready) {
+				Arc::make_mut(&mut conversation).ready = Some(ready);
+			}
+			self.data.conversations.insert(task, conversation);
+		}
+		self.show_desk(task, |desk| {
+			desk.now = live.now;
+			desk.ask = live.ask;
+			desk.mode = live.mode;
+			desk.model = live.model;
+			desk.models = live.models;
+			desk.unsent = live.unsent;
+		});
+		if self.set_ready(task) || is_new {
+			self.tell_conversation(task);
+		}
+		self.follow_agent(task);
+	}
+
+	/// Looks at what the task changes, from now until it is closed.
+	fn watch(&mut self, task: TaskId) {
+		let Some(copies) = self
+			.places
+			.tools
+			.as_ref()
+			.map(|tools| Folders::new(tools.data.clone(), task).copies)
+		else {
+			return;
+		};
+		let Some(project) = self
+			.data
+			.world
+			.task(task)
+			.and_then(|task| self.data.world.project(task.project))
+			.map(|project| project.path.clone())
+		else {
+			return;
+		};
+		let back = self.back();
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		let (Watch::Off, Some(copy)) = (&place.watch, place.kept.copy.clone()) else {
+			return;
+		};
+		place.watch = Watch::Starting;
+		self.work(
+			"watch",
+			move || {
+				let tell = move |told| back.apply(move |state| state.changed(task, told));
+				Repository::open(&project, &copies)?.watch(&copy, Ticks::default(), tell)
+			},
+			move |state, watching| {
+				if let Some(place) = state.places.of.get_mut(&task)
+					// It may have been closed meanwhile.
+					&& matches!(place.watch, Watch::Starting)
+				{
+					place.watch = watching.map_or(Watch::Off, Watch::On);
+				}
+			},
+		);
+	}
+
+	fn changed(&mut self, task: TaskId, told: Result<Arc<Changes>, GitError>) {
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		match told {
+			_ if matches!(place.watch, Watch::Off) => {}
+			Ok(changes) => {
+				let known = self.data.changes.insert(task, changes.clone());
+				if known.is_none_or(|known| known != changes) {
+					self.tell_changes(task);
+				}
+				if self.set_ready(task) {
+					self.tell_conversation(task);
+				}
+				if let Some(Stage::On(_)) = self.places.of.get(&task).map(|place| &place.stage) {
+					self.follow_agent(task);
+				}
+			}
+			// There is nothing to look at. The next start brings the copy back.
+			Err(GitError::Gone) => place.watch = Watch::Off,
+			// It is tried again with the next change.
+			Err(_) => {}
+		}
+	}
+
+	/// What there is to review, once the agent rests. Says whether it is not the same.
+	fn set_ready(&mut self, task: TaskId) -> bool {
+		let Some(place) = self.places.of.get(&task) else {
+			return false;
+		};
+		let rests = matches!(place.desk.now, Now::Idle { .. } | Now::Gone { .. });
+		let ready = self
+			.data
+			.changes
+			.get(&task)
+			.filter(|changes| rests && !changes.files.is_empty())
+			.map(|changes| Ready {
+				files: changes.files.len(),
+				added: changes.files.iter().map(|file| file.added).sum(),
+				removed: changes.files.iter().map(|file| file.removed).sum(),
+				unchecked: 0,
+			});
+		match self.data.conversations.get_mut(&task) {
+			Some(conversation) if conversation.ready != ready => {
+				Arc::make_mut(conversation).ready = ready;
+				true
+			}
+			_ => false,
+		}
+	}
+
+	/// Puts the task in the state its agent is in.
+	fn follow_agent(&mut self, task: TaskId) {
+		let Some(place) = self.places.of.get(&task) else {
+			return;
+		};
+		let desk = &place.desk;
+		let conversation = self.data.conversations.get(&task);
+		let asks = conversation.is_some_and(|it| it.open_question().is_some());
+		let has_changes = conversation.is_some_and(|it| it.ready.is_some());
+		let state = match &desk.now {
+			Now::Working { doing, step } => TaskState::Working {
+				doing: step.clone().unwrap_or_else(|| in_words(doing)),
+			},
+			Now::Asking => TaskState::Waiting(match desk.ask.as_ref().map(|ask| &ask.kind) {
+				Some(AskKind::Plan { .. }) => Need::Plan,
+				_ => Need::Answer,
+			}),
+			Now::Idle { trouble: Some(_) } | Now::Gone { trouble: Some(_) } => TaskState::Paused,
+			Now::Idle { trouble: None } | Now::Gone { trouble: None } if desk.unsent == 0 => {
+				TaskState::Waiting(if has_changes {
+					Need::Review { question: asks }
+				} else {
+					Need::Answer
+				})
+			}
+			Now::Starting | Now::Stopping | Now::Idle { .. } | Now::Gone { .. } => return,
+		};
+		self.set_state(task, state);
+	}
+
+	fn halt(&mut self, task: TaskId, halt: Halt) {
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.stage = Stage::Off;
+			place.turn = 0;
+		}
+		self.show_desk(task, |desk| {
+			desk.now = Now::Gone { trouble: None };
+			desk.halt = Some(halt);
+		});
+		self.set_state(task, TaskState::Paused);
+	}
+
+	fn at_turn(&mut self, task: TaskId, turn: u64) -> Option<&mut Place> {
+		self.places
+			.of
+			.get_mut(&task)
+			.filter(|place| place.turn == turn)
+	}
+
+	fn show_desk(&mut self, task: TaskId, change: impl FnOnce(&mut Desk)) {
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		let mut desk = Desk::clone(&place.desk);
+		change(&mut desk);
+		if *place.desk != desk {
+			place.desk = Arc::new(desk);
+			let desk = place.desk.clone();
+			self.tell(Update::Desk(task, desk));
+		}
+	}
+
+	fn set_state(&mut self, task: TaskId, state: TaskState) {
+		let Some(known) = self.data.world.task(task) else {
+			return;
+		};
+		if known.state == state {
+			return;
+		}
+		// What it is doing changes all the time, and it has been working since it began.
+		let is_same_kind = mem::discriminant(&known.state) == mem::discriminant(&state);
+		self.change_task(task, |task| {
+			if !is_same_kind {
+				task.changed_at = SystemTime::now();
+			}
+			task.state = state;
+		});
+	}
+
+	/// Nothing runs when Astreo opens, whatever it was doing when it closed.
+	pub(crate) fn rest_tasks(&mut self) {
+		for project in &mut self.data.world.projects {
+			let is_working = |task: &Arc<Task>| matches!(task.state, TaskState::Working { .. });
+			if !project.tasks.iter().any(is_working) {
+				continue;
+			}
+			for task in &mut Arc::make_mut(project).tasks {
+				if is_working(task) {
+					Arc::make_mut(task).state = TaskState::Paused;
+				}
+			}
+		}
+	}
+}
+
+/// The same but for what is there to review, which the session does not know.
+fn same(one: &Conversation, other: &Conversation) -> bool {
+	one.model == other.model
+		&& one.context == other.context
+		&& one.entries.len() == other.entries.len()
+		&& one
+			.entries
+			.iter()
+			.zip(&other.entries)
+			.all(|(one, other)| Arc::ptr_eq(one, other) || one == other)
+}
+
+/// What the person said, and the files they attached.
+type Message = (String, Vec<PathBuf>);
+
+/// Takes the last messages of the person from a conversation, with what was attached to them.
+fn take_unsent(
+	conversation: &Arc<Conversation>,
+	count: usize,
+) -> (Arc<Conversation>, Vec<Message>) {
+	if count == 0 {
+		return (conversation.clone(), Vec::new());
+	}
+	let mut rest = Conversation::clone(conversation);
+	let mut messages = Vec::new();
+	while messages.len() < count {
+		let is_person = |entry: &Arc<Entry>| matches!(**entry, Entry::Person { .. });
+		let Some(at) = rest.entries.iter().rposition(is_person) else {
+			break;
+		};
+		let files = match rest.entries.get(at + 1).map(|entry| &**entry) {
+			Some(Entry::Files { paths }) => paths.clone(),
+			_ => Vec::new(),
+		};
+		if !files.is_empty() {
+			rest.entries.remove(at + 1);
+		}
+		if let Entry::Person { text } = &*rest.entries.remove(at) {
+			messages.push((text.clone(), files));
+		}
+	}
+	messages.reverse();
+	(Arc::new(rest), messages)
+}
+
+/// What can be said of it without words of any language. Nothing when there is none.
+fn in_words(doing: &Doing) -> String {
+	match doing {
+		Doing::Thinking { about: what }
+		| Doing::Editing { path: what }
+		| Doing::Running { line: what }
+		| Doing::Looking { at: what }
+		| Doing::Browsing { what }
+		| Doing::Using { what } => what.clone(),
+		Doing::Writing | Doing::Compacting => String::new(),
+	}
+}

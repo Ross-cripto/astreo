@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use astreo_engine::{Agent, Available, Bases, Command, ProjectId, Start, StartFailure, World};
+use astreo_engine::{Agent, Available, Bases, Command, GitError, ProjectId, Start, World};
 use astreo_ui::{
 	ActiveTheme, Composer, Field, FieldEvent, HintAlign, HintSide, IconName, MenuItem, TextExt,
 	agent_mark, composer, icon, icon_button, menu, menu_item, pill, tile,
@@ -20,7 +20,7 @@ use crate::{
 	projects::told_apart,
 	screens::task::branch_name,
 	state::ProjectPage,
-	text::{home as text, sidebar, task},
+	text::{halt, home as text, sidebar, task},
 };
 
 pub struct Starter {
@@ -143,7 +143,11 @@ impl Starter {
 		if let Some(project) = self.shown {
 			state.send(Command::LookAtBases(project));
 		}
-		if state.agents.as_ref().is_none_or(|agents| agents.is_empty()) {
+		if state
+			.available
+			.as_ref()
+			.is_none_or(|agents| agents.is_empty())
+		{
 			state.send(Command::FindAgents);
 		}
 	}
@@ -176,7 +180,7 @@ impl Starter {
 		let state = self.state.read(cx);
 		let wanted = self.agent.unwrap_or_else(|| last_agent(&state.world));
 		// Until the engine has looked, nobody knows that it is not there.
-		let Some(agents) = &state.agents else {
+		let Some(agents) = &state.available else {
 			return Some((wanted, None));
 		};
 		let agent = agents
@@ -219,7 +223,7 @@ impl Starter {
 				project,
 				text,
 				agent,
-				model: model.map(|model| model.id.to_string()),
+				model: model.map(|model| model.id),
 				base,
 			});
 			state.set_draft(project, String::new());
@@ -284,7 +288,7 @@ impl Starter {
 			Some(model) => model.name.clone(),
 			None => look::agent_name(agent).to_owned(),
 		};
-		let agents = self.state.read(cx).agents.clone().unwrap_or_default();
+		let agents = self.state.read(cx).available.clone().unwrap_or_default();
 		let this = cx.weak_entity();
 		let items: Vec<MenuItem> = agents
 			.iter()
@@ -337,10 +341,10 @@ impl Starter {
 		let state = self.state.read(cx);
 		let bases = match state.bases(id)? {
 			Ok(bases) => bases.clone(),
-			Err(StartFailure::NoFolder { .. }) => {
+			Err(GitError::Gone) => {
 				let state = self.state.clone();
 				return Some(
-					warning(text::no_folder(cx), theme.warn_ink)
+					warning(halt::no_folder(cx), theme.warn_ink)
 						.id("find-folder")
 						.role(Role::Button)
 						.aria_label(text::find_folder(cx))
@@ -453,16 +457,16 @@ pub fn send_button(cx: &App) -> astreo_ui::IconButton {
 		.hint(HintSide::Above, HintAlign::Right)
 }
 
-/// Why a task can't have a copy of its project, in a few words.
-pub fn why(failure: &StartFailure, cx: &App) -> &'static str {
+/// Why a task can't have a copy of its project, in the words its conversation would use.
+fn why(failure: &GitError, cx: &App) -> &'static str {
 	match failure {
-		StartFailure::NoFolder { .. } => text::no_folder(cx),
-		StartFailure::NoGit => text::no_git(cx),
-		StartFailure::NotARepository => text::not_a_repository(cx),
-		StartFailure::NoCommits => text::no_commits(cx),
-		StartFailure::NotOwned => text::not_owned(cx),
-		StartFailure::Busy => text::busy(cx),
-		StartFailure::Other { .. } => text::not_copied(cx),
+		GitError::NoGit => halt::no_git(cx),
+		GitError::NotARepository => halt::no_repository(cx),
+		GitError::NoCommits => halt::no_commits(cx),
+		GitError::NotOwned => halt::not_owned(cx),
+		GitError::Gone => halt::no_folder(cx),
+		GitError::Busy => halt::git_busy(cx),
+		_ => halt::no_copy(cx),
 	}
 }
 

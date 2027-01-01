@@ -50,7 +50,7 @@ pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
-pub use start::{Available, Bases, StartFailure};
+pub use start::{Available, Bases};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;
 pub use world::{

@@ -1,9 +1,9 @@
-use std::{fs, path::Path};
+use std::fs;
 
 use async_channel::Receiver;
 
 use super::*;
-use crate::{Command, Conversation, Engine, World, project::testing::Folder};
+use crate::{Command, Engine, ProjectFailure, World, project::testing::Folder};
 
 struct Open {
 	engine: Engine,
@@ -36,30 +36,9 @@ impl Open {
 		})
 	}
 
-	fn start(&self, project: ProjectId, text: &str) -> TaskId {
-		self.engine.send(Command::NewTask {
-			project,
-			text: text.into(),
-			agent: Agent::Claude,
-			model: Some("opus".into()),
-			base: Start::DefaultBranch,
-		});
-		self.until(|update| match update {
-			Update::Started(task) => Some(task),
-			_ => None,
-		})
-	}
-
 	fn world(&self, ready: impl Fn(&World) -> bool) -> Arc<World> {
 		self.until(|update| match update {
 			Update::World(world) if ready(&world) => Some(world),
-			_ => None,
-		})
-	}
-
-	fn conversation(&self, ready: impl Fn(&Conversation) -> bool) -> Arc<Conversation> {
-		self.until(|update| match update {
-			Update::Conversation(_, conversation) if ready(&conversation) => Some(conversation),
 			_ => None,
 		})
 	}
@@ -68,85 +47,6 @@ impl Open {
 		drop(self.engine);
 		while self.updates.recv_blocking().is_ok() {}
 	}
-}
-
-fn branch(world: &World) -> Option<&str> {
-	world.tasks().next()?.branch.as_deref()
-}
-
-#[test]
-fn a_task_gets_a_copy_of_the_project_and_the_first_message() {
-	let (data, project) = (Folder::new(), Folder::repository());
-	project.write("a", "1");
-	project.commit("first");
-	project.write("a", "not ready");
-	let open = Open::new(&data);
-	let id = open.add(project.path());
-	let first = open.start(id, "First thing");
-	let task = open.start(id, "# Export to PDF\nwith photos");
-	let world = open.world(|world| world.tasks().all(|task| task.branch.is_some()));
-	let tasks = &world.project(id).unwrap().tasks;
-	assert_eq!([tasks[0].id, tasks[1].id], [task, first]);
-	assert_eq!(tasks[0].title, "Export to PDF");
-	assert_eq!(tasks[0].state, TaskState::Paused);
-	let copies = data.path().join("copies");
-	let copy = fs::read_dir(copies).unwrap().next().unwrap().unwrap();
-	let copied = fs::read_to_string(copy.path().join("export-to-pdf/a")).unwrap();
-	assert_eq!(copied, "1", "what has no commit stays where it is");
-	open.close();
-
-	let open = Open::new(&data);
-	assert_eq!(branch(&open.world(|_| true)), Some("export-to-pdf"));
-	open.engine.send(Command::OpenTask(task));
-	let said = open.conversation(|_| true);
-	let text = "# Export to PDF\nwith photos".into();
-	assert_eq!(said.entries, [Arc::new(Entry::Person { text })]);
-	open.close();
-}
-
-#[test]
-fn what_keeps_a_task_from_starting_is_said_until_it_starts() {
-	let (data, project) = (Folder::new(), Folder::new());
-	let open = Open::new(&data);
-	let id = open.add(project.path());
-	let task = open.start(id, "Do it");
-	let failed = Arc::new(Entry::NotStarted(StartFailure::NotARepository));
-	open.conversation(|said| said.entries.get(1) == Some(&failed));
-	project.git(&["init", "-q", "-b", "main"]);
-	open.engine.send(Command::StartTask(task));
-	let failed = Arc::new(Entry::NotStarted(StartFailure::NoCommits));
-	let said = open.conversation(|said| said.entries.get(1) == Some(&failed));
-	assert_eq!(said.entries.len(), 2);
-	open.close();
-
-	// It waits for the person, also after closing.
-	let open = Open::new(&data);
-	project.write("a", "1");
-	project.commit("first");
-	open.engine.send(Command::StartTask(task));
-	open.conversation(|said| said.entries.len() == 1);
-	open.world(|world| branch(world) == Some("do-it"));
-	open.close();
-}
-
-#[test]
-fn a_task_that_was_starting_goes_on_the_next_time() {
-	let (data, project) = (Folder::new(), Folder::repository());
-	project.write("a", "1");
-	project.commit("first");
-	let open = Open::new(&data);
-	let id = open.add(project.path());
-	open.start(id, "Do it");
-	open.world(|world| branch(world).is_some());
-	open.close();
-	// As if it had closed before the copy was ready.
-	let db = rusqlite::Connection::open(data.path().join("astreo.db")).unwrap();
-	db.execute_batch("UPDATE starts SET copy = NULL; UPDATE tasks SET branch = NULL")
-		.unwrap();
-	drop(db);
-	let open = Open::new(&data);
-	open.world(|world| branch(world) == Some("do-it-2"));
-	open.close();
 }
 
 #[test]
@@ -198,7 +98,14 @@ fn what_was_being_written_is_there_the_next_time() {
 	};
 	let open = Open::new(&data);
 	assert_eq!(drafts(&open), [(one, "half a thought".to_owned())]);
-	open.start(one, "half a thought");
+	let text = "half a thought".into();
+	open.engine.send(Command::NewTask {
+		project: one,
+		text,
+		agent: Agent::Claude,
+		model: None,
+		base: Start::DefaultBranch,
+	});
 	open.close();
 	let open = Open::new(&data);
 	assert_eq!(drafts(&open), []);
@@ -233,10 +140,7 @@ fn a_folder_that_was_moved_is_found_again() {
 		}
 	};
 	let path = place.path().join("other");
-	assert_eq!(
-		failure,
-		Failure::Project(crate::ProjectFailure::Taken { path })
-	);
+	assert_eq!(failure, Failure::Project(ProjectFailure::Taken { path }));
 	open.close();
 }
 

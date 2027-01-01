@@ -11,7 +11,7 @@ use crate::{
 /// The project that is being added in some of them.
 pub const ADDED: ProjectId = ProjectId(9);
 
-pub fn agents() -> Arc<[Available]> {
+pub fn available() -> Arc<[Available]> {
 	let model = |id: &str, name: &str| Model {
 		id: id.into(),
 		name: name.into(),

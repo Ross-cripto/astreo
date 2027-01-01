@@ -6,15 +6,17 @@ mod rows;
 
 use std::{collections::HashSet, sync::Arc, time::SystemTime};
 
-use astreo_engine::{Bot, BotState, Need, ProjectId, Task, TaskId, TaskState, World};
+use astreo_engine::{
+	BoardCommand, Bot, BotState, Command, Need, ProjectId, Task, TaskId, TaskState, World,
+};
 use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, MenuHandle, TextExt, agent_mark, dot, focus, icon,
 	icon_button, kbd, row_label, segmented, sheen,
 };
 use gpui::{
-	AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent, ListAlignment,
-	ListState, Pixels, Render, Role, SharedString, Stateful, Subscription, Window, div, list,
-	prelude::*, px,
+	AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
+	ListAlignment, ListState, Pixels, Render, Role, SharedString, Stateful, Subscription, Window,
+	div, list, prelude::*, px,
 };
 
 use self::{
@@ -104,7 +106,8 @@ impl Sidebar {
 			cx.subscribe_in(&state, window, |this, _, event, _, cx| match event {
 				Changed::World => this.follow(cx),
 				Changed::Screen => this.reveal_open(cx),
-				Changed::Time | Changed::Failure => cx.notify(),
+				// Which of the tasks side by side is in focus is on the board.
+				Changed::Time | Changed::Failure | Changed::Board => cx.notify(),
 				_ => {}
 			}),
 			cx.on_focus_in(&focus, window, |this, window, cx| this.enter(window, cx)),
@@ -173,7 +176,7 @@ impl Sidebar {
 	}
 
 	fn reveal_open(&mut self, cx: &mut Context<Self>) {
-		let screen = self.state.read(cx).screen;
+		let screen = self.in_view(cx);
 		let open = self.lines.iter().position(|line| line.row.leads_to(screen));
 		if let Some(open) = open {
 			self.cursor = Some(open);
@@ -214,13 +217,19 @@ impl Sidebar {
 		cx.notify();
 	}
 
-	fn open_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+	/// A task can go beside the others that are open.
+	fn open_row(&mut self, ix: usize, beside: bool, cx: &mut Context<Self>) {
 		let Some(line) = self.lines.get(ix) else {
 			return;
 		};
 		let screen = match &line.row {
 			Row::Bot(bot) => Screen::Bot(bot.id),
 			Row::Project(project) => Screen::Project(project.id, ProjectPage::first_of(project)),
+			Row::Task(task) if beside => {
+				let command = Command::Board(BoardCommand::ShowBeside(task.id));
+				self.state.read(cx).send(command);
+				Screen::Tasks
+			}
 			Row::Task(task) => Screen::Task(task.id),
 			Row::OtherBots => {
 				self.state.update(cx, |state, cx| {
@@ -255,6 +264,7 @@ impl Sidebar {
 				self.move_one(project.id, key == "up", cx);
 			}
 			("f10", Row::Project(project)) if keys.shift => self.open_menu(project.id, window, cx),
+			("enter", Row::Task(_)) if keys.secondary(cx) => self.open_row(at, true, cx),
 			_ if keys.modified() => return,
 			("down", _) => {
 				if let Some(next) = (at + 1..count).find(stop) {
@@ -289,7 +299,7 @@ impl Sidebar {
 					self.go_to(project, cx);
 				}
 			}
-			("enter" | "space", _) => self.open_row(at, cx),
+			("enter" | "space", _) => self.open_row(at, false, cx),
 			("f2", Row::Project(project)) => self.rename(project.id, window, cx),
 			("menu", Row::Project(project)) => self.open_menu(project.id, window, cx),
 			("delete" | "backspace", Row::Task(task)) if !is_working(task) => {
@@ -462,7 +472,9 @@ impl Sidebar {
 			.aria_label(name)
 			.when(look.active, |row| row.aria_active_descendant())
 			.when(look.ring, |row| row.shadow(focus(theme.accent)))
-			.on_click(cx.listener(move |this, _, _, cx| this.open_row(look.ix, cx)))
+			.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+				this.open_row(look.ix, event.modifiers().secondary(cx), cx);
+			}))
 	}
 
 	fn projects_label(&self, cx: &mut Context<Self>) -> Div {
@@ -473,6 +485,7 @@ impl Sidebar {
 					icon_button("board", IconName::Board, text::board(cx))
 						.size(22., 13.)
 						.hint(HintSide::Below, HintAlign::Right)
+						.selected(self.state.read(cx).screen == Screen::Board)
 						.on_click(cx.listener(|this, _, _, cx| {
 							this.state
 								.update(cx, |state, cx| state.open(Screen::Board, cx));
@@ -571,7 +584,7 @@ impl Sidebar {
 	) -> AnyElement {
 		let theme = cx.theme();
 		let id = task.id;
-		let open = self.state.read(cx).screen == Screen::Task(id);
+		let open = self.in_view(cx) == Screen::Task(id);
 		let working = is_working(task);
 		let drawn = self.drawn.hovered.as_ref().filter(|(over, _)| *over == id);
 		let over = look.active || drawn.is_some();
@@ -685,6 +698,15 @@ impl Sidebar {
 			)
 			.children(close)
 			.into_any_element()
+	}
+
+	/// What the person has in front: of the tasks side by side, the one in focus.
+	fn in_view(&self, cx: &App) -> Screen {
+		let state = self.state.read(cx);
+		match (state.screen, state.board.side.in_focus()) {
+			(Screen::Tasks, Some(task)) => Screen::Task(task),
+			(screen, _) => screen,
+		}
 	}
 
 	/// Whether the screen is the bot's. Adding a project, or the first one, is talking with the

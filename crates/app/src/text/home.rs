@@ -17,14 +17,6 @@ texts! {
 	from_scratch = "Start one from scratch" / "Empezar uno desde cero";
 	fix_others = "Fix something in a project of others" / "Arreglar algo en un proyecto de otros";
 
-	no_folder = "Its folder is not there" / "Su carpeta no está";
-	no_git = "Git is not on this computer" / "Git no está en este ordenador";
-	not_a_repository = "Its folder is not a git repository" / "Su carpeta no es un repositorio de git";
-	no_commits = "It has no commit to start from" / "No tiene ningún commit del que partir";
-	not_owned = "Its folder belongs to another user" / "Su carpeta es de otro usuario";
-	busy = "Another git is working in it" / "Otro git está trabajando en él";
-	not_copied = "The project could not be copied" / "No se ha podido copiar el proyecto";
-	not_started = "This task has not started" / "Esta tarea no ha empezado";
 	find_folder = "Find the folder" / "Buscar la carpeta";
 
 	new_project = "New project" / "Proyecto nuevo";

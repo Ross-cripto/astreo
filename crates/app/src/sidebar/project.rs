@@ -63,7 +63,7 @@ impl Sidebar {
 	) -> impl IntoElement + use<> {
 		let theme = cx.theme();
 		let id = project.id;
-		let screen = self.state.read(cx).screen;
+		let screen = self.in_view(cx);
 		let selected = matches!(screen, Screen::Project(open, _) if open == id);
 		let has_open = match screen {
 			Screen::Task(task) => project.tasks.iter().any(|known| known.id == task),
