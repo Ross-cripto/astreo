@@ -12,6 +12,7 @@ mod controls;
 mod field;
 mod hint;
 mod icon;
+mod live_bot;
 mod menu;
 mod shape;
 mod sheen;
@@ -33,6 +34,7 @@ pub use field::{
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
+pub use live_bot::{BotMotion, BotPlace, FULL, HALF, LITTLE, LiveBot, launch, swell};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
