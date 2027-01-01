@@ -91,6 +91,16 @@ pub fn find(agent: Agent) -> Result<Installed, FindError> {
 	Err(error)
 }
 
+/// There is a program of it, which may be too old or broken. Unlike [`find`], it runs nothing.
+pub(crate) fn is_there(agent: Agent) -> bool {
+	let name = match agent {
+		Agent::Claude => "claude",
+		Agent::Codex => "codex",
+		Agent::Cursor => return false,
+	};
+	!places(name).is_empty()
+}
+
 /// Every file with that name where programs are put, the likeliest first.
 ///
 /// An app opened from the desktop does not get the `PATH` of the person's terminal, so the folders

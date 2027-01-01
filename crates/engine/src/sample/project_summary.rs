@@ -1,10 +1,14 @@
 //! The summary of `recetario` for the 30 days the drawing shows.
 
-use std::time::Duration;
+use std::{
+	collections::HashMap,
+	sync::Arc,
+	time::{Duration, SystemTime},
+};
 
 use crate::{
-	Agent, TaskId,
-	project::{AgentTokens, Day, DayTotals, Period, Summary, TaskTokens},
+	Agent, Bot, BotId, BotShape, BotState, Data, Look, Origin, Project, ProjectId, TaskId, World,
+	project::{AgentTokens, Day, DayTotals, Period, Summary, TaskTokens, day_of, summarize},
 };
 
 /// Of each day of December: thousands of tokens of Claude and of Codex in hundreds, and lines
@@ -81,5 +85,42 @@ pub fn summary() -> Summary {
 				tokens: tokens * 100_000,
 			})
 			.collect(),
+		started: true,
+		no_lines: None,
+	}
+}
+
+/// A person who has just brought their first project, in which nothing has happened.
+pub fn new_project(now: SystemTime) -> Data {
+	let id = ProjectId(1);
+	let project = Project {
+		id,
+		name: "riego".into(),
+		path: "/home/ana/riego".into(),
+		look: Look::ALL[5],
+		origin: Origin::Own,
+		missing: false,
+		git: true,
+		tasks: Vec::new(),
+	};
+	let helper = Bot {
+		id: BotId(1),
+		name: "Ayudante".into(),
+		purpose: "Lo que le pidas, en cualquier proyecto".into(),
+		shape: BotShape::Ball,
+		color: 0x8b78ff,
+		state: BotState::Calm,
+		last: "riego ya está listo".into(),
+		changed_at: now,
+		pinned: true,
+	};
+	let nothing = summarize(&[], &[], Period::Month, day_of(now));
+	Data {
+		world: World {
+			projects: vec![Arc::new(project)],
+			bots: vec![Arc::new(helper)],
+		},
+		summaries: HashMap::from([((id, Period::Month), Arc::new(nothing))]),
+		..Data::default()
 	}
 }

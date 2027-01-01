@@ -11,6 +11,7 @@ use async_channel::{Receiver, Sender, WeakSender};
 use crate::{
 	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
 	StoreError, Task, TaskId, TaskState, World,
+	project::{Closing, Pages, Period, Summary, TasksPage},
 	store::{Ids, Store},
 };
 
@@ -66,6 +67,19 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Send how a project is going, and again when something of it changes.
+	OpenSummary {
+		project: ProjectId,
+		period: Period,
+	},
+	/// Send the tasks of a project with their pull requests, and again when something of it changes.
+	OpenTasks(ProjectId),
+	/// Make a task of what the person wrote, which is also the first thing said in it.
+	StartTask {
+		project: ProjectId,
+		text: String,
+		agent: Agent,
+	},
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -76,6 +90,8 @@ pub enum Update {
 	Changes(TaskId, Arc<Changes>),
 	Settings(Arc<Settings>),
 	Failed(Failure),
+	Summary(ProjectId, Arc<Summary>),
+	TasksPage(ProjectId, Arc<TasksPage>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -118,6 +134,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			pages: Pages::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -139,6 +156,8 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
+	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -152,6 +171,7 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) pages: Pages,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -182,6 +202,8 @@ impl State {
 		self.tell_world();
 		if self.store.is_some() {
 			self.check_folders();
+			self.look_for_merged();
+			self.read_wanted_pages();
 		}
 		while let Ok(message) = messages.recv_blocking() {
 			match message {
@@ -189,6 +211,7 @@ impl State {
 				Message::Apply(change) => change(&mut self),
 			}
 			self.save();
+			self.read_wanted_pages();
 		}
 	}
 
@@ -221,7 +244,7 @@ impl State {
 				self.tell_conversation(task);
 				self.tell_changes(task);
 			}
-			Command::CloseTask(task) => self.close(task),
+			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
 			Command::UndoClose => self.undo_close(),
 			Command::Say { task, text } => self.say(task, text),
 			Command::Answer {
@@ -251,12 +274,23 @@ impl State {
 				title,
 				agent,
 			} => self.new_task(project, &title, agent),
-			Command::CheckFolders => self.check_folders(),
+			Command::CheckFolders => {
+				self.check_folders();
+				self.look_for_merged();
+				self.refresh_page();
+			}
 			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::OpenSummary { project, period } => self.open_summary(project, period),
+			Command::OpenTasks(project) => self.open_tasks(project),
+			Command::StartTask {
+				project,
+				text,
+				agent,
+			} => self.start_task(project, text, agent),
 		}
 	}
 
-	fn close(&mut self, id: TaskId) {
+	pub(crate) fn close(&mut self, id: TaskId, how: Closing) {
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
@@ -266,6 +300,7 @@ impl State {
 					task,
 				});
 				self.tell_world();
+				self.note_closing(id, how);
 				return;
 			}
 		}
@@ -285,6 +320,7 @@ impl State {
 			let tasks = &mut Arc::make_mut(project).tasks;
 			tasks.insert(position.min(tasks.len()), task);
 			self.tell_world();
+			self.refresh_page();
 		}
 	}
 
@@ -296,10 +332,11 @@ impl State {
 		}
 	}
 
-	fn say(&mut self, task: TaskId, text: String) {
+	pub(crate) fn say(&mut self, task: TaskId, text: String) {
 		if !self.load_conversation(task) {
 			return;
 		}
+		self.note_changes_asked(task);
 		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());
 		conversation.entries.push(Arc::new(Entry::Person { text }));
 		self.tell_conversation(task);
