@@ -1,0 +1,44 @@
+src/b.js:1:5 lint/correctness/noUnusedVariables  FIXABLE  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! This variable sin is unused.
+  
+  > 1 │ var sin = 1;
+      │     ^^^
+    2 │ const x = 2;
+    3 │ if (x == 3) { y = 1 }
+  
+  i Unused variables are often the result of typos, incomplete refactors, or other sources of bugs.
+  
+  i Unsafe fix: If this is intentional, prepend sin with an underscore.
+  
+    1   │ - var·sin·=·1;
+      1 │ + var·_sin·=·1;
+    2 2 │   const x = 2;
+    3 3 │   if (x == 3) { y = 1 }
+  
+
+src/b.js:3:7 lint/suspicious/noDoubleEquals  FIXABLE  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  × Using == may be unsafe if you are relying on type coercion.
+  
+    1 │ var sin = 1;
+    2 │ const x = 2;
+  > 3 │ if (x == 3) { y = 1 }
+      │       ^^
+    4 │ 
+  
+  i == is only allowed when comparing against null.
+  
+  i Unsafe fix: Use === instead.
+  
+    3 │ if·(x·===·3)·{·y·=·1·}
+      │         +             
+
+Checked 2 files in 8ms. No fixes applied.
+Found 1 error.
+Found 1 warning.
+lint ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  × Some errors were emitted while running checks.
+  
+

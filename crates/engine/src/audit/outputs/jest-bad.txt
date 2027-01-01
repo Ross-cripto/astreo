@@ -1,0 +1,20 @@
+FAIL jest/falla.test.js
+  ● the photo
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "foto"
+    Received: "hueco"
+
+    [0m[31m[1m>[22m[39m[90m 1 |[39m test([32m'the photo'[39m[33m,[39m()[33m=>[39mexpect([32m'hueco'[39m)[33m.[39mtoBe([32m'foto'[39m))[33m;[39m
+     [90m   |[39m                                      [31m[1m^[22m[39m
+     [90m 2 |[39m[0m
+
+      at Object.toBe (jest/falla.test.js:1:38)
+
+
+Test Suites: 1 failed, 1 passed, 2 total
+Tests:       1 failed, 1 skipped, 2 passed, 4 total
+Snapshots:   0 total
+Time:        0.32 s, estimated 1 s
+Ran all test suites matching jest/.

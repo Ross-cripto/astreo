@@ -1,0 +1,14 @@
+.Fs
+======================================================================
+FAIL: test_b (test_unit.T.test_b)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ana/recetario/test_unit.py", line 4, in test_b
+    def test_b(self): self.assertEqual(1,2)
+                      ~~~~~~~~~~~~~~~~^^^^^
+AssertionError: 1 != 2
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+FAILED (failures=1, skipped=1)

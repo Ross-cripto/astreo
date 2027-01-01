@@ -1,0 +1,8 @@
+
+/home/ana/recetario/src/b.js
+  1:5   error    'sin' is assigned a value but never used  no-unused-vars
+  3:7   warning  Expected '===' and instead saw '=='       eqeqeq
+  3:15  error    'y' is not defined                        no-undef
+
+✖ 3 problems (2 errors, 1 warning)
+

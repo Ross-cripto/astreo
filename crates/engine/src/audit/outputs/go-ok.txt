@@ -1,0 +1,2 @@
+ok  	example.com/recetario/pasos	0.186s
+?   	example.com/recetario/vacio	[no test files]

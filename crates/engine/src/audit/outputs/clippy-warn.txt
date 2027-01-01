@@ -1,0 +1,17 @@
+    Checking recetario v0.1.0 (/home/ana/recetario)
+warning: unneeded `return` statement
+ --> src/lib.rs:1:46
+  |
+1 | pub fn hojas(n: usize) -> usize { let x = n; return x; }
+  |                                              ^^^^^^^^
+  |
+  = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_return
+  = note: `#[warn(clippy::needless_return)]` on by default
+help: remove `return`
+  |
+1 - pub fn hojas(n: usize) -> usize { let x = n; return x; }
+1 + pub fn hojas(n: usize) -> usize { let x = n; x}
+  |
+
+warning: `recetario` (lib) generated 1 warning (run `cargo clippy --fix --lib -p recetario` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.09s

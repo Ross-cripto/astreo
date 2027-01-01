@@ -5,11 +5,14 @@
 //! once they are sent. Nothing here knows about the window, so the same engine can work behind a
 //! window, a phone or a test.
 
+pub mod audit;
 mod changes;
 mod code;
 mod conversation;
 mod engine;
 mod ids;
+pub mod limits;
+pub mod plan;
 #[cfg(feature = "sample")]
 pub mod sample;
 mod world;
