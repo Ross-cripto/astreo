@@ -118,7 +118,7 @@ impl Facts {
 		let code = changes
 			.files
 			.iter()
-			.any(|file| Role::of(&file.path) != Role::Prose);
+			.any(|file| !matches!(Role::of(&file.path), Role::Prose | Role::Written));
 		let ran = unchecked
 			.iter()
 			.any(|doubt| matches!(doubt.doubt, Doubt::Old(_) | Doubt::Failed(_)));
@@ -172,13 +172,20 @@ impl Facts {
 		short(shorter.unwrap_or(&self.asked), 160)
 	}
 
-	fn is_fresh(&self, kind: CheckKind, since: SystemTime) -> bool {
-		let roles: &[Role] = match kind {
-			CheckKind::Build => &[Role::Code],
-			_ => &[Role::Code, Role::Test],
-		};
-		// It can read the code at any moment from its start, so that is the one that counts.
-		self.last_edit(roles).is_none_or(|edit| edit < since)
+	/// True when no change after it could alter what it said.
+	fn is_fresh(&self, kind: CheckKind, (started, ended): (SystemTime, SystemTime)) -> bool {
+		self.log.iter().all(|fact| {
+			let What::Edited { path } = &fact.what else {
+				return true;
+			};
+			match Role::of(path) {
+				Role::Prose => true,
+				Role::Written => fact.at <= ended,
+				Role::Test if kind == CheckKind::Build => true,
+				// It can read the code at any moment from its start, so that is the one that counts.
+				Role::Test | Role::Code => fact.at < started,
+			}
+		})
 	}
 
 	/// The last time of each line, from the last to the first.
@@ -224,7 +231,7 @@ impl Facts {
 			}
 			let (fresh, old): (Vec<_>, Vec<_>) = newest
 				.into_iter()
-				.partition(|proof| self.is_fresh(kind, proof.run.started));
+				.partition(|proof| self.is_fresh(kind, proof.run.when()));
 			// While it works an agent runs the same tests in many ways. One line says that they are old,
 			// and it is about the one that says the most.
 			let old = old
@@ -255,7 +262,9 @@ impl Facts {
 			.log
 			.iter()
 			.filter_map(|fact| match &fact.what {
-				What::Opened(opened) if opened.good && self.is_fresh(CheckKind::Build, fact.at) => {
+				What::Opened(opened)
+					if opened.good && self.is_fresh(CheckKind::Build, (fact.at, fact.at)) =>
+				{
 					Some((fact.at, opened))
 				}
 				_ => None,
@@ -324,7 +333,7 @@ impl Facts {
 
 	/// `npm test` is in `cd app && npm test 2>&1 | tail`.
 	fn proves(&self, run: &Run, named: &str) -> bool {
-		let holds = |check: &&Check| check.good && self.is_fresh(check.kind, run.started);
+		let holds = |check: &&Check| check.good && self.is_fresh(check.kind, run.when());
 		if named.trim() == run.line {
 			return !run.checks.is_empty() && run.checks.iter().all(|check| holds(&check));
 		}

@@ -350,6 +350,28 @@ fn a_change_while_the_tests_run_makes_them_old() {
 }
 
 #[test]
+fn what_the_tests_write_themselves_does_not_make_them_old() {
+	let edited = |seconds: u64, path: &str| {
+		let mut story = Story::default().runs(2, "cargo test", 0, output!("cargo-ok"));
+		let when = at(2) + Duration::from_secs(seconds);
+		story.0.add(when, What::Edited { path: path.into() });
+		story.sides()
+	};
+	let (fresh, old) = (sides(&["cargo test"], &[]), sides(&[], &["old cargo test"]));
+	assert_eq!(edited(1, "Cargo.lock"), fresh);
+	assert_eq!(edited(60, "Cargo.lock"), old);
+	assert_eq!(edited(60, "docs/guide.md"), fresh);
+	for path in [
+		"src/license.rs",
+		"src/notices.ts",
+		"requirements.txt",
+		"tests/data/a.md",
+	] {
+		assert_eq!(edited(60, path), old, "{path}");
+	}
+}
+
+#[test]
 fn a_part_does_not_hide_that_the_whole_is_old() {
 	let one = "npx vitest run src/pdf.test.ts";
 	let story = Story::default()

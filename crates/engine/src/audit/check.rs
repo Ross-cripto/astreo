@@ -105,6 +105,10 @@ impl Run {
 		})
 	}
 
+	pub(super) fn when(&self) -> (SystemTime, SystemTime) {
+		(self.started, self.ended)
+	}
+
 	pub fn check(&self, kind: CheckKind) -> Option<&Check> {
 		self.checks.iter().find(|check| check.kind == kind)
 	}

@@ -58,33 +58,41 @@ pub struct Opened {
 pub(crate) enum Role {
 	/// Only people read it.
 	Prose,
+	/// The tools write it while they run: lock files, snapshots of tests.
+	Written,
 	Test,
 	Code,
 }
 
 impl Role {
 	pub fn of(path: &str) -> Self {
-		let name = path.rsplit('/').next().unwrap_or_default().to_lowercase();
-		let end = name.rsplit_once('.').map_or("", |(_, end)| end);
-		if matches!(end, "md" | "mdx" | "markdown" | "rst" | "adoc" | "txt")
-			&& name != "cmakelists.txt"
-			|| ["license", "changelog", "authors", "notice", "readme"]
-				.iter()
-				.any(|start| name.starts_with(start))
-		{
-			return Self::Prose;
+		let whole = path.rsplit('/').next().unwrap_or_default();
+		let name = whole.to_lowercase();
+		let (stem, end) = name.rsplit_once('.').unwrap_or((&name, ""));
+		if matches!(end, "lock" | "lockb" | "snap" | "tsbuildinfo")
+			|| matches!(
+				name.as_str(),
+				"package-lock.json" | "pnpm-lock.yaml" | "go.sum" | "next-env.d.ts"
+			) {
+			return Self::Written;
 		}
-		let parts = path.split(['/', '.', '_', '-']);
-		let test = parts.into_iter().any(|part| {
+		let test = path.split(['/', '.', '_', '-']).any(|part| {
 			matches!(
 				part.to_lowercase().as_str(),
-				"test" | "tests" | "spec" | "specs" | "e2e" | "fixtures" | "snap" | "stories"
+				"test" | "tests" | "spec" | "specs" | "e2e" | "fixtures" | "stories"
 			)
-		}) || name.split('.').next().is_some_and(|name| {
-			// `RecetaTest.php`, before the name was in lower case.
-			name.ends_with("test") && path.contains("Test.")
 		});
-		if test { Self::Test } else { Self::Code }
+		// `RecetaTest.php`, and not `latest.ts`.
+		if test || whole.contains("Test.") || whole.contains("Tests.") {
+			return Self::Test;
+		}
+		let about = ["license", "changelog", "authors", "notice", "readme"].contains(&stem)
+			&& matches!(end, "" | "txt");
+		if about || matches!(end, "md" | "markdown" | "rst" | "adoc") {
+			Self::Prose
+		} else {
+			Self::Code
+		}
 	}
 }
 
@@ -121,24 +129,16 @@ impl Facts {
 
 	/// The agent changed something after it told what it did, or never told it.
 	pub fn is_behind(&self) -> bool {
-		let told = self
-			.log
-			.iter()
-			.filter(|fact| matches!(fact.what, What::HandedIn(_)))
-			.map(|fact| fact.at)
-			.max();
-		self.last_edit(&[Role::Prose, Role::Test, Role::Code])
-			.is_some_and(|edit| told.is_none_or(|told| edit > told))
-	}
-
-	pub(super) fn last_edit(&self, roles: &[Role]) -> Option<SystemTime> {
-		self.log
-			.iter()
-			.filter(|fact| match &fact.what {
-				What::Edited { path } => roles.contains(&Role::of(path)),
-				_ => false,
-			})
-			.map(|fact| fact.at)
-			.max()
+		let last = |is: fn(&What) -> bool| {
+			self.log
+				.iter()
+				.filter(|fact| is(&fact.what))
+				.map(|fact| fact.at)
+				.max()
+		};
+		let edit =
+			last(|what| matches!(what, What::Edited { path } if Role::of(path) != Role::Written));
+		let told = last(|what| matches!(what, What::HandedIn(_)));
+		edit.is_some_and(|edit| told.is_none_or(|told| edit > told))
 	}
 }
