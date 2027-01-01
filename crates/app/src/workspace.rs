@@ -13,7 +13,11 @@ use gpui::{
 use crate::{
 	AppState, Changed, Screen,
 	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
-	screens::{self, bots::sidebar::BotsSidebar, task::TaskScreen},
+	screens::{
+		self,
+		bots::{chat::BotScreen, sidebar::BotsSidebar},
+		task::TaskScreen,
+	},
 	sidebar::Sidebar,
 	state::{Layer, SettingsPage, Side},
 	text,
@@ -107,6 +111,10 @@ impl Workspace {
 		// Where a screen has one place to write, the person can write at once.
 		let writes = match screen {
 			Screen::Task(id) => self.task(id).map(|task| task.focus_handle(cx)),
+			Screen::Bot(_) => {
+				let bot = self.screen::<BotScreen>(screen);
+				bot.map(|bot| bot.focus_handle(cx))
+			}
 			_ => None,
 		};
 		if self.layer.is_none() {

@@ -27,7 +27,6 @@ texts! {
 
 	today = "Today" / "Hoy";
 	tomorrow = "Tomorrow" / "Mañana";
-	brought = "What they bring you" / "Lo que te traen";
 	next = "Coming up" / "Lo próximo";
 	needs_answer = "A question" / "Una pregunta";
 	needs_plan = "Approve the plan" / "Aprobar el plan";
@@ -67,18 +66,19 @@ texts! {
 	more = "More" / "Más";
 	remove_bot = "Remove the bot" / "Quitar el bot";
 	remove_sure = "Remove it with all it knows" / "Quitarlo con todo lo que sabe";
+	keep_it = "Keep it" / "Dejarlo como está";
 	change_face = "Change its name or face" / "Cambiar nombre o cara";
 	bring = "Bring something" / "Traer algo";
-	bring_what = "Bring a file, an agent or something else" / "Traer un archivo, un agente u otra cosa";
 	dictate = "Dictate" / "Dictar";
 	send = "Send" / "Enviar";
 	stop = "Stop" / "Parar";
-	model = "The model it thinks with" / "El modelo con el que piensa";
+	thinking = "Thinking" / "Pensando";
 
 	steps[count] = "1 step" | "{count} steps" / "1 paso" | "{count} pasos";
 	asked(asks: &str, answers: &str) = "{asks} asked {answers}" / "{asks} preguntó a {answers}";
 	messages[count] = "1 message" | "{count} messages" / "1 mensaje" | "{count} mensajes";
 	new_finding = "new" / "nuevo";
+	task_done = "Done" / "Terminada";
 	open_task = "Open the task" / "Abrir la tarea";
 	open_link = "Open" / "Abrir";
 	new_job = "New task" / "Tarea nueva";
@@ -91,7 +91,6 @@ texts! {
 	give_yes = "Yes, do it" / "Sí, hazlo tú";
 	give_no = "Keep asking" / "Sigue preguntando";
 
-	its_browser = "Its browser" / "Su navegador";
 	live = "Live" / "En directo";
 	take_control = "Take control" / "Tomar el control";
 	give_control = "Give control back" / "Devolver el control";
@@ -112,6 +111,7 @@ texts! {
 	change_bot = "Change its name, face or what it is for" / "Cambiar nombre, cara o para qué está";
 	can = "Can" / "Puede";
 	since = "since" / "desde";
+	times_a_day[count] = "1 a day" | "{count} a day" / "1 al día" | "{count} al día";
 	asks_first = "It asks you first" / "Te pregunta antes";
 	not_its_thing = "Not its thing" / "No es lo suyo";
 	correct = "Correct" / "Corregir";
@@ -125,7 +125,6 @@ texts! {
 	jobs_of(bot: &str) = "Tasks of {bot}" / "Tareas de {bot}";
 	no_jobs = "It has no tasks. Ask it for one, or add it." / "No tiene tareas. Pídele una o añádela.";
 	add = "Add" / "Añadir";
-	job_name = "New task" / "Tarea nueva";
 	what_it_does = "What it does" / "Qué hace";
 	what_to_do = "What should it do?" / "¿Qué tiene que hacer?";
 	when = "When" / "Cuándo";
@@ -141,6 +140,7 @@ texts! {
 	last_times = "Last times" / "Últimas veces";
 	do_job_now = "Do it now" / "Hacerla ahora";
 	remove = "Remove" / "Quitar";
+	remove_job_sure = "Yes, remove it" / "Sí, quitarla";
 	failed = "Failed" / "Falló";
 	done = "Done" / "Hecha";
 
@@ -156,10 +156,10 @@ texts! {
 
 	its_face = "Its face and its name" / "Su cara y su nombre";
 	change_name = "Change the name" / "Cambiar el nombre";
+	name = "Name" / "Nombre";
+	what_for = "What it is for" / "Para qué está";
 	color = "Colour" / "Color";
 	shape = "Shape" / "Forma";
-
-	no_commands = "It has run no commands" / "No ha usado ningún comando";
 }
 
 /// Its name as people say it, for who can't see the drawing.
@@ -179,11 +179,6 @@ pub fn shape_name(shape: BotShape, cx: &App) -> &'static str {
 		Language::Spanish => spanish,
 	}
 }
-
-/// The colours a bot can have, in the order they are offered.
-pub const COLORS: [u32; 8] = [
-	0xededed, 0xe2689f, 0xe8824a, 0xcfa63a, 0x45b07f, 0x3f9fd8, 0xb866cb, 0x858b99,
-];
 
 pub fn color_name(index: usize, cx: &App) -> &'static str {
 	const ENGLISH: [&str; 8] = [
@@ -331,6 +326,15 @@ pub fn said_at(at: SystemTime, now: SystemTime, cx: &App) -> String {
 	super::common::ago(at, now, cx)
 }
 
+/// When two bots talked: «9:21» today, and the day before that.
+pub fn talked_at(at: SystemTime, now: SystemTime, cx: &App) -> String {
+	match days_between(now, at) {
+		0 => clock(at),
+		-1 => super::common::yesterday(cx).to_owned(),
+		_ => short_date(at, cx),
+	}
+}
+
 /// The day something is, as a heading: «Hoy», «Mañana», «Viernes», «18 dic».
 pub fn coming_day(at: SystemTime, now: SystemTime, cx: &App) -> String {
 	match (days_between(now, at), local(at)) {
@@ -359,6 +363,11 @@ pub fn day_and_time(at: SystemTime, now: SystemTime, names: bool, cx: &App) -> S
 
 fn hour(at: Hour) -> String {
 	format!("{}:{:02}", at.hour, at.minute)
+}
+
+/// Whether something happened in the night that ends today.
+pub fn was_tonight(at: SystemTime, now: SystemTime) -> bool {
+	days_between(now, at) == 0 && local(at).is_some_and(|at| at.hour() < 6)
 }
 
 /// «Cada noche a las 3:00».

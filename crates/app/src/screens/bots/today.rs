@@ -372,8 +372,10 @@ impl TodayScreen {
 					.gap(px(2.))
 					.rounded(px(7.))
 					.bg(theme.raised)
+					.id("acts")
 					.opacity(0.)
 					.group_hover(group, |style| style.opacity(1.))
+					.has_focus_visible(|style| style.opacity(1.))
 					.child(act(
 						"do",
 						IconName::Reload,

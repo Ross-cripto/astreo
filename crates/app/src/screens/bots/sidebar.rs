@@ -393,8 +393,10 @@ impl BotsSidebar {
 					.absolute()
 					.right(px(5.))
 					.top(px(5.))
+					.id("acts")
 					.opacity(0.)
 					.group_hover("bot", |style| style.opacity(1.))
+					.has_focus_visible(|style| style.opacity(1.))
 					.child(
 						icon_button(("pin", id.0 as u64), pin, pin_name)
 							.size(22., 13.)
