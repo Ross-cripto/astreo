@@ -15,6 +15,8 @@ pub enum ButtonKind {
 	Flat,
 	/// Without a background.
 	Bare,
+	/// It deletes something.
+	Danger,
 }
 
 /// A button with words.
@@ -47,7 +49,8 @@ impl Button {
 		self
 	}
 
-	/// 26 without it. From 40 on, the button is one for phones, with bigger words.
+	/// 26 without it. From 32 on, it has more room around its words, and from 40 on it is one for
+	/// phones, with bigger words.
 	pub fn height(mut self, height: f32) -> Self {
 		self.height = height;
 		self
@@ -77,10 +80,16 @@ impl RenderOnce for Button {
 	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
 		let big = self.height >= 40.;
+		let (room, radius) = match self.height {
+			40.0.. => (16., 12.),
+			32.0.. => (14., 9.),
+			_ => (10., 7.),
+		};
 		let (background, color, over) = match self.kind {
 			ButtonKind::Main => (theme.accent_fill, white(), theme.accent_fill.opacity(0.9)),
 			ButtonKind::Flat => (theme.fill_2, theme.text_1, theme.fill_3),
 			ButtonKind::Bare => (gpui::transparent_black(), theme.text_2, theme.fill_1),
+			ButtonKind::Danger => (theme.bad_soft, theme.bad_ink, theme.bad_gutter),
 		};
 		div()
 			.id(self.id)
@@ -93,8 +102,8 @@ impl RenderOnce for Button {
 			.justify_center()
 			.gap(px(6.))
 			.h(px(self.height))
-			.px(px(if big { 16. } else { 10. }))
-			.rounded(px(if big { 12. } else { 7. }))
+			.px(px(room))
+			.rounded(px(radius))
 			.bg(background)
 			.text_color(color)
 			.type_size(if big { 15. } else { 13. }, 16.)
@@ -134,6 +143,7 @@ pub struct IconButton {
 	side: HintSide,
 	align: HintAlign,
 	over: Option<Hsla>,
+	count: Option<(SharedString, Hsla, SharedString)>,
 	on_click: Option<OnClick>,
 }
 
@@ -157,6 +167,7 @@ pub fn icon_button(
 		side: HintSide::default(),
 		align: HintAlign::default(),
 		over: None,
+		count: None,
 		on_click: None,
 	}
 }
@@ -204,6 +215,17 @@ impl IconButton {
 		self
 	}
 
+	/// How many things wait there, in its colour, and the same in words for who does not see it.
+	pub fn count(
+		mut self,
+		count: impl Into<SharedString>,
+		color: Hsla,
+		said: impl Into<SharedString>,
+	) -> Self {
+		self.count = Some((count.into(), color, said.into()));
+		self
+	}
+
 	/// The background while the pointer is over it.
 	pub fn over(mut self, over: Hsla) -> Self {
 		self.over = Some(over);
@@ -239,10 +261,14 @@ impl RenderOnce for IconButton {
 			theme.text_2
 		});
 		let strong = self.color.unwrap_or(theme.text_1);
+		let said = match &self.count {
+			Some((_, _, said)) => said.clone(),
+			None => self.name.clone(),
+		};
 		let button = div()
 			.id("button")
 			.role(Role::Button)
-			.aria_label(self.name.clone())
+			.aria_label(said)
 			.tab_index(0)
 			.flex()
 			.items_center()
@@ -260,6 +286,10 @@ impl RenderOnce for IconButton {
 			.side(self.side)
 			.align(self.align)
 			.child(button);
+		let named = match self.count {
+			Some((count, color, _)) => named.count(count, color),
+			None => named,
+		};
 		match self.key {
 			Some(key) => named.key(key),
 			None => named,
