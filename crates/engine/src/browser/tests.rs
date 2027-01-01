@@ -106,8 +106,11 @@ fn open(way_out: SocketAddr) -> Option<Scene> {
 }
 
 fn open_for(hands: Hands, way_out: SocketAddr) -> Option<Scene> {
+	open_in(tempfile::tempdir().unwrap(), hands, way_out)
+}
+
+fn open_in(profile: TempDir, hands: Hands, way_out: SocketAddr) -> Option<Scene> {
 	let program = program()?;
-	let profile = tempfile::tempdir().unwrap();
 	let browser = Browser::open(Options {
 		program,
 		profile: profile.path().join("browser"),
@@ -384,6 +387,26 @@ fn nothing_is_left_of_a_browser_that_never_answers() {
 		let asked = Command::new("ps").args(["-p", child.trim()]).output();
 		(!asked.unwrap().status.success()).then_some(())
 	});
+}
+
+#[test]
+fn a_browser_does_not_bring_back_what_it_had_open() {
+	let (first, second) = ("http://first.test/", "http://second.test/");
+	let web = Web::with(&[(first, "<title>1</title>"), (second, "<title>2</title>")]);
+	let Some(scene) = open(web.address) else {
+		return;
+	};
+	scene.go(first);
+	let Scene { browser, _profile } = scene;
+	drop(browser);
+	let scene = open_in(_profile, Hands::Person, web.address).unwrap();
+	scene.go(second);
+	thread::sleep(Duration::from_millis(500));
+	assert_eq!(scene.run("document.title"), "2");
+	let asked = web.asked.lock().unwrap().clone();
+	let of_first = format!("GET {first}");
+	let times = asked.iter().filter(|asked| **asked == of_first).count();
+	assert_eq!(times, 1, "{asked:?}");
 }
 
 #[test]

@@ -80,9 +80,14 @@ pub(super) fn command(program: &Path, profile: &Path, way_out: SocketAddr, scale
 	command
 }
 
-/// Makes the folder of a browser, with its settings, if it isn't there yet.
+/// Leaves the folder of a browser ready to start: with its settings, and with nothing to open again.
 pub(super) fn prepare(profile: &Path) -> io::Result<()> {
 	let settings = profile.join("Default");
+	// Brave opens the tabs of the last time by itself, over the page that it is asked for.
+	match fs::remove_dir_all(settings.join("Sessions")) {
+		Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+		_ => {}
+	}
 	fs::DirBuilder::new()
 		.recursive(true)
 		.mode(0o700)
