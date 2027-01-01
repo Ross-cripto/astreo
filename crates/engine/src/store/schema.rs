@@ -75,11 +75,6 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		content TEXT NOT NULL
 	);",
 	"CREATE TABLE side_by_side (id INTEGER PRIMARY KEY CHECK (id = 0), value TEXT NOT NULL);",
-	// What is being written for a project and is not a task yet.
-	"CREATE TABLE drafts (
-		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
-		text TEXT NOT NULL
-	);",
 	// What each task spent, day by day, and how it ended.
 	"CREATE TABLE task_use (
 		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
@@ -101,6 +96,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		content TEXT
 	);
 	CREATE INDEX guardrails_of_project ON guardrails (project);",
+	// What is being written for a project and is not a task yet.
+	"CREATE TABLE drafts (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		text TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
