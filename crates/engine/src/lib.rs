@@ -5,6 +5,7 @@
 //! once they are sent. Nothing here knows about the window, so the same engine can work behind a
 //! window, a phone or a test.
 
+mod agents;
 mod changes;
 mod code;
 mod conversation;
@@ -19,6 +20,11 @@ mod store;
 pub mod terminal;
 mod world;
 
+pub use agents::{
+	AgentRequest, Agents, Face, Finding, FindingStatus, Found, Included, Installed, Listing,
+	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
+	Trial, TrialRow, compare,
+};
 pub use changes::{Changes, FileChange, LineChange, Row, RowLine};
 pub use code::{CodeText, Span, Token};
 pub use conversation::{

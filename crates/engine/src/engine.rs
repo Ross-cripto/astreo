@@ -9,8 +9,8 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	Agent, AgentRequest, Agents, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId,
+	QuestionId, Settings, StoreError, Task, TaskId, TaskState, World,
 	store::{Ids, Store},
 };
 
@@ -66,6 +66,7 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	Agents(AgentRequest),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -75,6 +76,7 @@ pub enum Update {
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
 	Settings(Arc<Settings>),
+	Agents(Arc<Agents>),
 	Failed(Failure),
 }
 
@@ -139,6 +141,7 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub agents: Agents,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -253,6 +256,7 @@ impl State {
 			} => self.new_task(project, &title, agent),
 			Command::CheckFolders => self.check_folders(),
 			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::Agents(request) => self.agents_asked(request),
 		}
 	}
 
