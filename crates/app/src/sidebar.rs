@@ -686,6 +686,9 @@ impl Render for Sidebar {
 			.into_iter()
 			.filter_map(|p| self.project(p, cx))
 			.collect();
+		// A project that starts has nothing to choose among.
+		let filters = self.filter != Filter::All
+			|| world.projects.iter().any(|known| !known.tasks.is_empty());
 		let projects = section(text::projects(cx), cx)
 			.child(
 				icon_button("board", IconName::Board, text::board(cx))
@@ -714,10 +717,7 @@ impl Render for Sidebar {
 			.pb(px(6.))
 			.child(self.head(window, cx))
 			.child(self.start_row(cx))
-			.when(world.tasks().next().is_some(), |column| {
-				// With no task there is nothing to tell apart.
-				column.child(self.filters(cx))
-			})
+			.when(filters, |column| column.child(self.filters(cx)))
 			.child(
 				div()
 					.id("projects")

@@ -14,7 +14,9 @@ use crate::{
 	TaskState, World,
 	agent::Mode,
 	board::BoardState,
+	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
 	desk::Places,
+	project::{Closing, Pages, Period, Summary, TasksPage},
 	store::{Ids, Store},
 	web::{Web, WebCommand, Webs},
 };
@@ -84,9 +86,24 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Send how a project is going, and again when something of it changes.
+	OpenSummary {
+		project: ProjectId,
+		period: Period,
+	},
+	/// Send the tasks of a project with their pull requests, and again when something of it changes.
+	OpenTasks(ProjectId),
+	/// Make a task of what the person wrote, which is also the first thing said in it.
+	StartTask {
+		project: ProjectId,
+		text: String,
+		agent: Agent,
+	},
 	Agents(AgentRequest),
 	Board(BoardCommand),
 	Web(TaskId, WebCommand),
+	/// Look at the code of a project or of a task.
+	Code(CodeOf, CodeCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -100,7 +117,10 @@ pub enum Update {
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Web(TaskId, Arc<Web>),
+	Code(CodeOf, CodeUpdate),
 	Failed(Failure),
+	Summary(ProjectId, Arc<Summary>),
+	TasksPage(ProjectId, Arc<TasksPage>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -149,9 +169,11 @@ impl Engine {
 			settings,
 			ids,
 			places,
+			browsing: Browsing::default(),
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			pages: Pages::default(),
 			board: BoardState::default(),
 			webs,
 		};
@@ -185,8 +207,13 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
+	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	pub agents: Agents,
 	pub board: BoardData,
+	/// Code that is drawn and in no disk.
+	#[cfg(feature = "sample")]
+	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -197,10 +224,12 @@ pub(crate) struct State {
 	pub(crate) settings: Settings,
 	pub(crate) ids: Ids,
 	pub(crate) places: Places,
+	pub(crate) browsing: Browsing,
 	updates: Sender<Update>,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
 	pub(crate) webs: Webs,
 }
@@ -234,6 +263,8 @@ impl State {
 		self.tell_world();
 		if self.store.is_some() {
 			self.check_folders();
+			self.look_for_merged();
+			self.read_wanted_pages();
 			self.load_board();
 		}
 		// It is let go at the end, after the database.
@@ -248,6 +279,7 @@ impl State {
 				}
 			}
 			self.save();
+			self.read_wanted_pages();
 			self.tell_board();
 		}
 		// What is said from now on is for nobody.
@@ -287,7 +319,7 @@ impl State {
 				self.tell_changes(task);
 				self.open_place(task);
 			}
-			Command::CloseTask(task) => self.close(task),
+			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
 			Command::UndoClose => self.undo_close(),
 			Command::Say { task, text } => self.say(task, text),
 			Command::Stop(task) => self.stop_agent(task),
@@ -321,28 +353,41 @@ impl State {
 				title,
 				agent,
 			} => self.new_task(project, &title, agent),
-			Command::CheckFolders => self.check_folders(),
+			Command::CheckFolders => {
+				self.check_folders();
+				self.look_for_merged();
+				self.refresh_page();
+			}
 			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::OpenSummary { project, period } => self.open_summary(project, period),
+			Command::OpenTasks(project) => self.open_tasks(project),
+			Command::StartTask {
+				project,
+				text,
+				agent,
+			} => self.start_task(project, text, agent),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::Web(task, command) => self.web_command(task, command),
+			Command::Code(of, command) => self.browse(of, command),
 		}
 	}
 
-	fn close(&mut self, id: TaskId) {
+	pub(crate) fn close(&mut self, id: TaskId, how: Closing) {
 		self.forget_web(id);
 		self.leave_place(id);
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
-				let id = known.id;
+				let project = known.id;
 				self.keep_closed(&task);
 				self.closed = Some(Closed {
-					project: id,
+					project,
 					position,
 					task,
 				});
 				self.tell_world();
+				self.note_closing(id, how);
 				return;
 			}
 		}
@@ -364,6 +409,7 @@ impl State {
 			tasks.insert(position.min(tasks.len()), task);
 			self.forget_kept(id);
 			self.tell_world();
+			self.refresh_page();
 		}
 	}
 
@@ -377,7 +423,11 @@ impl State {
 	}
 
 	pub(crate) fn say(&mut self, task: TaskId, text: String) {
-		if !self.load_conversation(task) || self.say_at_work(task, &text) {
+		if !self.load_conversation(task) {
+			return;
+		}
+		self.note_changes_asked(task);
+		if self.say_at_work(task, &text) {
 			return;
 		}
 		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());

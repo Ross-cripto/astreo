@@ -4,9 +4,11 @@
 //! projects, tasks or agents, so a screen gives it plain values.
 
 mod assets;
+mod bar_chart;
 mod bot;
 mod button;
 mod code;
+mod code_view;
 mod composer;
 mod controls;
 mod field;
@@ -16,15 +18,18 @@ mod markdown;
 mod menu;
 mod search_field;
 mod shape;
+mod share_bar;
 mod sheen;
 mod terminal;
 mod text;
 mod theme;
 
 pub use assets::{AgentMark, Assets, IconName, TileName};
+pub use bar_chart::{BarChart, ChartBar, bar_chart, chart_step};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
+pub use code_view::{BarKind, CODE, CodeRow, CodeShape, CodeView, CodeViewEvent, code_keys};
 pub use composer::{Composer, composer, pill};
 pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,
@@ -39,6 +44,7 @@ pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use search_field::{SearchField, Searched};
 pub use shape::{card, float, pane};
+pub use share_bar::{legend, share_bar};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,

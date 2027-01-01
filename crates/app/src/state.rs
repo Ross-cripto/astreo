@@ -9,8 +9,12 @@ use std::{
 use astreo_engine::{
 	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
 	Settings, Task, TaskId, Update, World,
+	browse::{CodeCommand, CodeOf},
+	project::{Period, Summary, TasksPage},
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
+
+use crate::known_code::KnownCode;
 
 /// The one place the views read from. A view subscribes to it and redraws only for the
 /// [`Changed`] that touches what it shows.
@@ -19,7 +23,10 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
+	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
+	code: HashMap<CodeOf, KnownCode>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
@@ -114,8 +121,14 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	/// How a project is going.
+	Summary(ProjectId),
+	/// What the list of tasks of a project shows besides the open ones.
+	TasksPage(ProjectId),
 	/// Its agent is not as it was.
 	Desk(TaskId),
+	/// Some code that someone looks at, or its history.
+	Code(CodeOf),
 	Settings,
 	Agents,
 	Board,
@@ -155,7 +168,10 @@ impl AppState {
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			summaries: HashMap::new(),
+			tasks_pages: HashMap::new(),
 			desks: HashMap::new(),
+			code: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
@@ -186,9 +202,22 @@ impl AppState {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
 			}
+			Update::Summary(project, summary) => {
+				self.summaries.insert((project, summary.period), summary);
+				cx.emit(Changed::Summary(project));
+			}
+			Update::TasksPage(project, page) => {
+				self.tasks_pages.insert(project, page);
+				cx.emit(Changed::TasksPage(project));
+			}
 			Update::Desk(task, desk) => {
 				self.desks.insert(task, desk);
 				cx.emit(Changed::Desk(task));
+			}
+
+			Update::Code(of, update) => {
+				self.code.entry(of).or_default().apply(update);
+				cx.emit(Changed::Code(of));
 			}
 			Update::Settings(settings) => {
 				self.settings = settings;
@@ -233,6 +262,26 @@ impl AppState {
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
+	}
+
+	/// None until the engine has read it once.
+	pub fn summary(&self, project: ProjectId, period: Period) -> Option<Arc<Summary>> {
+		self.summaries.get(&(project, period)).cloned()
+	}
+
+	pub fn tasks_page(&self, project: ProjectId) -> Arc<TasksPage> {
+		self.tasks_pages.get(&project).cloned().unwrap_or_default()
+	}
+
+	/// The last that was told of some code, if anything was.
+	pub fn code(&self, of: CodeOf) -> Option<&KnownCode> {
+		self.code.get(&of)
+	}
+
+	/// Nobody looks at some code any more.
+	pub fn close_code(&mut self, of: CodeOf) {
+		self.code.remove(&of);
+		self.send(Command::Code(of, CodeCommand::Close));
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {

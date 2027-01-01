@@ -9,6 +9,7 @@ pub mod agent;
 mod agents;
 pub mod audit;
 mod board;
+pub mod browse;
 pub mod browser;
 mod changes;
 mod code;

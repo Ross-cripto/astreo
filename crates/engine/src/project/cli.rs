@@ -11,11 +11,15 @@ use std::{
 };
 
 use super::Error;
+use crate::{GitError, git::run::Git};
 
 /// More than this from a program is not read, so a runaway one cannot fill the memory.
 const MOST_OUTPUT: u64 = 256 * 1024 * 1024;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Names and texts as they are, whatever the person likes to see in a terminal.
+const PLAIN: [&str; 4] = ["-c", "core.quotePath=false", "-c", "color.ui=false"];
 
 pub(crate) struct Output {
 	pub code: Option<i32>,
@@ -128,14 +132,24 @@ pub(crate) fn git_command(program: &OsStr, folder: &Path) -> Command {
 	command
 }
 
-/// What `git` says in `folder`.
+/// What `git` says in `folder`. Nothing that a repository or a person configured is run: what is
+/// asked here only reads, and the folder can be anyone's.
 pub(crate) fn git<S: AsRef<OsStr>>(folder: &Path, args: &[S]) -> Result<Vec<u8>, Error> {
+	git_told(folder, args, None)
+}
+
+/// The same, for what `git` reads from its input.
+pub(crate) fn git_told<S: AsRef<OsStr>>(
+	folder: &Path,
+	args: &[S],
+	input: Option<Vec<u8>>,
+) -> Result<Vec<u8>, Error> {
 	if !folder.is_dir() {
 		return Err(Error::NotFound);
 	}
-	let mut command = git_command(OsStr::new("git"), folder);
+	let mut command = Git::reading(folder).command(PLAIN)?;
 	command.args(args);
-	let output = run(command, None, GIT_TIMEOUT).map_err(|error| match error {
+	let output = run(command, input, GIT_TIMEOUT).map_err(|error| match error {
 		RunError::NotFound => Error::NoGit,
 		RunError::TimedOut => Error::TimedOut,
 		RunError::Io(detail) => Error::Failed(detail),
@@ -146,6 +160,19 @@ pub(crate) fn git<S: AsRef<OsStr>>(folder: &Path, args: &[S]) -> Result<Vec<u8>,
 		Err(Error::NotARepository)
 	} else {
 		Err(Error::Failed(output.stderr.trim().to_owned()))
+	}
+}
+
+impl From<GitError> for Error {
+	fn from(error: GitError) -> Self {
+		match error {
+			GitError::NoGit => Self::NoGit,
+			GitError::NotARepository => Self::NotARepository,
+			GitError::NotOwned => Self::NotOwned,
+			GitError::Gone => Self::NotFound,
+			GitError::Failed(detail) => Self::Failed(detail),
+			other => Self::Failed(format!("{other:?}")),
+		}
 	}
 }
 
