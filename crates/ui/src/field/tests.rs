@@ -531,6 +531,37 @@ fn one_line_takes_what_is_pasted_in_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_secret_is_pasted_and_never_given(cx: &mut TestAppContext) {
+	let mut desk = open(cx, 300., Field::secret);
+	let paste = |desk: &mut Desk, text: &str| {
+		let item = ClipboardItem::new_string(text.to_owned());
+		desk.cx.write_to_clipboard(item);
+		desk.keys("cmd-v", "ctrl-v");
+	};
+	paste(&mut desk, "sk\nlive");
+	assert_eq!(desk.state(), "•••••••|");
+	desk.keys("cmd-a cmd-c cmd-x", "ctrl-a ctrl-c ctrl-x");
+	assert_eq!(desk.text(), "•••••••");
+	let copied = desk.cx.read_from_clipboard().and_then(|item| item.text());
+	assert_eq!(copied.as_deref(), Some("sk\nlive"), "nothing was copied");
+	desk.keys("right cmd-z", "right ctrl-z");
+	desk.keys("ctrl-t ctrl-a ctrl-k ctrl-y", "home");
+	paste(&mut desk, "1");
+	assert!(!desk.heard().contains("live"));
+	let asked = desk.act(|field, window, cx| field.text_for_range(0..3, &mut None, window, cx));
+	assert!(asked.unwrap().starts_with('•'));
+	let secret = desk.act(Field::take_secret);
+	let expected = if cfg!(target_os = "macos") {
+		"1"
+	} else {
+		"1sk\nlive"
+	};
+	assert_eq!(*secret, expected);
+	assert_eq!(desk.text(), "");
+	assert!(desk.act(Field::take_secret).is_empty());
+}
+
+#[gpui::test]
 fn files_and_images_go_out(cx: &mut TestAppContext) {
 	let mut desk = open(cx, 300., message);
 	let image = Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]);

@@ -27,6 +27,8 @@ use gpui::{
 	prelude::*, px,
 };
 
+use zeroize::Zeroizing;
+
 use actions::{Motion, ScrollTo};
 use content::{Content, MENTION};
 use element::FieldElement;
@@ -266,6 +268,14 @@ impl Field {
 		self
 	}
 
+	/// For a password or a key: it shows a dot for each character, and what is written can't be copied,
+	/// undone or read, only taken out with [`Field::take_secret`].
+	pub fn secret(mut self) -> Self {
+		self.options.role = Role::PasswordInput;
+		self.model.hide();
+		self
+	}
+
 	pub fn disabled(mut self, is_disabled: bool) -> Self {
 		self.options.is_disabled = is_disabled;
 		self.focus = self.focus.tab_stop(!is_disabled);
@@ -317,6 +327,19 @@ impl Field {
 		cx: &mut Context<Self>,
 	) {
 		self.reset(Content::from_pieces(pieces), window, cx);
+	}
+
+	/// What was written in a [`Field::secret`], which it forgets.
+	pub fn take_secret(
+		&mut self,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Zeroizing<String> {
+		let secret = self.model.take_hidden();
+		if !secret.is_empty() {
+			self.edited_by_app(window, cx);
+		}
+		secret
 	}
 
 	pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -427,7 +450,8 @@ impl Field {
 	}
 
 	fn fit(&self, content: Content) -> Content {
-		if self.is_one_line() {
+		// In one line a key would be another, and nobody would see it.
+		if self.is_one_line() && !self.model.is_hidden() {
 			content.into_one_line()
 		} else {
 			content
@@ -436,7 +460,7 @@ impl Field {
 
 	fn reset(&mut self, content: Content, window: &mut Window, cx: &mut Context<Self>) {
 		let content = self.fit(content);
-		if *self.model.content() == content {
+		if *self.model.content() == content && !self.model.is_hidden() {
 			return;
 		}
 		self.model.reset(content);
@@ -908,7 +932,7 @@ impl Field {
 			}
 			range = caret.min(target)..caret.max(target);
 		}
-		if motion == Motion::LineEnd && !range.is_empty() {
+		if motion == Motion::LineEnd && !range.is_empty() && !self.model.is_hidden() {
 			self.killed = self.model.content().slice(range.clone());
 		}
 		if self
@@ -932,7 +956,8 @@ impl Field {
 		cx: &mut Context<Self>,
 	) {
 		let caret = self.model.selection().head;
-		if !self.can_edit() || !self.model.selection().is_caret() {
+		let can_edit = self.can_edit() && !self.model.is_hidden();
+		if !can_edit || !self.model.selection().is_caret() {
 			return;
 		}
 		// At the end of a line it swaps the two before the caret.
@@ -1056,7 +1081,7 @@ impl Field {
 
 	fn copy(&mut self, cx: &mut Context<Self>) -> bool {
 		let range = self.model.selection().range();
-		if range.is_empty() {
+		if range.is_empty() || self.model.is_hidden() {
 			return false;
 		}
 		let content = self.model.content().slice(range);
@@ -1075,14 +1100,15 @@ impl Field {
 		if !self.can_edit() {
 			return;
 		}
-		let text: String = item
+		let text: Zeroizing<String> = item
 			.entries()
 			.iter()
 			.filter_map(|entry| match entry {
 				ClipboardEntry::String(text) => Some(text.text().as_str()),
 				_ => None,
 			})
-			.collect();
+			.collect::<String>()
+			.into();
 		let has_files = item
 			.entries()
 			.iter()
@@ -1100,7 +1126,7 @@ impl Field {
 		}
 		let copied = cx
 			.try_global::<Copied>()
-			.filter(|copied| copied.0.plain() == text)
+			.filter(|copied| copied.0.plain() == *text)
 			.map(|copied| copied.0.clone());
 		let content = copied.unwrap_or_else(|| Content::from_text(&text));
 		self.insert(content, EditKind::Whole, window, cx);
@@ -1109,7 +1135,7 @@ impl Field {
 	/// On Linux, what is selected can be pasted elsewhere with the middle button.
 	fn keep_selected(&self, cx: &App) {
 		let range = self.model.selection().range();
-		if !range.is_empty() {
+		if !range.is_empty() && !self.model.is_hidden() {
 			system::keep_selected(|| self.model.content().plain_in(range), cx);
 		}
 	}
