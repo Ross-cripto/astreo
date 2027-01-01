@@ -550,6 +550,7 @@ fn a_secret_is_pasted_and_never_given(cx: &mut TestAppContext) {
 	assert!(!desk.heard().contains("live"));
 	let asked = desk.act(|field, window, cx| field.text_for_range(0..3, &mut None, window, cx));
 	assert!(asked.unwrap().starts_with('•'));
+	desk.keys("cmd-a enter", "ctrl-a enter");
 	let secret = desk.act(Field::take_secret);
 	let expected = if cfg!(target_os = "macos") {
 		"1"
