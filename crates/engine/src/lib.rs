@@ -16,6 +16,7 @@ pub mod forge;
 mod git;
 mod ids;
 pub mod project;
+pub mod reach;
 pub mod limits;
 pub mod plan;
 #[cfg(feature = "sample")]
@@ -28,12 +29,14 @@ mod world;
 pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};
 pub use conversation::{
-	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
+	Called, CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready,
+	Said, Step, Work,
 };
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
+pub use reach::{Brought, Part, Reach, Reached, Written};
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use syntax::color;
 pub use world::{

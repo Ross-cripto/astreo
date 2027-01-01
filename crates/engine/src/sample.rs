@@ -7,6 +7,7 @@ mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
+mod reach;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +18,7 @@ pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::summary;
 pub use project_tasks::{pull_request, tasks_page};
+pub use reach::{calling, helpers, looking_for};
 
 use std::{
 	collections::HashMap,
@@ -44,6 +46,9 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		closed: reach::closed(now),
+		files: reach::files(),
+		at_hand: HashMap::from([(PDF, Arc::new(reach::at_hand()))]),
 	}
 }
 

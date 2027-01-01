@@ -62,6 +62,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	) WITHOUT ROWID;",
+	// What was used lately, by the name the window gives it, in seconds since 1970.
+	"CREATE TABLE lately (
+		thing TEXT PRIMARY KEY,
+		used_at INTEGER NOT NULL
+	) WITHOUT ROWID;",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

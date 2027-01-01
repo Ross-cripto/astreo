@@ -122,7 +122,6 @@ struct Saved {
 
 impl Store {
 	/// For the parts that keep tables of their own, added as migrations in `schema.rs`.
-	#[allow(dead_code)]
 	pub(crate) fn db(&self) -> &Connection {
 		&self.db
 	}
@@ -176,6 +175,7 @@ impl Store {
 			_lock: lock,
 		};
 		let data = Data {
+			closed: records::closed_tasks(&store.db)?,
 			world,
 			..Data::default()
 		};

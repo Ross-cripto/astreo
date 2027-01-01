@@ -40,6 +40,30 @@ fn time(stamp: i64) -> SystemTime {
 	UNIX_EPOCH + Duration::from_nanos(stamp.max(0) as u64)
 }
 
+/// A task, from its columns in the order that [`world`] asks for them.
+fn task(row: &Row) -> rusqlite::Result<Arc<Task>> {
+	Ok(Arc::new(Task {
+		id: TaskId(row.get(0)?),
+		project: ProjectId(row.get(1)?),
+		title: row.get(2)?,
+		agent: from_json(row, 3)?,
+		state: from_json(row, 4)?,
+		changed_at: time(row.get(5)?),
+		branch: row.get(6)?,
+	}))
+}
+
+/// The last closed goes last.
+pub(super) fn closed_tasks(db: &Connection) -> Result<Vec<Arc<Task>>, StoreError> {
+	Ok(db
+		.prepare(
+			"SELECT id, project, title, agent, state, changed_at, branch FROM tasks
+			WHERE closed_at IS NOT NULL ORDER BY closed_at, id",
+		)?
+		.query_map([], task)?
+		.collect::<Result<_, _>>()?)
+}
+
 pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 	let mut tasks: HashMap<ProjectId, Vec<Arc<Task>>> = HashMap::new();
 	let mut query = db.prepare(
@@ -48,16 +72,8 @@ pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 	)?;
 	let mut rows = query.query([])?;
 	while let Some(row) = rows.next()? {
-		let project = ProjectId(row.get(1)?);
-		tasks.entry(project).or_default().push(Arc::new(Task {
-			id: TaskId(row.get(0)?),
-			project,
-			title: row.get(2)?,
-			agent: from_json(row, 3)?,
-			state: from_json(row, 4)?,
-			changed_at: time(row.get(5)?),
-			branch: row.get(6)?,
-		}));
+		let task = task(row)?;
+		tasks.entry(task.project).or_default().push(task);
 	}
 
 	let projects = db

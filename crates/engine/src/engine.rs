@@ -9,8 +9,9 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Reach,
+	Reached, Settings, StoreError, Task, TaskId, TaskState, World, Written, reach,
+	reach::{AtHand, ProjectFile},
 	store::{Ids, Store},
 };
 
@@ -26,7 +27,7 @@ pub enum Command {
 	/// Say something to the agent of a task.
 	Say {
 		task: TaskId,
-		text: String,
+		text: Written,
 	},
 	Answer {
 		task: TaskId,
@@ -66,6 +67,8 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Something to look for, or to bring into a message.
+	Reach(Reach),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -75,6 +78,7 @@ pub enum Update {
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
 	Settings(Arc<Settings>),
+	Reached(Reached),
 	Failed(Failure),
 }
 
@@ -118,6 +122,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			reach: reach::Kept::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -139,6 +144,12 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	/// The tasks out of the list of every project, the last closed at the end.
+	pub closed: Vec<Arc<Task>>,
+	/// The files of each project, since somebody looked for one.
+	pub files: HashMap<ProjectId, Arc<[ProjectFile]>>,
+	/// What a message of each task can bring, since somebody wrote one.
+	pub at_hand: HashMap<TaskId, Arc<AtHand>>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -152,6 +163,7 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) reach: reach::Kept,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -253,6 +265,7 @@ impl State {
 			} => self.new_task(project, &title, agent),
 			Command::CheckFolders => self.check_folders(),
 			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::Reach(asked) => self.reach(asked),
 		}
 	}
 
@@ -260,6 +273,7 @@ impl State {
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
+				self.data.closed.push(task.clone());
 				self.closed = Some(Closed {
 					project: known.id,
 					position,
@@ -280,6 +294,7 @@ impl State {
 		else {
 			return;
 		};
+		self.data.closed.retain(|closed| closed.id != task.id);
 		let projects = &mut self.data.world.projects;
 		if let Some(project) = projects.iter_mut().find(|known| known.id == project) {
 			let tasks = &mut Arc::make_mut(project).tasks;
@@ -288,16 +303,32 @@ impl State {
 		}
 	}
 
+	/// Any closed task, after the others of its project.
+	pub(crate) fn reopen(&mut self, id: TaskId) {
+		let Some(at) = self.data.closed.iter().position(|task| task.id == id) else {
+			return;
+		};
+		let task = self.data.closed.remove(at);
+		self.closed.take_if(|closed| closed.task.id == id);
+		let projects = &mut self.data.world.projects;
+		if let Some(project) = projects.iter_mut().find(|known| known.id == task.project) {
+			Arc::make_mut(project).tasks.push(task);
+			self.tell_world();
+		}
+	}
+
 	/// The closed task of a project that is gone has nowhere to come back to.
 	pub(crate) fn forget_closed(&mut self, project: ProjectId) {
+		self.data.closed.retain(|task| task.project != project);
 		if let Some(closed) = self.closed.take_if(|closed| closed.project == project) {
 			self.data.conversations.remove(&closed.task.id);
 			self.data.changes.remove(&closed.task.id);
 		}
 	}
 
-	fn say(&mut self, task: TaskId, text: String) {
-		if !self.load_conversation(task) {
+	fn say(&mut self, task: TaskId, text: Written) {
+		let text = text.trimmed();
+		if text.is_empty() || !self.load_conversation(task) {
 			return;
 		}
 		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());

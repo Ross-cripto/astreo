@@ -231,7 +231,7 @@ impl Story {
 		self.count();
 		self.close_work();
 		if !text.is_empty() {
-			self.push(Entry::Person { text });
+			self.push(Entry::Person { text: text.into() });
 		}
 		if !files.is_empty() {
 			self.push(Entry::Files { paths: files });
