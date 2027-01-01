@@ -9,12 +9,14 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, AgentRequest, Agents, Board, BoardCommand, BoardData, BotId, Changes, Conversation,
-	Desk, Entry, Failure, Need, ProjectId, QuestionId, Settings, StoreError, Task, TaskId,
-	TaskState, World, Writer,
+	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
+	Computer, Conversation, Desk, DeviceId, Entry, Failure, GitError, Need, Place, ProjectId,
+	QuestionId, Review, ReviewCommand, ReviewData, Service, Settings, Start, StoreError, Task,
+	TaskId, TaskState, World, Writer,
 	agent::Mode,
 	board::BoardState,
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
+	computer::Looks,
 	desk::Places,
 	harnesses::Harnesses,
 	limits::{Area, GuardrailId, Proposal, Scope},
@@ -67,8 +69,15 @@ pub enum Command {
 		bot: BotId,
 		pinned: bool,
 	},
-	/// Make a folder of the disk a project. One that already is changes nothing.
+	/// Make a folder of the disk a project. [`Update::Added`] says which, also when it already was.
 	AddProject {
+		path: PathBuf,
+	},
+	/// The same with several, in this order.
+	AddProjects(Vec<PathBuf>),
+	/// Say where the folder of a project is now.
+	PointProject {
+		project: ProjectId,
 		path: PathBuf,
 	},
 	/// Forget a project. Its folder is not touched.
@@ -82,14 +91,45 @@ pub enum Command {
 		project: ProjectId,
 		to: usize,
 	},
+	/// Start a task with its first message, whose first line is its title. [`Update::Started`] says
+	/// which one it is.
 	NewTask {
 		project: ProjectId,
-		title: String,
+		text: String,
 		agent: Agent,
+		/// The id of one of the agent's models, or the one it takes by itself.
+		model: Option<Arc<str>>,
+		base: Start,
 	},
+	/// Keep what the person is writing for a project, which is not a task yet.
+	SetDraft {
+		project: ProjectId,
+		text: String,
+	},
+	/// Tell the branches a task of this project can start from.
+	LookAtBases(ProjectId),
+	/// Look for the agents of this computer.
+	FindAgents,
+	/// What the person does in the review of a task.
+	Review(TaskId, ReviewCommand),
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Find out who is signed in and what is installed.
+	LookAtComputer,
+	/// Measure how busy the computer is, once.
+	MeasureComputer,
+	MeasureCopies,
+	/// Delete the copies of the tasks that were closed.
+	DeleteClosedCopies,
+	/// Open the browser for the person to sign in to a service.
+	Connect(Service),
+	StopConnecting,
+	Disconnect(Service),
+	StartWithComputer(bool),
+	ForgetDevice(DeviceId),
+	/// Where the person is, to open there the next time.
+	RememberPlace(Place),
 	/// Send how a project is going, and again when something of it changes.
 	OpenSummary {
 		project: ProjectId,
@@ -97,12 +137,6 @@ pub enum Command {
 	},
 	/// Send the tasks of a project with their pull requests, and again when something of it changes.
 	OpenTasks(ProjectId),
-	/// Make a task of what the person wrote, which is also the first thing said in it.
-	StartTask {
-		project: ProjectId,
-		text: String,
-		agent: Agent,
-	},
 	Agents(AgentRequest),
 	Board(BoardCommand),
 	/// Look for the agents that write code, and whether the person is signed in to them.
@@ -153,7 +187,11 @@ pub enum Update {
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
 	Desk(TaskId, Arc<Desk>),
+	Review(TaskId, Arc<Review>),
 	Settings(Arc<Settings>),
+	Computer(Arc<Computer>),
+	/// Where the person was the last time. It comes once, when they want to go back there.
+	Place(Place),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Writers(Arc<Vec<Writer>>),
@@ -162,6 +200,14 @@ pub enum Update {
 	/// The terminals of a task, in order. What is on their screens comes straight from each one.
 	Terminals(TaskId, Arc<[Session]>),
 	Failed(Failure),
+	/// A folder is this project, new or not.
+	Added(ProjectId),
+	/// A task was made of what the person wrote.
+	Started(TaskId),
+	/// What was being written for each project when Astreo closed.
+	Drafts(Vec<(ProjectId, String)>),
+	Bases(ProjectId, Result<Bases, GitError>),
+	Available(Arc<[Available]>),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
 	Harnesses(Arc<Harnesses>),
@@ -218,6 +264,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			looks: Looks::default(),
 			pages: Pages::default(),
 			board: BoardState::default(),
 			writers: Writers::default(),
@@ -253,10 +300,14 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub computer: Arc<Computer>,
 	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	pub agents: Agents,
 	pub board: BoardData,
+	/// What [`Command::FindAgents`] finds when there is no database, and so nothing is looked for.
+	pub available: Arc<[Available]>,
+	pub reviews: HashMap<TaskId, ReviewData>,
 	/// Code that is drawn and in no disk.
 	#[cfg(feature = "sample")]
 	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
@@ -278,6 +329,7 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
 	pub(crate) writers: Writers,
@@ -314,11 +366,16 @@ impl State {
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
+		if *self.data.computer != Computer::default() {
+			self.tell_computer();
+		}
 		if self.store.is_some() {
+			self.tell_place();
 			self.check_folders();
 			self.look_for_merged();
 			self.read_wanted_pages();
 			self.load_board();
+			self.tell_drafts();
 			self.load_pulls();
 		}
 		// It is let go at the end, after the database.
@@ -333,6 +390,7 @@ impl State {
 				}
 			}
 			self.save();
+			self.keep_awake();
 			self.read_wanted_pages();
 			self.tell_board();
 		}
@@ -371,6 +429,7 @@ impl State {
 				self.tell_conversation(task);
 				self.tell_changes(task);
 				self.open_place(task);
+				self.tell_review(task);
 				self.show_pull(task);
 			}
 			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
@@ -398,15 +457,23 @@ impl State {
 					self.tell_world();
 				}
 			}
-			Command::AddProject { path } => self.add_project(path),
+			Command::AddProject { path } => self.add_projects(vec![path]),
+			Command::AddProjects(paths) => self.add_projects(paths),
 			Command::RemoveProject(project) => self.remove_project(project),
 			Command::RenameProject { project, name } => self.rename_project(project, &name),
 			Command::MoveProject { project, to } => self.move_project(project, to),
+			Command::PointProject { project, path } => self.point_project(project, path),
 			Command::NewTask {
 				project,
-				title,
+				text,
 				agent,
-			} => self.new_task(project, &title, agent),
+				model,
+				base,
+			} => self.new_task(project, &text, agent, model, base),
+			Command::SetDraft { project, text } => self.set_draft(project, &text),
+			Command::LookAtBases(project) => self.look_at_bases(project),
+			Command::FindAgents => self.find_agents(),
+			Command::Review(task, command) => self.review(task, command),
 			Command::CheckFolders => {
 				self.check_folders();
 				self.look_for_merged();
@@ -415,15 +482,21 @@ impl State {
 			Command::SetSettings(settings) => {
 				let photo = self.settings.photo.clone();
 				self.set_settings(Settings { photo, ..settings });
+				self.start_waiting();
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
+			Command::LookAtComputer => self.look_at_computer(),
+			Command::MeasureComputer => self.measure_computer(),
+			Command::MeasureCopies => self.measure_copies(),
+			Command::DeleteClosedCopies => self.delete_closed_copies(),
+			Command::Connect(service) => self.connect(service),
+			Command::StopConnecting => self.stop_connecting(),
+			Command::Disconnect(service) => self.disconnect(service),
+			Command::StartWithComputer(on) => self.start_with_computer(on),
+			Command::ForgetDevice(device) => self.forget_device(device),
+			Command::RememberPlace(place) => self.remember_place(place),
 			Command::OpenSummary { project, period } => self.open_summary(project, period),
 			Command::OpenTasks(project) => self.open_tasks(project),
-			Command::StartTask {
-				project,
-				text,
-				agent,
-			} => self.start_task(project, text, agent),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::FindWriters => self.find_writers(),
@@ -507,6 +580,7 @@ impl State {
 			self.forget_place(closed.task.id);
 			self.data.conversations.remove(&closed.task.id);
 			self.data.changes.remove(&closed.task.id);
+			self.data.reviews.remove(&closed.task.id);
 		}
 	}
 
@@ -565,6 +639,7 @@ impl State {
 		{
 			Arc::make_mut(file).read = read;
 			self.save_mark(task, path, read);
+			self.tick(task, path, read);
 			self.tell_changes(task);
 		}
 	}

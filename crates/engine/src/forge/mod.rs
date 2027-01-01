@@ -206,14 +206,12 @@ pub struct Comment {
 	pub url: String,
 }
 
-/// A task closes by itself this long after its pull request is merged.
-pub const CLOSES_AFTER: Duration = Duration::from_secs(3 * 24 * 60 * 60);
-
-pub fn closes_at(merged_at: SystemTime) -> SystemTime {
-	merged_at + CLOSES_AFTER
+/// When a task closes by itself: this many `days` after its pull request is merged.
+pub fn closes_at(merged_at: SystemTime, days: u32) -> SystemTime {
+	merged_at + Duration::from_secs(24 * 60 * 60) * days
 }
 
 /// Whether the task of a pull request merged at `merged_at` is to be closed `now`.
-pub fn is_due(merged_at: SystemTime, now: SystemTime) -> bool {
-	now >= closes_at(merged_at)
+pub fn is_due(merged_at: SystemTime, days: u32, now: SystemTime) -> bool {
+	now >= closes_at(merged_at, days)
 }

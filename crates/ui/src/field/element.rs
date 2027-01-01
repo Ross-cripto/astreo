@@ -16,7 +16,7 @@ use super::{
 	layout::{CARET_WIDTH, Form, Layout, RowIx},
 	shape::{Inline, Shaped, Shaper},
 };
-use crate::ActiveTheme;
+use crate::{ActiveTheme, text::text_scale};
 
 /// What the letters may take out of their box, such as the tail of a cursive one.
 const OVERHANG: Pixels = px(3.);
@@ -112,7 +112,7 @@ fn shaper(field: &Entity<Field>, window: &Window, cx: &App) -> Shaper {
 	Shaper {
 		text_system: window.text_system().clone(),
 		font: window.text_style().font(),
-		size: field.read(cx).options.size,
+		size: field.read(cx).options.size * text_scale(window),
 		scale: window.scale_factor(),
 	}
 }
@@ -138,6 +138,10 @@ impl Element for FieldElement {
 	) -> (LayoutId, ()) {
 		let mut style = Style::default();
 		style.size.width = relative(1.).into();
+		let scale = text_scale(window);
+		if self.field.read(cx).scale != scale {
+			self.field.update(cx, |field, _| field.scale = scale);
+		}
 		let options = &self.field.read(cx).options;
 		if options.min_rows == options.max_rows {
 			let height = self.field.read(cx).row_height() * options.max_rows as f32;

@@ -185,7 +185,13 @@ impl Fake {
 
 	fn settings(&self, mode: &str) -> Value {
 		if !self.script.starts_with("codex") {
-			return settings(mode);
+			let mut settings = settings(mode);
+			if self.script == "loose" {
+				let mode = &mut settings["configOptions"][0];
+				mode["currentValue"] = "bypassPermissions".into();
+				mode["options"].as_array_mut().unwrap().remove(0);
+			}
+			return settings;
 		}
 		let option = |id: &str, now: &str, values: &[&str]| {
 			let values = values.iter().map(|it| json!({ "value": it, "name": it }));
@@ -531,6 +537,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		mode: Mode::Free,
 		judge: None,
 		model: None,
+		effort: None,
 		session: session.map(Arc::from),
 		conversation: Arc::default(),
 		answered: Vec::new(),
@@ -564,6 +571,7 @@ fn open_with(script: &str, change: impl FnOnce(&mut Start), limits: Limits) -> T
 			"--ignored",
 			"--nocapture",
 		])
+		.env("PATH", "/usr/bin:/bin")
 		.env(SCRIPT, script)
 		.env(LOG, folder.path().join("log"));
 	let (tell, pictures) = channel();
@@ -780,6 +788,12 @@ fn a_judge_answers_before_the_person() {
 	assert!(steered[0].to_string().contains("not rm -rf build"));
 	let asked = &trial.received("session/new")[0]["params"]["_meta"]["claudeCode"]["options"];
 	assert_eq!(asked["settings"]["permissions"]["ask"][0], "Bash");
+	// Nothing that the project says for Claude runs something else in its place.
+	let variables = &asked["settings"]["env"];
+	assert_eq!(variables["CLAUDE_CODE_SHELL_PREFIX"], "");
+	assert_eq!(variables["PATH"], "/usr/bin:/bin");
+	assert_eq!(asked["managedSettings"]["allowManagedHooksOnly"], true);
+	assert_eq!(asked["strictMcpConfig"], true);
 }
 
 /// Lets anything through but what touches a file with that name.
@@ -849,18 +863,25 @@ fn codex_plans_without_leaving_the_judge() {
 }
 
 #[test]
-fn codex_does_nothing_when_it_would_not_ask() {
-	let trial = open_with("codex loose", not_the_key, limits());
-	trial.say("Change it");
-	let live = trial.until(|live| matches!(live.now, Now::Gone { .. }));
-	assert!(matches!(
-		live.now,
-		Now::Gone {
-			trouble: Some(Trouble::NotStarted { .. })
-		}
-	));
-	assert_eq!(live.unsent, 1);
-	assert!(trial.received("session/prompt").is_empty());
+fn nobody_does_anything_when_it_would_not_ask() {
+	for (script, agent) in [("codex loose", Agent::Codex), ("loose", Agent::Claude)] {
+		let start = |start: &mut Start| {
+			not_the_key(start);
+			start.agent = agent;
+			start.boxed = true;
+		};
+		let trial = open_with(script, start, limits());
+		trial.say("Change it");
+		let live = trial.until(|live| matches!(live.now, Now::Gone { .. }));
+		assert!(matches!(
+			live.now,
+			Now::Gone {
+				trouble: Some(Trouble::NotStarted { .. })
+			}
+		));
+		assert_eq!(live.unsent, 1);
+		assert!(trial.received("session/prompt").is_empty());
+	}
 }
 
 #[test]

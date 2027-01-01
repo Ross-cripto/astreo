@@ -10,9 +10,11 @@ use astreo_ui::{
 };
 use gpui::{App, Div, Entity, Hsla, Role, SharedString, Stateful, div, prelude::*, px};
 
+use super::chat::{Chat, ChatEvent};
 use crate::{
 	AppState,
 	text::{
+		project,
 		pull_request::{self as text, Fix, Said},
 		task,
 	},
@@ -29,7 +31,7 @@ pub struct Line<'a> {
 }
 
 /// None when there is nothing to send and no pull request.
-pub fn row(line: &Line, state: &Entity<AppState>, cx: &App) -> Option<Div> {
+pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App) -> Option<Div> {
 	let Line {
 		task,
 		branch,
@@ -88,20 +90,22 @@ pub fn row(line: &Line, state: &Entity<AppState>, cx: &App) -> Option<Div> {
 		.overflow_hidden()
 		.children(pull.opened.as_ref().map(|opened| number(opened, cx)))
 		.children(changes.map(|ready| {
-			fact("ready-files", cx)
-				.child(icon(IconName::Diff).color(cx.theme().text_3))
-				.child(task::files(ready.files, cx))
-				.child(counts(ready.added, ready.removed, cx))
+			leads(fact("ready-files", cx), chat, || {
+				ChatEvent::ReadChanges(None)
+			})
+			.child(icon(IconName::Diff).color(cx.theme().text_3))
+			.child(task::files(ready.files, cx))
+			.child(counts(ready.added, ready.removed, cx))
 		}))
 		.children(changes.filter(|ready| ready.unchecked > 0).map(|ready| {
-			fact("ready-unchecked", cx)
+			leads(fact("ready-unchecked", cx), chat, || ChatEvent::ReadAudit)
 				.child(icon(IconName::Warning).color(cx.theme().warn_ink))
 				.child(task::unchecked(ready.unchecked, cx))
 		}))
 		.children(
 			pull.opened
 				.as_ref()
-				.map(|opened| standing(opened, &waits, cx))
+				.map(|opened| standing(opened, &waits, state.read(cx), cx))
 				.unwrap_or_default(),
 		);
 
@@ -177,6 +181,14 @@ fn fact(id: &'static str, cx: &App) -> Stateful<Div> {
 		.hover(move |style| style.bg(hover))
 }
 
+/// What is known goes to where it is read.
+fn leads(fact: Stateful<Div>, chat: &Entity<Chat>, to: fn() -> ChatEvent) -> Stateful<Div> {
+	let chat = chat.clone();
+	fact.role(Role::Button)
+		.tab_index(0)
+		.on_click(move |_, _, cx| chat.update(cx, |_, cx| cx.emit(to())))
+}
+
 fn visit(url: &str) -> impl Fn(&mut App) + use<> {
 	let url = url.to_owned();
 	move |cx| {
@@ -219,7 +231,7 @@ fn number(opened: &Opened, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// How the pull request is doing, a few words for each thing.
-fn standing(opened: &Opened, waits: &Waits, cx: &App) -> Vec<Stateful<Div>> {
+fn standing(opened: &Opened, waits: &Waits, state: &AppState, cx: &App) -> Vec<Stateful<Div>> {
 	let theme = cx.theme();
 	let said = |id: &'static str, mark: Option<(IconName, Hsla)>, what: SharedString| {
 		fact(id, cx)
@@ -228,11 +240,13 @@ fn standing(opened: &Opened, waits: &Waits, cx: &App) -> Vec<Stateful<Div>> {
 	};
 	match opened.state {
 		forge::State::Merged { at } => {
-			let what = match text::closes_on(at, cx) {
-				Some(day) => text::merged_closes(day, cx),
-				None => text::merged(cx).into(),
-			};
-			return vec![said("pull-merged", None, what.into())];
+			let closes = forge::closes_at(at, state.settings.close_after_days);
+			let day = project::closes_on(closes, state.now, cx);
+			return vec![said(
+				"pull-merged",
+				None,
+				text::merged_closes(&day, cx).into(),
+			)];
 		}
 		forge::State::Closed => {
 			let mark = Some((IconName::Close, theme.bad_ink));

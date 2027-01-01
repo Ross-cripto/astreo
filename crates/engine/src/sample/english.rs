@@ -158,7 +158,7 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 					change(&mut question.text);
 					question.options.iter_mut().for_each(&mut change);
 				}
-				Entry::Work(_) | Entry::Files { .. } | Entry::Proposal(_) => {}
+				Entry::Work(_) | Entry::Files { .. } => {}
 			}
 		}
 	}

@@ -110,7 +110,7 @@ pub fn new_dot(cx: &App) -> impl IntoElement + use<> {
 pub fn note(text: impl Into<SharedString>, cx: &App) -> Div {
 	div()
 		.flex_none()
-		.text_size(px(12.))
+		.small()
 		.tabular()
 		.text_color(cx.theme().text_3)
 		.child(text.into())
@@ -192,7 +192,7 @@ pub fn made(area: Area, name: &str, tried: bool, cx: &App) -> Div {
 					.flex()
 					.items_center()
 					.gap(px(6.))
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_2)
 					.child(icon(IconName::Check).size(13.).color(theme.ok))
 					.child(text::tried(cx)),

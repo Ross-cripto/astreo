@@ -99,6 +99,35 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	// Who already works here does not get the welcome of the first time.
 	"INSERT OR IGNORE INTO settings (key, value)
 		SELECT 'welcome', '\"done\"' WHERE EXISTS (SELECT 1 FROM projects);",
+	// What is being written for a project and is not a task yet.
+	"CREATE TABLE drafts (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		text TEXT NOT NULL
+	);",
+	// The ticks were made over what was shown of a file, and now over all that it has.
+	"DELETE FROM read_files;
+	CREATE TABLE notes (
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		id INTEGER NOT NULL,
+		content TEXT NOT NULL,
+		PRIMARY KEY (task, id)
+	) WITHOUT ROWID;
+	CREATE TABLE facts (
+		id INTEGER PRIMARY KEY,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);
+	CREATE INDEX facts_of_task ON facts (task);
+	CREATE TABLE plans (
+		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);
+	CREATE TABLE sent (
+		id INTEGER PRIMARY KEY,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);
+	CREATE INDEX sent_of_task ON sent (task);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

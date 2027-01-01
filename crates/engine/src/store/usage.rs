@@ -207,7 +207,7 @@ mod tests {
 	use super::super::tests::{Open, Temp};
 	use super::*;
 	use crate::{
-		BoardCommand, Command, Need, Update,
+		BoardCommand, Command, Need, Settings, Update,
 		forge::{self, GitHub},
 		project::{Period, Summary, TasksPage, testing::Folder},
 	};
@@ -232,11 +232,7 @@ mod tests {
 	}
 
 	fn start(open: &Open, project: ProjectId, title: &str) -> TaskId {
-		open.send(Command::NewTask {
-			project,
-			title: title.into(),
-			agent: Agent::Claude,
-		});
+		open.make_task(project, title, Agent::Claude);
 		let world = open.world(|world| world.tasks().any(|task| task.title == title));
 		world.tasks().find(|task| task.title == title).unwrap().id
 	}
@@ -338,7 +334,19 @@ mod tests {
 				task.branch = Some("a-branch".into());
 			});
 		});
+		let after = |close_after_days| {
+			Command::SetSettings(Settings {
+				close_after_days,
+				..Settings::default()
+			})
+		};
+		open.send(after(10_000));
 		open.send(Command::OpenTasks(project));
+		let page = tasks_page(&open, |page| !page.pull_requests.is_empty());
+		assert!(page.closed.is_empty());
+
+		// Fewer days count at once.
+		open.send(after(3));
 		let page = tasks_page(&open, |page| !page.closed.is_empty());
 		assert_eq!(page.closed[0].how, Closing::ByItself);
 

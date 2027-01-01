@@ -3,17 +3,18 @@
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, div, point, px};
 
 use super::*;
-use crate::TextExt;
+use crate::{ActiveTheme, TextExt};
 
 struct Shell {
 	markdown: Entity<Markdown>,
 }
 
 impl Render for Shell {
-	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		div()
 			.size_full()
 			.sans()
+			.text_color(cx.theme().text_1)
 			.type_size(14., 21.)
 			.child(self.markdown.clone())
 	}
@@ -50,6 +51,24 @@ fn only_what_grew_is_measured(cx: &mut TestAppContext) {
 		"{} rows measured again",
 		after - before
 	);
+}
+
+#[gpui::test]
+fn another_theme_gives_its_colour_to_what_is_placed(cx: &mut TestAppContext) {
+	let (markdown, cx) = open("Una línea.", cx);
+	let shown = |markdown: &Markdown| {
+		let arrangement = &markdown.arrangements[markdown.shown];
+		(arrangement.look().color, arrangement.measured)
+	};
+	for appearance in [crate::Appearance::Light, crate::Appearance::Dark] {
+		cx.update(|window, cx| crate::set_appearance(appearance, window, cx));
+		cx.run_until_parked();
+		let text = cx.update(|_, cx| cx.theme().text_1);
+		assert_eq!(
+			markdown.read_with(cx, |markdown, _| shown(markdown)),
+			(text, 1)
+		);
+	}
 }
 
 #[gpui::test]

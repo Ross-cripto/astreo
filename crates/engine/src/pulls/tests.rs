@@ -11,10 +11,10 @@ use std::{
 use async_channel::Receiver;
 
 use crate::{
-	Agent, Board, Command, Conversation, Engine, Entry, Need, Pull, PullCommand, Repository, Start,
-	TaskId, TaskState, Update, World,
+	Agent, Board, Command, Conversation, Engine, Entry, Need, Pull, PullCommand, Repository,
+	Settings, Start, TaskId, TaskState, Update, World,
 	engine::Message,
-	forge::GitHub,
+	forge::{GitHub, State},
 	project::testing::{Folder, git_in},
 };
 
@@ -92,11 +92,8 @@ impl Trial {
 			path: project.clone(),
 		});
 		trial.until("the project", |it| !it.world.projects.is_empty());
-		trial.send(Command::NewTask {
-			project: trial.world.projects[0].id,
-			title: "Export to PDF".into(),
-			agent: Agent::Claude,
-		});
+		let id = trial.world.projects[0].id;
+		trial.apply(move |state| state.make_task(id, "Export to PDF".into(), Agent::Claude));
 		trial.until("the task", |it| it.world.tasks().next().is_some());
 
 		let copies = path.join("data/copies");
@@ -255,7 +252,21 @@ fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_da
 	trial
 		.folder
 		.write("status", MERGED.replace(MERGED_AT, "2026-01-02T00:00:00Z"));
+	let after = |close_after_days| {
+		Command::SetSettings(Settings {
+			close_after_days,
+			..Settings::default()
+		})
+	};
+	trial.send(after(10_000));
 	trial.another_day();
+	trial.until("the merge", |it| {
+		let opened = it.pull.opened.as_ref();
+		let merged = opened.is_some_and(|it| matches!(it.state, State::Merged { .. }));
+		merged && it.state() == Some(TaskState::Done)
+	});
+	// Fewer days count at once.
+	trial.send(after(3));
 	trial.until("the task to close", |it| {
 		!it.world.projects.is_empty() && it.state().is_none()
 	});

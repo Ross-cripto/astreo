@@ -1,39 +1,49 @@
 //! The conversation with the agent of a task.
 
 use std::{
+	cell::Cell,
 	collections::{HashMap, HashSet},
 	path::PathBuf,
+	rc::Rc,
 	sync::Arc,
 };
 
 use astreo_engine::{
-	BoardCommand, Command, Conversation, Entry, Preview, Question, Step, Task, TaskId, TaskState,
-	Work,
+	Command, Conversation, Entry, Preview, Question, Sent, Step, Task, TaskId, TaskState, Work,
+	plan::PlanState,
 };
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, MONO, Markdown, TextExt, Tone,
+	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt, Tone,
 	agent_mark, card, chip, code_text, composer, counts, done_ring, file_path, icon, icon_button,
 	inline_code, pane, pill,
 };
 use gpui::{
-	AnyElement, App, Background, Bounds, Context, Div, Entity, FocusHandle, Focusable,
-	ListAlignment, ListState, Pixels, Render, Role, Stateful, Subscription, Window, canvas, div,
-	fill, img, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative, rgb,
-	size,
+	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
+	Focusable, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+	Render, Role, Stateful, Subscription, Window, canvas, div, fill, img, linear_color_stop,
+	linear_gradient, list, point, prelude::*, px, relative, rgb, size,
 };
 
 use super::{
 	branch_name,
 	changes::answers,
 	halt::{self, is_at_work},
-	live, pull_request,
+	live,
+	plan::PlanCard,
+	pull_request,
 };
 use crate::{
-	AppState, Changed, look,
+	AppState, Changed, Layer, look,
 	marks::{self, Mark},
 	screens::project::harness::pieces::made,
-	text::{board as words, common, task as text},
+	text::{board as words, common, review, task as text},
 };
+
+pub enum ChatEvent {
+	/// The person wants to read the changes: all, or one file.
+	ReadChanges(Option<String>),
+	ReadAudit,
+}
 
 pub struct Chat {
 	task: TaskId,
@@ -51,6 +61,9 @@ pub struct Chat {
 	question_in_panel: bool,
 	/// It is one of several open side by side, inside a pane of its own.
 	beside: bool,
+	plan: Entity<PlanCard>,
+	/// Where the ruler was last drawn.
+	ruler: Rc<Cell<Bounds<Pixels>>>,
 	/// The option of the open question the keyboard is on.
 	chosen: usize,
 	/// The task as it was last drawn, to tell whether the world changed it.
@@ -65,6 +78,8 @@ impl Focusable for Chat {
 		self.field.focus_handle(cx)
 	}
 }
+
+impl EventEmitter<ChatEvent> for Chat {}
 
 impl Chat {
 	pub fn new(
@@ -99,7 +114,7 @@ impl Chat {
 				}
 				Changed::Changes(id) if this.beside && *id != task => {}
 				Changed::Changes(_) => cx.notify(),
-				Changed::Desk(id) if *id == task => cx.notify(),
+				Changed::Desk(id) | Changed::Review(id) if *id == task => cx.notify(),
 				Changed::Pull(id) if *id == task => cx.notify(),
 				Changed::Writers => cx.notify(),
 				Changed::Settings => this.name_field(cx),
@@ -111,16 +126,21 @@ impl Chat {
 				_ => {}
 			}),
 		];
+		let back = field.focus_handle(cx);
+		let plan = cx.new(|cx| PlanCard::new(task, state.clone(), back, false, cx));
 		let mut this = Self {
 			task,
 			state,
 			conversation: Arc::default(),
-			list: ListState::new(0, ListAlignment::Bottom, px(600.)),
+			// The last row is for the plan that is not decided yet.
+			list: ListState::new(1, ListAlignment::Bottom, px(600.)),
 			said: HashMap::new(),
 			opened: HashSet::new(),
 			alone: false,
 			question_in_panel: false,
 			beside: false,
+			plan,
+			ruler: Rc::default(),
 			chosen: 0,
 			seen: None,
 			field,
@@ -139,6 +159,9 @@ impl Chat {
 	) -> Self {
 		let mut this = Self::new(task, state, window, cx);
 		this.beside = true;
+		let state = this.state.clone();
+		let back = this.field.focus_handle(cx);
+		this.plan = cx.new(|cx| PlanCard::new(task, state, back, true, cx));
 		this.seen = this.state.read(cx).world.task(task).cloned();
 		this.name_field(cx);
 		this
@@ -159,26 +182,45 @@ impl Chat {
 			.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
 	}
 
-	/// What waits for the person in this conversation and can be chosen with the keyboard: a plan,
-	/// or a question with its options explained.
-	fn asks(&self) -> Option<&Entry> {
+	/// The question that waits for the person with its options explained.
+	fn asks(&self) -> Option<&Question> {
 		self.conversation
 			.entries
 			.iter()
 			.rev()
-			.map(|entry| &**entry)
-			.find(|entry| match entry {
-				Entry::Proposal(proposal) => proposal.approved.is_none(),
-				Entry::Question(question) => {
-					question.answer.is_none() && !question.details.is_empty()
+			.find_map(|entry| match &**entry {
+				Entry::Question(question)
+					if question.answer.is_none() && !question.details.is_empty() =>
+				{
+					Some(question)
 				}
-				_ => false,
+				_ => None,
 			})
+	}
+
+	/// The message with which the person decided about the plan, which goes right over it.
+	fn decided_at(&self, cx: &App) -> Option<usize> {
+		let state = self.plan.read(cx).plan()?.state;
+		if matches!(state, PlanState::Waiting | PlanState::Later) {
+			return None;
+		}
+		let review = self.state.read(cx).review(self.task);
+		self.conversation.entries.iter().rposition(|entry| {
+			matches!(&**entry, Entry::Person { text } if matches!(
+				review.sent.get(text),
+				Some(Sent::Approved | Sent::Comment { .. })
+			))
+		})
+	}
+
+	/// Whether the person has to choose something, in the place of the writer.
+	fn asks_now(&self, cx: &App) -> bool {
+		self.plan.read(cx).waits() || self.asks().is_some()
 	}
 
 	/// Moves to another option of the open question.
 	pub fn choose(&mut self, option: impl FnOnce(usize) -> usize, cx: &mut Context<Self>) {
-		let Some(Entry::Question(question)) = self.asks() else {
+		let Some(question) = self.asks() else {
 			return;
 		};
 		let last = question.options.len().saturating_sub(1);
@@ -189,25 +231,17 @@ impl Chat {
 
 	/// What enter does: approves the plan that waits, or answers with the option chosen.
 	pub fn confirm(&mut self, cx: &mut Context<Self>) {
-		let task = self.task;
-		let command = match self.asks() {
-			Some(Entry::Proposal(_)) => Command::Board(BoardCommand::Decide {
-				task,
-				approve: true,
-			}),
-			Some(Entry::Question(question)) => {
-				let Some(option) = question.options.get(self.chosen) else {
-					return;
-				};
-				Command::Answer {
-					task,
-					question: question.id,
-					text: option.clone(),
-				}
-			}
-			_ => return,
-		};
-		self.state.read(cx).send(command);
+		if self.plan.read(cx).waits() {
+			self.plan.update(cx, |plan, cx| plan.approve(cx));
+		} else if let Some(question) = self.asks()
+			&& let Some(option) = question.options.get(self.chosen)
+		{
+			self.state.read(cx).send(Command::Answer {
+				task: self.task,
+				question: question.id,
+				text: option.clone(),
+			});
+		}
 	}
 
 	fn load(&mut self, cx: &mut Context<Self>) {
@@ -265,17 +299,28 @@ impl Chat {
 	}
 
 	fn entry(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+		let decided_at = self.decided_at(cx);
+		let plan_ends = decided_at.is_none() && self.plan.read(cx).plan().is_some();
 		let Some(entry) = self.conversation.entries.get(index).cloned() else {
-			return div().into_any_element();
+			return if plan_ends {
+				self.row(index, true, self.plan.clone().into_any_element())
+			} else {
+				div().into_any_element()
+			};
 		};
 		let content = match &*entry {
-			Entry::Person { text } => bubble(text, cx).into_any_element(),
+			Entry::Person { text } => {
+				let review = self.state.read(cx).review(self.task);
+				let said = match review.sent.get(text) {
+					Some(sent) => self.sent(index, sent, cx),
+					None => bubble(text, cx),
+				};
+				let plan = (decided_at == Some(index)).then(|| self.plan.clone());
+				div().children(plan).child(said).into_any_element()
+			}
 			Entry::Files { paths } => attached(paths, cx).into_any_element(),
 			Entry::Agent { text } => self.said(index, text, cx).into_any_element(),
 			Entry::Work(work) => self.work(index, work, cx),
-			Entry::Proposal(proposal) => {
-				live::proposal(self.task, proposal, self.beside, &self.state, cx).into_any_element()
-			}
 			Entry::Question(question) if !question.details.is_empty() => {
 				live::options(self.task, question, self.chosen, &self.state, cx).into_any_element()
 			}
@@ -285,9 +330,13 @@ impl Chat {
 				made(*area, name, *tried, cx).into_any_element()
 			}
 		};
+		let last = index + 1 == self.conversation.entries.len() + usize::from(plan_ends);
+		self.row(index, last, content)
+	}
+
+	fn row(&self, index: usize, last: bool, content: AnyElement) -> AnyElement {
 		let row = div().pt(px(if index == 0 { 14. } else { 12. }));
 		if self.beside {
-			let last = index + 1 == self.conversation.entries.len();
 			row.when(index > 0, |row| row.pt(px(13.)))
 				.when(last, |row| row.pb(px(4.)))
 				.pl(px(16.))
@@ -305,6 +354,51 @@ impl Chat {
 				.child(content)
 				.into_any_element()
 		}
+	}
+
+	/// What the person sent from the review, shorter than what its agent gets.
+	fn sent(&self, index: usize, sent: &Sent, cx: &mut Context<Self>) -> Div {
+		let theme = cx.theme();
+		let quiet = || div().type_size(12., 18.).text_color(theme.text_2);
+		let content =
+			match sent {
+				Sent::Approved => bubble_of(cx).child(review::plan_approved(cx)),
+				Sent::Check(names) if names.is_empty() => {
+					bubble_of(cx).child(review::check_this(cx))
+				}
+				Sent::Check(names) => bubble_of(cx)
+					.child(quiet().child(review::check_these(cx)))
+					.children(names.clone()),
+				Sent::Comment { part, text } => bubble_of(cx)
+					.children(part.clone().map(|part| quiet().child(part)))
+					.child(text.clone()),
+				Sent::Notes(notes) => bubble_of(cx).flex().flex_col().gap(px(8.)).children(
+					notes.iter().enumerate().map(|(note, sent)| {
+						let (path, (first, last)) = (sent.path.clone(), sent.lines);
+						let name = path.rsplit('/').next().unwrap_or(&path);
+						let lines = if first == last {
+							format!("{name}:{first}")
+						} else {
+							format!("{name}:{first}-{last}")
+						};
+						let link = quiet()
+							.id(("sent-note", index * 1000 + note))
+							.role(Role::Link)
+							.aria_label(path.clone())
+							.tab_index(0)
+							.mono()
+							.truncate()
+							.hover(|style| style.text_color(theme.text_1))
+							.focus_visible(|style| style.text_color(theme.text_1))
+							.child(lines)
+							.on_click(cx.listener(move |_, _, _, cx| {
+								cx.emit(ChatEvent::ReadChanges(Some(path.clone())));
+							}));
+						div().child(link).child(sent.text.clone())
+					}),
+				),
+			};
+		at_the_right(content)
 	}
 
 	fn said(&mut self, index: usize, text: &str, cx: &mut Context<Self>) -> Div {
@@ -418,7 +512,7 @@ impl Chat {
 						.flex()
 						.items_center()
 						.gap(px(6.))
-						.text_size(px(12.))
+						.small()
 						.text_color(theme.text_2)
 						.child(icon(IconName::File).size(13.).color(theme.text_3))
 						.child(name.to_owned())
@@ -433,7 +527,7 @@ impl Chat {
 						.flex()
 						.gap(px(12.))
 						.mt(px(5.))
-						.font_family(MONO)
+						.mono()
 						.type_size(12.5, 20.)
 						.whitespace_nowrap()
 						.overflow_hidden()
@@ -476,9 +570,8 @@ impl Chat {
 		)
 	}
 
-	/// The end of the work: what there is to read and the step that follows.
 	/// The way to the pull request of the task, and how that one does.
-	fn pull_request(&self, cx: &App) -> Option<Div> {
+	fn pull_request(&self, cx: &Context<Self>) -> Option<Div> {
 		let state = self.state.read(cx);
 		let task = state.world.task(self.task)?;
 		let line = pull_request::Line {
@@ -486,9 +579,9 @@ impl Chat {
 			branch: task.branch.as_deref().unwrap_or_default(),
 			ready: self.conversation.ready,
 			pull: &state.pull(self.task),
-			at_work: halt::is_at_work(&state.desk(self.task).now),
+			at_work: halt::is_at_work(&state.desk(self.task)),
 		};
-		let row = pull_request::row(&line, &self.state, cx)?;
+		let row = pull_request::row(&line, &self.state, &cx.entity(), cx)?;
 		Some(self.column(row).pt(px(14.)))
 	}
 
@@ -531,7 +624,7 @@ impl Chat {
 		let model = self.conversation.model.clone();
 		let field = self.field.clone();
 		// What is written while it works is sent, and with nothing written it can be stopped.
-		let stops = is_at_work(&state.desk(self.task).now) && self.field.read(cx).text().is_empty();
+		let stops = is_at_work(&state.desk(self.task)) && self.field.read(cx).text().is_empty();
 		let writer = composer(self.placeholder(cx))
 			.field(&self.field)
 			.when(context.total > 0, |composer| {
@@ -582,7 +675,7 @@ impl Chat {
 	}
 
 	/// Where the open question is in the conversation, on a scale at the right.
-	fn ruler(&self, cx: &App) -> impl IntoElement + use<> {
+	fn ruler(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
 		const MARKS: usize = 12;
 		let theme = cx.theme();
 		let (line, accent) = (theme.line_3, theme.accent);
@@ -590,8 +683,9 @@ impl Chat {
 		let asked = self.conversation.entries.iter().rposition(
 			|entry| matches!(&**entry, Entry::Question(asked) if asked.answer.is_none()),
 		);
-		canvas(
-			|_, _, _| (),
+		let place = self.ruler.clone();
+		let marks = canvas(
+			move |bounds, _, _| place.set(bounds),
 			move |bounds, _, window, _| {
 				let lit = asked
 					.map(|index| (place_in(&list, index) * (MARKS - 1) as f32).round() as usize);
@@ -612,9 +706,47 @@ impl Chat {
 		)
 		.absolute()
 		.right(px(7.))
-		.top(px(44.))
-		.bottom(px(150.))
-		.w(px(9.))
+		.top_0()
+		.bottom_0()
+		.w(px(9.));
+		div()
+			.absolute()
+			.right_0()
+			.top(px(44.))
+			.bottom(px(150.))
+			.w(px(20.))
+			.cursor_pointer()
+			.child(marks)
+			.on_mouse_down(
+				MouseButton::Left,
+				cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+					this.look_at(event.position.y, asked, cx);
+				}),
+			)
+			.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+				if event.dragging() {
+					this.look_at(event.position.y, None, cx);
+				}
+			}))
+	}
+
+	/// Goes to the part of the conversation that is at this height of the ruler, or to what the
+	/// mark there is of.
+	fn look_at(&mut self, y: Pixels, marked: Option<usize>, cx: &mut Context<Self>) {
+		let ruler = self.ruler.get();
+		let at = ((y - ruler.top()) / ruler.size.height.max(px(1.))).clamp(0., 1.);
+		let marked = marked.filter(|index| (place_in(&self.list, *index) - at).abs() < 0.05);
+		let (view, content) = (
+			self.list.viewport_bounds().size.height,
+			self.list.content_height(),
+		);
+		let top = match marked {
+			Some(index) => self.list.item_top(index) - view * 0.25,
+			None => content * at - view * 0.5,
+		};
+		let top = top.min(content - view).max(px(0.));
+		self.list.set_offset_from_scrollbar(point(px(0.), -top));
+		cx.notify();
 	}
 }
 
@@ -629,12 +761,13 @@ fn place_in(list: &ListState, index: usize) -> f32 {
 
 impl Render for Chat {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let settings = matches!(self.state.read(cx).layer, Some(Layer::Settings(_)));
 		// Side by side, the pane and its bar are of the screen that holds it, and what the person
 		// is asked takes the place of the writer.
 		let root = if self.beside {
 			div().size_full().min_h_0().flex().flex_col()
 		} else {
-			pane(!marks::is_touring(cx), cx).size_full()
+			pane(!settings && !marks::is_touring(cx), cx).size_full()
 		};
 		root.child(
 			list(
@@ -652,27 +785,32 @@ impl Render for Chat {
 		.when(!self.beside, |chat| chat.child(self.ruler(cx)))
 		.children(self.halted(cx))
 		.when(!self.beside, |chat| chat.children(self.pull_request(cx)))
-		.when(!self.beside || self.asks().is_none(), |chat| {
+		.when(!self.beside || !self.asks_now(cx), |chat| {
 			chat.child(self.writer(cx))
 		})
 	}
 }
 
 fn bubble(text: &str, cx: &App) -> Div {
-	div().flex().justify_end().child(
-		div()
-			.max_w(px(440.))
-			.mt(px(8.))
-			.mb(px(4.))
-			.px(px(16.))
-			.py(px(10.))
-			.rounded(px(18.))
-			.rounded_br(px(6.))
-			.bg(cx.theme().bubble)
-			.type_size(14., 20.)
-			.text_pretty()
-			.child(text.to_owned()),
-	)
+	at_the_right(bubble_of(cx).child(text.to_owned()))
+}
+
+fn at_the_right(bubble: Div) -> Div {
+	div().flex().justify_end().child(bubble)
+}
+
+fn bubble_of(cx: &App) -> Div {
+	div()
+		.max_w(px(440.))
+		.mt(px(8.))
+		.mb(px(4.))
+		.px(px(16.))
+		.py(px(10.))
+		.rounded(px(18.))
+		.rounded_br(px(6.))
+		.bg(cx.theme().bubble)
+		.type_size(14., 20.)
+		.text_pretty()
 }
 
 /// What the person sent with their message, under it.
@@ -694,7 +832,7 @@ fn attached(paths: &[PathBuf], cx: &App) -> Div {
 				.px(px(8.))
 				.rounded(px(7.))
 				.bg(theme.bubble)
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_2)
 				.child(icon(IconName::File).size(13.).color(theme.text_3))
 				.child(
@@ -727,7 +865,7 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 			.items_center()
 			.gap(px(8.))
 			.tabular()
-			.text_size(px(12.))
+			.small()
 			.text_color(theme.text_3)
 	};
 	match step {
@@ -932,33 +1070,35 @@ fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
 		.flex()
 		.items_end()
 		.gap(px(8.))
-		.children(previews.iter().map(|preview| {
-			let sheet = || {
-				div()
-					.flex_none()
-					.w(px(74.))
-					.h(px(104.))
-					.rounded(px(4.))
-					.bg(theme.paper)
-					.shadow(vec![
-						gpui::BoxShadow::new(px(0.), px(0.), theme.line_2).spread_radius(px(1.)),
-					])
-			};
-			match preview {
-				Preview::Image(path) => sheet()
-					.overflow_hidden()
-					.child(img(path.clone()).size_full())
-					.into_any_element(),
-				Preview::Page { photo, lines } => page(sheet(), *photo, lines, cx),
-			}
-		}))
+		.children(previews.iter().map(|sheet| preview(sheet, cx)))
 		.child(
 			div()
 				.pb(px(1.))
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_3)
 				.child(name.to_owned()),
 		)
+}
+
+/// Something an agent made, small and on paper.
+pub fn preview(preview: &Preview, cx: &App) -> AnyElement {
+	let theme = cx.theme();
+	let sheet = div()
+		.flex_none()
+		.w(px(74.))
+		.h(px(104.))
+		.rounded(px(4.))
+		.bg(theme.paper)
+		.shadow(vec![
+			gpui::BoxShadow::new(px(0.), px(0.), theme.line_2).spread_radius(px(1.)),
+		]);
+	match preview {
+		Preview::Image(path) => sheet
+			.overflow_hidden()
+			.child(img(path.clone()).size_full())
+			.into_any_element(),
+		Preview::Page { photo, lines } => page(sheet, *photo, lines, cx),
+	}
 }
 
 fn page(sheet: Div, photo: bool, lines: &[u8], cx: &App) -> AnyElement {

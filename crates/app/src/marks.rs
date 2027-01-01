@@ -8,7 +8,7 @@ use gpui::{App, BorrowAppContext, Bounds, Global, IntoElement, Pixels, Styled, c
 /// What the tour can point at. Some are several things together, each with its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mark {
-	/// A project with its tasks in sight.
+	/// Each row of the person's projects that have their tasks in sight.
 	Tasks,
 	Composer,
 	Changes,

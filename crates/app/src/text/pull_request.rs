@@ -1,16 +1,13 @@
 //! What is said of the pull request of a task: how it is doing, what stops it, and what the agent
 //! is told to do about it.
 
-use std::time::SystemTime;
-
 use astreo_engine::{
 	GitError, Trouble,
 	forge::{self, CheckState, PullRequest},
 };
 use gpui::App;
-use jiff::{Timestamp, tz::TimeZone};
 
-use super::{Language, board, language, texts};
+use super::{Language, language, texts};
 
 /// How much of what somebody wrote reaches the agent.
 const QUOTED: usize = 600;
@@ -37,8 +34,7 @@ texts! {
 	conflicts = "Conflicts" / "Conflictos";
 	comments[count] = "1 comment" | "{count} comments" / "1 comentario" | "{count} comentarios";
 	mergeable = "Ready to merge" / "Listo para mezclar";
-	merged = "PR merged" / "PR mezclado";
-	merged_closes(day: &str) = "PR merged, closes on {day}" / "PR mezclado, se cierra sola el {day}";
+	merged_closes(day: &str) = "PR merged, closes {day}" / "PR mezclado, se cierra sola {day}";
 	closed = "Closed without merging" / "Cerrado sin mezclar";
 
 	again = "Try again" / "Probar otra vez";
@@ -193,16 +189,6 @@ fn say_git(error: &GitError, cx: &App) -> Said {
 		| GitError::NotOwned
 		| GitError::OnlyHere { .. } => said(not_committed(cx), None, again()),
 	}
-}
-
-/// The day a task whose pull request was merged closes by itself.
-pub fn closes_on(merged_at: SystemTime, cx: &App) -> Option<&'static str> {
-	let at = Timestamp::try_from(forge::closes_at(merged_at)).ok()?;
-	let day = at
-		.to_zoned_datetime(TimeZone::system())
-		.weekday()
-		.to_monday_zero_offset();
-	Some(board::weekday(usize::try_from(day).ok()?, false, cx))
 }
 
 /// What the agent is told to do about a pull request. What others wrote goes quoted, as theirs.

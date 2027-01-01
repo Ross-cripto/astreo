@@ -409,13 +409,20 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		self.open_new();
 	}
 
+	fn path(&self) -> Option<&str> {
+		let mut variables = self.command.get_envs();
+		let (_, path) = variables.find(|(name, _)| *name == "PATH")?;
+		path?.to_str()
+	}
+
 	fn place(&self, session: Option<&str>) -> Value {
 		let mut params = json!({ "cwd": self.start.folder, "mcpServers": [] });
 		if let Some(session) = session {
 			params["sessionId"] = session.into();
 		}
 		if self.start.agent != Agent::Codex
-			&& let Some(meta) = claude_meta(self.start.boxed, self.start.judge.is_some())
+			&& let Some(meta) =
+				claude_meta(self.start.boxed, self.start.judge.is_some(), self.path())
 		{
 			params["_meta"] = meta.into();
 		}
@@ -434,6 +441,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		if let Some(model) = &self.start.model {
 			self.changes.push_back(Change::model(model));
 		}
+		// After the model, because each one has its own.
+		self.changes.extend(self.start.effort.map(Change::effort));
 		self.change_mode();
 		self.learn_settings();
 	}

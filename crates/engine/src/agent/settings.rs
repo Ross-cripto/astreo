@@ -6,7 +6,7 @@ use super::{
 	codex,
 	live::{Mode, Model},
 };
-use crate::Agent;
+use crate::{Agent, Effort};
 
 /// What can be changed in a session, as the agent last told it.
 #[derive(Default)]
@@ -28,6 +28,8 @@ pub(super) struct Change {
 
 const MODE: &str = "mode";
 const MODEL: &str = "model";
+/// Each agent has another name for it, in this category.
+const EFFORT: &str = "thought_level";
 /// Codex keeps apart whether it plans and what it may do.
 const PLANS: &str = "collaboration_mode";
 
@@ -157,6 +159,17 @@ impl Change {
 		Self::new(MODEL, &[id])
 	}
 
+	pub fn effort(effort: Effort) -> Self {
+		let levels: &[&str] = match effort {
+			Effort::Low => &["low"],
+			Effort::Medium => &["medium"],
+			Effort::High => &["high"],
+			Effort::VeryHigh => &["xhigh", "high"],
+			Effort::Most => &["max", "xhigh", "high"],
+		};
+		Self::new(EFFORT, levels)
+	}
+
 	pub fn mode(agent: Agent, mode: Mode, boxed: bool, judged: bool) -> Vec<Self> {
 		if agent != Agent::Codex {
 			let values: &[&str] = match mode {
@@ -194,15 +207,19 @@ impl Change {
 	}
 }
 
-/// What only Claude's adapter understands, when it starts a session.
-pub(super) fn claude_meta(boxed: bool, judged: bool) -> Option<Map<String, Value>> {
+/// What only Claude's adapter understands, when it starts a session. `path` is its `PATH`.
+pub(super) fn claude_meta(
+	boxed: bool,
+	judged: bool,
+	path: Option<&str>,
+) -> Option<Map<String, Value>> {
 	let mut settings = Map::new();
 	if boxed {
 		// Its own box cannot be made inside another, and then its commands would not run.
 		settings.insert("sandbox".into(), json!({ "enabled": false }));
 	}
 	if judged {
-		settings.extend(claude_asks());
+		settings.extend(claude_asks(path));
 	}
 	if settings.is_empty() {
 		return None;
@@ -234,7 +251,7 @@ fn permissions() -> Value {
 }
 
 /// Also said here, because a company with settings of its own for Claude Code leaves out the others.
-fn claude_asks() -> Map<String, Value> {
+fn claude_asks(path: Option<&str>) -> Map<String, Value> {
 	let mut settings = Map::new();
 	settings.insert("permissions".into(), permissions());
 	settings.insert("disableSkillShellExecution".into(), true.into());
@@ -245,8 +262,10 @@ fn claude_asks() -> Map<String, Value> {
 	for helper in HELPERS {
 		settings.insert((*helper).into(), "".into());
 	}
-	let env = VARIABLES.iter().map(|name| ((*name).into(), "".into()));
-	settings.insert("env".into(), Value::Object(env.collect()));
+	let empty = VARIABLES.iter().map(|name| ((*name).into(), "".into()));
+	// Or a program of the project could have the name of one that only looks.
+	let same = path.map(|path| ("PATH".into(), path.into()));
+	settings.insert("env".into(), Value::Object(empty.chain(same).collect()));
 	settings
 }
 
@@ -326,6 +345,20 @@ mod tests {
 			settings("bypassPermissions", &["bypassPermissions"]).left(free),
 			None
 		);
+	}
+
+	#[test]
+	fn it_thinks_as_much_as_its_model_can() {
+		let settings = Settings::read(&json!([
+			{ "id": "effort", "category": "thought_level", "currentValue": "medium", "options": [
+				{ "value": "low" }, { "value": "medium" }, { "value": "high" },
+			]},
+		]))
+		.unwrap();
+		let high = Some(("effort".into(), vec!["high".into()]));
+		assert_eq!(settings.left(&Change::effort(Effort::Most)), high);
+		assert_eq!(settings.left(&Change::effort(Effort::Medium)), None);
+		assert_eq!(Settings::default().left(&Change::effort(Effort::Low)), None);
 	}
 
 	#[test]

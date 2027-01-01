@@ -4,15 +4,19 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
 	Font, FontStyle, FontWeight, Hsla, Pixels, Point, SharedString, StrikethroughStyle, TextRun,
-	TextStyle, TextWrap, UnderlineStyle, Window, WrappedLine, font, point, px,
+	TextStyle, TextWrap, UnderlineStyle, Window, WrappedLine, point, px,
 };
 use pulldown_cmark::Alignment;
 use smallvec::SmallVec;
 
 use super::parse::{Kind, Row};
-use crate::{MONO, Theme, Token, markdown::links::Target};
+use crate::{
+	Theme, Token,
+	code_look::{code_font, code_scale, code_size},
+	markdown::links::Target,
+	text::text_scale,
+};
 
-const CODE_SIZE: f32 = 12.5;
 const CODE_LINE: f32 = 20.;
 const CODE_SIDE: f32 = 12.;
 const CODE_TOP: f32 = 9.;
@@ -33,6 +37,13 @@ pub(super) struct Look {
 	pub wrap: TextWrap,
 	pub color: Hsla,
 	pub scale: f32,
+	/// Links are heavier than the words around.
+	pub strong_links: bool,
+	code: Font,
+	code_size: Pixels,
+	code_line: Pixels,
+	cell_size: Pixels,
+	cell_line: Pixels,
 }
 
 impl Look {
@@ -46,6 +57,12 @@ impl Look {
 			wrap: style.text_wrap,
 			color: style.color,
 			scale: window.scale_factor(),
+			strong_links: false,
+			code: code_font(),
+			code_size: code_size(),
+			code_line: window.pixel_snap(px(CODE_LINE * code_scale())),
+			cell_size: px(CELL_SIZE * text_scale(window)),
+			cell_line: window.pixel_snap(px(CELL_LINE * text_scale(window))),
 		}
 	}
 
@@ -56,6 +73,9 @@ impl Look {
 			&& self.line == other.line
 			&& self.wrap == other.wrap
 			&& self.scale == other.scale
+			&& self.code == other.code
+			&& self.code_size == other.code_size
+			&& self.cell_size == other.cell_size
 	}
 }
 
@@ -203,7 +223,7 @@ fn runs(row: &Row, range: Range<usize>, look: &Look, ink: &Ink, base: &TextRun) 
 		if style.code {
 			text.font = Font {
 				fallbacks: base.font.fallbacks.clone(),
-				..font(MONO)
+				..look.code.clone()
 			};
 			text.color = ink.theme.text_1;
 		}
@@ -211,6 +231,9 @@ fn runs(row: &Row, range: Range<usize>, look: &Look, ink: &Ink, base: &TextRun) 
 			&& (ink.files || matches!(row.links[usize::from(link)], Target::Web(_)))
 		{
 			text.color = ink.theme.accent_ink;
+			if look.strong_links {
+				text.font.weight = FontWeight(text.font.weight.0.max(500.));
+			}
 			if ink.lit == Some(link) {
 				text.underline = Some(UnderlineStyle {
 					thickness: px(1.),
@@ -289,7 +312,7 @@ fn base(row: &Row, look: &Look, ink: &Ink) -> TextRun {
 		..Default::default()
 	};
 	match &row.kind {
-		Kind::Code { .. } => run.font = font(MONO),
+		Kind::Code { .. } => run.font = look.code.clone(),
 		Kind::Heading(_) => run.font.weight = FontWeight(600.),
 		Kind::Cells { head: true, .. } => {
 			run.font.weight = FontWeight(600.);
@@ -326,11 +349,11 @@ pub(super) fn shape_row(
 				start: 0,
 				len: row.text.len(),
 				origin: point(x + px(CODE_SIDE), px(top)),
-				line_height: window.pixel_snap(px(CODE_LINE)),
+				line_height: look.code_line,
 				lines: shape(
 					&row.text,
 					&runs,
-					px(CODE_SIZE),
+					look.code_size,
 					Some(inner),
 					TextWrap::Greedy,
 					window,
@@ -342,7 +365,7 @@ pub(super) fn shape_row(
 		}
 		Kind::Cells { cells, aligns, .. } => {
 			let mut left = x;
-			let mut tallest = px(CELL_LINE);
+			let mut tallest = look.cell_line;
 			for (number, column) in columns.iter().enumerate() {
 				let cell = cells.get(number).cloned().unwrap_or(0..0);
 				let runs = runs(row, cell.clone(), look, ink, &base);
@@ -350,7 +373,7 @@ pub(super) fn shape_row(
 				let lines = shape(
 					&row.text[cell.clone()],
 					&runs,
-					px(CELL_SIZE),
+					look.cell_size,
 					Some(inner),
 					TextWrap::Greedy,
 					window,
@@ -371,7 +394,7 @@ pub(super) fn shape_row(
 					start: cell.start,
 					len: cell.len(),
 					origin: point(left + px(CELL_PAD.x) + shift, px(CELL_PAD.y)),
-					line_height: window.pixel_snap(px(CELL_LINE)),
+					line_height: look.cell_line,
 					lines,
 				};
 				tallest = tallest.max(segment.height());
@@ -414,7 +437,7 @@ fn natural(row: &Row, look: &Look, ink: &Ink, window: &Window) -> Arc<[Pixels]> 
 			let lines = shape(
 				&row.text[cell.clone()],
 				&runs,
-				px(CELL_SIZE),
+				look.cell_size,
 				None,
 				TextWrap::Greedy,
 				window,
@@ -486,6 +509,11 @@ impl Arrangement {
 
 	pub fn is_for(&self, width: Pixels, look: &Look) -> bool {
 		self.width == width && self.look.fits(look)
+	}
+
+	/// The colour does not move anything, so an arrangement serves for every one.
+	pub fn recolor(&mut self, look: &Look) {
+		self.look.color = look.color;
 	}
 
 	pub fn look(&self) -> &Look {

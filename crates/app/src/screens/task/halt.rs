@@ -9,14 +9,18 @@ use gpui::{App, Div, Entity, div, prelude::*, px};
 
 use crate::{
 	AppState, look,
-	text::halt::{self as text, Said},
+	text::{
+		board::waits_for_place,
+		halt::{self as text, Said},
+	},
 };
 
-pub fn is_at_work(now: &Now) -> bool {
-	matches!(
-		now,
-		Now::Starting | Now::Working { .. } | Now::Asking | Now::Stopping
-	)
+pub fn is_at_work(desk: &Desk) -> bool {
+	desk.waits
+		|| matches!(
+			desk.now,
+			Now::Starting | Now::Working { .. } | Now::Asking | Now::Stopping
+		)
 }
 
 pub fn row(
@@ -28,6 +32,18 @@ pub fn row(
 ) -> Option<Div> {
 	let theme = cx.theme();
 	let name = look::agent_name(agent);
+	if desk.waits {
+		let row = card(cx)
+			.flex()
+			.items_center()
+			.gap(px(8.))
+			.h(px(44.))
+			.px(px(14.));
+		return Some(
+			row.child(icon(IconName::Clock).color(theme.text_3))
+				.child(waits_for_place(cx)),
+		);
+	}
 	let Said {
 		what,
 		detail,

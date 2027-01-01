@@ -1,7 +1,7 @@
 //! What the keyboard does. A screen adds its actions and keys here and handles them in its view.
 
 use astreo_ui::{CODE, MARKDOWN, code_keys, markdown_keys};
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, NoAction, actions};
+use gpui::{Action, App, KeyBinding, NoAction, actions};
 
 actions!(
 	astreo,
@@ -22,6 +22,14 @@ actions!(
 		NextFile,
 		PreviousFile,
 		MarkRead,
+		NextLine,
+		PreviousLine,
+		PickNextLine,
+		PickPreviousLine,
+		CommentLine,
+		FindInChanges,
+		SendComments,
+		LeaveChanges,
 		Continue,
 		GoForward,
 		GoBack,
@@ -52,6 +60,8 @@ actions!(
 
 /// Where the keys of the changed files work, so they don't get in the way of writing.
 pub const CHANGES: &str = "Changes";
+/// The changed files while nothing is being written on them.
+const READING: &str = "Changes && !Field";
 /// A task, where Escape stops its agent if nothing nearer wants it.
 pub const TASK: &str = "Task";
 /// The first time.
@@ -68,6 +78,11 @@ pub const TERMINAL: &str = "Terminal";
 pub const LAYER: &str = "Layer";
 
 pub fn init(cx: &mut App) {
+	crate::keys::init(cx);
+	cx.on_action(|_: &Quit, cx| cx.quit());
+}
+
+pub(crate) fn bind(cx: &mut App) {
 	cx.bind_keys([
 		key("secondary-n", NewTask, None, cx),
 		key("secondary-k", Search, None, cx),
@@ -75,6 +90,7 @@ pub fn init(cx: &mut App) {
 		key("escape", CloseLayer, Some(LAYER), cx),
 		key("secondary-b", ToggleSidebar, None, cx),
 		key("secondary-alt-b", TogglePanel, None, cx),
+		key("secondary-z", UndoClose, None, cx),
 		key("escape", StopAgent, Some(TASK), cx),
 		key("secondary-shift-b", ChooseBackground, None, cx),
 		key("secondary-1", ShowChanges, Some(TASK), cx),
@@ -84,9 +100,17 @@ pub fn init(cx: &mut App) {
 		key("secondary-t", ShowTerminal, Some(TASK), cx),
 		key("escape", NoAction, Some(TERMINAL), cx),
 		key("secondary-q", Quit, None, cx),
-		key("j", NextFile, Some(CHANGES), cx),
-		key("k", PreviousFile, Some(CHANGES), cx),
-		key("v", MarkRead, Some(CHANGES), cx),
+		key("j", NextFile, Some(READING), cx),
+		key("k", PreviousFile, Some(READING), cx),
+		key("v", MarkRead, Some(READING), cx),
+		key("down", NextLine, Some(READING), cx),
+		key("up", PreviousLine, Some(READING), cx),
+		key("shift-down", PickNextLine, Some(READING), cx),
+		key("shift-up", PickPreviousLine, Some(READING), cx),
+		key("c", CommentLine, Some(READING), cx),
+		key("secondary-f", FindInChanges, Some(CHANGES), cx),
+		key("secondary-enter", SendComments, Some(READING), cx),
+		key("escape", LeaveChanges, Some(READING), cx),
 		key("enter", Continue, Some(WELCOME), cx),
 		key("right", GoForward, Some(TOUR), cx),
 		key("left", GoBack, Some(TOUR), cx),
@@ -135,17 +159,10 @@ pub fn init(cx: &mut App) {
 		let of_the_shell = ["ctrl-n", "ctrl-k", "ctrl-b", "ctrl-t", "ctrl-q"];
 		cx.bind_keys(of_the_shell.map(|keys| key(keys, NoAction, Some(TERMINAL), cx)));
 	}
-	cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
 /// Ties a key to an action, everywhere or only inside `place`. `secondary` is ⌘ on macOS and Ctrl
-/// elsewhere.
+/// elsewhere. The person can change it.
 fn key(keys: &str, action: impl Action, place: Option<&str>, cx: &App) -> KeyBinding {
-	let place = place.map(|place| {
-		KeyBindingContextPredicate::parse(place)
-			.expect("the place is a name")
-			.into()
-	});
-	KeyBinding::load(keys, Box::new(action), place, false, None, cx)
-		.expect("the keys are written right")
+	crate::keys::binding(keys, action, place, cx)
 }
