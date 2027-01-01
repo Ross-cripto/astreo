@@ -8,7 +8,7 @@ use astreo_engine::{Command, Project, ProjectId, Reach, Task, TaskState, World, 
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, IconName, TextExt, agent_mark,
 	field_actions::{Motion, Move},
-	float, icon, marked, piece, rich, tile,
+	float, icon, marked, tile,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Render, Role, ScrollHandle,
@@ -122,6 +122,7 @@ impl Search {
 				.label(text::search_everything(cx))
 				.role(Role::SearchInput)
 				.type_size(16., 22.)
+				.plain_caret()
 		});
 		let subscriptions = [
 			cx.subscribe_in(&state, window, |this, _, event, window, cx| match event {
@@ -790,7 +791,7 @@ impl Search {
 			}
 			Row::Nothing => div()
 				.flex_none()
-				.pt(px(13.))
+				.pt(px(14.))
 				.px(px(16.))
 				.pb(px(6.))
 				.text_size(px(12.))
@@ -819,10 +820,21 @@ impl Search {
 						.bg(theme.accent_fill)
 						.child(icon(IconName::Plus).size(12.).stroke(1.8).color(white())),
 				)
-				.child(div().min_w_0().truncate().type_size(14., 20.).child(rich([
-					piece(format!("{} ", text::new_task(cx))),
-					piece(self.answer.to.trim().to_owned()).weight(600.),
-				])))
+				// Apart, because a text is cut by the width of its normal letters.
+				.child(
+					div()
+						.min_w_0()
+						.flex()
+						.type_size(14., 20.)
+						.child(div().flex_none().child(format!("{} ", text::new_task(cx))))
+						.child(
+							div()
+								.min_w_0()
+								.truncate()
+								.weight(600.)
+								.child(self.answer.to.trim().to_owned()),
+						),
+				)
 				.child(
 					div()
 						.ml_auto()
