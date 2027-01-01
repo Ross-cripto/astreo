@@ -7,6 +7,7 @@ use std::{
 	process::{self, Command},
 	sync::{
 		Arc,
+		atomic::{AtomicBool, Ordering},
 		mpsc::{Receiver, channel},
 	},
 	thread,
@@ -61,6 +62,7 @@ fn fake_agent() {
 		"alone" => play_alone(&mut fake),
 		"codex patch" => play_patch(&mut fake),
 		"codex compacts" => play_compacting(&mut fake),
+		"codex at work" => play_at_work(&mut fake),
 		"mute" => loop {
 			thread::sleep(Duration::from_secs(1));
 		},
@@ -293,6 +295,15 @@ fn play_talk(fake: &mut Fake) {
 		thread::sleep(Duration::from_millis(1));
 	}
 	fake.end(&prompt);
+}
+
+/// The first time it never ends what it does.
+fn play_at_work(fake: &mut Fake) {
+	if fake.life == 1 {
+		fake.wait("session/prompt");
+		fake.says("m1", "I look for it");
+		fake.wait("nothing");
+	}
 }
 
 fn play_permission(fake: &mut Fake) {
@@ -865,6 +876,46 @@ fn codex_plans_without_leaving_the_judge() {
 		.map(|change| change["params"]["value"].clone())
 		.collect();
 	assert_eq!(values, ["external-sandbox", "plan", "default"]);
+}
+
+fn searching(start: &mut Start, may: &Arc<AtomicBool>) {
+	let may = may.clone();
+	start.agent = Agent::Codex;
+	start.judge = Some(Judge::new(move |action, _| match action {
+		Action::Search(_) if !may.load(Ordering::Relaxed) => Ruling::Ask,
+		_ => Ruling::Go,
+	}));
+}
+
+/// Codex does not ask before it searches, so what the person changes has to reach the program.
+#[test]
+fn codex_starts_again_when_it_may_search_or_not_any_more() {
+	let may = Arc::new(AtomicBool::new(false));
+	let trial = open_with("codex", |start| searching(start, &may), limits());
+	trial.until(|live| live.now == WELL);
+	let started = || trial.received("initialize").len();
+
+	trial.session.rules_changed();
+	trial.say("One");
+	trial.until(|live| live.now == WELL && trial.received("session/prompt").len() == 1);
+	assert_eq!(started(), 1);
+
+	// While it rests nothing starts until there is something to do.
+	may.store(true, Ordering::Relaxed);
+	trial.session.rules_changed();
+	trial.say("Two");
+	trial.until(|live| live.now == WELL && trial.received("session/prompt").len() == 2);
+	assert_eq!(started(), 2);
+
+	let trial = open_with("codex at work", |start| searching(start, &may), limits());
+	trial.say("One");
+	trial.until(|live| entries(live).contains(&agent("I look for it")));
+	may.store(false, Ordering::Relaxed);
+	trial.session.rules_changed();
+	let live = trial.until(|live| live.now == WELL && trial.received("session/prompt").len() == 2);
+	// It goes on by itself, in the same session and without a word of the person's.
+	assert_eq!(trial.received("session/resume").len(), 1);
+	assert_eq!(entries(&live), [person("One"), agent("I look for it")]);
 }
 
 #[test]

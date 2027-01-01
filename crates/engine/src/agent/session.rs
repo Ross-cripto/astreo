@@ -98,6 +98,12 @@ impl Session {
 		self.order(Event::Retry);
 	}
 
+	/// What its judge answers is not the same any more. What each thing asks is asked again by itself,
+	/// and this is for what an agent is only told when it starts.
+	pub fn rules_changed(&self) {
+		self.order(Event::Rules);
+	}
+
 	fn order(&self, event: Event) {
 		// Without a thread, the engine is closing.
 		_ = self.orders.send(event);
@@ -119,6 +125,7 @@ enum Event {
 	Model(Arc<str>),
 	Mode(Mode),
 	Retry,
+	Rules,
 	Close,
 	/// From the program that was started the given time: another can have taken its place.
 	Heard(u32, Heard),
@@ -207,6 +214,8 @@ struct Worker<T> {
 	tell: T,
 	events: Sender<Event>,
 	life: u32,
+	/// Whether it was started to look for things in the web. Nothing when it asks each time.
+	searches: Option<bool>,
 	link: Option<Link>,
 	/// When to take the program for lost, once it ended.
 	ending: Option<Instant>,
@@ -254,6 +263,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			tell,
 			events,
 			life: 0,
+			searches: None,
 			link: None,
 			ending: None,
 			phase: Phase::Gone { trouble: None },
@@ -328,6 +338,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.change_mode();
 			}
 			Event::Retry => self.retry(),
+			Event::Rules => self.follow_rules(),
 			// Of one that was let go there is nothing to hear, and its end says nothing new.
 			Event::Heard(life, heard) if life == self.life && self.link.is_some() => {
 				self.hear(heard)
@@ -346,11 +357,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		self.ready = false;
 		self.closed = false;
 		self.greeting = None;
-		if self.start.agent == Agent::Codex
-			&& let Some(judge) = &self.start.judge
-		{
-			let search = Action::Search(String::new());
-			let searches = judge.about(&search, self.start.mode) == Ruling::Go;
+		self.searches = self.may_search();
+		if let Some(searches) = self.searches {
 			codex::guard(&mut self.command, &self.start.folder, searches);
 		}
 		let (events, life) = (self.events.clone(), self.life);
@@ -368,6 +376,46 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				said: error.to_string(),
 			})),
 		}
+	}
+
+	/// Codex never asks before it searches: it is told when it starts whether it can.
+	fn may_search(&self) -> Option<bool> {
+		let judge = self.start.judge.as_ref();
+		let judge = judge.filter(|_| self.start.agent == Agent::Codex)?;
+		let search = Action::Search(String::new());
+		Some(judge.about(&search, self.start.mode) == Ruling::Go)
+	}
+
+	/// In the middle of something, it starts again with what holds now and goes on from where it was.
+	/// While it rests, it does with the next message.
+	fn follow_rules(&mut self) {
+		if self.may_search() == self.searches {
+			return;
+		}
+		match self.phase {
+			Phase::Starting { .. } => self.start_again(),
+			Phase::Working { .. } => {
+				let last = if self.progress {
+					vec![Message {
+						text: "Continue from where you left off.".into(),
+						attachments: Vec::new(),
+						is_note: true,
+					}]
+				} else {
+					mem::take(&mut self.last)
+				};
+				self.start_again();
+				self.put_back(last);
+			}
+			Phase::Idle { .. } | Phase::Stopping { .. } | Phase::Gone { .. } => {}
+		}
+	}
+
+	fn start_again(&mut self) {
+		let held = self.held;
+		self.lose(None);
+		self.held = held;
+		self.begin();
 	}
 
 	fn hear_hello(&mut self, answer: &Value) {
@@ -1039,6 +1087,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			return;
 		}
 		match self.phase {
+			Phase::Idle { .. } if settled && self.may_search() != self.searches => {
+				self.start_again();
+			}
 			Phase::Idle { .. } if settled => self.prompt(),
 			Phase::Working { .. } if self.can_steer && !self.closed => self.steer(),
 			_ => {}
