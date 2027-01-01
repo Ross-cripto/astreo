@@ -863,6 +863,7 @@ fn a_question_of_another_day_can_be_answered() {
 		id: QuestionId(4),
 		text: "Which one?".into(),
 		options: vec!["A".into(), "B".into()],
+		details: Vec::new(),
 		about: None,
 		answer: None,
 	};
