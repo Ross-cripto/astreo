@@ -98,8 +98,18 @@ pub(crate) struct Store {
 	unreadable: HashSet<TaskId>,
 	/// The last save failed and the window was told.
 	failing: bool,
-	/// Held while the store lives; the system lets it go if the process dies.
-	_lock: File,
+	/// The last field, so the database is closed before another Astreo can open it.
+	_lock: Lock,
+}
+
+/// Held while the store lives; the system lets it go if the process dies.
+struct Lock(File);
+
+impl Drop for Lock {
+	/// Closing the file is not enough: a program being started at that moment still has a copy of it.
+	fn drop(&mut self) {
+		self.0.unlock().ok();
+	}
 }
 
 /// What was last written. Holding these `Arc`s makes any change to the state a new one.
@@ -136,6 +146,7 @@ impl Store {
 			Err(TryLockError::WouldBlock) => return Err(StoreError::InUse),
 			Err(TryLockError::Error(error)) => return Err(error.into()),
 		}
+		let lock = Lock(lock);
 		// SQLite gives its other files the permissions of this one.
 		private_file(path)?;
 
