@@ -25,10 +25,12 @@ pub struct Group {
 }
 
 pub fn groups(days: &[DayTotals]) -> (Unit, Vec<Group>) {
-	let unit = match days.len() {
-		..=MOST_DAYS => Unit::Day,
-		..=MOST_DAYS_BY_WEEK => Unit::Week,
-		_ => Unit::Month,
+	let unit = if days.len() <= MOST_DAYS {
+		Unit::Day
+	} else if days.len() <= MOST_DAYS_BY_WEEK {
+		Unit::Week
+	} else {
+		Unit::Month
 	};
 	let same = |one: &DayTotals, other: &DayTotals| match unit {
 		Unit::Day => false,

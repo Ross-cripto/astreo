@@ -112,28 +112,26 @@ fn task() -> Vec<Board> {
 }
 
 fn project() -> Vec<Board> {
-	fn open(page: ProjectPage, workspace: &Entity<Workspace>, cx: &mut App) {
-		let state = workspace.read(cx).state().clone();
-		let screen = Screen::Project(sample::RECETARIO, page);
-		state.update(cx, |state, cx| state.open(screen, cx));
+	fn show(page: ProjectPage, workspace: &Entity<Workspace>, cx: &mut App) {
+		open(workspace, Screen::Project(sample::RECETARIO, page), cx);
 	}
 	vec![
 		board("Proyecto", |workspace, _, cx| {
-			open(ProjectPage::Summary, workspace, cx);
+			show(ProjectPage::Summary, workspace, cx);
 		}),
 		board("BarraA", |workspace, _, cx| {
-			open(ProjectPage::Summary, workspace, cx);
+			show(ProjectPage::Summary, workspace, cx);
 			cx.set_global(ShownHint(
 				("project-page", ProjectPage::Tasks as usize).into(),
 			));
 		}),
 		board("ProyectoTareas", |workspace, _, cx| {
-			open(ProjectPage::Tasks, workspace, cx);
+			show(ProjectPage::Tasks, workspace, cx);
 		}),
 		Board {
 			data: sample::new_project,
 			..board("VacioResumen", |workspace, _, cx| {
-				open(ProjectPage::Summary, workspace, cx);
+				show(ProjectPage::Summary, workspace, cx);
 			})
 		},
 	]
