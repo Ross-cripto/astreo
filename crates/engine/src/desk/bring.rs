@@ -128,16 +128,12 @@ fn private_folder(folder: &Path) -> io::Result<()> {
 fn hosts(agent: Agent) -> Vec<HostRule> {
 	let own: &[&str] = match agent {
 		Agent::Codex => &["chatgpt.com", "api.openai.com", "auth.openai.com"],
-		_ => &[
-			"api.anthropic.com",
-			"claude.ai",
-			"platform.claude.com",
-			"console.anthropic.com",
-		],
+		_ => &["api.anthropic.com", "platform.claude.com"],
 	};
 	const LIBRARIES: &[&str] = &[
 		"registry.npmjs.org",
 		"registry.yarnpkg.com",
+		"repo.yarnpkg.com",
 		"pypi.org",
 		"files.pythonhosted.org",
 		"crates.io",
