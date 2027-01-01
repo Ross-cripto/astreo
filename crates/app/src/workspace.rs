@@ -27,6 +27,7 @@ pub struct Workspace {
 	screens: HashMap<Screen, AnyView>,
 	layer: Option<OpenLayer>,
 	focus: FocusHandle,
+	only_seen: bool,
 	_subscriptions: [Subscription; 3],
 }
 
@@ -70,10 +71,17 @@ impl Workspace {
 			layer: None,
 			state,
 			focus,
+			only_seen: false,
 			_subscriptions: subscriptions,
 		};
 		this.prepare_screen(window, cx);
 		this
+	}
+
+	/// Somebody else has the keyboard, and what opens here does not take it.
+	pub fn only_seen(mut self) -> Self {
+		self.only_seen = true;
+		self
 	}
 
 	pub fn state(&self) -> &Entity<AppState> {
@@ -114,7 +122,7 @@ impl Workspace {
 			Screen::Welcome => self.welcome().map(|welcome| welcome.focus_handle(cx)),
 			_ => None,
 		};
-		if self.layer.is_none() {
+		if self.layer.is_none() && !self.only_seen {
 			writes.unwrap_or(self.focus.clone()).focus(window, cx);
 		}
 	}

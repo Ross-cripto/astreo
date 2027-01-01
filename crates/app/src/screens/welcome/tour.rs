@@ -529,7 +529,7 @@ fn example(
 		state.screen = Screen::Task(sample::PDF);
 		state
 	});
-	cx.new(|cx| Workspace::new(state, window, cx))
+	cx.new(|cx| Workspace::new(state, window, cx).only_seen())
 }
 
 impl Render for Tour {

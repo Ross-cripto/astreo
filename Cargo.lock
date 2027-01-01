@@ -335,6 +335,7 @@ dependencies = [
  "jiff 1.2.0",
  "smallvec",
  "sys-locale",
+ "tempfile",
 ]
 
 [[package]]

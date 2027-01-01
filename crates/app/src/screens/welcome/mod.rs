@@ -260,3 +260,99 @@ impl Render for WelcomeScreen {
 			.children(bar)
 	}
 }
+
+// Only a drawing does not look for the agents of the computer where this runs.
+#[cfg(all(test, feature = "sample"))]
+mod tests {
+	use std::{path::Path, time::Duration};
+
+	use astreo_engine::{Engine, StoreError};
+	use gpui::{Entity, TestAppContext, VisualTestContext};
+
+	use super::*;
+	use crate::{Workspace, boards::Drawing};
+
+	/// Starts the app with what is kept in a folder, as when the person opens it.
+	fn open<'a>(
+		data: &Path,
+		cx: &'a mut TestAppContext,
+	) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+		// The one that was just closed may still be saving.
+		let started = (0..400)
+			.find_map(|_| match Engine::open(data) {
+				Err(StoreError::InUse) => {
+					std::thread::sleep(Duration::from_millis(5));
+					None
+				}
+				started => Some(started.unwrap()),
+			})
+			.expect("the app that was closed let its data go");
+		let state = cx.update(|cx| crate::start(started, cx));
+		cx.add_window_view(|window, cx| Workspace::new(state, window, cx))
+	}
+
+	fn is_at(workspace: &Entity<Workspace>, step: Welcome, cx: &mut VisualTestContext) -> bool {
+		for _ in 0..400 {
+			cx.run_until_parked();
+			let kept = workspace.read_with(cx, |workspace, cx| {
+				workspace.state().read(cx).settings.welcome
+			});
+			if kept == step {
+				return true;
+			}
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		false
+	}
+
+	#[gpui::test]
+	fn it_comes_back_to_where_it_was_until_it_is_seen(cx: &mut TestAppContext) {
+		cx.executor().allow_parking();
+		cx.update(|cx| {
+			crate::prepare(cx);
+			cx.set_global(Drawing);
+			cx.set_reduce_motion(true);
+		});
+		let folder = tempfile::tempdir().unwrap();
+		let data = folder.path().join("astreo.db");
+
+		let (workspace, window) = open(&data, cx);
+		let welcome = workspace.read_with(window, |it, _| it.welcome().unwrap());
+		assert!(is_at(&workspace, Welcome::Intro, window));
+		window.simulate_keystrokes("enter");
+		assert!(is_at(&workspace, Welcome::Writers, window));
+		window.simulate_keystrokes("enter");
+		assert!(
+			!welcome.read_with(window, |it, cx| it.can_write(cx)),
+			"without an agent there is no going on"
+		);
+		assert!(is_at(&workspace, Welcome::Writers, window));
+		drop((welcome, workspace));
+		window.update(|window, _| window.remove_window());
+		cx.run_until_parked();
+
+		let (workspace, window) = open(&data, cx);
+		assert!(is_at(&workspace, Welcome::Writers, window));
+		let welcome = workspace.read_with(window, |it, _| it.welcome().unwrap());
+		let state = workspace.read_with(window, |it, _| it.state().clone());
+		window.update(|window, cx| {
+			let writers = astreo_engine::sample::writers().into();
+			state.update(cx, |state, cx| {
+				state.apply(astreo_engine::Update::Writers(writers), cx);
+			});
+			welcome.update(cx, |it, cx| it.show(Welcome::Tour, window, cx));
+		});
+		for _ in 0..7 {
+			window.simulate_keystrokes("right");
+		}
+		assert!(is_at(&workspace, Welcome::Done, window));
+		assert_eq!(state.read_with(window, |it, _| it.screen), Screen::Home);
+		drop((welcome, state, workspace));
+		window.update(|window, _| window.remove_window());
+		cx.run_until_parked();
+
+		let (workspace, window) = open(&data, cx);
+		let screen = workspace.read_with(window, |it, cx| it.state().read(cx).screen);
+		assert_eq!(screen, Screen::Home);
+	}
+}
