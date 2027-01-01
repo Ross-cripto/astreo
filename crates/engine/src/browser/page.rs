@@ -21,6 +21,8 @@ use super::{
 	point::{self, Pointed},
 };
 
+/// What each page starts with.
+pub(super) const BLANK: &str = "about:blank";
 /// The name of our world in each page, which nobody else uses.
 pub(super) const WORLD: &str = "astreo";
 /// How a page that moves is sent. What is lost isn't seen until it stops, and then it is sent whole.
@@ -28,8 +30,9 @@ const QUICK: u8 = 88;
 /// With pictures closer than this, the page is moving.
 const MOVING: Duration = Duration::from_millis(70);
 const STILL: Duration = Duration::from_millis(160);
-/// How long after something the person did the page can write in their clipboard.
-const JUST_NOW: Duration = Duration::from_secs(4);
+/// How long after a press of the person the page can write in their clipboard or print. A busy
+/// computer takes a while to do what was pressed.
+const JUST_NOW: Duration = Duration::from_secs(8);
 const MOST_DOWNLOADS: usize = 20;
 /// More text than this in a question or a list is not for a person.
 const LONGEST: usize = 4000;
@@ -197,8 +200,8 @@ struct State {
 	view: Viewport,
 	shown: bool,
 	cast: Cast,
-	/// The last time that the person did something.
-	touched: Option<Instant>,
+	/// The last time that the person pressed something.
+	pressed_at: Option<Instant>,
 	/// Where the last press was, which tells where a frame of another site is.
 	pressed: Spot,
 	asked_by: Option<AskedBy>,
@@ -285,7 +288,7 @@ impl Page {
 				view,
 				shown: false,
 				cast: Cast::Off,
-				touched: None,
+				pressed_at: None,
 				pressed: Spot::default(),
 				asked_by: None,
 				flows: Default::default(),
@@ -392,6 +395,7 @@ impl Page {
 		state.hands = hands;
 		state.turn += 1;
 		state.sight.touched = None;
+		state.pressed_at = None;
 		drop(state);
 		self.changed();
 	}
@@ -529,7 +533,9 @@ impl Page {
 	/// What the person does. The page of a bot doesn't hear it until they take it.
 	pub fn input(self: &Arc<Self>, input: Input) {
 		if self.hands() == Hands::Person {
-			lock(&self.state).touched = Some(Instant::now());
+			if matches!(input, Input::Press { .. } | Input::KeyDown { .. }) {
+				lock(&self.state).pressed_at = Some(Instant::now());
+			}
 			self.act(input);
 		}
 	}
@@ -1104,7 +1110,7 @@ impl Page {
 			let empty = state.tabs.is_empty();
 			drop(state);
 			if empty {
-				let blank = json!({"url": "about:blank"});
+				let blank = json!({"url": BLANK});
 				self.line.send("", "Target.createTarget", blank);
 			}
 			self.changed();
@@ -1184,7 +1190,15 @@ impl Page {
 			let at = history["currentIndex"].as_u64().unwrap_or_default() as usize;
 			let entries = history["entries"].as_array().map_or(0, Vec::len);
 			// The blank page that each one starts with is not a place to go back to.
-			let first = usize::from(history["entries"][0]["url"] == "about:blank");
+			let first = usize::from(history["entries"][0]["url"] == BLANK);
+			// The first page can arrive before the browser has begun to tell of them.
+			page.update(&of, |tab| {
+				if let Some(address) = history["entries"][at]["url"].as_str()
+					&& tab.address == BLANK
+				{
+					tab.address = address.to_owned();
+				}
+			});
 			let mut state = lock(&page.state);
 			if state.top().as_ref() != Some(&of) {
 				return;
@@ -1292,7 +1306,7 @@ impl Page {
 			}
 			Some("copied") => {
 				let state = lock(&self.state);
-				let asked = state.touched.is_some_and(|when| when.elapsed() < JUST_NOW);
+				let asked = state.pressed_at.is_some_and(|when| when.elapsed() < JUST_NOW);
 				if asked && state.hands == Hands::Person {
 					drop(state);
 					lock(&self.state).copied = told["text"].as_str().map(str::to_owned);
@@ -1307,7 +1321,7 @@ impl Page {
 	/// Printing makes a file, as the window of a browser would offer.
 	fn print(self: &Arc<Self>) {
 		let state = lock(&self.state);
-		let recent = state.touched.is_some_and(|when| when.elapsed() < JUST_NOW);
+		let recent = state.pressed_at.is_some_and(|when| when.elapsed() < JUST_NOW);
 		let Some(session) = state.top().filter(|_| recent) else {
 			return;
 		};

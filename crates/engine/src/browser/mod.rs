@@ -142,7 +142,7 @@ impl Browser {
 		call("Browser.setDownloadBehavior", downloads, ANSWER)?;
 		let attach = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true});
 		call("Target.setAutoAttach", attach, ANSWER)?;
-		call("Target.createTarget", json!({"url": "about:blank"}), ANSWER)?;
+		call("Target.createTarget", json!({"url": page::BLANK}), ANSWER)?;
 		let until = Instant::now() + ANSWER;
 		while !self.page.is_there() {
 			if Instant::now() > until {
