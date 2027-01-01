@@ -1,0 +1,270 @@
+//! From a task to its pull request and to the day it closes, with a bare repository in the place
+//! of GitHub and a script in the place of `gh`.
+
+use std::{
+	fs,
+	path::Path,
+	sync::Arc,
+	time::{Duration, Instant},
+};
+
+use async_channel::Receiver;
+
+use crate::{
+	Agent, Board, Command, Conversation, Engine, Entry, Need, Pull, PullCommand, Repository, Start,
+	TaskId, TaskState, Update, World,
+	engine::Message,
+	forge::GitHub,
+	project::testing::{Folder, git_in},
+};
+
+const STATUS: &str = include_str!("../forge/recorded/draft.json");
+const MERGED: &str = include_str!("../forge/recorded/merged.json");
+const MERGED_AT: &str = "2026-12-30T14:55:24Z";
+
+const GH: &str = r#"here=$(dirname "$0")
+printf '%s\n' "$*" >>"$here/asked"
+case "$*" in
+	*"-X POST"*) cat >"$here/posted"; echo '{"number":31,"html_url":"https://github.com/cli/cli/pull/31"}' ;;
+	*/branches/*) echo 'gh: Branch not found (HTTP 404)' >&2; exit 1 ;;
+	*viewer*) cat "$here/status" ;;
+	*headRefName*) echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' ;;
+	*) echo '{"full_name":"cli/cli","default_branch":"main","permissions":{"push":true}}' ;;
+esac
+"#;
+
+struct Trial {
+	folder: Folder,
+	engine: Option<Engine>,
+	updates: Receiver<Update>,
+	world: Arc<World>,
+	pull: Arc<Pull>,
+	board: Arc<Board>,
+	branch: String,
+}
+
+impl Trial {
+	/// A task with a copy that has a change, in a project whose remote is the bare repository.
+	fn new() -> Self {
+		let folder = Folder::new();
+		let path = folder.path().to_owned();
+		folder.write("gh", GH);
+		folder.write("status", STATUS);
+		git_in(&path, &["init", "-q", "--bare", "server.git"]);
+		// What ssh would do with the server, here.
+		folder.write(
+			"ssh",
+			format!("exec git receive-pack '{}/server.git'\n", path.display()),
+		);
+		fs::create_dir(path.join("project")).unwrap();
+		let project = path.join("project");
+		folder.write("project/a.txt", "one\n");
+		let ssh = format!("sh '{}/ssh'", path.display());
+		for args in [
+			&["init", "-q", "-b", "main"][..],
+			&["config", "user.name", "Ada"],
+			&["config", "user.email", "ada@example.com"],
+			&["config", "core.sshCommand", &ssh],
+			&["config", "ssh.variant", "simple"],
+			&["remote", "add", "origin", "git@github.com:cli/cli.git"],
+			&["add", "."],
+			&["commit", "-q", "-m", "start"],
+		] {
+			git_in(&project, args);
+		}
+		let (engine, updates) = Engine::open(&path.join("data/astreo.db")).unwrap();
+		let mut trial = Self {
+			folder,
+			engine: Some(engine),
+			updates,
+			world: Arc::default(),
+			pull: Arc::default(),
+			board: Arc::default(),
+			branch: String::new(),
+		};
+		trial.use_fake_gh();
+		trial.send(Command::AddProject {
+			path: project.clone(),
+		});
+		trial.until("the project", |it| !it.world.projects.is_empty());
+		let id = trial.world.projects[0].id;
+		trial.apply(move |state| state.make_task(id, "Export to PDF".into(), Agent::Claude));
+		trial.until("the task", |it| it.world.tasks().next().is_some());
+
+		let copies = path.join("data/copies");
+		let copy = Repository::open(&project, &copies)
+			.unwrap()
+			.create("Export to PDF", Start::DefaultBranch)
+			.unwrap();
+		fs::write(copy.folder.join("pdf.txt"), "a page\n").unwrap();
+		trial.branch = copy.branch.clone();
+		let task = trial.task();
+		trial.apply(move |state| {
+			state.put_copy(task, copy);
+			let said = Entry::Agent {
+				text: "Added the export.".into(),
+			};
+			state.data.conversations.insert(
+				task,
+				Arc::new(Conversation {
+					entries: vec![Arc::new(said)],
+					..Conversation::default()
+				}),
+			);
+		});
+		trial
+	}
+
+	fn use_fake_gh(&self) {
+		let script = self.folder.path().join("gh");
+		self.apply(move |state| state.pulls.github = GitHub::fake(&script));
+	}
+
+	fn apply(&self, change: impl FnOnce(&mut crate::engine::State) + Send + 'static) {
+		let inbox = &self.engine.as_ref().unwrap().inbox;
+		inbox.try_send(Message::Apply(Box::new(change))).unwrap();
+	}
+
+	fn send(&self, command: Command) {
+		self.engine.as_ref().unwrap().send(command);
+	}
+
+	fn task(&self) -> TaskId {
+		self.world.tasks().next().unwrap().id
+	}
+
+	fn state(&self) -> Option<TaskState> {
+		self.world.tasks().next().map(|task| task.state.clone())
+	}
+
+	fn until(&mut self, what: &str, is_it: impl Fn(&Self) -> bool) {
+		let start = Instant::now();
+		while !is_it(self) {
+			match self.updates.try_recv() {
+				Ok(Update::World(world)) => self.world = world,
+				Ok(Update::Pull(_, pull)) => self.pull = pull,
+				Ok(Update::Board(board)) => self.board = board,
+				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
+				Ok(_) => {}
+				Err(_) => {
+					assert!(
+						start.elapsed() < Duration::from_secs(30),
+						"{what} did not come: {:?} {:?}",
+						self.pull,
+						self.state()
+					);
+					std::thread::sleep(Duration::from_millis(5));
+				}
+			}
+		}
+	}
+
+	fn server(&self, args: &[&str]) -> String {
+		let output = std::process::Command::new("git")
+			.arg("--git-dir")
+			.arg(self.folder.path().join("server.git"))
+			.args(args)
+			.output()
+			.unwrap();
+		String::from_utf8(output.stdout).unwrap()
+	}
+
+	fn gh_was_asked(&self, what: &str) -> usize {
+		let asked = fs::read_to_string(self.folder.path().join("asked")).unwrap_or_default();
+		asked.matches(what).count()
+	}
+
+	/// Closes Astreo and opens it again.
+	fn another_day(&mut self) {
+		let closing = self.engine.take().unwrap().close();
+		let mut closing = std::pin::pin!(closing);
+		let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+		while closing.as_mut().poll(&mut context).is_pending() {
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		let data = self.folder.path().join("data/astreo.db");
+		let (engine, updates) = Engine::open(&data).unwrap();
+		self.engine = Some(engine);
+		self.updates = updates;
+		self.world = Arc::default();
+		self.pull = Arc::default();
+		self.use_fake_gh();
+	}
+
+	fn write_in_copy(&self, name: &str) {
+		let copies = self.folder.path().join("data/copies/project");
+		let copy = fs::read_dir(copies)
+			.unwrap()
+			.map(|entry| entry.unwrap().path())
+			.find(|path| path.is_dir())
+			.unwrap();
+		fs::write(Path::new(&copy).join(name), "more\n").unwrap();
+	}
+}
+
+#[test]
+fn one_press_commits_pushes_and_opens_and_the_next_one_only_pushes() {
+	let mut trial = Trial::new();
+	let task = trial.task();
+	trial.send(Command::Pull(PullCommand::Send(task)));
+	trial.until("the pull request", |it| {
+		it.pull.opened.as_ref().is_some_and(|it| it.read.is_some()) || it.pull.trouble.is_some()
+	});
+	assert_eq!(trial.pull.trouble, None);
+	let branch = trial.branch.clone();
+	let log = trial.server(&["log", "--format=%an %s", &branch]);
+	assert_eq!(log.lines().next(), Some("Ada Export to PDF"), "{log}");
+	let posted = fs::read_to_string(trial.folder.path().join("posted")).unwrap();
+	assert!(posted.contains("Added the export."), "{posted}");
+	// The recorded one has a comment that nobody answered.
+	trial.until("its turn", |it| {
+		it.state() == Some(TaskState::Waiting(Need::Review { question: false }))
+	});
+
+	trial.write_in_copy("more.txt");
+	trial.send(Command::OpenTask(task));
+	trial.until("the new change", |it| it.pull.unsent);
+	trial.send(Command::Pull(PullCommand::Send(task)));
+	trial.until("it to be sent", |it| {
+		!it.pull.unsent && it.pull.step.is_none()
+	});
+	let files = trial.server(&["ls-tree", "--name-only", &branch]);
+	assert!(files.contains("more.txt"), "{files}");
+	assert_eq!(trial.gh_was_asked("-X POST"), 1);
+}
+
+#[test]
+fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_days() {
+	let mut trial = Trial::new();
+	let task = trial.task();
+	trial.send(Command::Pull(PullCommand::Send(task)));
+	trial.until("the pull request", |it| {
+		it.pull.opened.as_ref().is_some_and(|it| it.read.is_some())
+	});
+	trial
+		.folder
+		.write("status", MERGED.replace(MERGED_AT, "2026-01-02T00:00:00Z"));
+	trial.another_day();
+	trial.until("the task to close", |it| {
+		!it.world.projects.is_empty() && it.state().is_none()
+	});
+	trial.send(Command::Board(crate::BoardCommand::Watch));
+	trial.until("the closed one", |it| {
+		it.board
+			.closed
+			.iter()
+			.any(|closed| closed.task.id == task && closed.card.merged)
+	});
+}
+
+#[test]
+fn what_stops_it_is_told_and_nothing_reaches_the_server() {
+	let mut trial = Trial::new();
+	let script = trial.folder.path().join("none");
+	trial.apply(move |state| state.pulls.github = GitHub::fake(&script));
+	let task = trial.task();
+	trial.send(Command::Pull(PullCommand::Send(task)));
+	trial.until("the trouble", |it| it.pull.trouble.is_some());
+	assert_eq!(trial.pull.step, None);
+	assert_eq!(trial.server(&["for-each-ref"]), "");
+}

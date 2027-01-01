@@ -3,12 +3,15 @@
 use std::time::SystemTime;
 
 use astreo_ui::{
-	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, button, icon, icon_button,
+	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, button, dot, icon, icon_button,
 };
 use gpui::{Context, Div, Role, Stateful, div, prelude::*, px};
 
 use super::Sidebar;
-use crate::text::{common, failure, sidebar as text};
+use crate::{
+	text::{app, common, failure, sidebar as text},
+	updates,
+};
 
 impl Sidebar {
 	/// The last thing taken out of the list, while it can come back.
@@ -44,6 +47,40 @@ impl Sidebar {
 						.on_click(cx.listener(|this, _, _, cx| {
 							this.state.update(cx, |state, cx| state.undo_close(cx));
 						})),
+				),
+		)
+	}
+
+	/// A newer version is in place. It is there until Astreo starts again.
+	pub(super) fn release_notice(
+		&self,
+		cx: &mut Context<Self>,
+	) -> Option<impl IntoElement + use<>> {
+		let theme = cx.theme();
+		let version = self.state.read(cx).release.clone()?;
+		Some(
+			notice("release", Role::Status)
+				.bg(theme.fill_2)
+				.child(dot(theme.accent, 7.).mx(px(4.)))
+				.child(
+					div()
+						.flex_1()
+						.min_w_0()
+						.child(div().truncate().child(app::ready(&version, cx)))
+						.child(
+							div()
+								.mt(px(1.))
+								.truncate()
+								.text_size(px(12.))
+								.text_color(theme.text_3)
+								.child(app::ready_when(cx)),
+						),
+				)
+				.child(
+					button("restart", app::restart(cx))
+						.kind(ButtonKind::Bare)
+						.height(24.)
+						.on_click(|_, _, cx| updates::restart(cx)),
 				),
 		)
 	}

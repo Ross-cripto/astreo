@@ -3,7 +3,7 @@
 use astreo_engine::{Failure, ProjectFailure, StoreError};
 use gpui::App;
 
-use super::texts;
+use super::{harness, texts};
 
 texts! {
 	close = "Close" / "Cerrar";
@@ -41,6 +41,7 @@ pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
 			};
 			(what, path.map(|path| path.display().to_string()))
 		}
+		Failure::Harness(failure) => (harness::failure(failure, cx), None),
 	}
 }
 

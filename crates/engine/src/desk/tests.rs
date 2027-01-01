@@ -8,7 +8,7 @@ use std::{
 	process::Command as Program,
 	sync::Arc,
 	task::{Context, Waker},
-	time::{Duration, Instant, SystemTime},
+	time::{Duration, Instant},
 };
 
 use async_channel::Receiver;
@@ -20,12 +20,16 @@ use super::{
 };
 use crate::{
 	Agent, Changes, Command, Conversation, Engine, Entry, Need, ProjectId, Question, QuestionId,
-	Start, Task, TaskId, TaskState, Update, World,
+	Start, TaskId, TaskState, Update, World,
 	agent::{Mode, Now},
 	engine::{Message, State},
 	project::{Period, Summary},
 	sandbox::{Enclosure, WallError},
 };
+
+/// It is seen from inside, so that it can't be written is for the wall and not for the folder not
+/// being there: in Linux each wall has a `/tmp` of its own.
+const OUTSIDE: &str = "bin/outside";
 
 /// It answers each message with the text of it, after writing it in a file of the copy. It leaves
 /// what it was asked at its side, which is the folder the account of a real agent would be in.
@@ -56,7 +60,7 @@ fn bring_fake(job: &Job) -> Result<Brought, Halt> {
 	wall.readable = vec![data.join("bin")];
 	wall.environment.extend([
 		("ACCOUNT".into(), account.into()),
-		("OUTSIDE".into(), data.join("outside").into()),
+		("OUTSIDE".into(), data.join(OUTSIDE).into()),
 	]);
 	let wall = Enclosure::raise(wall).map_err(Halt::Wall)?;
 	let command = wall
@@ -120,20 +124,8 @@ impl Trial {
 		trial.send(Command::AddProject { path: project });
 		trial.until("the project", |seen| !seen.world.projects.is_empty());
 		let project = trial.project();
-		// A task where nothing was said yet.
 		change(trial.engine.as_ref().unwrap(), move |state| {
-			let task = Task {
-				id: state.ids.next_task(&state.data.world),
-				project,
-				title: "Imprimir".into(),
-				agent: Agent::Claude,
-				state: TaskState::Paused,
-				changed_at: SystemTime::now(),
-				branch: None,
-			};
-			let project = state.project_mut(project).unwrap();
-			Arc::make_mut(project).tasks.push(Arc::new(task));
-			state.tell_world();
+			state.make_task(project, "Imprimir".into(), Agent::Claude);
 		});
 		trial.until("the task", |seen| seen.world.tasks().next().is_some());
 		trial
@@ -259,7 +251,7 @@ fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
 	trial.until_state(&REVIEW);
 	let task = trial.task();
 	assert_eq!(trial.said(), ["> imprime las recetas", "closed"]);
-	assert!(!trial.data().join("outside").exists());
+	assert!(!trial.data().join(OUTSIDE).exists());
 
 	let known = trial.seen.world.task(task).unwrap();
 	assert_eq!(known.branch.as_deref(), Some("imprimir"));

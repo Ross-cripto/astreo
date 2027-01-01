@@ -107,7 +107,7 @@ impl Sidebar {
 				Changed::World => this.follow(cx),
 				Changed::Screen => this.reveal_open(cx),
 				// Which of the tasks side by side is in focus is on the board.
-				Changed::Time | Changed::Failure | Changed::Board => cx.notify(),
+				Changed::Time | Changed::Failure | Changed::Release | Changed::Board => cx.notify(),
 				_ => {}
 			}),
 			cx.on_focus_in(&focus, window, |this, window, cx| this.enter(window, cx)),
@@ -867,6 +867,7 @@ impl Render for Sidebar {
 			.children(self.failed_notice(cx))
 			.children(self.undo_notice(cx))
 			.children(self.silent_notice(cx))
+			.children(self.release_notice(cx))
 			.child(self.settings_row(cx))
 	}
 }

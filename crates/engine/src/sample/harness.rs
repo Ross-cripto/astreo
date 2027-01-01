@@ -1,11 +1,12 @@
 use std::{
 	collections::HashMap,
+	sync::Arc,
 	time::{Duration, SystemTime},
 };
 
-use super::{DAY, MINUTE};
+use super::{DAY, MINUTE, RECETARIO};
 use crate::{
-	BotShape, CodeText, ProjectId,
+	BotShape, CodeText, Conversation, Entry, Harnesses,
 	audit::CheckKind,
 	limits::{
 		Act, Area, Check, Guardrail, GuardrailId, Harness, Limit, Name, PathUse, Reviewer, Scope,
@@ -13,8 +14,89 @@ use crate::{
 	},
 };
 
+/// What holds in each project, with «recetario» as the one that has its own.
+pub fn harnesses(now: SystemTime) -> Harnesses {
+	split(harness_at(now))
+}
+
+/// The same after the person says in [`harness_talk`] that no letter goes under 13 pixels.
+pub fn harnesses_after(now: SystemTime) -> Harnesses {
+	let mut harness = harness_at(now);
+	for guardrail in &mut harness.guardrails {
+		// The person has already opened the ones that were new before.
+		guardrail.new = guardrail.id.0 == "letter";
+		if let Some(Show::Letter { sizes, .. }) = &mut guardrail.show {
+			guardrail.name = Name::Own(FOUR_SIZES.into());
+			sizes.retain(|size| *size >= 13);
+		}
+	}
+	split(harness)
+}
+
+fn split(mut harness: Harness) -> Harnesses {
+	let (everywhere, own) = harness
+		.guardrails
+		.into_iter()
+		.partition(|guardrail| guardrail.scope == Scope::Everywhere);
+	harness.guardrails = everywhere;
+	Harnesses::new(Ok(harness), HashMap::from([(RECETARIO, Ok(own))]))
+}
+
+const FOUR_SIZES: &str = "Solo tu letra, en cuatro tamaños";
+
+/// How the harness of «recetario» is made by talking.
+pub fn harness_talk() -> Conversation {
+	talk(vec![
+		said("He leído recetario. ¿Qué te daría rabia que pasara?"),
+		person("Que toque las recetas guardadas"),
+		kept(Area::Data, "Las recetas guardadas no se tocan"),
+		person("Y que luego no haya quien lea el código. Ninguna función de más de 40 líneas"),
+		kept(Area::Reading, "Funciones de menos de 40 líneas"),
+		said(ASKED),
+	])
+}
+
+/// What comes after the question at the end of [`harness_talk`].
+pub fn harness_talk_after() -> Conversation {
+	talk(vec![
+		said(ASKED),
+		person("Sí, nada por debajo de 13"),
+		kept(Area::Interface, FOUR_SIZES),
+	])
+}
+
+const ASKED: &str = "Hay tres sitios con letra de 11 px. ¿Pongo 13 como mínimo?";
+
+fn talk(entries: Vec<Entry>) -> Conversation {
+	Conversation {
+		entries: entries.into_iter().map(Arc::new).collect(),
+		model: "Opus 5.6".into(),
+		..Conversation::default()
+	}
+}
+
+fn said(text: &str) -> Entry {
+	Entry::Agent { text: text.into() }
+}
+
+fn person(text: &str) -> Entry {
+	Entry::Person { text: text.into() }
+}
+
+fn kept(area: Area, name: &str) -> Entry {
+	Entry::Guardrail {
+		area,
+		name: name.into(),
+		tried: true,
+	}
+}
+
 /// The harness of «recetario».
 pub fn harness() -> Harness {
+	harness_at(SystemTime::now())
+}
+
+fn harness_at(now: SystemTime) -> Harness {
 	let mut code: HashMap<String, Vec<CodeText>> =
 		serde_json::from_str(include_str!("harness-recetario.json")).expect("the sample is valid");
 	let mut script = |file: &str| {
@@ -27,7 +109,7 @@ pub fn harness() -> Harness {
 		id: GuardrailId(id.into()),
 		area,
 		name: Name::Own(name.into()),
-		scope: Scope::Project(ProjectId(1)),
+		scope: Scope::Project(RECETARIO),
 		check,
 		now: None,
 		show: None,
@@ -163,7 +245,6 @@ pub fn harness() -> Harness {
 		},
 	];
 	guardrails.extend(Guardrail::starting());
-	let now = SystemTime::now();
 	let reviewer = |name: &str, shape, color, seconds| Reviewer {
 		name: name.into(),
 		shape,
@@ -173,9 +254,9 @@ pub fn harness() -> Harness {
 	Harness {
 		guardrails,
 		reviewers: vec![
-			reviewer("Interfaz", BotShape::Capsule, 0x4c6dbf, MINUTE),
-			reviewer("Revisor", BotShape::Egg, 0xbd6a47, 14 * MINUTE),
-			reviewer("Seguridad", BotShape::Box, 0x3b8f72, DAY),
+			reviewer("Interfaz", BotShape::Capsule, 0x5b86e0, MINUTE),
+			reviewer("Revisor", BotShape::Egg, 0xe8824a, 14 * MINUTE),
+			reviewer("Seguridad", BotShape::Box, 0x45b07f, DAY),
 			reviewer("Lectura", BotShape::Cloud, 0x8b78ff, 2 * DAY),
 			reviewer("Datos", BotShape::Drop, 0x38a3ea, 3 * DAY),
 		],

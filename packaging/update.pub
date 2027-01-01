@@ -1,0 +1,2 @@
+untrusted comment: the public half of the key that signs releases goes below, on a line of its own.
+untrusted comment: see docs/releasing.md. With no key here, Astreo never looks for updates.

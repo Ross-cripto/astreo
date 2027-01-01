@@ -59,6 +59,23 @@ impl State {
 		self.start_agent_from(id, base, model);
 	}
 
+	/// A task where nothing was said, so nothing starts, at the end of its project.
+	#[cfg(test)]
+	pub(crate) fn make_task(&mut self, project: ProjectId, title: String, agent: Agent) {
+		let task = Task {
+			id: self.ids.next_task(&self.data.world),
+			project,
+			title,
+			agent,
+			state: TaskState::Paused,
+			changed_at: SystemTime::now(),
+			branch: None,
+		};
+		let project = Arc::make_mut(self.project_mut(project).unwrap());
+		project.tasks.push(Arc::new(task));
+		self.tell_world();
+	}
+
 	/// Tells the branches a task of a project can start from, or why none can.
 	pub(crate) fn look_at_bases(&self, id: ProjectId) {
 		let (Some(project), Some(store)) = (self.data.world.project(id), &self.store) else {

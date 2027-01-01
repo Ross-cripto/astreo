@@ -14,8 +14,8 @@ use rusqlite::Connection;
 use super::{schema, *};
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
-	FileChange, Look, Project, ProjectId, Question, QuestionId, Task, TaskState, Update,
-	engine::Message, engine::State,
+	FileChange, Look, Project, ProjectId, Question, QuestionId, TaskState, Update, engine::Message,
+	engine::State,
 };
 
 /// A folder that goes away with the test.
@@ -111,23 +111,9 @@ impl Open {
 		self.world(|world| world.projects.iter().any(|project| project.path == path))
 	}
 
-	/// A task where nothing was said, at the end of its project.
 	pub(super) fn make_task(&self, project: ProjectId, title: &str, agent: Agent) {
 		let title = title.to_owned();
-		self.run(move |state| {
-			let task = Task {
-				id: state.ids.next_task(&state.data.world),
-				project,
-				title,
-				agent,
-				state: TaskState::Paused,
-				changed_at: SystemTime::now(),
-				branch: None,
-			};
-			let project = state.project_mut(project).unwrap();
-			Arc::make_mut(project).tasks.push(Arc::new(task));
-			state.tell_world();
-		});
+		self.run(move |state| state.make_task(project, title, agent));
 	}
 
 	/// Waits until everything is on the disk and the database is free.

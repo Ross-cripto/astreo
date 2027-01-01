@@ -78,8 +78,8 @@ pub fn bars() -> Vec<(u32, bool)> {
 }
 
 /// What the task wrote is its last commit, and the rest is from the first.
-pub fn blame() -> Blame {
-	let history = super::history().0;
+pub fn blame(now: SystemTime) -> Blame {
+	let history = super::history(now).0;
 	let commit = |at: usize| {
 		let commit = &history.commits[at];
 		Arc::new(BlameCommit {

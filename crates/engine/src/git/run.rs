@@ -46,7 +46,7 @@ const MORE_PROGRAMS: &str = "/opt/homebrew/bin:/usr/local/bin";
 
 /// Git in one folder, with what it has to know about its repository.
 #[derive(Clone)]
-pub(super) struct Git {
+pub(crate) struct Git {
 	folder: PathBuf,
 	places: Vec<(&'static str, PathBuf)>,
 	config: Arc<Config>,
@@ -55,6 +55,8 @@ pub(super) struct Git {
 /// The files where a project configures git, and what is said to git to undo what they can run.
 struct Config {
 	files: Vec<PathBuf>,
+	/// Not even the person's own commands run: to read, none is needed.
+	only_reads: bool,
 	known: Mutex<Option<(Vec<Option<Stamp>>, Settings)>>,
 }
 
@@ -111,8 +113,21 @@ impl Git {
 			places: Vec::new(),
 			config: Arc::new(Config {
 				files: Vec::new(),
+				only_reads: false,
 				known: Mutex::new(None),
 			}),
+		}
+	}
+
+	/// Git to look at a folder that can be anyone's. It runs no command of any configuration.
+	pub(crate) fn reading(folder: &Path) -> Self {
+		Self {
+			config: Arc::new(Config {
+				files: Vec::new(),
+				only_reads: true,
+				known: Mutex::new(None),
+			}),
+			..Self::new(folder)
 		}
 	}
 
@@ -128,6 +143,7 @@ impl Git {
 					common.join("config.worktree"),
 					own.join("config.worktree"),
 				],
+				only_reads: false,
 				known: Mutex::new(None),
 			}),
 		}
@@ -158,7 +174,7 @@ impl Git {
 		self
 	}
 
-	pub(super) fn command<A: AsRef<OsStr>>(
+	pub(crate) fn command<A: AsRef<OsStr>>(
 		&self,
 		arguments: impl IntoIterator<Item = A>,
 	) -> Result<Command, GitError> {
@@ -371,16 +387,16 @@ impl Config {
 		if !output.status.success() {
 			return Err(GitError::from_git(&output.stderr));
 		}
-		let (settings, includes) = undo(&output.stdout);
+		let (settings, includes) = undo(&output.stdout, self.only_reads);
 		// Nothing says when a file that is included changes.
 		*known = (!includes && !self.files.is_empty()).then(|| (stamps, settings.clone()));
 		Ok(settings)
 	}
 }
 
-/// What to say to git so that a configuration runs nothing of the project's, and whether it has parts
-/// in other files.
-fn undo(listing: &[u8]) -> (Settings, bool) {
+/// What to say to git so that a configuration runs nothing of the project's, or nothing at all when it
+/// `only_reads`, and whether it has parts in other files.
+fn undo(listing: &[u8], only_reads: bool) -> (Settings, bool) {
 	let mut own: BTreeMap<&[u8], &[u8]> = BTreeMap::new();
 	let mut theirs = BTreeSet::new();
 	let mut includes = false;
@@ -393,7 +409,9 @@ fn undo(listing: &[u8]) -> (Settings, bool) {
 		};
 		let of_person = matches!(scope, b"system" | b"global" | b"command");
 		includes |= !of_person && key.starts_with(b"include");
-		if of_person
+		if only_reads {
+			theirs.insert(key);
+		} else if of_person
 			|| KNOWN_FILTERS
 				.iter()
 				.any(|filter| filter.as_bytes() == value)
@@ -456,7 +474,7 @@ mod tests {
 			.iter()
 			.map(|(scope, entry)| format!("{scope}\0{entry}\0"))
 			.collect();
-		undo(listing.as_bytes())
+		undo(listing.as_bytes(), false)
 			.0
 			.into_iter()
 			.map(|(key, value)| (key.into_string().unwrap(), value.into_string().unwrap()))
@@ -505,8 +523,8 @@ mod tests {
 
 	#[test]
 	fn an_included_file_is_noticed() {
-		assert!(undo(b"local\0include.path\n../x\0").1);
-		assert!(undo(b"local\0includeif.gitdir:x.path\n../x\0").1);
-		assert!(!undo(b"global\0include.path\n../x\0").1);
+		assert!(undo(b"local\0include.path\n../x\0", false).1);
+		assert!(undo(b"local\0includeif.gitdir:x.path\n../x\0", false).1);
+		assert!(!undo(b"global\0include.path\n../x\0", false).1);
 	}
 }
