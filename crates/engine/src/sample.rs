@@ -1,9 +1,9 @@
 //! The projects, bots and tasks drawn in the design.
 
+pub mod agents;
 mod audit;
 mod harness;
 mod plan;
-pub mod agents;
 mod project_code;
 mod project_history;
 mod project_summary;
