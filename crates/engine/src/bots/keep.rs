@@ -21,7 +21,7 @@ pub struct Kept {
 	pub talks: HashMap<BotId, Arc<Talk>>,
 	pub memory: Arc<Memory>,
 	/// The last id given to a bot.
-	pub(super) last: i64,
+	pub(crate) last: i64,
 }
 
 /// What was last written.

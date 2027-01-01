@@ -1,10 +1,12 @@
 //! The projects, bots and tasks drawn in the design.
 
+mod bots;
 mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
 
+pub use bots::{BotScene, bot_scene, lines};
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::summary;
@@ -37,7 +39,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
-		..Data::default()
+		bots: bots::kept(now),
 	}
 }
 

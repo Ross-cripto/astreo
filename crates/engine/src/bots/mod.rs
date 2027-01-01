@@ -65,11 +65,11 @@ pub struct Inside {
 	#[serde(skip)]
 	pub browser: Option<Browser>,
 	/// What the person said yes to for one time and it has not done yet.
-	once: Vec<Power>,
+	pub(crate) once: Vec<Power>,
 	/// What it has done of what it may do, and when.
-	done: Vec<(Power, SystemTime)>,
+	pub(crate) done: Vec<(Power, SystemTime)>,
 	/// The last id given to a task or a question of this bot.
-	last: i64,
+	pub(crate) last: i64,
 }
 
 impl Default for Inside {
@@ -127,12 +127,13 @@ pub struct Browser {
 	pub host: String,
 	/// What goes after the host in the address.
 	pub path: String,
-	/// The page as it looks, and the pixels of it that are one of the page.
+	/// The page as it looks.
 	pub picture: Picture,
-	pub scale: f32,
+	/// The size of the picture, in its own pixels.
+	pub size: (u32, u32),
 	/// What the page is, for who can't see it.
 	pub title: String,
-	/// Where the bot points, in the page.
+	/// Where the bot points, in the pixels of the picture.
 	pub pointer: Option<(f32, f32)>,
 	pub control: Control,
 }

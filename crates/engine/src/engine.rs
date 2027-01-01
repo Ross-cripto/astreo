@@ -138,6 +138,18 @@ impl Engine {
 		self.inbox.try_send(Message::Command(command)).ok();
 	}
 
+	/// Goes on from `data`, as if it had started with it.
+	#[cfg(feature = "sample")]
+	pub fn show(&self, data: Data) {
+		let show = Message::Apply(Box::new(move |state| {
+			state.data = data;
+			state.bots = Bots::default();
+			state.tell_world();
+			state.start_bots();
+		}));
+		self.inbox.try_send(show).ok();
+	}
+
 	/// Gives the bots who thinks for them. Until then they hear the person and say nothing, and
 	/// their tasks wait.
 	pub fn set_mind(&self, mind: Arc<dyn Mind>) {
