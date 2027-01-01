@@ -1,0 +1,170 @@
+{
+	"data": {
+		"repository": {
+			"pullRequest": {
+				"number": 15293,
+				"url": "https://github.com/cli/cli/pull/15293",
+				"title": "Record automated bug-fix terminal outcomes",
+				"state": "MERGED",
+				"isDraft": false,
+				"mergedAt": "2026-12-30T14:55:24Z",
+				"baseRefName": "trunk",
+				"headRefName": "a-branch",
+				"headRefOid": "859898f91a03559dd16d6e8dd7a03b411a5d6923",
+				"mergeable": "UNKNOWN",
+				"mergeStateStatus": "UNKNOWN",
+				"reviewDecision": "APPROVED",
+				"commits": {
+					"nodes": [
+						{
+							"commit": {
+								"statusCheckRollup": {
+									"contexts": {
+										"pageInfo": {
+											"hasNextPage": false
+										},
+										"nodes": [
+											{
+												"__typename": "CheckRun",
+												"name": "enable-auto-merge",
+												"status": "COMPLETED",
+												"conclusion": "SKIPPED",
+												"detailsUrl": "https://github.com/cli/cli/actions/runs/52624964856/job/162848633018",
+												"checkSuite": {
+													"workflowRun": {
+														"workflow": {
+															"name": "Auto-merge Bug Fixer PRs"
+														}
+													}
+												}
+											},
+											{
+												"__typename": "CheckRun",
+												"name": "record-outcomes",
+												"status": "COMPLETED",
+												"conclusion": "SKIPPED",
+												"detailsUrl": "https://github.com/cli/cli/actions/runs/52774905601/job/163348830705",
+												"checkSuite": {
+													"workflowRun": {
+														"workflow": {
+															"name": "Record bug-fixer outcomes"
+														}
+													}
+												}
+											},
+											{
+												"__typename": "CheckRun",
+												"name": "CodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml)",
+												"status": "COMPLETED",
+												"conclusion": "SUCCESS",
+												"detailsUrl": "https://github.com/cli/cli/actions/runs/52624964733/job/162848629046",
+												"checkSuite": {
+													"workflowRun": {
+														"workflow": {
+															"name": "Code Scanning"
+														}
+													}
+												}
+											},
+											{
+												"__typename": "CheckRun",
+												"name": "build (ubuntu-latest)",
+												"status": "COMPLETED",
+												"conclusion": "SUCCESS",
+												"detailsUrl": "https://github.com/cli/cli/actions/runs/52624964972/job/162848630629",
+												"checkSuite": {
+													"workflowRun": {
+														"workflow": {
+															"name": "Unit and Integration Tests"
+														}
+													}
+												}
+											}
+										]
+									}
+								}
+							}
+						}
+					]
+				},
+				"latestReviews": {
+					"nodes": [
+						{
+							"author": {
+								"login": "bot-1",
+								"__typename": "Bot"
+							},
+							"state": "COMMENTED",
+							"body": "What was said.",
+							"submittedAt": "2026-12-08T13:32:13Z",
+							"url": "https://github.com/cli/cli/pull/15293#pullrequestreview-6241583141"
+						},
+						{
+							"author": {
+								"login": "person-2",
+								"__typename": "User"
+							},
+							"state": "APPROVED",
+							"body": "",
+							"submittedAt": "2026-12-29T22:04:32Z",
+							"url": "https://github.com/cli/cli/pull/15293#pullrequestreview-6552063067"
+						}
+					]
+				},
+				"reviewThreads": {
+					"pageInfo": {
+						"hasNextPage": false
+					},
+					"nodes": [
+						{
+							"isResolved": false,
+							"isOutdated": true,
+							"path": ".github/workflows/record-bug-fixer-outcomes.yml",
+							"line": null,
+							"comments": {
+								"nodes": [
+									{
+										"author": {
+											"login": "bot-1",
+											"__typename": "Bot"
+										},
+										"body": "What was said.",
+										"createdAt": "2026-12-08T13:32:13Z",
+										"url": "https://github.com/cli/cli/pull/15293#discussion_r4841519454"
+									}
+								]
+							}
+						}
+					]
+				},
+				"comments": {
+					"nodes": [
+						{
+							"author": {
+								"login": "person-3",
+								"__typename": "User"
+							},
+							"body": "What was said.",
+							"createdAt": "2026-12-14T15:12:55Z",
+							"url": "https://github.com/cli/cli/pull/15293#issuecomment-7703714863",
+							"isMinimized": false
+						},
+						{
+							"author": {
+								"login": "person-2",
+								"__typename": "User"
+							},
+							"body": "What was said.",
+							"createdAt": "2026-12-29T21:48:53Z",
+							"url": "https://github.com/cli/cli/pull/15293#issuecomment-8200967018",
+							"isMinimized": false
+						}
+					]
+				}
+			}
+		},
+		"viewer": {
+			"login": "me"
+		}
+	}
+}

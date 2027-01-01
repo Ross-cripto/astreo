@@ -1,0 +1,85 @@
+//! The summary of `recetario` for the 30 days the drawing shows.
+
+use std::time::Duration;
+
+use crate::{
+	Agent, TaskId,
+	project::{AgentTokens, Day, DayTotals, Period, Summary, TaskTokens},
+};
+
+/// Of each day of December: thousands of tokens of Claude and of Codex in hundreds, and lines
+/// added and removed.
+#[rustfmt::skip]
+const DAYS: [(u32, u64, u64, u64, u64); 30] = [
+	(2, 14, 0, 33, 6), (3, 18, 5, 40, 10), (4, 12, 3, 42, 8), (5, 6, 0, 8, 3), (6, 0, 0, 0, 0),
+	(7, 10, 0, 26, 6), (8, 4, 0, 4, 2), (9, 17, 4, 50, 6), (10, 21, 6, 53, 14), (11, 19, 0, 49, 8),
+	(12, 9, 0, 14, 4), (13, 2, 0, 4, 1), (14, 16, 0, 45, 6), (15, 23, 5, 55, 15),
+	(16, 26, 0, 62, 9), (17, 18, 8, 39, 13), (18, 22, 3, 65, 10), (19, 11, 0, 19, 6),
+	(20, 3, 0, 7, 1), (21, 15, 6, 50, 6), (22, 19, 4, 45, 12), (23, 14, 0, 36, 6),
+	(24, 4, 0, 5, 2), (25, 0, 0, 0, 0), (26, 8, 0, 24, 4), (27, 5, 0, 5, 2), (28, 17, 5, 48, 6),
+	(29, 24, 7, 73, 18), (30, 31, 9, 82, 14), (31, 25, 4, 63, 14),
+];
+
+pub fn summary() -> Summary {
+	let december = |day| Day::from_ymd_opt(2026, 12, day).expect("a day of December");
+	let agents = |claude: u64, codex: u64| {
+		[(Agent::Claude, claude), (Agent::Codex, codex)]
+			.into_iter()
+			.filter(|(_, tokens)| *tokens > 0)
+			.map(|(agent, tokens)| AgentTokens {
+				agent,
+				tokens: tokens * 100_000,
+			})
+			.collect()
+	};
+	use Agent::{Claude, Codex};
+	let tasks = [
+		(1, "Exportar recetas a PDF", Claude, 114),
+		(2, "Buscar por ingrediente", Claude, 89),
+		(101, "La lista de la compra suma cantidades", Claude, 72),
+		(102, "Modo oscuro", Claude, 61),
+		(3, "Fotos que no cargaban", Codex, 48),
+		(103, "Unidades en los ingredientes", Claude, 39),
+		(104, "Fotos más pequeñas en la lista", Codex, 21),
+		(105, "Ordenar las recetas por tiempo", Claude, 9),
+		(106, "Buscar recetas por nombre", Claude, 8),
+		(107, "Librerías al día", Claude, 7),
+		(108, "Guardar favoritas", Claude, 5),
+		(109, "Compartir una receta", Claude, 4),
+		(110, "Ordenar los ingredientes", Claude, 3),
+		(111, "Corregir el pie de página", Claude, 2),
+	];
+	Summary {
+		period: Period::Month,
+		from: december(2),
+		to: december(31),
+		days: DAYS
+			.iter()
+			.map(|&(day, claude, codex, added, removed)| DayTotals {
+				day: december(day),
+				tokens: agents(claude, codex),
+				added,
+				removed,
+			})
+			.collect(),
+		tokens: agents(413, 69),
+		previous_tokens: Some(40_850_000),
+		finished: 12,
+		finished_without_changes: 9,
+		worked: Duration::from_secs(21 * 3600),
+		worked_per_task: Duration::from_secs(90 * 60),
+		added: 1046,
+		removed: 212,
+		files: 38,
+		by_task: tasks
+			.into_iter()
+			.map(|(id, title, agent, tokens)| TaskTokens {
+				task: TaskId(id),
+				title: title.into(),
+				agent,
+				discarded: id == 102,
+				tokens: tokens * 100_000,
+			})
+			.collect(),
+	}
+}
