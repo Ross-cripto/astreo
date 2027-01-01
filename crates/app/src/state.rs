@@ -9,6 +9,7 @@ use std::{
 use astreo_engine::{
 	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Settings, Task, TaskId,
 	Update, World,
+	project::{Period, Summary, TasksPage},
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -19,6 +20,8 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
+	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	pub settings: Arc<Settings>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
@@ -110,6 +113,10 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	/// How a project is going.
+	Summary(ProjectId),
+	/// What the list of tasks of a project shows besides the open ones.
+	TasksPage(ProjectId),
 	Settings,
 	/// The person went somewhere else.
 	Screen,
@@ -145,6 +152,8 @@ impl AppState {
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			summaries: HashMap::new(),
+			tasks_pages: HashMap::new(),
 			settings: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
@@ -172,6 +181,14 @@ impl AppState {
 			Update::Changes(task, changes) => {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
+			}
+			Update::Summary(project, summary) => {
+				self.summaries.insert((project, summary.period), summary);
+				cx.emit(Changed::Summary(project));
+			}
+			Update::TasksPage(project, page) => {
+				self.tasks_pages.insert(project, page);
+				cx.emit(Changed::TasksPage(project));
 			}
 			Update::Settings(settings) => {
 				self.settings = settings;
@@ -204,6 +221,15 @@ impl AppState {
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
+	}
+
+	/// None until the engine has read it once.
+	pub fn summary(&self, project: ProjectId, period: Period) -> Option<Arc<Summary>> {
+		self.summaries.get(&(project, period)).cloned()
+	}
+
+	pub fn tasks_page(&self, project: ProjectId) -> Arc<TasksPage> {
+		self.tasks_pages.get(&project).cloned().unwrap_or_default()
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
