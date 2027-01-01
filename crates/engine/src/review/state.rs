@@ -1,9 +1,9 @@
-use std::{path::PathBuf, sync::Arc, time::SystemTime};
+use std::{sync::Arc, time::SystemTime};
 
-use super::{Asked, Note, Review, ReviewCommand, Standing, message, records};
+use super::{Note, Review, ReviewCommand, Sent, Standing, message, records};
 use crate::{
-	Changes, Entry, Need, NoteId, Row, StoreError, TaskId, TaskState, Ticks, Update, Watching,
-	audit::{Doubt, Facts, What},
+	Changes, Entry, Need, NoteId, Row, StoreError, TaskId, TaskState, Ticks, Update,
+	audit::{Audit, Doubt, Facts, What},
 	engine::State,
 	limits::Hit,
 	plan::{Plan, PlanState},
@@ -16,7 +16,10 @@ impl State {
 	/// What a task has changed by now. Its notes go where their lines are.
 	pub(crate) fn set_changes(&mut self, task: TaskId, changes: Arc<Changes>) {
 		self.load_review(task);
-		self.data.changes.insert(task, changes.clone());
+		let known = self.data.changes.insert(task, changes.clone());
+		if known.is_some_and(|known| known == changes) {
+			return;
+		}
 		self.tell_changes(task);
 		let review = self.data.reviews.entry(task).or_default();
 		let (mut moved, mut finished) = (Vec::new(), Vec::new());
@@ -43,16 +46,6 @@ impl State {
 		for note in finished {
 			self.keep(task, |store| records::remove_note(store.db(), task, note));
 		}
-		self.tell_review(task);
-	}
-
-	/// The copy of a task and who looks at it, which is also who opens its folds and keeps its ticks.
-	/// Nothing once the copy is gone.
-	pub(crate) fn set_copy(&mut self, task: TaskId, copy: Option<(PathBuf, Watching)>) {
-		match copy {
-			Some((path, watching)) => self.watching.insert(task, (path.into(), watching)),
-			None => self.watching.remove(&task),
-		};
 		self.tell_review(task);
 	}
 
@@ -151,7 +144,7 @@ impl State {
 			ReviewCommand::Check(key) => self.ask_to_check(task, key),
 			ReviewCommand::ApprovePlan { version } => self.decide(task, |plan| {
 				let message = plan.approve(version).ok()?;
-				Some((Asked::Approved, message))
+				Some((Sent::Approved, message))
 			}),
 			ReviewCommand::LeavePlan { version } => {
 				let plan = self.data.reviews.get(&task).and_then(|review| review.plan.clone());
@@ -169,19 +162,19 @@ impl State {
 			} => self.decide(task, |plan| {
 				let message = plan.ask_changes(version, part, &text).ok()?;
 				let part = part.and_then(|part| plan.parts.get(part));
-				let asked = Asked::Plan {
+				let sent = Sent::Comment {
 					part: part.map(|part| part.what.clone()),
 					text,
 				};
-				Some((asked, message))
+				Some((sent, message))
 			}),
 		}
 	}
 
 	/// Ticks a file as read in who looks at its copy, which tells it with the next changes.
 	pub(crate) fn tick(&self, task: TaskId, path: &str, read: bool) {
-		if let (Some((_, watching)), Some(changes)) =
-			(self.watching.get(&task), self.data.changes.get(&task))
+		if let (Some(watching), Some(changes)) =
+			(self.watching(task), self.data.changes.get(&task))
 			&& let Some(file) = changes.files.iter().find(|file| file.path == path)
 		{
 			watching.tick(file, read);
@@ -191,20 +184,39 @@ impl State {
 	/// Tells what there is to review in a task now.
 	pub(crate) fn tell_review(&mut self, task: TaskId) {
 		self.load_review(task);
+		let audit = self.audit(task).map(Arc::new);
+		let unchecked = audit.as_ref().map_or(0, |audit| audit.unchecked.len());
 		let Some(data) = self.data.reviews.get(&task) else {
 			return;
 		};
-		let audit = (!data.facts.log.is_empty()).then(|| {
-			let changes = self.data.changes.get(&task).cloned().unwrap_or_default();
-			Arc::new(self.facts(task, &data.facts).audit(&changes))
-		});
 		let review = Review {
 			notes: data.notes.clone(),
 			audit,
 			plan: data.plan.clone(),
-			copy: self.watching.get(&task).map(|(copy, _)| copy.clone()),
+			sent: data.sent.clone(),
+			copy: self.watching(task).and(self.copy_folder(task)).map(Arc::from),
 		};
 		self.tell(Update::Review(task, Arc::new(review)));
+		if let Some(conversation) = self.data.conversations.get_mut(&task)
+			&& conversation.ready.is_some_and(|ready| ready.unchecked != unchecked)
+		{
+			if let Some(ready) = &mut Arc::make_mut(conversation).ready {
+				ready.unchecked = unchecked;
+			}
+			self.tell_conversation(task);
+		}
+	}
+
+	/// Nothing while nothing has happened in the task.
+	fn audit(&self, task: TaskId) -> Option<Audit> {
+		let facts = &self.data.reviews.get(&task)?.facts;
+		let changes = self.data.changes.get(&task).cloned().unwrap_or_default();
+		(!facts.log.is_empty()).then(|| self.facts(task, facts).audit(&changes))
+	}
+
+	/// How much of what a task did nobody has checked.
+	pub(crate) fn unchecked(&self, task: TaskId) -> usize {
+		self.audit(task).map_or(0, |audit| audit.unchecked.len())
 	}
 
 	/// What was asked and how long it took are in the conversation, unless someone told them.
@@ -230,7 +242,7 @@ impl State {
 		facts
 	}
 
-	fn load_review(&mut self, task: TaskId) {
+	pub(crate) fn load_review(&mut self, task: TaskId) {
 		if self.data.reviews.contains_key(&task) || self.data.world.task(task).is_none() {
 			return;
 		}
@@ -272,8 +284,8 @@ impl State {
 	}
 
 	fn open_fold(&self, task: TaskId, path: &str, line: u32) {
-		let (Some((_, watching)), Some(changes)) =
-			(self.watching.get(&task), self.data.changes.get(&task))
+		let (Some(watching), Some(changes)) =
+			(self.watching(task), self.data.changes.get(&task))
 		else {
 			return;
 		};
@@ -293,8 +305,8 @@ impl State {
 
 	/// Brings the lines of a note out of the fold that hides them.
 	fn uncover(&self, task: TaskId, note: &Note) {
-		if let (Some((_, watching)), Some(changes)) =
-			(self.watching.get(&task), self.data.changes.get(&task))
+		if let (Some(watching), Some(changes)) =
+			(self.watching(task), self.data.changes.get(&task))
 			&& let Some(file) = changes.files.iter().find(|file| file.path == note.path)
 			&& let Some(fold) = note.fold(file)
 		{
@@ -359,17 +371,14 @@ impl State {
 				None => self.keep(task, |store| records::remove_note(store.db(), task, note.id)),
 			}
 		}
-		self.tell_review(task);
 		let sent = pending.iter().map(|note| message::sent(note)).collect();
-		self.ask(task, Asked::Notes(sent), message::message(&pending));
+		self.ask(task, Sent::Notes(sent), message::message(&pending));
 	}
 
 	fn ask_to_check(&mut self, task: TaskId, key: Option<String>) {
-		let Some(data) = self.data.reviews.get(&task) else {
+		let Some(audit) = self.audit(task) else {
 			return;
 		};
-		let changes = self.data.changes.get(&task).cloned().unwrap_or_default();
-		let audit = self.facts(task, &data.facts).audit(&changes);
 		let Some(message) = audit.ask_to_check(key.as_deref()) else {
 			return;
 		};
@@ -384,14 +393,14 @@ impl State {
 			})
 			.collect();
 		self.add_fact(task, SystemTime::now(), What::AskedToCheck { key });
-		self.ask(task, Asked::Check(names), message);
+		self.ask(task, Sent::Check(names), message);
 	}
 
 	/// Changes the plan with what the person decided, and tells the agent.
 	fn decide(
 		&mut self,
 		task: TaskId,
-		decision: impl FnOnce(&mut Plan) -> Option<(Asked, String)>,
+		decision: impl FnOnce(&mut Plan) -> Option<(Sent, String)>,
 	) {
 		let plan = self
 			.data
@@ -401,10 +410,10 @@ impl State {
 		let Some(mut plan) = plan.map(Arc::unwrap_or_clone) else {
 			return;
 		};
-		if let Some((asked, message)) = decision(&mut plan) {
+		if let Some((sent, message)) = decision(&mut plan) {
 			self.stop_waiting(task);
 			self.keep_plan(task, plan);
-			self.ask(task, asked, message);
+			self.ask(task, sent, message);
 		}
 	}
 
@@ -425,20 +434,14 @@ impl State {
 		self.tell_review(task);
 	}
 
-	/// Says something to the agent that Astreo wrote for the person, who reads `asked` in its place.
-	fn ask(&mut self, task: TaskId, asked: Asked, text: String) {
-		self.say(task, text.clone());
-		let Some(conversation) = self.data.conversations.get_mut(&task) else {
-			return;
-		};
-		let said = Arc::make_mut(conversation)
-			.entries
-			.iter_mut()
-			.rev()
-			.find(|entry| matches!(&***entry, Entry::Person { text: said } if *said == text));
-		if let Some(said) = said {
-			*said = Arc::new(Entry::Asked { asked, text });
-			self.tell_conversation(task);
-		}
+	/// Says to the agent what Astreo wrote for the person, who reads `sent` in its place.
+	fn ask(&mut self, task: TaskId, sent: Sent, text: String) {
+		let review = self.data.reviews.entry(task).or_default();
+		Arc::make_mut(&mut review.sent).insert(text.clone(), sent.clone());
+		self.keep(task, |store| {
+			records::save_sent(store.db(), task, &text, &sent)
+		});
+		self.tell_review(task);
+		self.say(task, text);
 	}
 }

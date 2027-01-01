@@ -1,4 +1,7 @@
-use astreo_engine::limits::{BranchUse, Deed, Measure, PathUse, SecretKind, Service};
+use astreo_engine::{
+	limits::{BranchUse, Deed, Measure, PathUse, SecretKind, Service},
+	plan::{Delicate, Reason},
+};
 use gpui::App;
 
 use super::{common, texts};
@@ -112,24 +115,14 @@ texts! {
 	check_these = "Check" / "Comprueba";
 	plan_approved = "Go ahead with the plan" / "Adelante con el plan";
 
-	plan = "Plan" / "Plan";
 	many_files[count] = "1 file" | "{count} files" / "1 archivo" | "{count} archivos";
 	touches_data = "Touches data" / "Toca datos";
 	touches_sign_in = "Touches the sign-in" / "Toca el acceso";
 	touches_payments = "Touches payments" / "Toca pagos";
-	leaves = "Leaves alone" / "No toca";
 	proof = "Proof" / "Prueba";
-	size = "Size" / "Tamaño";
-	about_files[count] = "About 1 file" | "About {count} files" / "1 archivo" | "Unos {count} archivos";
-	approve = "Approve and start" / "Aprobar y empezar";
-	not_now = "Not now" / "Ahora no";
-	comment_plan = "Ask for something else" / "Pedir otra cosa";
 	comment_part(part: &str) = "Comment «{part}»" / "Comentar «{part}»";
 	plan_placeholder = "What would you change in the plan?" / "¿Qué cambiarías del plan?";
 	part_placeholder = "What would you change in this?" / "¿Qué cambiarías de esto?";
-	approved = "Approved" / "Aprobado";
-	for_later = "For later" / "Para luego";
-	being_changed = "It is changing it" / "Lo está cambiando";
 }
 
 /// What a limit saw, and the name that goes after it written as code.
@@ -197,5 +190,22 @@ fn service_name(service: Service) -> &'static str {
 		Service::Slack => "Slack",
 		Service::Stripe => "Stripe",
 		Service::Telegram => "Telegram",
+	}
+}
+
+/// Something delicate that a change touches.
+pub fn touches(delicate: Delicate, cx: &App) -> &'static str {
+	match delicate {
+		Delicate::Data => touches_data(cx),
+		Delicate::SignIn => touches_sign_in(cx),
+		Delicate::Payments => touches_payments(cx),
+	}
+}
+
+/// Why a plan waits for a yes.
+pub fn reason(reason: Reason, cx: &App) -> String {
+	match reason {
+		Reason::Touches(delicate) => touches(delicate, cx).to_owned(),
+		Reason::Files(files) => many_files(files, cx),
 	}
 }

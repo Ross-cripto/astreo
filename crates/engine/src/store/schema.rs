@@ -62,6 +62,19 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	) WITHOUT ROWID;",
+	// The agents the person uses, and the tools whose agents may be read.
+	"CREATE TABLE specialists (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		data TEXT NOT NULL
+	);
+	CREATE TABLE agent_sources (
+		tool TEXT PRIMARY KEY
+	) WITHOUT ROWID;",
+	"CREATE TABLE places (
+		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
+	"CREATE TABLE side_by_side (id INTEGER PRIMARY KEY CHECK (id = 0), value TEXT NOT NULL);",
 	// The ticks were made over what was shown of a file, and now over all that it has.
 	"DELETE FROM read_files;
 	CREATE TABLE notes (
@@ -79,7 +92,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	CREATE TABLE plans (
 		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
 		content TEXT NOT NULL
-	);",
+	);
+	CREATE TABLE sent (
+		id INTEGER PRIMARY KEY,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);
+	CREATE INDEX sent_of_task ON sent (task);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

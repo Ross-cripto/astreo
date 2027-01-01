@@ -6,15 +6,26 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
-use astreo_engine::{Review, Update, sample};
+use astreo_engine::{
+	AgentRequest, Command, Desk, Review, Update,
+	agent::{Doing, Now, Trouble},
+	sample,
+};
+use std::sync::Arc;
+
 use astreo_ui::{ActiveTheme, Appearance, ShownHint, TextExt};
 use gpui::{
 	AnyView, App, AppContext, Context, Entity, Global, Render, Window, div, prelude::*, px,
 };
 
-use crate::{Screen, Workspace, screens::task::{Panel, PanelView}};
+use crate::{
+	Changed, Screen, Workspace,
+	screens::bots::market::MarketScreen,
+	screens::task::{Panel, PanelView},
+	state::{MarketPage, Side},
+};
 
 /// There while a board is being captured, for the little that is not the same as in a real window.
 pub struct Drawing;
@@ -34,7 +45,10 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task(), review()].into_iter().flatten().collect()
+	[task(), agents(), board_screens(), review()]
+		.into_iter()
+		.flatten()
+		.collect()
 }
 
 fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App)) -> Board {
@@ -44,6 +58,14 @@ fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App))
 		appearance: Appearance::Dark,
 		set,
 	}
+}
+
+/// Its agent is as said, which the sample never is.
+fn with_desk(workspace: &Entity<Workspace>, desk: Desk, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.apply(Update::Desk(sample::PDF, Arc::new(desk)), cx);
+	});
 }
 
 fn task() -> Vec<Board> {
@@ -60,7 +82,118 @@ fn task() -> Vec<Board> {
 			}
 			cx.set_global(ShownHint("toggle-panel".into()));
 		}),
+		// These two have no drawing.
+		board("SinSesion", |workspace, _, cx| {
+			let trouble = Some(Trouble::SignedOut);
+			let now = Now::Gone { trouble };
+			with_desk(
+				workspace,
+				Desk {
+					now,
+					..Desk::default()
+				},
+				cx,
+			);
+		}),
+		board("Trabajando", |workspace, _, cx| {
+			let now = Now::Working {
+				doing: Doing::Writing,
+				step: None,
+			};
+			with_desk(
+				workspace,
+				Desk {
+					now,
+					..Desk::default()
+				},
+				cx,
+			);
+			cx.set_global(ShownHint("stop".into()));
+		}),
 	]
+}
+
+fn agents() -> Vec<Board> {
+	vec![
+		board("AjustesAgentes", |workspace, _, cx| {
+			show_bots(workspace, Screen::Agents, cx)
+		}),
+		board("VacioAgentes", |workspace, _, cx| {
+			show_bots(workspace, Screen::Agents, cx);
+			let state = workspace.read(cx).state().clone();
+			let empty = Box::new(sample::agents::newcomer());
+			state
+				.read(cx)
+				.send(Command::Agents(AgentRequest::Show(empty)));
+		}),
+		board("Mercado", |workspace, _, cx| {
+			show_bots(workspace, Screen::Market(MarketPage::Front), cx)
+		}),
+		board("MercadoLupa", |workspace, _, cx| {
+			show_bots(workspace, Screen::Market(MarketPage::Front), cx);
+			on_market(workspace, cx, |market, cx| market.open_listing("lupa", cx));
+		}),
+		board("MercadoPC", |workspace, _, cx| {
+			show_bots(workspace, Screen::Market(MarketPage::Yours), cx);
+			on_market(workspace, cx, |market, cx| market.expand("caza-copias", cx));
+		}),
+	]
+}
+
+fn show_bots(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	cx.update_entity(&state, |state, cx| {
+		state.show_side(Side::Bots, cx);
+		state.open(screen, cx);
+	});
+}
+
+/// Once the market is on screen.
+fn on_market(
+	workspace: &Entity<Workspace>,
+	cx: &mut App,
+	set: fn(&mut MarketScreen, &mut gpui::Context<MarketScreen>),
+) {
+	let workspace = workspace.clone();
+	let screen = workspace.read(cx).state().read(cx).screen;
+	cx.defer(move |cx| {
+		if let Some(market) = workspace.read(cx).screen::<MarketScreen>(screen) {
+			market.update(cx, set);
+		}
+	});
+}
+
+fn board_screens() -> Vec<Board> {
+	vec![
+		board("Tablero", |workspace, _, cx| {
+			open(workspace, Screen::Board, cx);
+		}),
+		board("VacioTablero", |workspace, _, cx| {
+			let state = workspace.read(cx).state().clone();
+			let (world, empty) = sample::empty_board(state.read(cx).now);
+			let (world, empty) = (Arc::new(world), Arc::new(empty));
+			// The engine still tells the board of its sample, which is not the one in this drawing.
+			cx.subscribe(&state, move |state, event, cx| {
+				if *event == Changed::Board && state.read(cx).board != empty {
+					let (world, empty) = (world.clone(), empty.clone());
+					state.update(cx, |state, cx| {
+						state.apply(Update::World(world), cx);
+						state.apply(Update::Board(empty), cx);
+					});
+				}
+			})
+			.detach();
+			cx.update_entity(&state, |state, cx| state.open(Screen::Board, cx));
+		}),
+		board("Varias", |workspace, _, cx| {
+			open(workspace, Screen::Tasks, cx);
+		}),
+	]
+}
+
+fn open(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	cx.update_entity(&state, |state, cx| state.open(screen, cx));
 }
 
 fn review() -> Vec<Board> {

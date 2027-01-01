@@ -144,7 +144,10 @@ impl Panel {
 		} else {
 			HintAlign::Center
 		};
-		let unchecked = || self.state.read(cx).unchecked(self.task) > 0;
+		let unchecked = || {
+			let review = self.state.read(cx).review(self.task);
+			review.audit.as_ref().is_some_and(|audit| !audit.unchecked.is_empty())
+		};
 		let attention = view == PanelView::Audit && !on && unchecked();
 		div()
 			.relative()

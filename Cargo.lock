@@ -348,6 +348,7 @@ dependencies = [
  "brush-parser",
  "chrono",
  "glob",
+ "httparse",
  "imara-diff",
  "libc",
  "notify",
@@ -358,6 +359,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "toml 1.2.3+spec-1.1.0",
  "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-c",
@@ -2845,6 +2847,12 @@ dependencies = [
  "bytes",
  "http",
 ]
+
+[[package]]
+name = "httparse"
+version = "1.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "hybrid-array"

@@ -14,7 +14,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::{Ids, Settings, StoreError};
 use crate::{
-	Bot, BotId, Conversation, Project, ProjectId, Task, TaskId, World,
+	Bot, BotId, Conversation, Project, ProjectId, Task, TaskId, World, desk::Kept,
 };
 
 fn to_json(value: &impl Serialize) -> String {
@@ -228,6 +228,23 @@ pub(super) fn task_exists(db: &Connection, task: TaskId) -> Result<bool, StoreEr
 	Ok(db
 		.prepare_cached("SELECT 1 FROM tasks WHERE id = ?1")?
 		.exists([task.0])?)
+}
+
+pub(super) fn place(db: &Connection, task: TaskId) -> Result<Kept, StoreError> {
+	let kept = db
+		.prepare_cached("SELECT content FROM places WHERE task = ?1")?
+		.query_row([task.0], |row| from_json(row, 0))
+		.optional()?;
+	Ok(kept.unwrap_or_default())
+}
+
+pub(super) fn save_place(db: &Connection, task: TaskId, kept: &Kept) -> Result<(), StoreError> {
+	db.prepare_cached(
+		"INSERT INTO places (task, content) VALUES (?1, ?2)
+			ON CONFLICT (task) DO UPDATE SET content = excluded.content",
+	)?
+	.execute(params![task.0, to_json(kept)])?;
+	Ok(())
 }
 
 /// What is stored of a task's conversation, which is empty if nothing was ever said.

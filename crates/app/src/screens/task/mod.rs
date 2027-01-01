@@ -2,10 +2,14 @@
 
 mod audit;
 mod changes;
-mod chat;
+pub(crate) mod chat;
+mod halt;
+mod live;
 mod panel;
+mod plan;
+mod write;
 
-use astreo_engine::TaskId;
+use astreo_engine::{Command, TaskId};
 use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, TextExt, agent_mark, icon, icon_button, tile,
 };
@@ -16,7 +20,7 @@ use gpui::{
 
 use crate::{
 	AppState, Changed,
-	actions::TogglePanel,
+	actions::{StopAgent, TASK, TogglePanel},
 	chrome::{panes, top_bar},
 	look,
 	text::task as text,
@@ -171,6 +175,10 @@ impl Render for TaskScreen {
 			.size_full()
 			.flex()
 			.flex_col()
+			.key_context(TASK)
+			.on_action(cx.listener(|this, _: &StopAgent, _, cx| {
+				this.state.read(cx).send(Command::Stop(this.task));
+			}))
 			.on_action(cx.listener(|this, _: &TogglePanel, _, cx| {
 				this.set_panel_open(!this.panel_open, cx);
 			}))

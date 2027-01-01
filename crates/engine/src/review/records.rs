@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rusqlite::{Connection, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{Note, ReviewData};
+use super::{Note, ReviewData, Sent};
 use crate::{NoteId, StoreError, TaskId, audit::Fact, plan::Plan};
 
 pub(super) fn read(db: &Connection, task: TaskId) -> Result<ReviewData, StoreError> {
@@ -20,9 +20,15 @@ pub(super) fn read(db: &Connection, task: TaskId) -> Result<ReviewData, StoreErr
 		task,
 	)?;
 	let plan = all::<Plan>(db, "SELECT content FROM plans WHERE task = ?1", task)?;
+	let sent = all::<(String, Sent)>(
+		db,
+		"SELECT content FROM sent WHERE task = ?1 ORDER BY id",
+		task,
+	)?;
 	let mut data = ReviewData {
 		notes: notes.into_iter().map(Arc::new).collect(),
 		plan: plan.into_iter().next().map(Arc::new),
+		sent: Arc::new(sent.into_iter().collect()),
 		..ReviewData::default()
 	};
 	data.facts.log = log;
@@ -105,6 +111,19 @@ pub(super) fn save_plan(db: &Connection, task: TaskId, plan: &Plan) -> Result<()
 	db.execute(
 		"INSERT OR REPLACE INTO plans (task, content) VALUES (?1, ?2)",
 		params![task.0, to_json(plan)],
+	)?;
+	Ok(())
+}
+
+pub(super) fn save_sent(
+	db: &Connection,
+	task: TaskId,
+	text: &str,
+	sent: &Sent,
+) -> Result<(), StoreError> {
+	db.execute(
+		"INSERT INTO sent (task, content) VALUES (?1, ?2)",
+		params![task.0, to_json(&(text, sent))],
 	)?;
 	Ok(())
 }

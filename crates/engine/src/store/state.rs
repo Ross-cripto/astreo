@@ -3,7 +3,7 @@
 use std::{collections::hash_map::Entry, sync::Arc};
 
 use super::{Settings, Store, StoreError, records};
-use crate::{TaskId, Update, engine::State};
+use crate::{TaskId, Update, desk::Kept, engine::State};
 
 impl State {
 	/// Writes down what changed since the last time. The engine calls it after each message.
@@ -36,6 +36,11 @@ impl State {
 					conversation,
 				)?;
 			}
+			for (&task, place) in &self.places.of {
+				if place.kept != place.saved && records::task_exists(&transaction, task)? {
+					records::save_place(&transaction, task, &place.kept)?;
+				}
+			}
 			transaction.commit()?;
 			Ok(())
 		})();
@@ -44,6 +49,11 @@ impl State {
 				store.saved.world.clone_from(&data.world);
 				store.saved.conversations.clone_from(&data.conversations);
 				store.failing = false;
+				for place in self.places.of.values_mut() {
+					if place.saved != place.kept {
+						place.saved.clone_from(&place.kept);
+					}
+				}
 			}
 			// What was not written is tried again after the next message; it is told once.
 			Err(error) => {
@@ -163,6 +173,13 @@ impl State {
 		}
 		if let Some(error) = failed {
 			self.tell(Update::Failed(error.into()));
+		}
+	}
+
+	pub(crate) fn stored_place(&self, task: TaskId) -> Result<Kept, StoreError> {
+		match &self.store {
+			Some(store) => records::place(&store.db, task),
+			None => Ok(Kept::default()),
 		}
 	}
 

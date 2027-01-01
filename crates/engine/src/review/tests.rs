@@ -305,15 +305,18 @@ impl Open {
 		})
 	}
 
-	fn asked(&self) -> (Asked, String) {
+	/// The last message of the conversation, as the person reads it and as its agent does.
+	fn sent(&self) -> (Sent, String) {
+		let mut review = Arc::default();
 		self.until(|update| match update {
-			Update::Conversation(_, conversation) => {
-				let last = conversation.entries.last()?;
-				match &**last {
-					Entry::Asked { asked, text } => Some((asked.clone(), text.clone())),
-					_ => None,
-				}
+			Update::Review(_, new) => {
+				review = new;
+				None
 			}
+			Update::Conversation(_, conversation) => match &**conversation.entries.last()? {
+				Entry::Person { text } => Some((review.sent.get(text)?.clone(), text.clone())),
+				_ => None,
+			},
 			_ => None,
 		})
 	}
@@ -345,15 +348,15 @@ fn notes_wait_together_and_are_sent_once() {
 	assert_eq!(review.notes[0].text, "¿Y si no hay?");
 
 	open.review(ReviewCommand::SendNotes);
-	let (asked, text) = open.asked();
-	let Asked::Notes(sent) = asked else {
-		panic!("{asked:?}");
+	let (sent, text) = open.sent();
+	let Sent::Notes(sent) = sent else {
+		panic!("{sent:?}");
 	};
 	let lines: Vec<_> = sent.iter().map(|note| note.lines).collect();
 	assert_eq!(lines, [(2, 2), (3, 5)]);
 	assert!(text.contains("## a.ts, lines 3-5\n\n```ts\nfor (const paso of pasos) {\n"));
 	open.again();
-	assert!(matches!(open.asked().0, Asked::Notes(_)));
+	assert!(matches!(open.sent().0, Sent::Notes(_)));
 	let review = open.told(|review| !review.notes.is_empty());
 	assert!(review.notes.iter().all(|note| note.sent));
 
@@ -416,13 +419,13 @@ fn a_plan_waits_for_the_person_and_goes_back_with_what_they_ask() {
 		plan.state == PlanState::Returned
 	});
 	assert_eq!(review.plan.as_ref().unwrap().comments.len(), 1);
-	let (asked, text) = open.asked();
+	let (sent, text) = open.sent();
 	let part = Some("Devolver".into());
 	let wanted = "Solo enteras".into();
-	assert_eq!(asked, Asked::Plan { part, text: wanted });
+	assert_eq!(sent, Sent::Comment { part, text: wanted });
 	assert!(text.contains("about «Devolver»"));
 	open.review(ReviewCommand::ApprovePlan { version: 1 });
-	assert_eq!(open.asked().0, Asked::Approved);
+	assert_eq!(open.sent().0, Sent::Approved);
 }
 
 #[test]

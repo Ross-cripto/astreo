@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Review, Settings, Task,
-	TaskId, Update, World,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId, Review,
+	Settings, Task, TaskId, Update, World,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -19,8 +19,12 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	desks: HashMap<TaskId, Arc<Desk>>,
 	reviews: HashMap<TaskId, Arc<Review>>,
 	pub settings: Arc<Settings>,
+	pub agents: Arc<Agents>,
+	/// Empty until a screen asks for it.
+	pub board: Arc<Board>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -111,8 +115,12 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	/// Its agent is not as it was.
+	Desk(TaskId),
 	Review(TaskId),
 	Settings,
+	Agents,
+	Board,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -142,13 +150,18 @@ impl AppState {
 			}
 		})
 		.detach();
+		// Nothing that runs in a task is left behind.
+		cx.on_app_quit(|state, _| state.engine.close()).detach();
 		Self {
 			engine,
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			desks: HashMap::new(),
 			reviews: HashMap::new(),
 			settings: Arc::default(),
+			agents: Arc::default(),
+			board: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -176,6 +189,10 @@ impl AppState {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
 			}
+			Update::Desk(task, desk) => {
+				self.desks.insert(task, desk);
+				cx.emit(Changed::Desk(task));
+			}
 			Update::Review(task, review) => {
 				self.reviews.insert(task, review);
 				cx.emit(Changed::Review(task));
@@ -183,6 +200,14 @@ impl AppState {
 			Update::Settings(settings) => {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
+			}
+			Update::Agents(agents) => {
+				self.agents = agents;
+				cx.emit(Changed::Agents);
+			}
+			Update::Board(board) => {
+				self.board = board;
+				cx.emit(Changed::Board);
 			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
@@ -209,23 +234,16 @@ impl AppState {
 		self.conversations.get(&task).cloned().unwrap_or_default()
 	}
 
+	pub fn desk(&self, task: TaskId) -> Arc<Desk> {
+		self.desks.get(&task).cloned().unwrap_or_default()
+	}
+
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
 	}
 
 	pub fn review(&self, task: TaskId) -> Arc<Review> {
 		self.reviews.get(&task).cloned().unwrap_or_default()
-	}
-
-	/// How many things of a task nobody has seen work.
-	pub fn unchecked(&self, task: TaskId) -> usize {
-		match &self.review(task).audit {
-			Some(audit) => audit.unchecked.len(),
-			None => self
-				.conversation(task)
-				.ready
-				.map_or(0, |ready| ready.unchecked),
-		}
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
