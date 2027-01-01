@@ -15,12 +15,12 @@ use serde::{Serialize, de::DeserializeOwned};
 use super::{Ids, Settings, StoreError};
 use crate::{Bot, BotId, Conversation, Project, ProjectId, Task, TaskId, World, desk::Kept};
 
-fn to_json(value: &impl Serialize) -> String {
+pub(super) fn to_json(value: &impl Serialize) -> String {
 	serde_json::to_string(value)
 		.expect("what the engine holds has no map with other than text keys")
 }
 
-fn from_json<T: DeserializeOwned>(row: &Row, column: usize) -> rusqlite::Result<T> {
+pub(super) fn from_json<T: DeserializeOwned>(row: &Row, column: usize) -> rusqlite::Result<T> {
 	let text: String = row.get(column)?;
 	serde_json::from_str(&text).map_err(|error| {
 		rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))
@@ -28,13 +28,13 @@ fn from_json<T: DeserializeOwned>(row: &Row, column: usize) -> rusqlite::Result<
 }
 
 /// Since 1970, in nanoseconds, so what is read back is equal to what was written.
-fn stamp(time: SystemTime) -> i64 {
+pub(super) fn stamp(time: SystemTime) -> i64 {
 	time.duration_since(UNIX_EPOCH).map_or(0, |since| {
 		i64::try_from(since.as_nanos()).unwrap_or(i64::MAX)
 	})
 }
 
-fn time(stamp: i64) -> SystemTime {
+pub(super) fn time(stamp: i64) -> SystemTime {
 	UNIX_EPOCH + Duration::from_nanos(stamp.max(0) as u64)
 }
 

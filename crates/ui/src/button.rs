@@ -15,6 +15,8 @@ pub enum ButtonKind {
 	Flat,
 	/// Without a background.
 	Bare,
+	/// It deletes something.
+	Danger,
 }
 
 /// A button with words.
@@ -25,6 +27,7 @@ pub struct Button {
 	kind: ButtonKind,
 	height: f32,
 	padding: Option<f32>,
+	corner: Option<f32>,
 	roomy: bool,
 	key: Option<SharedString>,
 	icon: Option<IconName>,
@@ -38,6 +41,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		kind: ButtonKind::default(),
 		height: 26.,
 		padding: None,
+		corner: None,
 		roomy: false,
 		key: None,
 		icon: None,
@@ -51,7 +55,7 @@ impl Button {
 		self
 	}
 
-	/// 26 without it. From 40 on, the button is one for phones, with bigger words.
+	/// 26 without it. From 40 on it is one for phones, with bigger words.
 	pub fn height(mut self, height: f32) -> Self {
 		self.height = height;
 		self
@@ -60,6 +64,11 @@ impl Button {
 	/// The room at each side of the words, where the usual one is short.
 	pub fn padding(mut self, padding: f32) -> Self {
 		self.padding = Some(padding);
+		self
+	}
+
+	pub fn corner(mut self, corner: f32) -> Self {
+		self.corner = Some(corner);
 		self
 	}
 
@@ -97,6 +106,7 @@ impl RenderOnce for Button {
 			ButtonKind::Main => (theme.accent_fill, white(), theme.accent_fill.opacity(0.9)),
 			ButtonKind::Flat => (theme.fill_2, theme.text_1, theme.fill_3),
 			ButtonKind::Bare => (gpui::transparent_black(), theme.text_2, theme.fill_1),
+			ButtonKind::Danger => (theme.bad_soft, theme.bad_ink, theme.bad_gutter),
 		};
 		div()
 			.id(self.id)
@@ -114,11 +124,11 @@ impl RenderOnce for Button {
 				(false, true) => 16.,
 				(false, false) => 10.,
 			})))
-			.rounded(px(match (self.roomy, big) {
+			.rounded(px(self.corner.unwrap_or(match (self.roomy, big) {
 				(true, _) => 10.,
 				(false, true) => 12.,
 				(false, false) => 7.,
-			}))
+			})))
 			.bg(background)
 			.text_color(color)
 			.type_size(if big || self.roomy { 15. } else { 13. }, 16.)
@@ -142,9 +152,14 @@ impl RenderOnce for Button {
 	}
 }
 
-/// The ring around what the keyboard is on.
+/// The ring around what the keyboard is on. It is inside the edge: one outside is painted under the
+/// whole box too, and would fill a button without background.
 pub(crate) fn focus(color: Hsla) -> Vec<gpui::BoxShadow> {
-	vec![gpui::BoxShadow::new(px(0.), px(0.), color).spread_radius(px(2.))]
+	vec![
+		gpui::BoxShadow::new(px(0.), px(0.), color)
+			.spread_radius(px(2.))
+			.inset(),
+	]
 }
 
 /// A button that is only an icon: its name shows while the pointer is over it.
@@ -164,6 +179,7 @@ pub struct IconButton {
 	side: HintSide,
 	align: HintAlign,
 	over: Option<Hsla>,
+	count: Option<(SharedString, Hsla, SharedString)>,
 	on_click: Option<OnClick>,
 }
 
@@ -187,6 +203,7 @@ pub fn icon_button(
 		side: HintSide::default(),
 		align: HintAlign::default(),
 		over: None,
+		count: None,
 		on_click: None,
 	}
 }
@@ -234,6 +251,17 @@ impl IconButton {
 		self
 	}
 
+	/// How many things wait there, in its colour, and the same in words for who does not see it.
+	pub fn count(
+		mut self,
+		count: impl Into<SharedString>,
+		color: Hsla,
+		said: impl Into<SharedString>,
+	) -> Self {
+		self.count = Some((count.into(), color, said.into()));
+		self
+	}
+
 	/// The background while the pointer is over it.
 	pub fn over(mut self, over: Hsla) -> Self {
 		self.over = Some(over);
@@ -269,10 +297,14 @@ impl RenderOnce for IconButton {
 			theme.text_2
 		});
 		let strong = self.color.unwrap_or(theme.text_1);
+		let said = match &self.count {
+			Some((_, _, said)) => said.clone(),
+			None => self.name.clone(),
+		};
 		let button = div()
 			.id("button")
 			.role(Role::Button)
-			.aria_label(self.name.clone())
+			.aria_label(said)
 			.tab_index(0)
 			.flex()
 			.items_center()
@@ -290,6 +322,10 @@ impl RenderOnce for IconButton {
 			.side(self.side)
 			.align(self.align)
 			.child(button);
+		let named = match self.count {
+			Some((count, color, _)) => named.count(count, color),
+			None => named,
+		};
 		match self.key {
 			Some(key) => named.key(key),
 			None => named,

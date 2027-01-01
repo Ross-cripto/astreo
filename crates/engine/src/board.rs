@@ -260,23 +260,24 @@ impl State {
 	}
 
 	fn reopen(&mut self, id: TaskId) {
-		let Some(at) = self
-			.data
-			.board
-			.closed
-			.iter()
-			.position(|closed| closed.task.id == id)
-		else {
-			return;
+		let closed = &self.data.board.closed;
+		let task = match closed.iter().find(|closed| closed.task.id == id) {
+			Some(closed) => closed.task.clone(),
+			// It was closed before the ones the board shows.
+			None => match self.store.as_ref().map(|store| store.closed_task(id)) {
+				Some(Ok(Some(task))) => Arc::new(task),
+				Some(Err(error)) => return self.tell(Update::Failed(error.into())),
+				Some(Ok(None)) | None => return,
+			},
 		};
-		let task = self.data.board.closed[at].task.clone();
 		let projects = &mut self.data.world.projects;
 		let Some(project) = projects.iter_mut().find(|known| known.id == task.project) else {
 			return;
 		};
 		Arc::make_mut(project).tasks.push(task);
-		self.data.board.closed.remove(at);
+		self.forget_kept(id);
 		self.tell_world();
+		self.refresh_page();
 	}
 
 	/// Tells the board if someone watches it and it is not what they were last told.

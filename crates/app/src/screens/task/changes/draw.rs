@@ -1,5 +1,7 @@
 //! How the page of the changes is drawn.
 
+use std::sync::Arc;
+
 use astreo_engine::{
 	Fate, FileChange, LineChange, Note, Question, Row, RowLine, Standing, Unshown,
 };
@@ -617,21 +619,20 @@ fn depth(file: &FileChange, row: usize) -> usize {
 		Row::Line(line) => Some(line.code.text.clone()),
 		Row::Fold { .. } => None,
 	};
-	let is_blank = |code: &String| code.trim().is_empty();
-	if !file
-		.rows
-		.get(row)
-		.and_then(code)
-		.is_some_and(|code| is_blank(&code))
-	{
+	// Only what has code says how deep it is.
+	let deep = |code: Arc<str>| {
+		let said = code.trim_start_matches(' ');
+		(!said.trim().is_empty()).then(|| code.len() - said.len())
+	};
+	let is_blank = |row: &Row| code(row).is_some_and(|code| deep(code).is_none());
+	if !file.rows.get(row).is_some_and(is_blank) {
 		return 0;
 	}
-	let deep = |code: Option<String>| {
-		code.map_or(0, |code| code.len() - code.trim_start_matches(' ').len())
-	};
-	let before = file.rows[..row].iter().rev().map_while(code);
-	let after = file.rows[row + 1..].iter().map_while(code);
-	deep(before.skip_while(is_blank).next()).min(deep(after.skip_while(is_blank).next()))
+	let before = file.rows[..row].iter().rev().map_while(code).find_map(deep);
+	let after = file.rows[row + 1..].iter().map_while(code).find_map(deep);
+	before
+		.zip(after)
+		.map_or(0, |(before, after)| before.min(after))
 }
 
 /// What there is to say of a file besides its lines.
