@@ -405,6 +405,7 @@ fn an_answer_to_a_question_of_another_day_reaches_the_agent() {
 		id: QuestionId(7),
 		text: "¿En papel?".into(),
 		options: vec!["Sí".into()],
+		details: Vec::new(),
 		about: None,
 		answer: None,
 	};
