@@ -2,6 +2,7 @@
 
 mod changes;
 pub(crate) mod chat;
+mod files;
 mod halt;
 mod live;
 mod panel;

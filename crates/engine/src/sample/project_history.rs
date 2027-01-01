@@ -7,28 +7,29 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use chrono::{Days, Local, NaiveTime, TimeZone};
+use chrono::{DateTime, Days, Local, NaiveTime, TimeZone};
 
 use crate::{
 	Agent,
 	project::{Commit, FileStat, Page},
 };
 
-fn at(days_ago: u64, hour: u32, minute: u32) -> SystemTime {
-	let day = Local::now().date_naive() - Days::new(days_ago);
+fn at(now: SystemTime, days_ago: u64, hour: u32, minute: u32) -> SystemTime {
+	let day = DateTime::<Local>::from(now).date_naive() - Days::new(days_ago);
 	let time = NaiveTime::from_hms_opt(hour, minute, 0).expect("a time of day");
 	// An hour that the change of time skips has no moment.
 	Local
 		.from_local_datetime(&day.and_time(time))
 		.earliest()
-		.map_or_else(SystemTime::now, SystemTime::from)
+		.map_or(now, SystemTime::from)
 }
 
 /// The commits, and by the id of each that a task made, the task's title and its agent. The others
 /// are the person's.
-pub fn history() -> (Page, HashMap<String, (&'static str, Agent)>) {
+pub fn history(now: SystemTime) -> (Page, HashMap<String, (&'static str, Agent)>) {
 	use Agent::{Claude, Codex};
-	let ago = |minutes: u64| SystemTime::now() - Duration::from_secs(minutes * 60);
+	let at = |days_ago, hour, minute| at(now, days_ago, hour, minute);
+	let ago = |minutes: u64| now - Duration::from_secs(minutes * 60);
 	let pdf = Some(("Exportar recetas a PDF", Claude));
 	let photos = Some(("Fotos que no cargaban", Codex));
 	let commits = [
@@ -134,6 +135,7 @@ mod tests {
 		);
 		let by_task: u64 = summary.by_task.iter().map(|task| task.tokens).sum();
 		assert_eq!(by_task, summary.total_tokens());
-		assert_eq!(sample::blame().lines.len(), sample::code().len());
+		let now = std::time::SystemTime::now();
+		assert_eq!(sample::blame(now).lines.len(), sample::code().len());
 	}
 }
