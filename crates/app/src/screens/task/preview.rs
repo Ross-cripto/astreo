@@ -12,8 +12,8 @@ use astreo_ui::{
 	button, dot, field_area, hint, icon, icon_button, menu, menu_item,
 };
 use gpui::{
-	AnyElement, App, BoxShadow, Context, Corners, Div, Entity, FocusHandle, Focusable, Render,
-	Role, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+	AnyElement, App, BoxShadow, Context, Corners, Div, Entity, FocusHandle, Focusable, Pixels,
+	Render, Role, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::{
@@ -37,6 +37,8 @@ pub struct Preview {
 	page: Option<(Entity<PageView>, Subscription)>,
 	phone: bool,
 	in_sight: bool,
+	/// Nothing is below it in the panel.
+	is_last: bool,
 	/// The person is writing where to go.
 	address: Option<Writing>,
 	/// The person is writing what starts the web.
@@ -83,6 +85,7 @@ impl Preview {
 			page: None,
 			phone: false,
 			in_sight: true,
+			is_last: true,
 			address: None,
 			run: None,
 			focus: cx.focus_handle(),
@@ -123,12 +126,7 @@ impl Preview {
 		let view = cx.new(|cx| {
 			let mut view = PageView::new(page, window, cx);
 			view.set_fit(self.fit(), cx);
-			// Those of the panel, which it fills down to the bottom.
-			view.set_corners(Corners {
-				bottom_left: px(12.),
-				bottom_right: px(12.),
-				..Corners::default()
-			});
+			view.set_corners(self.corners());
 			view.set_in_sight(self.in_sight, cx);
 			view
 		});
@@ -156,6 +154,27 @@ impl Preview {
 
 	fn fit(&self) -> Fit {
 		if self.phone { Fit::Phone } else { Fit::Fill }
+	}
+
+	/// Those of the panel, when it fills it down to the bottom.
+	fn corners(&self) -> Corners<Pixels> {
+		let bottom = if self.is_last { px(12.) } else { px(0.) };
+		Corners {
+			bottom_left: bottom,
+			bottom_right: bottom,
+			..Corners::default()
+		}
+	}
+
+	pub fn set_last(&mut self, is_last: bool, cx: &mut Context<Self>) {
+		self.is_last = is_last;
+		let corners = self.corners();
+		if let Some((page, _)) = &self.page {
+			page.update(cx, |page, cx| {
+				page.set_corners(corners);
+				cx.notify();
+			});
+		}
 	}
 
 	pub fn set_in_sight(&mut self, in_sight: bool, cx: &mut Context<Self>) {
@@ -829,6 +848,7 @@ fn window_drawing(cx: &App) -> Div {
 		.child(
 			div()
 				.flex_1()
+				.pt(px(0.5))
 				.flex()
 				.items_center()
 				.justify_center()

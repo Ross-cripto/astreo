@@ -6,17 +6,19 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
+mod terminals;
+
 use std::{cell::Cell, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	AgentRequest, BotState, Command, Data, Desk, ProjectId, Pull, Update,
+	AgentRequest, BotState, Command, Data, Desk, ProjectId, Pull, Update, Welcome,
 	agent::{Doing, Now, Trouble},
 	limits::{Area, GuardrailId},
 	sample,
 	web::{Run, Web, WebStage, WebTrouble},
 };
 use astreo_ui::{ActiveTheme, Appearance, ShownHint};
-use gpui::{App, AppContext, Entity, Focusable, Global, Window};
+use gpui::{App, AppContext, Context, Entity, Focusable, Global, Window};
 use jiff::civil::{Date, date};
 
 use crate::{
@@ -27,7 +29,8 @@ use crate::{
 			code::{CodeScreen, FileView},
 			harness::{HarnessScreen, Page},
 		},
-		task::Preview,
+		task::{PanelView, Preview},
+		welcome::WelcomeScreen,
 	},
 	state::{MarketPage, ProjectPage, Side},
 };
@@ -64,6 +67,8 @@ pub fn all() -> Vec<Board> {
 		harness(),
 		backgrounds(),
 		browser(),
+		terminals::boards(),
+		welcome(),
 	]
 	.into_iter()
 	.flatten()
@@ -169,6 +174,24 @@ fn task() -> Vec<Board> {
 	]
 }
 
+/// Points at what the drawings do, once the page comes from the engine.
+fn point_in(preview: &Entity<Preview>, window: &mut Window, cx: &mut App) {
+	let done = Cell::new(false);
+	window
+		.observe(preview, cx, move |preview, window, cx| {
+			let Some(page) = preview.read(cx).page().cloned() else {
+				return;
+			};
+			if !done.replace(true) {
+				page.update(cx, |page, cx| {
+					let text = "Bájalo al final de la receta, después de los pasos.";
+					page.show_pointed(sample::pointed(), text, window, cx);
+				});
+			}
+		})
+		.detach();
+}
+
 fn browser() -> Vec<Board> {
 	fn with(now: SystemTime, web: Web) -> Data {
 		let mut data = sample::data(now);
@@ -182,27 +205,15 @@ fn browser() -> Vec<Board> {
 	) -> Option<Entity<Preview>> {
 		let screen = workspace.read(cx).task(sample::PDF)?;
 		let panel = screen.read(cx).panel().clone();
-		Some(panel.update(cx, |panel, cx| panel.show_preview(window, cx)))
+		Some(panel.update(cx, |panel, cx| {
+			panel.show(PanelView::Preview, window, cx);
+			panel.preview(window, cx)
+		}))
 	}
 	fn point(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
-		let Some(preview) = show(workspace, window, cx) else {
-			return;
-		};
-		// Its page comes from the engine.
-		let done = Cell::new(false);
-		window
-			.observe(&preview, cx, move |preview, window, cx| {
-				let Some(page) = preview.read(cx).page().cloned() else {
-					return;
-				};
-				if !done.replace(true) {
-					page.update(cx, |page, cx| {
-						let text = "Bájalo al final de la receta, después de los pasos.";
-						page.show_pointed(sample::pointed(), text, window, cx);
-					});
-				}
-			})
-			.detach();
+		if let Some(preview) = show(workspace, window, cx) {
+			point_in(&preview, window, cx);
+		}
 	}
 	let web = |name, data| Board {
 		data,
@@ -352,7 +363,7 @@ fn show_bots(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
 fn on_market(
 	workspace: &Entity<Workspace>,
 	cx: &mut App,
-	set: fn(&mut MarketScreen, &mut gpui::Context<MarketScreen>),
+	set: fn(&mut MarketScreen, &mut Context<MarketScreen>),
 ) {
 	let workspace = workspace.clone();
 	let screen = workspace.read(cx).state().read(cx).screen;
@@ -389,6 +400,59 @@ fn board_screens() -> Vec<Board> {
 			open(workspace, Screen::Tasks, cx);
 		}),
 	]
+}
+
+fn welcome() -> Vec<Board> {
+	vec![
+		board("Intro", |workspace, _, cx| {
+			open(workspace, Screen::Welcome, cx)
+		}),
+		board("Instalar", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show(Welcome::Writers, window, cx);
+			});
+		}),
+		board("Permiso", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show(Welcome::OwnAgents, window, cx);
+			});
+		}),
+		board("Dispositivos", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show_devices(false, window, cx);
+			});
+		}),
+		board("DispositivoMac", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show_devices(true, window, cx);
+			});
+		}),
+		board("Tour", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show(Welcome::Tour, window, cx);
+			});
+		}),
+	]
+}
+
+fn welcome_at(
+	workspace: &Entity<Workspace>,
+	window: &mut Window,
+	cx: &mut App,
+	show: fn(&mut WelcomeScreen, &mut Window, &mut Context<WelcomeScreen>),
+) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.apply(Update::Writers(sample::writers().into()), cx);
+	});
+	open(workspace, Screen::Welcome, cx);
+	// The screen is made once what was just said is heard.
+	let workspace = workspace.clone();
+	window.defer(cx, move |window, cx| {
+		if let Some(welcome) = workspace.read(cx).welcome() {
+			welcome.update(cx, |welcome, cx| show(welcome, window, cx));
+		}
+	});
 }
 
 fn open(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {

@@ -96,6 +96,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		content TEXT
 	);
 	CREATE INDEX guardrails_of_project ON guardrails (project);",
+	// Who already works here does not get the welcome of the first time.
+	"INSERT OR IGNORE INTO settings (key, value)
+		SELECT 'welcome', '\"done\"' WHERE EXISTS (SELECT 1 FROM projects);",
 	// How the web of each project starts, when it was chosen.
 	"CREATE TABLE webs (
 		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,

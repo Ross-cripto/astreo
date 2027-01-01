@@ -14,6 +14,15 @@ fn runs() -> Vec<Run> {
 }
 
 pub fn web() -> Web {
+	with_page(include_bytes!("gazpacho.png"))
+}
+
+/// The same when something else is below it.
+pub fn web_over_another() -> Web {
+	with_page(include_bytes!("gazpacho-half.png"))
+}
+
+fn with_page(picture: &'static [u8]) -> Web {
 	let sight = Sight {
 		address: format!("{SERVER}/recetas/gazpacho"),
 		can_go_back: true,
@@ -26,12 +35,7 @@ pub fn web() -> Web {
 			outside: Some(SERVER.into()),
 			folder: PathBuf::new(),
 		}),
-		page: Some(Page::still(
-			include_bytes!("gazpacho.png"),
-			2.,
-			Hands::Person,
-			sight,
-		)),
+		page: Some(Page::still(picture, 2., Hands::Person, sight)),
 	}
 }
 

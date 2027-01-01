@@ -145,7 +145,10 @@ impl Pointing {
 		let scale = self.page.scale();
 		let edge = |at: f32| (at * scale).round() / scale;
 		let [left, top, width, height] = self.place(pointed);
-		let (width, height) = (edge(left + width) - edge(left), edge(top + height) - edge(top));
+		let (width, height) = (
+			edge(left + width) - edge(left),
+			edge(top + height) - edge(top),
+		);
 		let (left, top) = (edge(left), edge(top));
 		let out = LINE + AIR;
 		div()

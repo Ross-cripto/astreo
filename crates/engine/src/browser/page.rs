@@ -1306,7 +1306,9 @@ impl Page {
 			}
 			Some("copied") => {
 				let state = lock(&self.state);
-				let asked = state.pressed_at.is_some_and(|when| when.elapsed() < JUST_NOW);
+				let asked = state
+					.pressed_at
+					.is_some_and(|when| when.elapsed() < JUST_NOW);
 				if asked && state.hands == Hands::Person {
 					drop(state);
 					lock(&self.state).copied = told["text"].as_str().map(str::to_owned);
@@ -1321,7 +1323,9 @@ impl Page {
 	/// Printing makes a file, as the window of a browser would offer.
 	fn print(self: &Arc<Self>) {
 		let state = lock(&self.state);
-		let recent = state.pressed_at.is_some_and(|when| when.elapsed() < JUST_NOW);
+		let recent = state
+			.pressed_at
+			.is_some_and(|when| when.elapsed() < JUST_NOW);
 		let Some(session) = state.top().filter(|_| recent) else {
 			return;
 		};
