@@ -227,7 +227,10 @@ fn play_work(fake: &mut Fake) {
 		.to_owned();
 	let thought = json!({ "type": "text", "text": "**Reading the code**\n\nFirst" });
 	fake.tell(json!({ "sessionUpdate": "agent_thought_chunk", "content": thought }));
-	thread::sleep(Duration::from_millis(60));
+	// It thinks until the test has seen it.
+	while !Path::new(&folder).join("seen").exists() {
+		thread::sleep(Duration::from_millis(5));
+	}
 	fake.says("m1", "I will ");
 	fake.says("m1", "change it.");
 	fake.tell(json!({ "sessionUpdate": "plan", "entries": [
@@ -669,6 +672,7 @@ fn what_it_does_becomes_the_conversation() {
 				step: None,
 			}
 	});
+	fs::write(trial.folder.path().join("seen"), "").unwrap();
 	let running = trial.until(|live| {
 		matches!(&live.now, Now::Working { doing: Doing::Running { line }, .. } if line == "cargo test")
 	});
