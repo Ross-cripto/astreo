@@ -9,11 +9,11 @@ use gpui::{
 
 // One file per weight: GPUI does not pick weights from a variable font.
 const FONTS: [&[u8]; 5] = [
-	include_bytes!("../fonts/Geist-Regular.ttf"),
-	include_bytes!("../fonts/Geist-Medium.ttf"),
-	include_bytes!("../fonts/Geist-SemiBold.ttf"),
-	include_bytes!("../fonts/IoskeleyMonoTerm-Regular.ttf"),
-	include_bytes!("../fonts/IoskeleyMonoTerm-Medium.ttf"),
+	include_bytes!("../../ui/assets/fonts/Geist-Regular.ttf"),
+	include_bytes!("../../ui/assets/fonts/Geist-Medium.ttf"),
+	include_bytes!("../../ui/assets/fonts/Geist-SemiBold.ttf"),
+	include_bytes!("../../ui/assets/fonts/IoskeleyMonoTerm-Regular.ttf"),
+	include_bytes!("../../ui/assets/fonts/IoskeleyMonoTerm-Medium.ttf"),
 ];
 
 struct Astreo;

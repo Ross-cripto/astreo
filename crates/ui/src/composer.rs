@@ -1,0 +1,169 @@
+use gpui::{
+	AnyElement, App, Div, ElementId, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+	Window, div, prelude::*, px, relative,
+};
+use smallvec::SmallVec;
+
+use crate::{ActiveTheme, IconName, TextExt, button::focus, float, icon};
+
+/// The box to write to an agent or a bot.
+///
+/// Its children go at the left of the last row: the model, the branch. What sends or dictates
+/// goes at the right, with [`Composer::action`].
+#[derive(IntoElement)]
+pub struct Composer {
+	placeholder: SharedString,
+	field: Option<AnyElement>,
+	context: Option<(f32, SharedString)>,
+	children: SmallVec<[AnyElement; 2]>,
+	actions: SmallVec<[AnyElement; 3]>,
+}
+
+pub fn composer(placeholder: impl Into<SharedString>) -> Composer {
+	Composer {
+		placeholder: placeholder.into(),
+		field: None,
+		context: None,
+		children: SmallVec::new(),
+		actions: SmallVec::new(),
+	}
+}
+
+impl Composer {
+	/// Where the person writes. Without it, only the placeholder shows.
+	pub fn field(mut self, field: impl IntoElement) -> Self {
+		self.field = Some(field.into_any_element());
+		self
+	}
+
+	/// How much of what the agent can keep in mind is used, from 0 to 1, and how much it can.
+	pub fn context(mut self, used: f32, total: impl Into<SharedString>) -> Self {
+		self.context = Some((used, total.into()));
+		self
+	}
+
+	pub fn action(mut self, action: impl IntoElement) -> Self {
+		self.actions.push(action.into_any_element());
+		self
+	}
+}
+
+impl ParentElement for Composer {
+	fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+		self.children.extend(elements);
+	}
+}
+
+impl RenderOnce for Composer {
+	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+		let theme = cx.theme();
+		let context = self.context.map(|(used, total)| {
+			let label = || {
+				div()
+					.type_size(11., 14.)
+					.text_color(theme.text_3)
+					.whitespace_nowrap()
+			};
+			div()
+				.absolute()
+				.left(px(18.))
+				.right(px(18.))
+				.top_0()
+				.h(px(1.))
+				.bg(theme.line_2)
+				.child(
+					div()
+						.absolute()
+						.left_0()
+						.top_0()
+						.w(relative(used))
+						.h(px(1.))
+						.bg(theme.text_2),
+				)
+				.child(
+					div()
+						.absolute()
+						.left(relative(used))
+						.bottom(px(3.))
+						.w_0()
+						.flex()
+						.justify_center()
+						.child(label().flex_none().child(format!("{:.0}%", used * 100.))),
+				)
+				.child(label().absolute().right_0().bottom(px(3.)).child(total))
+		});
+		let field = self.field.unwrap_or_else(|| {
+			div()
+				.text_color(theme.text_3)
+				.child(self.placeholder)
+				.into_any_element()
+		});
+		div()
+			.relative()
+			.flex_none()
+			.child(
+				float(cx)
+					.rounded(px(16.))
+					.pt(px(12.))
+					.pr(px(10.))
+					.pb(px(10.))
+					.pl(px(14.))
+					.child(
+						div()
+							.type_size(14., 22.)
+							.text_color(theme.text_1)
+							.child(field),
+					)
+					.child(
+						div()
+							.flex()
+							.items_center()
+							.gap(px(10.))
+							.mt(px(10.))
+							.children(self.children)
+							.child(
+								div()
+									.ml_auto()
+									.flex()
+									.items_center()
+									.gap(px(4.))
+									.children(self.actions),
+							),
+					),
+			)
+			.children(context)
+	}
+}
+
+/// A choice that opens a menu, such as the model.
+pub fn pill(
+	id: impl Into<ElementId>,
+	label: impl Into<SharedString>,
+	mark: Option<AnyElement>,
+	cx: &App,
+) -> gpui::Stateful<Div> {
+	let theme = cx.theme();
+	let label = label.into();
+	div()
+		.id(id)
+		.role(Role::Button)
+		.aria_label(label.clone())
+		.tab_index(0)
+		.flex()
+		.items_center()
+		.gap(px(6.))
+		.h(px(26.))
+		.pl(px(10.))
+		.pr(px(8.))
+		.border_1()
+		.border_color(theme.line_2)
+		.rounded(px(13.))
+		.text_color(theme.text_1)
+		.weight(500.)
+		.whitespace_nowrap()
+		.hover(|style| style.bg(theme.fill_1))
+		.focus_visible(|style| style.shadow(focus(theme.accent)))
+		.children(mark)
+		.child(label)
+		.child(icon(IconName::ChevronDown).size(12.).color(theme.text_3))
+}

@@ -1,0 +1,129 @@
+use gpui::{
+	AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Window,
+	deferred, div, prelude::*, px,
+};
+use smallvec::SmallVec;
+
+use crate::{ActiveTheme, TextExt, float};
+
+/// Where the name sits over what it names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HintSide {
+	Above,
+	#[default]
+	Below,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HintAlign {
+	Left,
+	#[default]
+	Center,
+	Right,
+}
+
+/// Shows the name of what it wraps while the pointer is over it, with its key beside it.
+#[derive(IntoElement)]
+pub struct Hint {
+	id: ElementId,
+	name: SharedString,
+	key: Option<SharedString>,
+	side: HintSide,
+	align: HintAlign,
+	shown: bool,
+	children: SmallVec<[AnyElement; 1]>,
+}
+
+pub fn hint(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Hint {
+	Hint {
+		id: id.into(),
+		name: name.into(),
+		key: None,
+		side: HintSide::default(),
+		align: HintAlign::default(),
+		shown: false,
+		children: SmallVec::new(),
+	}
+}
+
+impl Hint {
+	pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+		self.key = Some(key.into());
+		self
+	}
+
+	pub fn side(mut self, side: HintSide) -> Self {
+		self.side = side;
+		self
+	}
+
+	pub fn align(mut self, align: HintAlign) -> Self {
+		self.align = align;
+		self
+	}
+
+	/// Shows the name without the pointer, to compare a screen with its drawing.
+	pub fn shown(mut self, shown: bool) -> Self {
+		self.shown = shown;
+		self
+	}
+}
+
+impl ParentElement for Hint {
+	fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+		self.children.extend(elements);
+	}
+}
+
+impl RenderOnce for Hint {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		let theme = cx.theme();
+		let hovered = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
+		let shown = self.shown || *hovered.read(cx);
+		let name = shown.then(|| {
+			let label = float(cx)
+				.flex_none()
+				.flex()
+				.h(px(24.))
+				.px(px(8.))
+				.rounded(px(6.))
+				.sans()
+				.type_size(12., 24.)
+				.weight(500.)
+				.whitespace_nowrap()
+				.text_color(theme.text_1)
+				.child(self.name)
+				.children(self.key.map(|key| {
+					div()
+						.ml(px(7.))
+						.weight(400.)
+						.text_color(theme.text_3)
+						.child(key)
+				}));
+			// A box without width, so a label wider than what it names stays centred on it.
+			let place = div().absolute().flex().w_0();
+			let place = match self.side {
+				HintSide::Above => place.bottom_full().mb(px(6.)),
+				HintSide::Below => place.top_full().mt(px(6.)),
+			};
+			let place = match self.align {
+				HintAlign::Left => place.left_0().justify_start(),
+				HintAlign::Center => place.left_1_2().justify_center(),
+				HintAlign::Right => place.right_0().justify_end(),
+			};
+			deferred(place.child(label)).with_priority(1)
+		});
+		div()
+			.id(self.id)
+			.relative()
+			.flex_none()
+			.on_hover(move |over, _, cx| {
+				hovered.update(cx, |hovered, cx| {
+					*hovered = *over;
+					cx.notify();
+				});
+			})
+			.children(self.children)
+			.children(name)
+	}
+}

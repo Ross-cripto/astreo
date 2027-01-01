@@ -1,0 +1,267 @@
+use gpui::{
+	App, ClickEvent, ElementId, Hsla, IntoElement, RenderOnce, Role, SharedString, Window, div,
+	prelude::*, px, white,
+};
+
+use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, hint, icon};
+
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonKind {
+	/// What moves the work forward: one per screen.
+	Main,
+	#[default]
+	Flat,
+	/// Without a background.
+	Bare,
+}
+
+/// A button with words.
+#[derive(IntoElement)]
+pub struct Button {
+	id: ElementId,
+	label: SharedString,
+	kind: ButtonKind,
+	height: f32,
+	key: Option<SharedString>,
+	icon: Option<IconName>,
+	on_click: Option<OnClick>,
+}
+
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+	Button {
+		id: id.into(),
+		label: label.into(),
+		kind: ButtonKind::default(),
+		height: 26.,
+		key: None,
+		icon: None,
+		on_click: None,
+	}
+}
+
+impl Button {
+	pub fn kind(mut self, kind: ButtonKind) -> Self {
+		self.kind = kind;
+		self
+	}
+
+	/// 26 without it. From 40 on, the button is one for phones, with bigger words.
+	pub fn height(mut self, height: f32) -> Self {
+		self.height = height;
+		self
+	}
+
+	/// The key that does the same, written after the words.
+	pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+		self.key = Some(key.into());
+		self
+	}
+
+	pub fn icon(mut self, icon: IconName) -> Self {
+		self.icon = Some(icon);
+		self
+	}
+
+	pub fn on_click(
+		mut self,
+		on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+	) -> Self {
+		self.on_click = Some(Box::new(on_click));
+		self
+	}
+}
+
+impl RenderOnce for Button {
+	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+		let theme = cx.theme();
+		let big = self.height >= 40.;
+		let (background, color, over) = match self.kind {
+			ButtonKind::Main => (theme.accent_fill, white(), theme.accent_fill.opacity(0.9)),
+			ButtonKind::Flat => (theme.fill_2, theme.text_1, theme.fill_3),
+			ButtonKind::Bare => (gpui::transparent_black(), theme.text_2, theme.fill_1),
+		};
+		div()
+			.id(self.id)
+			.role(Role::Button)
+			.aria_label(self.label.clone())
+			.tab_index(0)
+			.flex_none()
+			.flex()
+			.items_center()
+			.justify_center()
+			.gap(px(6.))
+			.h(px(self.height))
+			.px(px(if big { 16. } else { 10. }))
+			.rounded(px(if big { 12. } else { 7. }))
+			.bg(background)
+			.text_color(color)
+			.type_size(if big { 15. } else { 13. }, 16.)
+			.weight(500.)
+			.whitespace_nowrap()
+			.hover(move |style| style.bg(over))
+			.focus_visible(|style| style.shadow(focus(theme.accent)))
+			.children(self.icon.map(|name| icon(name).size(13.)))
+			.child(self.label)
+			.children(
+				self.key
+					.map(|key| div().text_size(px(11.)).opacity(0.8).child(key)),
+			)
+			.when_some(self.on_click, |button, on_click| button.on_click(on_click))
+	}
+}
+
+/// The ring around what the keyboard is on.
+pub(crate) fn focus(color: Hsla) -> Vec<gpui::BoxShadow> {
+	vec![gpui::BoxShadow::new(px(0.), px(0.), color).spread_radius(px(2.))]
+}
+
+/// A button that is only an icon: its name shows while the pointer is over it.
+#[derive(IntoElement)]
+pub struct IconButton {
+	id: ElementId,
+	icon: IconName,
+	name: SharedString,
+	key: Option<SharedString>,
+	width: f32,
+	height: f32,
+	icon_size: f32,
+	radius: f32,
+	selected: bool,
+	background: Option<Hsla>,
+	color: Option<Hsla>,
+	side: HintSide,
+	align: HintAlign,
+	show_name: bool,
+	on_click: Option<OnClick>,
+}
+
+pub fn icon_button(
+	id: impl Into<ElementId>,
+	icon: IconName,
+	name: impl Into<SharedString>,
+) -> IconButton {
+	IconButton {
+		id: id.into(),
+		icon,
+		name: name.into(),
+		key: None,
+		width: 28.,
+		height: 28.,
+		icon_size: 14.,
+		radius: 7.,
+		selected: false,
+		background: None,
+		color: None,
+		side: HintSide::default(),
+		align: HintAlign::default(),
+		show_name: false,
+		on_click: None,
+	}
+}
+
+impl IconButton {
+	/// The side of the button and the side of its icon. Without it, 28 and 14.
+	pub fn size(mut self, size: f32, icon_size: f32) -> Self {
+		(self.width, self.height, self.icon_size) = (size, size, icon_size);
+		self
+	}
+
+	pub fn width(mut self, width: f32) -> Self {
+		self.width = width;
+		self
+	}
+
+	pub fn radius(mut self, radius: f32) -> Self {
+		self.radius = radius;
+		self
+	}
+
+	pub fn selected(mut self, selected: bool) -> Self {
+		self.selected = selected;
+		self
+	}
+
+	pub fn background(mut self, background: Hsla) -> Self {
+		self.background = Some(background);
+		self
+	}
+
+	pub fn color(mut self, color: Hsla) -> Self {
+		self.color = Some(color);
+		self
+	}
+
+	pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+		self.key = Some(key.into());
+		self
+	}
+
+	/// Where its name shows. Without it, below and centred.
+	pub fn hint(mut self, side: HintSide, align: HintAlign) -> Self {
+		(self.side, self.align) = (side, align);
+		self
+	}
+
+	pub fn show_name(mut self, show: bool) -> Self {
+		self.show_name = show;
+		self
+	}
+
+	pub fn on_click(
+		mut self,
+		on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+	) -> Self {
+		self.on_click = Some(Box::new(on_click));
+		self
+	}
+}
+
+impl RenderOnce for IconButton {
+	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+		let theme = cx.theme();
+		let background = self.background.unwrap_or(if self.selected {
+			theme.fill_3
+		} else {
+			gpui::transparent_black()
+		});
+		let color = self.color.unwrap_or(if self.selected || self.show_name {
+			theme.text_1
+		} else {
+			theme.text_2
+		});
+		let over = if self.background.is_some() || self.selected {
+			theme.fill_3
+		} else {
+			theme.fill_1
+		};
+		let strong = self.color.unwrap_or(theme.text_1);
+		let button = div()
+			.id("button")
+			.role(Role::Button)
+			.aria_label(self.name.clone())
+			.tab_index(0)
+			.flex()
+			.items_center()
+			.justify_center()
+			.w(px(self.width))
+			.h(px(self.height))
+			.rounded(px(self.radius))
+			.bg(background)
+			.text_color(color)
+			.hover(move |style| style.bg(over).text_color(strong))
+			.focus_visible(|style| style.shadow(focus(theme.accent)))
+			.child(icon(self.icon).size(self.icon_size))
+			.when_some(self.on_click, |button, on_click| button.on_click(on_click));
+		let named = hint(self.id, self.name)
+			.side(self.side)
+			.align(self.align)
+			.shown(self.show_name)
+			.child(button);
+		match self.key {
+			Some(key) => named.key(key),
+			None => named,
+		}
+	}
+}
