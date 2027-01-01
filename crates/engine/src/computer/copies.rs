@@ -17,7 +17,7 @@ struct Kept {
 impl State {
 	/// Where the copies of every project are, next to the database.
 	pub(crate) fn copies_folder(&self) -> Option<PathBuf> {
-		Some(self.store.as_ref()?.folder().join("copies"))
+		Some(self.data_folder()?.join("copies"))
 	}
 
 	pub(crate) fn measure_copies(&mut self) {

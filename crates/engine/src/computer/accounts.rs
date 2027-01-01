@@ -5,13 +5,13 @@ use std::{
 	io::{BufRead, BufReader, Read},
 	os::unix::process::CommandExt,
 	path::{Path, PathBuf},
-	process::{Child, Stdio},
+	process::Stdio,
 	sync::{
-		Arc, Mutex,
+		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
 	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use serde_json::Value;
@@ -25,7 +25,7 @@ use crate::{
 
 const ANSWER: Duration = Duration::from_secs(10);
 /// Signing in is done in the browser, by a person.
-const PATIENCE: Duration = Duration::from_secs(10 * 60);
+const PATIENCE: Duration = Duration::from_secs(15 * 60);
 
 impl Service {
 	pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::GitHub];
@@ -62,37 +62,18 @@ impl Service {
 		}
 	}
 
-	fn sign_in(self) -> &'static [&'static str] {
-		match self {
-			Self::Claude => &["auth", "login"],
-			Self::Codex => &["login"],
-			Self::GitHub => &[
-				"auth",
-				"login",
-				"--hostname",
-				"github.com",
-				"--git-protocol",
-				"https",
-				"--web",
-				"--skip-ssh-key",
-			],
-		}
-	}
-
-	fn sign_out(self) -> &'static [&'static str] {
-		match self {
-			Self::Claude => &["auth", "logout"],
-			Self::Codex => &["logout"],
-			Self::GitHub => &["auth", "logout", "--hostname", "github.com"],
-		}
+	/// The one the tasks use, which is only of Astreo. There is none for GitHub: that one is the
+	/// person's, as their `gh` has it.
+	fn account(self, data: &Path) -> Option<agent::Account> {
+		Some(agent::Account::of(self.agent()?, data))
 	}
 }
 
-pub(super) fn look() -> (Vec<Account>, Vec<Other>, Vec<Program>) {
+pub(super) fn look(data: &Path) -> (Vec<Account>, Vec<Other>, Vec<Program>) {
 	// Each program takes a moment to answer, and they don't need each other.
 	let found = thread::scope(|scope| {
 		Service::ALL
-			.map(|service| scope.spawn(move || ask(service)))
+			.map(|service| scope.spawn(move || ask(service, data)))
 			.map(|asked| asked.join().ok())
 	});
 	let (mut accounts, mut others, mut programs) = (Vec::new(), Vec::new(), Vec::new());
@@ -114,21 +95,21 @@ pub(super) fn look() -> (Vec<Account>, Vec<Other>, Vec<Program>) {
 
 /// The program of an agent, and who is signed in to a service. There is none of the second when it
 /// has no program that works.
-fn ask(service: Service) -> (Option<Program>, Option<SignIn>) {
-	let Some(agent) = service.agent() else {
+fn ask(service: Service, data: &Path) -> (Option<Program>, Option<SignIn>) {
+	let Some(account) = service.account(data) else {
 		let program = service.program();
-		return (None, program.map(|program| github_sign_in(&program)));
+		return (None, program.map(|program| github_status(&program)));
 	};
 	let program = |version, trouble| Program {
-		agent,
+		agent: account.agent,
 		version,
 		trouble,
 	};
-	match agent::find(agent) {
-		Ok(found) => (
-			Some(program(Some(found.version), None)),
-			Some(found.sign_in),
-		),
+	match agent::find(account.agent) {
+		Ok(found) => {
+			let sign_in = account.status(&found.program);
+			(Some(program(Some(found.version), None)), Some(sign_in))
+		}
 		Err(FindError::TooOld { found, needed }) => {
 			let trouble = ProgramTrouble::TooOld { needed };
 			(Some(program(Some(found), Some(trouble))), None)
@@ -138,7 +119,7 @@ fn ask(service: Service) -> (Option<Program>, Option<SignIn>) {
 	}
 }
 
-fn github_sign_in(program: &Path) -> SignIn {
+fn github_status(program: &Path) -> SignIn {
 	let mut command = agent::ask(program);
 	command.args([
 		"auth",
@@ -175,26 +156,19 @@ fn read_github_status(answer: &[u8]) -> SignIn {
 }
 
 /// A program that waits for the person to finish in the browser. Dropping it stops it.
-pub(crate) struct SigningIn {
-	child: Arc<Mutex<Child>>,
-	stopped: Arc<AtomicBool>,
-}
+pub(crate) struct SigningIn(Arc<AtomicBool>);
 
 impl Drop for SigningIn {
 	fn drop(&mut self) {
-		self.stopped.store(true, Ordering::Relaxed);
-		if let Ok(mut child) = self.child.lock() {
-			agent::stop_group(&mut child);
-			child.kill().ok();
-		}
+		self.0.store(true, Ordering::Relaxed);
 	}
 }
 
 impl State {
 	pub(crate) fn connect(&mut self, service: Service) {
-		if self.store.is_none() {
+		let Some(data) = self.data_folder() else {
 			return;
-		}
+		};
 		self.stop_connecting();
 		self.change_computer(|computer| {
 			computer.signing_in = Some(Signing {
@@ -202,71 +176,23 @@ impl State {
 				code: None,
 			});
 		});
+		let stop = Arc::new(AtomicBool::new(false));
+		self.looks.signing_in = Some(SigningIn(stop.clone()));
+		let back = self.back();
 		self.work(
 			"sign-in",
 			move || {
-				let program = service.program()?;
-				start(&program, service.sign_in())
-			},
-			move |state, child| state.follow_sign_in(service, child),
-		);
-	}
-
-	fn follow_sign_in(&mut self, service: Service, child: Option<Child>) {
-		let wanted = self
-			.data
-			.computer
-			.signing_in
-			.as_ref()
-			.is_some_and(|signing| signing.service == service);
-		let Some(mut child) = child else {
-			if wanted {
-				self.end_sign_in(service, false);
-			}
-			return;
-		};
-		if !wanted || self.looks.signing_in.is_some() {
-			agent::stop_group(&mut child);
-			child.kill().ok();
-			thread::spawn(move || child.wait());
-			return;
-		}
-		for pipe in [
-			child
-				.stdout
-				.take()
-				.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-			child
-				.stderr
-				.take()
-				.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
-		] {
-			let (Some(pipe), back) = (pipe, self.back()) else {
-				continue;
-			};
-			thread::spawn(move || {
-				for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-					if let Some(code) = device_code(&line) {
+				let sign_in = |program: PathBuf| match service.account(&data) {
+					Some(account) => account.sign_in(&program, &stop).unwrap_or(false),
+					None => sign_in_to_github(&program, &stop, move |code| {
 						back.apply(move |state| state.show_code(service, code));
-					}
-				}
-			});
-		}
-		let child = Arc::new(Mutex::new(child));
-		let stopped = Arc::new(AtomicBool::new(false));
-		self.looks.signing_in = Some(SigningIn {
-			child: child.clone(),
-			stopped: stopped.clone(),
-		});
-		self.work(
-			"sign-in",
-			move || {
-				let worked = wait(&child, PATIENCE);
-				(worked, stopped.load(Ordering::Relaxed))
+					}),
+				};
+				(service.program().is_some_and(sign_in), stop)
 			},
-			move |state, (worked, stopped)| {
+			move |state, (worked, stop)| {
 				// Who stopped it has already said so, and there can be another one by now.
-				if !stopped {
+				if !stop.load(Ordering::Relaxed) {
 					state.end_sign_in(service, worked);
 				}
 			},
@@ -287,6 +213,8 @@ impl State {
 		self.stop_connecting();
 		if !worked {
 			self.tell(Update::Failed(ComputerFailure::SignIn(service).into()));
+		} else if let Some(agent) = service.agent() {
+			self.start_signed_out(agent);
 		}
 		self.look_again();
 	}
@@ -297,23 +225,22 @@ impl State {
 	}
 
 	pub(crate) fn disconnect(&mut self, service: Service) {
-		if self.store.is_none() {
+		let Some(data) = self.data_folder() else {
 			self.change_computer(|computer| {
 				computer
 					.accounts
 					.retain(|account| account.service != service);
 			});
 			return;
-		}
+		};
 		self.work(
 			"sign-out",
 			move || {
-				let Some(program) = service.program() else {
-					return false;
+				let sign_out = |program: PathBuf| match service.account(&data) {
+					Some(account) => account.sign_out(&program),
+					None => sign_out_of_github(&program),
 				};
-				let mut command = agent::ask(&program);
-				command.args(service.sign_out());
-				agent::run(&mut command, ANSWER).is_ok_and(|output| output.status.success())
+				service.program().is_some_and(sign_out)
 			},
 			move |state, worked| {
 				if !worked {
@@ -325,39 +252,56 @@ impl State {
 	}
 }
 
-fn start(program: &Path, arguments: &[&str]) -> Option<Child> {
-	agent::ask(program)
-		.args(arguments)
-		// Closed, the one of Claude would give up instead of waiting for the browser.
-		.stdin(Stdio::piped())
+/// Tells the code to write in its page as soon as there is one. Its program opens the page only for
+/// who has it in a terminal.
+fn sign_in_to_github(
+	program: &Path,
+	stop: &AtomicBool,
+	tell: impl Fn(String) + Clone + Send + 'static,
+) -> bool {
+	let mut command = agent::ask(program);
+	command
+		.args([
+			"auth",
+			"login",
+			"--hostname",
+			"github.com",
+			"--git-protocol",
+			"https",
+			"--web",
+			"--skip-ssh-key",
+		])
+		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
-		.process_group(0)
-		.spawn()
-		.ok()
+		.process_group(0);
+	let Ok(mut child) = command.spawn() else {
+		return false;
+	};
+	if let Some(out) = child.stdout.take() {
+		read_code(out, tell.clone());
+	}
+	if let Some(err) = child.stderr.take() {
+		read_code(err, tell);
+	}
+	agent::wait(child, stop, PATIENCE).unwrap_or(false)
 }
 
-/// Whether it ended well. It is stopped when the person takes too long.
-fn wait(child: &Mutex<Child>, patience: Duration) -> bool {
-	let end = Instant::now() + patience;
-	loop {
-		// Not held while it waits, or nobody could stop it.
-		let Ok(mut child) = child.lock() else {
-			return false;
-		};
-		match child.try_wait() {
-			Ok(Some(status)) => return status.success(),
-			Ok(None) if Instant::now() < end => {}
-			_ => {
-				agent::stop_group(&mut child);
-				child.kill().ok();
-				child.wait().ok();
-				return false;
+fn sign_out_of_github(program: &Path) -> bool {
+	let mut command = agent::ask(program);
+	command.args(["auth", "logout", "--hostname", "github.com"]);
+	agent::run(&mut command, ANSWER).is_ok_and(|output| output.status.success())
+}
+
+/// Reads to the end, or the program would stop when nobody takes what it says.
+fn read_code(from: impl Read + Send + 'static, tell: impl Fn(String) + Send + 'static) {
+	thread::spawn(move || {
+		for line in BufReader::new(from).lines().map_while(Result::ok) {
+			if let Some(code) = device_code(&line) {
+				tell(code);
 			}
 		}
-		drop(child);
-		thread::sleep(Duration::from_millis(100));
-	}
+	});
 }
 
 /// GitHub asks for a code that its program writes: `one-time code: AB12-CD34`.
@@ -378,6 +322,8 @@ fn device_code(line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+	use std::{fs, os::unix::fs::PermissionsExt, sync::mpsc, time::Instant};
+
 	use super::*;
 
 	#[test]
@@ -404,28 +350,23 @@ mod tests {
 	}
 
 	#[test]
-	fn waits_for_the_end_and_stops_what_takes_too_long() {
-		let run = |line: &str, patience| {
-			let child = start(Path::new("/bin/sh"), &["-c", line]).unwrap();
-			wait(&Mutex::new(child), patience)
+	fn signs_in_to_github_with_the_code_it_gives() {
+		let folder = tempfile::tempdir().unwrap();
+		let gh = folder.path().join("gh");
+		let sign_in = |script: &str, stop: bool| {
+			fs::write(&gh, format!("#!/bin/sh\n{script}\n")).unwrap();
+			fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+			let (tell, told) = mpsc::channel();
+			let tell = move |code| _ = tell.send(code);
+			let worked = sign_in_to_github(&gh, &AtomicBool::new(stop), tell);
+			(worked, told.iter().next())
 		};
-		assert!(run("exit 0", PATIENCE));
-		assert!(!run("exit 1", PATIENCE));
+		let code = Some("AB12-CD34".to_owned());
+		let asks = "test \"$1 $2\" = 'auth login' && echo 'one-time code: AB12-CD34' >&2";
+		assert_eq!(sign_in(asks, false), (true, code.clone()));
+		assert_eq!(sign_in(&format!("{asks}; exit 1"), false), (false, code));
 		let began = Instant::now();
-		assert!(!run("sleep 30", Duration::from_millis(50)));
-		assert!(began.elapsed() < Duration::from_secs(5));
-	}
-
-	#[test]
-	fn forgetting_a_sign_in_stops_its_program() {
-		let child = start(Path::new("/bin/sh"), &["-c", "sleep 30"]).unwrap();
-		let child = Arc::new(Mutex::new(child));
-		drop(SigningIn {
-			child: child.clone(),
-			stopped: Arc::default(),
-		});
-		let began = Instant::now();
-		assert!(!wait(&child, PATIENCE));
+		assert_eq!(sign_in("exec sleep 30", true), (false, None));
 		assert!(began.elapsed() < Duration::from_secs(5));
 	}
 }

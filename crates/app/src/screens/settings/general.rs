@@ -24,6 +24,8 @@ use crate::{
 const SEND: &str = "field::Send";
 const SEND_HELD: &str = "secondary-enter";
 const MOST_DAYS: u32 = 30;
+/// Where GitHub asks for the code of a sign-in.
+const CODE_PAGE: &str = "https://github.com/login/device";
 
 pub(super) struct GeneralPage {
 	state: Entity<AppState>,
@@ -153,9 +155,14 @@ impl GeneralPage {
 							.weight(600.)
 							.rounded(px(4.))
 							.focus_visible(|style| style.shadow(edge(theme.accent)))
+							.flex()
+							.items_center()
+							.gap(px(6.))
 							.child(code)
+							.child(icon(IconName::Open).size(12.))
 							.on_click(move |_, _, cx| {
 								cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+								cx.open_url(CODE_PAGE);
 							}),
 					)
 					.into_any_element()

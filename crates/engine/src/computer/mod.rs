@@ -11,6 +11,7 @@ mod load;
 mod startup;
 
 use std::{
+	path::{Path, PathBuf},
 	sync::Arc,
 	time::{Duration, Instant, SystemTime},
 };
@@ -190,24 +191,35 @@ impl State {
 			.looks
 			.looked_at
 			.is_some_and(|at| at.elapsed() < LOOK_AGAIN);
-		if self.store.is_none() || recent {
-			return;
+		if !recent {
+			self.look_again();
 		}
-		self.look_again();
 	}
 
 	pub(crate) fn look_again(&mut self) {
+		let Some(data) = self.data_folder() else {
+			return;
+		};
 		self.looks.looked_at = Some(Instant::now());
-		self.work("computer", look, |state, found| {
-			state.change_computer(|computer| {
-				computer.version = env!("CARGO_PKG_VERSION").into();
-				computer.accounts = found.accounts;
-				computer.others = found.others;
-				computer.programs = found.programs;
-				computer.models = found.models;
-				computer.starts = found.starts;
-			});
-		});
+		self.work(
+			"computer",
+			move || look(&data),
+			|state, found| {
+				state.change_computer(|computer| {
+					computer.version = env!("CARGO_PKG_VERSION").into();
+					computer.accounts = found.accounts;
+					computer.others = found.others;
+					computer.programs = found.programs;
+					computer.models = found.models;
+					computer.starts = found.starts;
+				});
+			},
+		);
+	}
+
+	/// Where Astreo keeps what is its own, next to the database.
+	pub(crate) fn data_folder(&self) -> Option<PathBuf> {
+		Some(self.store.as_ref()?.folder().to_owned())
 	}
 
 	/// Changes what is known and tells it, if it is not the same.
@@ -238,8 +250,8 @@ struct Found {
 	starts: Option<bool>,
 }
 
-fn look() -> Found {
-	let (accounts, others, programs) = accounts::look();
+fn look(data: &Path) -> Found {
+	let (accounts, others, programs) = accounts::look(data);
 	Found {
 		models: models(&programs),
 		accounts,

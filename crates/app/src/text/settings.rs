@@ -33,7 +33,7 @@ texts! {
 	add_account = "Add an account" / "Añadir una cuenta";
 	sign_out(name: &str) = "Sign out of {name}" / "Salir de {name}";
 	finish_in_browser = "Finish in the browser" / "Termina en el navegador";
-	copy_code = "Copy the code" / "Copiar el código";
+	copy_code = "Copy it and open GitHub" / "Copiarlo y abrir GitHub";
 	cancel = "Cancel" / "Cancelar";
 	install = "Install" / "Instalar";
 

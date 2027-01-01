@@ -310,7 +310,6 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	}
 
 	fn take(&mut self, event: Event) {
-		self.dirty = true;
 		match event {
 			Event::Say(message) => self.say(message),
 			Event::Answer(question, answers) => self.answer(question, answers),
@@ -328,8 +327,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			Event::Heard(life, heard) if life == self.life && self.link.is_some() => {
 				self.hear(heard)
 			}
-			Event::Heard(..) | Event::Close => {}
+			Event::Heard(..) | Event::Close => return,
 		}
+		self.dirty = true;
 	}
 
 	// Starting.

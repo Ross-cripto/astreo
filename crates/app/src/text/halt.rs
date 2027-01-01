@@ -16,6 +16,10 @@ use super::{common, texts};
 
 texts! {
 	again = "Try again" / "Probar otra vez";
+	sign_in = "Sign in" / "Entrar";
+	waiting = "Waiting for the browser" / "Esperando al navegador";
+	stop_waiting = "Stop waiting" / "Dejar de esperar";
+	not_signed_in = "It didn't work" / "No ha salido bien";
 	go_on = "Go on" / "Seguir";
 
 	no_git = "Git is not installed" / "Falta instalar Git";
@@ -135,7 +139,7 @@ pub fn say_halt(halt: &Halt, agent: &str, cx: &App) -> Said {
 pub fn say_trouble(trouble: &Trouble, agent: &str, now: SystemTime, cx: &App) -> Said {
 	let said = |what: &str| Said::new(what, again(cx));
 	match trouble {
-		Trouble::SignedOut => said(&signed_out(agent, cx)),
+		Trouble::SignedOut => Said::new(signed_out(agent, cx), sign_in(cx)),
 		Trouble::NoQuota { resets_at } => {
 			let at = resets_at.and_then(|at| u64::try_from(at).ok());
 			let at = at.map(|at| UNIX_EPOCH + Duration::from_secs(at));

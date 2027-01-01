@@ -32,7 +32,7 @@ use crate::{
 	Task, TaskId, TaskState, Ticks, Update, Watching, WorkCopy,
 	agent::{
 		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
-		Spent, Start,
+		Spent, Start, Trouble,
 	},
 	engine::State,
 	sandbox::{Enclosure, WallError},
@@ -101,7 +101,7 @@ pub(crate) struct Kept {
 #[derive(Default)]
 pub(crate) struct Places {
 	/// Without it nothing starts: what is said only goes to the conversation.
-	tools: Option<Tools>,
+	pub(crate) tools: Option<Tools>,
 	pub(crate) of: HashMap<TaskId, Place>,
 	turns: u64,
 	sessions: u64,
@@ -141,8 +141,8 @@ pub(crate) struct CopyAt {
 	pub copy: WorkCopy,
 }
 
-struct Tools {
-	data: PathBuf,
+pub(crate) struct Tools {
+	pub(crate) data: PathBuf,
 	raise: fn(&Job) -> Result<Enclosure, Halt>,
 	bring: fn(&Job) -> Result<Brought, Halt>,
 }
@@ -347,6 +347,34 @@ impl State {
 			session.retry();
 		} else if self.load_conversation(task) {
 			self.start(task);
+		}
+	}
+
+	/// Goes on with the tasks that were waiting for the person to sign in.
+	pub(crate) fn start_signed_out(&mut self, agent: Agent) {
+		let waiting = |place: &Place| {
+			matches!(
+				place.desk.now,
+				Now::Idle {
+					trouble: Some(Trouble::SignedOut)
+				} | Now::Gone {
+					trouble: Some(Trouble::SignedOut)
+				}
+			)
+		};
+		let tasks: Vec<_> = (self.places.of.iter())
+			.filter(|(_, place)| waiting(place))
+			.map(|(task, _)| *task)
+			.collect();
+		for task in tasks {
+			if self
+				.data
+				.world
+				.task(task)
+				.is_some_and(|known| known.agent == agent)
+			{
+				self.retry_agent(task);
+			}
 		}
 	}
 
