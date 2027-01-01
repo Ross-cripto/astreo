@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// A line of one pixel inside the edge, under what the box holds.
-pub(crate) fn edge(color: Hsla) -> Vec<BoxShadow> {
+pub fn edge(color: Hsla) -> Vec<BoxShadow> {
 	vec![
 		BoxShadow::new(px(0.), px(0.), color)
 			.spread_radius(px(1.))

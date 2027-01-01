@@ -7,7 +7,7 @@ mod rows;
 use std::{collections::HashSet, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	BoardCommand, Bot, BotState, Command, Need, ProjectId, Task, TaskId, TaskState, World,
+	BoardCommand, Bot, BotState, Command, Need, Origin, ProjectId, Task, TaskId, TaskState, World,
 };
 use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, MenuHandle, TextExt, agent_mark, dot, focus, icon,
@@ -28,6 +28,7 @@ use crate::{
 	actions::{NewTask, OpenSettings, Search},
 	chrome::{key_name, title_bar, window_buttons},
 	look,
+	marks::{self, Mark},
 	state::{ProjectPage, Side},
 	text::{common, sidebar as text},
 };
@@ -424,6 +425,10 @@ impl Sidebar {
 		let ring = active && self.focus.is_focused(window) && window.last_input_was_keyboard();
 		let look = Look { ix, active, ring };
 		let now = self.state.read(cx).now;
+		let mark = self.is_of_own_tasks(&row).then(|| {
+			let mark = marks::mark(Mark::Tasks, ix as i64, cx);
+			div().absolute().inset_0().top(px(above)).children(mark)
+		});
 		let content = match &row {
 			Row::BotsLabel => row_label(text::bots(cx), cx)
 				.child(
@@ -454,8 +459,23 @@ impl Sidebar {
 			.w_full()
 			.pt(px(above))
 			.child(content)
+			.children(mark)
 			.children(self.drop_line(ix, above, cx))
 			.into_any_element()
+	}
+
+	/// Whether it is one of a project of this person that has its tasks in sight.
+	fn is_of_own_tasks(&self, row: &Row) -> bool {
+		let project = match row {
+			Row::Project(project) => Some(&**project),
+			Row::Task(task) => self.world.project(task.project).map(|project| &**project),
+			_ => None,
+		};
+		project.is_some_and(|project| {
+			project.origin == Origin::Own
+				&& !project.tasks.is_empty()
+				&& !self.folded.contains(&project.id)
+		})
 	}
 
 	/// What every row has, whatever it is of.
@@ -538,7 +558,14 @@ impl Sidebar {
 			.rounded(px(7.))
 			.when(open, |row| row.bg(theme.fill_3))
 			.when(!open, |row| row.hover(|style| style.bg(theme.fill_2)))
-			.child(look::bot(bot, 24., open))
+			.children(marks::mark(Mark::Bot, id.0, cx))
+			.child(
+				div()
+					.flex_none()
+					.when(marks::is_away(id, cx), |face| face.invisible())
+					.child(look::bot(bot, 24., open))
+					.children(marks::mark(Mark::BotFace, id.0, cx)),
+			)
 			.child(
 				div()
 					.flex_1()

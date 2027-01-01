@@ -16,6 +16,7 @@ mod outcome;
 mod run;
 mod session;
 mod settings;
+mod sign_in;
 mod story;
 #[cfg(test)]
 mod tests;
@@ -28,4 +29,5 @@ pub(crate) use find::{is_there, person_path};
 pub use judge::{Action, Judge, Ruling};
 pub use live::{Ask, AskKind, Choice, Doing, Live, Mode, Model, Now, Spent, Start};
 pub use session::Session;
+pub use sign_in::sign_in;
 pub use trouble::Trouble;

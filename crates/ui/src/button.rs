@@ -31,6 +31,8 @@ pub struct Button {
 	roomy: bool,
 	key: Option<SharedString>,
 	icon: Option<IconName>,
+	enter: bool,
+	disabled: bool,
 	on_click: Option<OnClick>,
 }
 
@@ -45,6 +47,8 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		roomy: false,
 		key: None,
 		icon: None,
+		enter: false,
+		disabled: false,
 		on_click: None,
 	}
 }
@@ -89,6 +93,18 @@ impl Button {
 		self
 	}
 
+	/// Shows at its end that the Enter key does the same.
+	pub fn enter(mut self) -> Self {
+		self.enter = true;
+		self
+	}
+
+	/// In sight, and not possible yet.
+	pub fn disabled(mut self, disabled: bool) -> Self {
+		self.disabled = disabled;
+		self
+	}
+
 	pub fn on_click(
 		mut self,
 		on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -108,16 +124,21 @@ impl RenderOnce for Button {
 			ButtonKind::Bare => (gpui::transparent_black(), theme.text_2, theme.fill_1),
 			ButtonKind::Danger => (theme.bad_soft, theme.bad_ink, theme.bad_gutter),
 		};
+		let (background, color, over, key) = if self.disabled {
+			(theme.fill_2, theme.text_3, theme.fill_2, theme.line_3)
+		} else {
+			(background, color, over, white().opacity(0.17))
+		};
 		div()
 			.id(self.id)
 			.role(Role::Button)
 			.aria_label(self.label.clone())
-			.tab_index(0)
+			.when(!self.disabled, |button| button.tab_index(0))
 			.flex_none()
 			.flex()
 			.items_center()
 			.justify_center()
-			.gap(px(6.))
+			.gap(px(if self.enter { 10. } else { 6. }))
 			.h(px(self.height))
 			.px(px(self.padding.unwrap_or(match (self.roomy, big) {
 				(true, _) => 20.,
@@ -142,7 +163,24 @@ impl RenderOnce for Button {
 				self.key
 					.map(|key| div().text_size(px(11.)).opacity(0.8).child(key)),
 			)
-			.when_some(self.on_click, |button, on_click| button.on_click(on_click))
+			.when(self.enter, |button| {
+				button.child(
+					div()
+						.flex()
+						.items_center()
+						.justify_center()
+						.w(px(22.))
+						.h(px(20.))
+						.mr(px(-8.))
+						.rounded(px(5.))
+						.bg(key)
+						.child(icon(IconName::Enter).size(13.).stroke(1.5)),
+				)
+			})
+			.when_some(
+				self.on_click.filter(|_| !self.disabled),
+				|button, on_click| button.on_click(on_click),
+			)
 	}
 }
 

@@ -25,6 +25,7 @@ use crate::{
 		home::HomeScreen,
 		project::{code::CodeScreen, harness::HarnessScreen, tasks::ProjectTasksScreen},
 		task::TaskScreen,
+		welcome::WelcomeScreen,
 	},
 	sidebar::Sidebar,
 	state::{Layer, ProjectPage, SettingsPage, Side},
@@ -42,6 +43,7 @@ pub struct Workspace {
 	focus: FocusHandle,
 	/// The engine has not told what there is, so nobody knows where the keyboard goes.
 	waits: bool,
+	only_seen: bool,
 	_subscriptions: [Subscription; 4],
 }
 
@@ -105,6 +107,7 @@ impl Workspace {
 			state,
 			focus,
 			waits: true,
+			only_seen: false,
 			_subscriptions: subscriptions,
 		};
 		// They may have arrived before there was a window.
@@ -116,6 +119,12 @@ impl Workspace {
 		place::watch(window, cx);
 		system_window::keep_open(window, cx);
 		this
+	}
+
+	/// Somebody else has the keyboard, and what opens here does not take it.
+	pub fn only_seen(mut self) -> Self {
+		self.only_seen = true;
+		self
 	}
 
 	pub fn state(&self) -> &Entity<AppState> {
@@ -133,6 +142,10 @@ impl Workspace {
 
 	pub fn task(&self, task: TaskId) -> Option<Entity<TaskScreen>> {
 		self.screen(Screen::Task(task))
+	}
+
+	pub fn welcome(&self) -> Option<Entity<WelcomeScreen>> {
+		self.screen(Screen::Welcome)
 	}
 
 	/// The view of what is over the screen.
@@ -167,9 +180,10 @@ impl Workspace {
 			Screen::Project(_, ProjectPage::Harness) => self
 				.screen::<HarnessScreen>(screen)
 				.and_then(|harness| harness.read(cx).writer(cx)),
+			Screen::Welcome => self.welcome().map(|welcome| welcome.focus_handle(cx)),
 			_ => None,
 		};
-		if self.layer.is_none() {
+		if self.layer.is_none() && !self.only_seen {
 			writes.unwrap_or(self.focus.clone()).focus(window, cx);
 		}
 	}

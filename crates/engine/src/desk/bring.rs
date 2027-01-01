@@ -7,7 +7,7 @@ use std::{
 	process::Command,
 };
 
-use super::Halt;
+use super::{Halt, shell};
 use crate::{
 	Agent, GitError, Repository, Start, TaskId, WorkCopy, agent,
 	sandbox::{Enclosure, HostRule, Wall, WallError},
@@ -25,6 +25,8 @@ pub(crate) struct Folders {
 	accounts: PathBuf,
 	/// The folder of Astreo, where the adapters go.
 	data: PathBuf,
+	/// How the shells of the terminals begin.
+	pub shells: PathBuf,
 }
 
 impl Folders {
@@ -33,6 +35,7 @@ impl Folders {
 			copies: data.join("copies"),
 			private: data.join("tasks").join(task.0.to_string()),
 			accounts: data.join("accounts"),
+			shells: data.join("shells"),
 			data,
 		}
 	}
@@ -49,11 +52,10 @@ pub(crate) struct Job {
 	pub folders: Folders,
 }
 
-/// An agent ready to start, and the wall it starts behind.
-pub(crate) struct Brought {
-	pub command: Command,
-	pub wall: Enclosure,
-}
+/// An agent ready to start: what gives its command once the wall is at hand.
+///
+/// To bring one can take minutes, and who waits for it can't hold the wall: closing the task ends it.
+pub(crate) type Brought = Box<dyn FnOnce(&Enclosure) -> Result<Command, WallError> + Send>;
 
 /// The copy the task had, brought back if it was deleted, or a new one.
 pub(super) fn copy(
@@ -75,35 +77,81 @@ pub(super) fn copy(
 	repository.create(title, base)
 }
 
-/// Finds the agent and puts the wall up around the copy.
-pub(crate) fn bring(job: &Job) -> Result<Brought, Halt> {
-	let installed = agent::find(job.agent).map_err(Halt::Agent)?;
-	let adapter = agent::prepare(&installed, &job.folders.data).map_err(Halt::Adapter)?;
+/// Puts the wall up around the copy, with the place of its agent ready inside.
+pub(crate) fn raise(job: &Job) -> Result<Enclosure, Halt> {
 	let (name, variable) = match job.agent {
 		Agent::Codex => ("codex", "CODEX_HOME"),
 		_ => ("claude", "CLAUDE_CONFIG_DIR"),
 	};
 	let account = job.folders.accounts.join(name);
+	let adapters = job.folders.data.join("adapters");
+	private_folder(&adapters).map_err(|error| Halt::Wall(error.into()))?;
 	let mut wall = wall(job, &account)?;
+	#[cfg(target_os = "macos")]
+	give_tools(&job.folders);
 	wall.hosts = hosts(job.agent);
-	wall.readable = adapter.reads().map(Path::to_owned).into();
+	wall.readable.push(adapters);
 	wall.environment.push((variable.into(), account.into()));
-	let wall = Enclosure::raise(wall).map_err(Halt::Wall)?;
-	let mut command = wall
-		.command(adapter.program(), [""; 0])
-		.map_err(Halt::Wall)?;
-	adapter.fill(&mut command);
-	Ok(Brought { command, wall })
+	Enclosure::raise(wall).map_err(Halt::Wall)
 }
 
-/// What every task has inside: its copy, its home and the account of its agent.
+/// Where the developer tools of macOS note which Xcode they are of.
+#[cfg(target_os = "macos")]
+const TOOLS: &str = "xcrun_db";
+
+/// Finds the developer tools of macOS once, which takes seconds, so that no task has to.
+#[cfg(target_os = "macos")]
+pub(crate) fn find_tools(data: &Path) {
+	use std::process::Stdio;
+
+	let (found, half) = (data.join(TOOLS), data.join("xcrun_db.half"));
+	if found.exists() {
+		return;
+	}
+	for tool in ["git", "cc", "clang", "make", "python3"] {
+		_ = Command::new("/usr/bin/xcrun")
+			.args(["--find", tool])
+			.env("xcrun_db", &half)
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.status();
+	}
+	// Without it, each task finds its own.
+	_ = fs::rename(half, found);
+}
+
+/// A copy for the task. What the task writes never comes back, because it says what programs to run.
+#[cfg(target_os = "macos")]
+fn give_tools(folders: &Folders) {
+	let own = folders.private.join(TOOLS);
+	// A link that leads nowhere is there too, and nothing is written through it.
+	if own.symlink_metadata().is_err() {
+		_ = fs::copy(folders.data.join(TOOLS), own);
+	}
+}
+
+/// Finds the agent, and brings what it needs to work with Astreo.
+pub(crate) fn bring(job: &Job) -> Result<Brought, Halt> {
+	let installed = agent::find(job.agent).map_err(Halt::Agent)?;
+	let adapter = agent::prepare(&installed, &job.folders.data).map_err(Halt::Adapter)?;
+	Ok(Box::new(move |wall| {
+		let mut command = wall.command(adapter.program(), [""; 0])?;
+		adapter.fill(&mut command);
+		Ok(command)
+	}))
+}
+
+/// What every task has inside: its copy, its home, the account of its agent and how its shells begin.
 pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 	for folder in [&*job.folders.private, account] {
-		private_folder(folder).map_err(|error| Halt::Wall(WallError::from(error)))?;
+		private_folder(folder).map_err(|error| Halt::Wall(error.into()))?;
 	}
+	shell::write(&job.folders.shells).map_err(|error| Halt::Wall(error.into()))?;
 	let mut wall = Wall::new(&job.copy.root, &job.folders.private);
 	wall.branch = Some(job.copy.branch.clone());
 	wall.writable = vec![account.to_owned()];
+	wall.readable = vec![job.folders.shells.clone()];
 	wall.path = agent::person_path();
 	if let Some((name, email)) = crate::git::identity(&job.copy.root) {
 		wall.environment = [
@@ -118,7 +166,7 @@ pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 	Ok(wall)
 }
 
-fn private_folder(folder: &Path) -> io::Result<()> {
+pub(super) fn private_folder(folder: &Path) -> io::Result<()> {
 	fs::DirBuilder::new()
 		.recursive(true)
 		.mode(0o700)

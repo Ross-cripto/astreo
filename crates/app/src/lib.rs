@@ -11,6 +11,7 @@ pub mod boards;
 mod chrome;
 mod known_code;
 mod look;
+mod marks;
 mod menus;
 mod place;
 mod projects;
@@ -25,7 +26,7 @@ mod workspace;
 
 use std::path::Path;
 
-use astreo_engine::{Command, Engine, StoreError, Update};
+use astreo_engine::{Command, Engine, StoreError, Update, Welcome};
 use astreo_ui::Assets;
 use async_channel::Receiver;
 use gpui::{App, AppContext, Entity};
@@ -130,9 +131,24 @@ pub fn prepare(cx: &mut App) {
 /// Keeps what the engine tells in the state every view reads.
 pub fn start((engine, updates): Started, cx: &mut App) -> Entity<AppState> {
 	let state = cx.new(|cx| AppState::new(engine, cx));
+	// What is kept is told first, and says whether the person is still in the welcome. The window
+	// opens there at once, without showing another screen before.
+	let first = updates.recv_blocking().ok();
+	if let Some(Update::Settings(settings)) = &first
+		&& settings.welcome != Welcome::Done
+	{
+		state.update(cx, |state, _| {
+			state.settings = settings.clone();
+			state.screen = Screen::Welcome;
+		});
+	}
 	let weak = state.downgrade();
 	cx.spawn(async move |cx| {
-		while let Ok(update) = updates.recv().await {
+		let mut first = first;
+		while let Ok(update) = match first.take() {
+			Some(update) => Ok(update),
+			None => updates.recv().await,
+		} {
 			let more = std::iter::from_fn(|| updates.try_recv().ok());
 			let batch: Vec<Update> = std::iter::once(update).chain(more).collect();
 			let alive = weak.update(cx, |state, cx| {
