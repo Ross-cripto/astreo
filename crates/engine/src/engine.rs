@@ -9,9 +9,9 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, AgentRequest, Agents, Board, BoardCommand, BoardData, BotId, Changes, Conversation,
-	Desk, Entry, Failure, Need, ProjectId, QuestionId, Reach, Reached, Settings, StoreError, Task,
-	TaskId, TaskState, World, Writer, Written,
+	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
+	Conversation, Desk, Entry, Failure, GitError, Need, ProjectId, QuestionId, Reach, Reached,
+	Settings, Start, StoreError, Task, TaskId, TaskState, World, Writer, Written,
 	agent::Mode,
 	board::BoardState,
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
@@ -68,8 +68,15 @@ pub enum Command {
 		bot: BotId,
 		pinned: bool,
 	},
-	/// Make a folder of the disk a project. One that already is changes nothing.
+	/// Make a folder of the disk a project. [`Update::Added`] says which, also when it already was.
 	AddProject {
+		path: PathBuf,
+	},
+	/// The same with several, in this order.
+	AddProjects(Vec<PathBuf>),
+	/// Say where the folder of a project is now.
+	PointProject {
+		project: ProjectId,
 		path: PathBuf,
 	},
 	/// Forget a project. Its folder is not touched.
@@ -83,11 +90,25 @@ pub enum Command {
 		project: ProjectId,
 		to: usize,
 	},
+	/// Start a task with its first message, whose first line is its title. [`Update::Started`] says
+	/// which one it is.
 	NewTask {
 		project: ProjectId,
-		title: String,
+		text: String,
 		agent: Agent,
+		/// The id of one of the agent's models, or the one it takes by itself.
+		model: Option<Arc<str>>,
+		base: Start,
 	},
+	/// Keep what the person is writing for a project, which is not a task yet.
+	SetDraft {
+		project: ProjectId,
+		text: String,
+	},
+	/// Tell the branches a task of this project can start from.
+	LookAtBases(ProjectId),
+	/// Look for the agents of this computer.
+	FindAgents,
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
@@ -98,12 +119,6 @@ pub enum Command {
 	},
 	/// Send the tasks of a project with their pull requests, and again when something of it changes.
 	OpenTasks(ProjectId),
-	/// Make a task of what the person wrote, which is also the first thing said in it.
-	StartTask {
-		project: ProjectId,
-		text: String,
-		agent: Agent,
-	},
 	Agents(AgentRequest),
 	Board(BoardCommand),
 	/// Something to look for, or to bring into a message.
@@ -166,6 +181,14 @@ pub enum Update {
 	/// The terminals of a task, in order. What is on their screens comes straight from each one.
 	Terminals(TaskId, Arc<[Session]>),
 	Failed(Failure),
+	/// A folder is this project, new or not.
+	Added(ProjectId),
+	/// A task was made of what the person wrote.
+	Started(TaskId),
+	/// What was being written for each project when Astreo closed.
+	Drafts(Vec<(ProjectId, String)>),
+	Bases(ProjectId, Result<Bases, GitError>),
+	Available(Arc<[Available]>),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
 	Harnesses(Arc<Harnesses>),
@@ -266,6 +289,8 @@ pub struct Data {
 	pub files: HashMap<Beside, Arc<[ProjectFile]>>,
 	/// What a message of each task can bring, since somebody wrote one.
 	pub at_hand: HashMap<TaskId, Arc<AtHand>>,
+	/// What [`Command::FindAgents`] finds when there is no database, and so nothing is looked for.
+	pub available: Arc<[Available]>,
 	/// Code that is drawn and in no disk.
 	#[cfg(feature = "sample")]
 	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
@@ -329,7 +354,9 @@ impl State {
 			self.look_for_merged();
 			self.read_wanted_pages();
 			self.load_board();
+			self.tell_drafts();
 			self.load_pulls();
+			self.put_old_away();
 		}
 		// It is let go at the end, after the database.
 		let mut _closing = None;
@@ -408,15 +435,22 @@ impl State {
 					self.tell_world();
 				}
 			}
-			Command::AddProject { path } => self.add_project(path),
+			Command::AddProject { path } => self.add_projects(vec![path]),
+			Command::AddProjects(paths) => self.add_projects(paths),
 			Command::RemoveProject(project) => self.remove_project(project),
 			Command::RenameProject { project, name } => self.rename_project(project, &name),
 			Command::MoveProject { project, to } => self.move_project(project, to),
+			Command::PointProject { project, path } => self.point_project(project, path),
 			Command::NewTask {
 				project,
-				title,
+				text,
 				agent,
-			} => self.new_task(project, &title, agent),
+				model,
+				base,
+			} => self.new_task(project, &text, agent, model, base),
+			Command::SetDraft { project, text } => self.set_draft(project, &text),
+			Command::LookAtBases(project) => self.look_at_bases(project),
+			Command::FindAgents => self.find_agents(),
 			Command::CheckFolders => {
 				self.check_folders();
 				self.look_for_merged();
@@ -425,15 +459,11 @@ impl State {
 			Command::SetSettings(settings) => {
 				let photo = self.settings.photo.clone();
 				self.set_settings(Settings { photo, ..settings });
+				self.start_waiting();
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
 			Command::OpenSummary { project, period } => self.open_summary(project, period),
 			Command::OpenTasks(project) => self.open_tasks(project),
-			Command::StartTask {
-				project,
-				text,
-				agent,
-			} => self.start_task(project, text, agent),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::Reach(asked) => self.reach(asked),

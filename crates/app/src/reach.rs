@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use astreo_engine::{
-	Agent, BoardCommand, Bot, BotId, Command, Project, ProjectId, Reach, Reached, Task, TaskId,
+	BoardCommand, Bot, BotId, Command, Project, ProjectId, Reach, Reached, Task, TaskId,
 	reach::{AtHand, Beside, Brought, Dropped, ProjectFile, Who},
 };
 use gpui::{AppContext, Context, TaskExt};
@@ -108,7 +108,8 @@ pub struct AtReach {
 	pub lines: Option<LinesOf>,
 	copied: HashMap<u64, Option<Brought>>,
 	tickets: u64,
-	awaited: Option<Awaited>,
+	/// A task that opens as soon as it is in the world.
+	awaited: Option<TaskId>,
 }
 
 pub struct LinesOf {
@@ -120,15 +121,6 @@ pub struct LinesOf {
 struct Files {
 	list: Arc<[ProjectFile]>,
 	shelf: Arc<Shelf<Thing>>,
-}
-
-/// A task that opens as soon as it is in the world.
-enum Awaited {
-	New {
-		project: ProjectId,
-		known: Vec<TaskId>,
-	},
-	Back(TaskId),
 }
 
 impl AtReach {
@@ -210,66 +202,31 @@ impl AppState {
 		.detach_and_log_err(cx);
 	}
 
-	/// The project the person is looking at, or the last they looked at.
+	/// The project the person is looking at, or else the one where a task would start.
 	pub fn project_in_sight(&self) -> Option<ProjectId> {
-		let there = |id: &ProjectId| self.world.project(*id).is_some();
-		self.in_sight
-			.filter(there)
-			.or_else(|| match &self.world.projects[..] {
-				[only] => Some(only.id),
-				_ => None,
-			})
+		self.project_on_screen()
+			.or_else(|| self.home_project().map(|project| project.id))
 	}
 
-	pub(crate) fn keep_in_sight(&mut self, screen: Screen) {
-		let project = match screen {
-			Screen::Task(task) => self.world.task(task).map(|task| task.project),
-			Screen::Project(project, _) => Some(project),
-			_ => None,
+	/// Goes where a task starts with that written, after what was waiting there.
+	pub fn write_task(&mut self, project: ProjectId, text: String, cx: &mut Context<Self>) {
+		let text = match self.draft(project) {
+			"" => text,
+			draft => format!("{draft}\n{text}"),
 		};
-		self.in_sight = project.or(self.in_sight);
-	}
-
-	/// Goes where tasks start, with that project chosen.
-	pub fn start_task_in(&mut self, project: ProjectId, cx: &mut Context<Self>) {
-		self.in_sight = Some(project);
-		self.open(Screen::Home, cx);
-		cx.emit(Changed::World);
-	}
-
-	/// Makes a task and opens it when it is there.
-	pub fn make_task(&mut self, project: ProjectId, title: String) {
-		let Some(known) = self.world.project(project) else {
-			return;
-		};
-		let known = known.tasks.iter().map(|task| task.id).collect();
-		self.reach.awaited = Some(Awaited::New { project, known });
-		self.send(Command::NewTask {
-			project,
-			title,
-			agent: Agent::default(),
-		});
+		self.set_draft(project, text);
+		self.start_in(project, cx);
 	}
 
 	/// Puts a closed task in its project again, and opens it.
 	pub fn reopen(&mut self, task: TaskId) {
-		self.reach.awaited = Some(Awaited::Back(task));
+		self.reach.awaited = Some(task);
 		self.send(Command::Board(BoardCommand::Reopen(task)));
 	}
 
 	pub(crate) fn open_awaited(&mut self, cx: &mut Context<Self>) {
-		let arrived = match &self.reach.awaited {
-			Some(Awaited::New { project, known }) => {
-				self.world.project(*project).and_then(|project| {
-					let new = project.tasks.iter().find(|task| !known.contains(&task.id));
-					new.map(|task| task.id)
-				})
-			}
-			Some(Awaited::Back(task)) => self.world.task(*task).map(|task| task.id),
-			None => None,
-		};
-		if let Some(task) = arrived {
-			self.reach.awaited = None;
+		let there = |task: &mut TaskId| self.world.task(*task).is_some();
+		if let Some(task) = self.reach.awaited.take_if(there) {
 			self.open(Screen::Task(task), cx);
 		}
 	}

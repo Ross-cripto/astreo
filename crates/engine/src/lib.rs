@@ -30,6 +30,7 @@ pub mod release;
 #[cfg(feature = "sample")]
 pub mod sample;
 pub mod sandbox;
+mod start;
 mod store;
 mod syntax;
 pub mod terminal;
@@ -60,6 +61,7 @@ pub use harnesses::{HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
 pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use reach::{Brought, Part, Reach, Reached, Written};
+pub use start::{Available, Bases};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;
 pub use welcome::{Welcome, Writer, WriterState};

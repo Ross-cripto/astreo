@@ -6,6 +6,7 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
+mod home;
 mod search;
 mod terminals;
 
@@ -58,6 +59,7 @@ const WINDOW: (f32, f32) = (1440., 900.);
 pub fn all() -> Vec<Board> {
 	[
 		task(),
+		home::boards(),
 		pull_request(),
 		agents(),
 		board_screens(),

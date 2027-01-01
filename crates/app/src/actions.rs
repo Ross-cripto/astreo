@@ -75,6 +75,7 @@ pub fn init(cx: &mut App) {
 		key("escape", CloseLayer, Some(LAYER), cx),
 		key("secondary-b", ToggleSidebar, None, cx),
 		key("secondary-alt-b", TogglePanel, None, cx),
+		key("secondary-z", UndoClose, None, cx),
 		key("escape", StopAgent, Some(TASK), cx),
 		key("secondary-shift-b", ChooseBackground, None, cx),
 		key("secondary-1", ShowChanges, Some(TASK), cx),

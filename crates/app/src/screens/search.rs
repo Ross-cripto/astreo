@@ -392,10 +392,10 @@ impl Search {
 				cx.notify();
 			}
 			Some(Row::NewTask(project)) => {
-				let (project, title) = (*project, self.answer.to.trim().to_owned());
+				let (project, text) = (*project, self.answer.to.trim().to_owned());
 				self.state.update(cx, |state, cx| {
 					state.show_layer(None, cx);
-					state.make_task(project, title);
+					state.write_task(project, text, cx);
 				});
 			}
 			Some(Row::Found(hit)) => {
@@ -421,7 +421,7 @@ impl Search {
 				Thing::Closed(task) => state.reopen(task.id),
 				Thing::File(at) => state.open_file(at.project, at.file().path.to_string(), cx),
 				Thing::Order(order) => match &order.act {
-					Act::StartTask(project) => state.start_task_in(*project, cx),
+					Act::StartTask(project) => state.start_in(*project, cx),
 					Act::Dispatch(action) => return Some(action()),
 				},
 				Thing::Project(_) | Thing::Task(_) | Thing::Bot(_) => {

@@ -2,6 +2,9 @@
 
 use std::{
 	collections::HashMap,
+	ffi::OsString,
+	os::unix::ffi::OsStringExt,
+	path::PathBuf,
 	time::{Duration, SystemTime},
 };
 
@@ -13,6 +16,7 @@ use super::{
 };
 use crate::{
 	Agent, ProjectId, Task, TaskId, TaskState,
+	desk::Kept,
 	project::{ClosedTask, Closing, Day, Finished, Lines, Model, TaskUse, Use, day_of},
 };
 
@@ -172,6 +176,27 @@ impl Store {
 			.optional()?)
 	}
 
+	/// The closed tasks that had a copy and nobody has brought back since `before`, with the folder of
+	/// their project.
+	pub(crate) fn closed_places(
+		&self,
+		before: SystemTime,
+	) -> Result<Vec<(TaskId, PathBuf, Kept)>, StoreError> {
+		Ok(self
+			.db
+			.prepare_cached(
+				"SELECT tasks.id, projects.path, places.content FROM tasks
+				JOIN projects ON projects.id = tasks.project
+				JOIN places ON places.task = tasks.id
+				WHERE tasks.closed_at < ?1",
+			)?
+			.query_map([stamp(before)], |row| {
+				let path = OsString::from_vec(row.get(1)?).into();
+				Ok((TaskId(row.get(0)?), path, from_json(row, 2)?))
+			})?
+			.collect::<Result<_, _>>()?)
+	}
+
 	/// The model each agent worked with the last time, the last agent first.
 	pub(crate) fn last_models(&self) -> Result<Vec<Model>, StoreError> {
 		let mut models: Vec<Model> = Vec::new();
@@ -232,11 +257,7 @@ mod tests {
 	}
 
 	fn start(open: &Open, project: ProjectId, title: &str) -> TaskId {
-		open.send(Command::NewTask {
-			project,
-			title: title.into(),
-			agent: Agent::Claude,
-		});
+		open.make_task(project, title, Agent::Claude);
 		let world = open.world(|world| world.tasks().any(|task| task.title == title));
 		world.tasks().find(|task| task.title == title).unwrap().id
 	}

@@ -76,7 +76,7 @@ pub fn window_buttons(cx: &App) -> impl IntoElement {
 }
 
 /// True while a screen is being compared with its drawing, which shows what macOS would draw.
-pub(crate) fn is_drawing(cx: &App) -> bool {
+pub fn is_drawing(cx: &App) -> bool {
 	#[cfg(feature = "sample")]
 	return cx.has_global::<crate::boards::Drawing>();
 	#[cfg(not(feature = "sample"))]

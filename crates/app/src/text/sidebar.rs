@@ -22,6 +22,19 @@ texts! {
 	close_task = "Mark as done" / "Dar por cerrada";
 	closed = "closed" / "cerrada";
 	undo = "Undo" / "Deshacer";
+	add_first = "Add the first one" / "Añadir el primero";
+	more_of(project: &str) = "More about {project}" / "Más de {project}";
+	rename = "Rename" / "Cambiar nombre";
+	move_up = "Move up" / "Subir";
+	move_down = "Move down" / "Bajar";
+	remove = "Take out of the sidebar" / "Quitar de la barra";
+	removed = "taken out" / "quitado de la barra";
+	no_folder = "no folder" / "sin carpeta";
+	nothing_waits = "Nothing waits for you" / "Nada te espera";
+	nothing_works = "Nothing is working" / "Nadie está trabajando";
+	computer_silent = "The computer does not answer" / "El PC no responde";
+	for_a_while(time: &str) = "for {time}" / "desde hace {time}";
+	try_computer = "Try" / "Probar";
 
 	needs_answer = "Has a question for you" / "Te pregunta algo";
 	needs_plan = "Approve the plan" / "Aprueba el plan";

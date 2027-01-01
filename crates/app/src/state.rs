@@ -2,13 +2,15 @@
 
 use std::{
 	collections::HashMap,
+	path::PathBuf,
 	sync::Arc,
 	time::{Duration, SystemTime},
 };
 
 use astreo_engine::{
-	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, Harnesses,
-	ProjectId, Pull, Settings, Task, TaskId, Update, Welcome, World, Writer,
+	Agents, Available, Bases, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure,
+	GitError, Harnesses, Project, ProjectId, Pull, Settings, Task, TaskId, Update, Welcome, World,
+	Writer,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 	terminal::Session,
@@ -19,6 +21,7 @@ use crate::{
 	backgrounds::Behind,
 	known_code::KnownCode,
 	reach::{AtReach, key_of_screen},
+	screens::adding::Adding,
 };
 
 /// The one place the views read from. A view subscribes to it and redraws only for the
@@ -53,8 +56,21 @@ pub struct AppState {
 	pub closed: Option<Arc<Task>>,
 	/// What can be looked for or brought into a message.
 	pub reach: AtReach,
-	/// The project of the last screen that was about one.
-	pub(crate) in_sight: Option<ProjectId>,
+	/// The project being taken out. It is not in `world` any more, and the engine does not know it
+	/// until it can't be brought back.
+	pub removed: Option<Arc<Project>>,
+	/// The world as the engine told it, with `removed`.
+	told: Arc<World>,
+	ready: bool,
+	/// Where a task starts when the person goes home.
+	home_project: Option<ProjectId>,
+	/// What is being written for each project, which is not a task yet.
+	drafts: HashMap<ProjectId, String>,
+	bases: HashMap<ProjectId, Result<Bases, GitError>>,
+	/// The agents of this computer, once the engine has looked.
+	pub available: Option<Arc<[Available]>>,
+	/// What is being said to add a project, when a bot does it.
+	pub adding: Option<Arc<Adding>>,
 	/// A newer version that runs the next time Astreo starts.
 	pub release: Option<Arc<str>>,
 	/// What the times on screen count from. It moves on its own.
@@ -82,6 +98,8 @@ pub enum Screen {
 	Bot(BotId),
 	/// Every picture that can go behind the window.
 	Backgrounds,
+	/// A project that is added by talking.
+	AddProject,
 	/// The first time, which takes the whole window.
 	Welcome,
 }
@@ -175,11 +193,34 @@ pub enum Changed {
 	Layout,
 	/// The times on screen are old.
 	Time,
+	/// Something about where a task starts: its project, what is being written, the branches or the
+	/// agents there are.
+	Start,
 	/// What is behind the window, or the small gallery to choose it.
 	Background,
 }
 
 impl EventEmitter<Changed> for AppState {}
+
+impl ProjectPage {
+	/// What opens with a click on a project: where its first task starts, while it has none.
+	pub fn first_of(project: &Project) -> Self {
+		if project.tasks.is_empty() {
+			Self::Tasks
+		} else {
+			Self::default()
+		}
+	}
+}
+
+fn is_in(world: &World, screen: Screen) -> bool {
+	match screen {
+		Screen::Task(task) => world.task(task).is_some(),
+		Screen::Project(project, _) => world.project(project).is_some(),
+		Screen::Bot(bot) => world.bot(bot).is_some(),
+		_ => true,
+	}
+}
 
 const TIME_MOVES: Duration = Duration::from_secs(20);
 const UNDO_LASTS: Duration = Duration::from_secs(8);
@@ -222,7 +263,14 @@ impl AppState {
 			failure: None,
 			closed: None,
 			reach: AtReach::default(),
-			in_sight: None,
+			removed: None,
+			told: Arc::default(),
+			ready: false,
+			home_project: None,
+			drafts: HashMap::new(),
+			bases: HashMap::new(),
+			available: None,
+			adding: None,
 			release: None,
 			now: SystemTime::now(),
 			behind: Behind::default(),
@@ -232,12 +280,9 @@ impl AppState {
 	pub(crate) fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
 		match update {
 			Update::World(world) => {
-				self.world = world;
-				if !self.exists(self.screen) {
-					self.open(Screen::Home, cx);
-				}
-				self.open_awaited(cx);
-				cx.emit(Changed::World);
+				self.told = world;
+				self.ready = true;
+				self.show_world(cx);
 			}
 			Update::Conversation(task, conversation) => {
 				self.conversations.insert(task, conversation);
@@ -256,6 +301,7 @@ impl AppState {
 				cx.emit(Changed::TasksPage(project));
 			}
 			Update::Desk(task, desk) => {
+				self.learn_models(task, &desk, cx);
 				self.desks.insert(task, desk);
 				cx.emit(Changed::Desk(task));
 			}
@@ -307,18 +353,97 @@ impl AppState {
 				self.failure = Some(failure);
 				cx.emit(Changed::Failure);
 			}
+			Update::Added(project) => self.show_added(project, cx),
+			Update::Started(task) => self.open(Screen::Task(task), cx),
+			Update::Drafts(drafts) => {
+				for (project, text) in drafts {
+					self.drafts.entry(project).or_insert(text);
+				}
+				cx.emit(Changed::Start);
+			}
+			Update::Bases(project, bases) => {
+				self.bases.insert(project, bases);
+				cx.emit(Changed::Start);
+			}
+			Update::Available(agents) => {
+				self.available = Some(agents);
+				cx.emit(Changed::Start);
+			}
 		}
+	}
+
+	/// Only an agent at work says which models it has. The next task can choose among them.
+	fn learn_models(&mut self, task: TaskId, desk: &Desk, cx: &mut Context<Self>) {
+		let agent = self.world.task(task).map(|task| task.agent);
+		let Some(available) = self.available.as_mut() else {
+			return;
+		};
+		let learns = |known: &Available| {
+			Some(known.agent) == agent && !desk.models.is_empty() && known.models != desk.models
+		};
+		if let Some(at) = available.iter().position(learns) {
+			Arc::make_mut(available)[at].models = desk.models.clone();
+			cx.emit(Changed::Start);
+		}
+	}
+
+	/// The last world told, without the project that is being taken out.
+	fn show_world(&mut self, cx: &mut Context<Self>) {
+		self.world = match &self.removed {
+			Some(removed) if self.told.project(removed.id).is_some() => {
+				let mut world = (*self.told).clone();
+				world.projects.retain(|project| project.id != removed.id);
+				Arc::new(world)
+			}
+			_ => self.told.clone(),
+		};
+		if !self.exists(self.screen) {
+			self.open(Screen::Home, cx);
+		}
+		self.open_awaited(cx);
+		cx.emit(Changed::World);
+	}
+
+	/// Goes to a folder that was just added, or to the project it already was.
+	fn show_added(&mut self, id: ProjectId, cx: &mut Context<Self>) {
+		// It was being taken out, and the person changed their mind.
+		if self.removed.take_if(|removed| removed.id == id).is_some() {
+			self.show_world(cx);
+		}
+		let Some(project) = self.world.project(id) else {
+			return;
+		};
+		match self.screen {
+			// It says by itself what comes after.
+			Screen::Welcome => {}
+			Screen::Home if self.world.projects.len() > 1 => self.start_in(id, cx),
+			_ => {
+				let page = ProjectPage::first_of(project);
+				self.open(Screen::Project(id, page), cx);
+			}
+		}
+	}
+
+	/// Whether the engine has told what there is. Before, an empty world means nothing.
+	pub fn is_ready(&self) -> bool {
+		self.ready
 	}
 
 	/// Whether what a screen is about is still there.
 	pub(crate) fn exists(&self, screen: Screen) -> bool {
-		match screen {
-			Screen::Task(task) => self.world.task(task).is_some(),
-			Screen::Project(project, _) => self.world.project(project).is_some(),
-			Screen::Bot(bot) => self.world.bots.iter().any(|known| known.id == bot),
-			Screen::Welcome => self.settings.welcome != Welcome::Done,
-			_ => true,
+		if screen == Screen::Welcome {
+			return self.settings.welcome != Welcome::Done;
 		}
+		is_in(&self.world, screen)
+	}
+
+	/// Whether it is there or can still be brought back.
+	pub(crate) fn may_come_back(&self, screen: Screen) -> bool {
+		is_in(&self.told, screen)
+			|| self
+				.closed
+				.as_ref()
+				.is_some_and(|task| screen == Screen::Task(task.id))
 	}
 
 	pub fn send(&self, command: Command) {
@@ -382,14 +507,67 @@ impl AppState {
 		if let Screen::Task(task) = screen {
 			self.send(Command::OpenTask(task));
 		}
+		if screen == Screen::Home
+			&& let Some(project) = self.project_on_screen()
+		{
+			self.home_project = Some(project);
+		}
 		if screen == Screen::Backgrounds {
 			self.behind.came_from = self.screen;
 		}
 		self.show_background_menu(false, cx);
 		self.screen = screen;
-		self.keep_in_sight(screen);
 		self.used(key_of_screen(screen));
 		cx.emit(Changed::Screen);
+	}
+
+	pub(crate) fn project_on_screen(&self) -> Option<ProjectId> {
+		match self.screen {
+			Screen::Task(task) => Some(self.world.task(task)?.project),
+			Screen::Project(project, _) => Some(project),
+			_ => None,
+		}
+	}
+
+	/// Goes where a task starts, with that project chosen.
+	pub fn start_in(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+		self.open(Screen::Home, cx);
+		self.home_project = Some(project);
+		cx.emit(Changed::Start);
+	}
+
+	/// The project a task starts in: the one the person chose or came from, or else the one where
+	/// something happened last.
+	pub fn home_project(&self) -> Option<&Arc<Project>> {
+		let last = |project: &Arc<Project>| project.tasks.iter().map(|task| task.changed_at).max();
+		self.home_project
+			.and_then(|id| self.world.project(id))
+			.or_else(|| {
+				// The first one wins when nothing has happened in any.
+				self.world.projects.iter().rev().max_by_key(|p| last(p))
+			})
+	}
+
+	pub fn draft(&self, project: ProjectId) -> &str {
+		self.drafts.get(&project).map_or("", String::as_str)
+	}
+
+	/// Keeps what is being written for a project, also when the app closes.
+	pub fn set_draft(&mut self, project: ProjectId, text: String) {
+		if self.draft(project) == text {
+			return;
+		}
+		if text.is_empty() {
+			self.drafts.remove(&project);
+		} else {
+			self.drafts.insert(project, text.clone());
+		}
+		self.send(Command::SetDraft { project, text });
+	}
+
+	/// The branches a task of a project can start from, once the engine has looked.
+	pub fn bases(&self, project: ProjectId) -> Option<&Result<Bases, GitError>> {
+		self.bases.get(&project)
 	}
 
 	/// Puts something over the screen, or takes away what there is.
@@ -407,8 +585,43 @@ impl AppState {
 		}
 	}
 
+	/// Adds a project by talking with the bot that does it, or else by choosing its folder.
+	pub fn add_project(&mut self, cx: &mut Context<Self>) {
+		if self.adding.is_some() {
+			self.open(Screen::AddProject, cx);
+		} else {
+			self.choose_project(cx);
+		}
+	}
+
 	/// Lets the person choose a folder of their computer to work in.
 	pub fn choose_project(&self, cx: &mut Context<Self>) {
+		Self::choose_folder(|path| Command::AddProject { path }, cx);
+	}
+
+	/// Adds the folders among `paths`, which were dropped on the window. Other files are for
+	/// whoever they are dropped on.
+	pub fn add_dropped(&self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+		// A disk that does not answer would stop the window.
+		let folders = cx.background_executor().spawn(async move {
+			paths
+				.into_iter()
+				.filter(|path| path.is_dir())
+				.collect::<Vec<_>>()
+		});
+		cx.spawn(async move |state, cx| {
+			let folders = folders.await;
+			state.update(cx, |state, _| state.send(Command::AddProjects(folders)))
+		})
+		.detach_and_log_err(cx);
+	}
+
+	/// Lets the person say where the folder of a project is now.
+	pub fn find_project(&self, project: ProjectId, cx: &mut Context<Self>) {
+		Self::choose_folder(move |path| Command::PointProject { project, path }, cx);
+	}
+
+	fn choose_folder(then: impl Fn(PathBuf) -> Command + 'static, cx: &mut Context<Self>) {
 		let chosen = cx.prompt_for_paths(PathPromptOptions {
 			files: false,
 			directories: true,
@@ -421,7 +634,7 @@ impl AppState {
 			};
 			state.update(cx, |state, _| {
 				for path in paths {
-					state.send(Command::AddProject { path });
+					state.send(then(path));
 				}
 			})
 		})
@@ -449,6 +662,8 @@ impl AppState {
 		let Some(task) = self.world.task(id).cloned() else {
 			return;
 		};
+		// There is one thing to undo at a time.
+		self.finish_removing(cx);
 		self.send(Command::CloseTask(id));
 		self.closed = Some(task.clone());
 		cx.emit(Changed::World);
@@ -464,10 +679,46 @@ impl AppState {
 		.detach_and_log_err(cx);
 	}
 
+	/// Brings back what was just closed or taken out.
 	pub fn undo_close(&mut self, cx: &mut Context<Self>) {
 		if self.closed.take().is_some() {
 			self.send(Command::UndoClose);
 			cx.emit(Changed::World);
+		} else if self.removed.take().is_some() {
+			self.show_world(cx);
+		}
+	}
+
+	/// Takes a project out of the list, with a while to think twice: with it goes all that was said
+	/// in its tasks. Its folder is not touched.
+	pub fn remove_project(&mut self, id: ProjectId, cx: &mut Context<Self>) {
+		let Some(project) = self.world.project(id).cloned() else {
+			return;
+		};
+		self.finish_removing(cx);
+		self.closed = None;
+		self.removed = Some(project);
+		self.show_world(cx);
+		cx.spawn(async move |state, cx| {
+			cx.background_executor().timer(UNDO_LASTS).await;
+			state.update(cx, |state, cx| {
+				if state.removed.as_ref().is_some_and(|last| last.id == id) {
+					state.finish_removing(cx);
+				}
+			})
+		})
+		.detach_and_log_err(cx);
+	}
+
+	fn finish_removing(&mut self, cx: &mut Context<Self>) {
+		if let Some(project) = self.removed.take() {
+			self.send(Command::RemoveProject(project.id));
+			self.drafts.remove(&project.id);
+			// Until the engine says it, the world is still the one with it.
+			let mut world = (*self.told).clone();
+			world.projects.retain(|known| known.id != project.id);
+			self.told = Arc::new(world);
+			self.show_world(cx);
 		}
 	}
 

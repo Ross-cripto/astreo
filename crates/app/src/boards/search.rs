@@ -177,7 +177,7 @@ fn search(text: &str, width: f32, now: SystemTime, window: &mut Window, cx: &mut
 		window,
 		cx,
 		move |state, window, cx| {
-			state.update(cx, |state, cx| state.start_task_in(ProjectId(1), cx));
+			state.update(cx, |state, cx| state.start_in(ProjectId(1), cx));
 			let view = cx.new(|cx| Search::new(state, window, cx));
 			view.update(cx, |search, cx| {
 				search.set_place(width, 24., cx);

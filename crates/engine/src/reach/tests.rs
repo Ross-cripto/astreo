@@ -31,11 +31,9 @@ impl Open {
 		});
 		let id = open.world(|world| !world.projects.is_empty()).projects[0].id;
 		for title in ["one", "two"] {
-			open.engine.send(Command::NewTask {
-				project: id,
-				title: title.into(),
-				agent: Agent::Claude,
-			});
+			let make = move |state: &mut State| state.make_task(id, title.into(), Agent::Claude);
+			let make = Message::Apply(Box::new(make));
+			open.engine.inbox.try_send(make).ok().unwrap();
 		}
 		open.world(|world| world.tasks().count() == 2);
 		open

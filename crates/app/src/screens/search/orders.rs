@@ -74,7 +74,7 @@ pub fn orders(
 		dispatch(IconName::Terminal, name, || Box::new(ShowTerminal));
 	}
 	if let Screen::Task(task) = state.screen
-		&& is_at_work(&state.desk(task).now)
+		&& is_at_work(&state.desk(task))
 		&& can(|| Box::new(StopAgent))
 	{
 		let name = text::stop_agent(cx).to_owned();
