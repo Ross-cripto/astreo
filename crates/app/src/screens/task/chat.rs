@@ -9,8 +9,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Command, Conversation, Entry, Preview, Question, Sent, Step, Task, TaskId, TaskState,
-	Work, plan::PlanState,
+	Command, Conversation, Entry, Preview, Question, Sent, Step, Task, TaskId, TaskState, Work,
+	plan::PlanState,
 };
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, MONO, Markdown, TextExt, Tone,
@@ -124,7 +124,8 @@ impl Chat {
 				_ => {}
 			}),
 		];
-		let plan = cx.new(|cx| PlanCard::new(task, state.clone(), false, cx));
+		let back = field.focus_handle(cx);
+		let plan = cx.new(|cx| PlanCard::new(task, state.clone(), back, false, cx));
 		let mut this = Self {
 			task,
 			state,
@@ -157,7 +158,8 @@ impl Chat {
 		let mut this = Self::new(task, state, window, cx);
 		this.beside = true;
 		let state = this.state.clone();
-		this.plan = cx.new(|cx| PlanCard::new(task, state, true, cx));
+		let back = this.field.focus_handle(cx);
+		this.plan = cx.new(|cx| PlanCard::new(task, state, back, true, cx));
 		this.seen = this.state.read(cx).world.task(task).cloned();
 		this.name_field(cx);
 		this

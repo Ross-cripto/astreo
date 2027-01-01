@@ -12,7 +12,8 @@ use astreo_ui::{
 	button, card, chip, done_ring, icon, icon_button, piece, rich,
 };
 use gpui::{
-	Context, Div, Entity, Focusable, Render, Role, Subscription, Window, div, prelude::*, px,
+	Context, Div, Entity, FocusHandle, Focusable, Render, Role, Subscription, Window, div,
+	prelude::*, px,
 };
 
 use super::write;
@@ -24,6 +25,8 @@ use crate::{
 pub struct PlanCard {
 	task: TaskId,
 	state: Entity<AppState>,
+	/// Where the keys go after writing about the plan.
+	back: FocusHandle,
 	plan: Option<Arc<Plan>>,
 	/// It is in one of the panes side by side, from where a change is asked for in the conversation.
 	beside: bool,
@@ -46,6 +49,7 @@ impl PlanCard {
 	pub fn new(
 		task: TaskId,
 		state: Entity<AppState>,
+		back: FocusHandle,
 		beside: bool,
 		cx: &mut Context<Self>,
 	) -> Self {
@@ -62,6 +66,7 @@ impl PlanCard {
 		Self {
 			task,
 			state,
+			back,
 			plan,
 			beside,
 			open: false,
@@ -104,14 +109,12 @@ impl PlanCard {
 		};
 		let field = write::field(placeholder.to_owned(), window, cx);
 		field.focus_handle(cx).focus(window, cx);
-		let subscription = cx.subscribe(&field, |this, _, event, cx| match event {
-			FieldEvent::Sent => this.send(cx),
-			FieldEvent::Cancelled => {
-				this.comment = None;
-				cx.notify();
-			}
-			_ => {}
-		});
+		let subscription =
+			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
+				FieldEvent::Sent => this.send(window, cx),
+				FieldEvent::Cancelled => this.stop_writing(window, cx),
+				_ => {}
+			});
 		self.comment = Some(Comment {
 			version,
 			part,
@@ -121,7 +124,13 @@ impl PlanCard {
 		cx.notify();
 	}
 
-	fn send(&mut self, cx: &mut Context<Self>) {
+	fn stop_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.comment = None;
+		self.back.focus(window, cx);
+		cx.notify();
+	}
+
+	fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(comment) = &self.comment else {
 			return;
 		};
@@ -137,8 +146,7 @@ impl PlanCard {
 		self.state
 			.read(cx)
 			.send(Command::Review(self.task, command));
-		self.comment = None;
-		cx.notify();
+		self.stop_writing(window, cx);
 	}
 
 	/// The comment being written, if it is about this.
@@ -147,11 +155,8 @@ impl PlanCard {
 			.comment
 			.as_ref()
 			.filter(|comment| (comment.version, comment.part) == (version, part))?;
-		let send = cx.listener(|this, _, _, cx| this.send(cx));
-		let cancel = cx.listener(|this, _, _, cx| {
-			this.comment = None;
-			cx.notify();
-		});
+		let send = cx.listener(|this, _, window, cx| this.send(window, cx));
+		let cancel = cx.listener(|this, _, window, cx| this.stop_writing(window, cx));
 		Some(write::writing(
 			&comment.field,
 			review::send(cx),
