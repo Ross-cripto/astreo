@@ -36,6 +36,8 @@ pub struct TaskScreen {
 	chat: Entity<Chat>,
 	panel: Entity<Panel>,
 	panel_open: bool,
+	/// The panel has the whole screen.
+	expanded: bool,
 	_subscriptions: [Subscription; 3],
 }
 
@@ -62,12 +64,21 @@ impl TaskScreen {
 				}
 				_ => {}
 			}),
-			cx.subscribe(&panel, |this, _, event, cx| match event {
-				PanelEvent::Moved => {
-					this.place_question(cx);
-					cx.notify();
-				}
-			}),
+			cx.subscribe_in(
+				&panel,
+				window,
+				|this, panel, event, window, cx| match event {
+					PanelEvent::Moved => {
+						let expanded = panel.read(cx).is_expanded(cx);
+						if this.expanded && !expanded {
+							this.chat.focus_handle(cx).focus(window, cx);
+						}
+						this.expanded = expanded;
+						this.place_question(cx);
+						cx.notify();
+					}
+				},
+			),
 			cx.subscribe(&chat, |this, _, event, cx| {
 				this.set_panel_open(true, cx);
 				this.panel.update(cx, |panel, cx| match event {
@@ -82,6 +93,7 @@ impl TaskScreen {
 			chat,
 			panel,
 			panel_open: true,
+			expanded: false,
 			_subscriptions: subscriptions,
 		};
 		this.place_question(cx);
@@ -119,45 +131,54 @@ impl TaskScreen {
 			(text::show_panel(cx), IconName::Panel)
 		};
 		let open = self.panel_open;
+		let bar = top_bar(&self.state)
+			.child(
+				div()
+					.flex_none()
+					.flex()
+					.items_center()
+					.gap(px(7.))
+					.text_color(theme.text_2)
+					.child(tile(look::tile(project.look), 18.))
+					.child(project.name.clone()),
+			)
+			.child(div().text_color(theme.text_3).child("/"))
+			.child(agent_mark(look::mark(task.agent), 15., false, cx))
+			.child(
+				div()
+					.min_w_0()
+					.truncate()
+					.weight(600.)
+					.child(task.title.clone()),
+			)
+			.children(
+				task.branch
+					.clone()
+					.map(|branch| branch_name(branch, cx).ml(px(6.))),
+			);
+		if open && self.expanded {
+			let smaller = icon_button("smaller", IconName::Collapse, text::smaller(cx))
+				.size(28., 15.)
+				.key("esc")
+				.hint(HintSide::Below, HintAlign::Right)
+				.on_click(cx.listener(|this, _, _, cx| {
+					this.panel
+						.update(cx, |panel, cx| panel.set_expanded(false, cx));
+				}));
+			return Some(bar.action(smaller));
+		}
 		Some(
-			top_bar(&self.state)
-				.child(
-					div()
-						.flex_none()
-						.flex()
-						.items_center()
-						.gap(px(7.))
-						.text_color(theme.text_2)
-						.child(tile(look::tile(project.look), 18.))
-						.child(project.name.clone()),
-				)
-				.child(div().text_color(theme.text_3).child("/"))
-				.child(agent_mark(look::mark(task.agent), 15., false, cx))
-				.child(
-					div()
-						.min_w_0()
-						.truncate()
-						.weight(600.)
-						.child(task.title.clone()),
-				)
-				.children(
-					task.branch
-						.clone()
-						.map(|branch| branch_name(branch, cx).ml(px(6.))),
-				)
-				.action(
-					icon_button("toggle-panel", glyph, name)
-						.size(28., 15.)
-						.over(theme.fill_2)
-						.hint(HintSide::Below, HintAlign::Right)
-						.on_click(
-							cx.listener(move |this, _, _, cx| this.set_panel_open(!open, cx)),
-						),
-				)
-				.action(
-					icon_button("more", IconName::More, text::more(cx))
-						.hint(HintSide::Below, HintAlign::Right),
-				),
+			bar.action(
+				icon_button("toggle-panel", glyph, name)
+					.size(28., 15.)
+					.over(theme.fill_2)
+					.hint(HintSide::Below, HintAlign::Right)
+					.on_click(cx.listener(move |this, _, _, cx| this.set_panel_open(!open, cx))),
+			)
+			.action(
+				icon_button("more", IconName::More, text::more(cx))
+					.hint(HintSide::Below, HintAlign::Right),
+			),
 		)
 	}
 }
@@ -165,7 +186,8 @@ impl TaskScreen {
 impl Render for TaskScreen {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let fill = StyleRefinement::default().size_full();
-		let expanded = self.panel_open && self.panel.read(cx).is_expanded();
+		let expanded = self.panel_open && self.expanded;
+		let alone = !self.state.read(cx).sidebar_open;
 		let side = |grow: f32| {
 			let mut side = div().min_w_0().h_full().flex_basis(px(0.)).flex_shrink_1();
 			side.style().flex_grow = Some(grow);
@@ -185,6 +207,7 @@ impl Render for TaskScreen {
 			.children(self.bar(cx))
 			.child(
 				panes()
+					.when(alone, |row| row.pl(px(6.)))
 					.when(!expanded, |row| {
 						row.child(side(1.).child(self.chat.clone().cached(fill.clone())))
 					})

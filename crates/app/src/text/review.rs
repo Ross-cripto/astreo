@@ -110,7 +110,6 @@ texts! {
 	cancel = "Cancel" / "Cancelar";
 	send = "Send" / "Enviar";
 
-	sent_notes[count] = "1 comment on the changes" | "{count} comments on the changes" / "1 comentario en los cambios" | "{count} comentarios en los cambios";
 	check_this = "Check what nobody has checked" / "Comprueba lo que está sin comprobar";
 	check_these = "Check" / "Comprueba";
 	plan_approved = "Go ahead with the plan" / "Adelante con el plan";

@@ -1,14 +1,16 @@
 //! The conversation with the agent of a task.
 
 use std::{
+	cell::Cell,
 	collections::{HashMap, HashSet},
 	path::PathBuf,
+	rc::Rc,
 	sync::Arc,
 };
 
 use astreo_engine::{
-	Command, Conversation, Entry, Preview, Question, Ready, Sent, Step, Task, TaskId,
-	TaskState, Work, plan::PlanState,
+	Command, Conversation, Entry, Preview, Question, Ready, Sent, Step, Task, TaskId, TaskState,
+	Work, plan::PlanState,
 };
 use astreo_ui::{
 	ActiveTheme, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, MONO,
@@ -16,10 +18,10 @@ use astreo_ui::{
 	done_ring, file_path, icon, icon_button, inline_code, pane, pill,
 };
 use gpui::{
-	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-	ListAlignment, ListState, Pixels, Render, Role, Stateful, Subscription, Window, canvas, div,
-	fill, img, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative, rgb,
-	size,
+	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
+	Focusable, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+	Render, Role, Stateful, Subscription, Window, canvas, div, fill, img, linear_color_stop,
+	linear_gradient, list, point, prelude::*, px, relative, rgb, size,
 };
 
 use super::{
@@ -57,6 +59,8 @@ pub struct Chat {
 	/// It is one of several open side by side, inside a pane of its own.
 	beside: bool,
 	plan: Entity<PlanCard>,
+	/// Where the ruler was last drawn.
+	ruler: Rc<Cell<Bounds<Pixels>>>,
 	/// The option of the open question the keyboard is on.
 	chosen: usize,
 	/// The task as it was last drawn, to tell whether the world changed it.
@@ -130,6 +134,7 @@ impl Chat {
 			question_in_panel: false,
 			beside: false,
 			plan,
+			ruler: Rc::default(),
 			chosen: 0,
 			seen: None,
 			field,
@@ -345,23 +350,20 @@ impl Chat {
 	fn sent(&self, index: usize, sent: &Sent, cx: &mut Context<Self>) -> Div {
 		let theme = cx.theme();
 		let quiet = || div().type_size(12., 18.).text_color(theme.text_2);
-		let content = match sent {
-			Sent::Approved => bubble_of(cx).child(review::plan_approved(cx)),
-			Sent::Check(names) if names.is_empty() => {
-				bubble_of(cx).child(review::check_this(cx))
-			}
-			Sent::Check(names) => bubble_of(cx)
-				.child(quiet().child(review::check_these(cx)))
-				.children(names.clone()),
-			Sent::Comment { part, text } => bubble_of(cx)
-				.children(part.clone().map(|part| quiet().child(part)))
-				.child(text.clone()),
-			Sent::Notes(notes) => {
-				bubble_of(cx)
-					.flex()
-					.flex_col()
-					.gap(px(8.))
-					.children(notes.iter().enumerate().map(|(note, sent)| {
+		let content =
+			match sent {
+				Sent::Approved => bubble_of(cx).child(review::plan_approved(cx)),
+				Sent::Check(names) if names.is_empty() => {
+					bubble_of(cx).child(review::check_this(cx))
+				}
+				Sent::Check(names) => bubble_of(cx)
+					.child(quiet().child(review::check_these(cx)))
+					.children(names.clone()),
+				Sent::Comment { part, text } => bubble_of(cx)
+					.children(part.clone().map(|part| quiet().child(part)))
+					.child(text.clone()),
+				Sent::Notes(notes) => bubble_of(cx).flex().flex_col().gap(px(8.)).children(
+					notes.iter().enumerate().map(|(note, sent)| {
 						let (path, (first, last)) = (sent.path.clone(), sent.lines);
 						let name = path.rsplit('/').next().unwrap_or(&path);
 						let lines = if first == last {
@@ -383,9 +385,9 @@ impl Chat {
 								cx.emit(ChatEvent::ReadChanges(Some(path.clone())));
 							}));
 						div().child(link).child(sent.text.clone())
-					}))
-			}
-		};
+					}),
+				),
+			};
 		at_the_right(content)
 	}
 
@@ -694,7 +696,7 @@ impl Chat {
 	}
 
 	/// Where the open question is in the conversation, on a scale at the right.
-	fn ruler(&self, cx: &App) -> impl IntoElement + use<> {
+	fn ruler(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
 		const MARKS: usize = 12;
 		let theme = cx.theme();
 		let (line, accent) = (theme.line_3, theme.accent);
@@ -702,8 +704,9 @@ impl Chat {
 		let asked = self.conversation.entries.iter().rposition(
 			|entry| matches!(&**entry, Entry::Question(asked) if asked.answer.is_none()),
 		);
-		canvas(
-			|_, _, _| (),
+		let place = self.ruler.clone();
+		let marks = canvas(
+			move |bounds, _, _| place.set(bounds),
 			move |bounds, _, window, _| {
 				let lit = asked
 					.map(|index| (place_in(&list, index) * (MARKS - 1) as f32).round() as usize);
@@ -724,9 +727,47 @@ impl Chat {
 		)
 		.absolute()
 		.right(px(7.))
-		.top(px(44.))
-		.bottom(px(150.))
-		.w(px(9.))
+		.top_0()
+		.bottom_0()
+		.w(px(9.));
+		div()
+			.absolute()
+			.right_0()
+			.top(px(44.))
+			.bottom(px(150.))
+			.w(px(20.))
+			.cursor_pointer()
+			.child(marks)
+			.on_mouse_down(
+				MouseButton::Left,
+				cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+					this.look_at(event.position.y, asked, cx);
+				}),
+			)
+			.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+				if event.dragging() {
+					this.look_at(event.position.y, None, cx);
+				}
+			}))
+	}
+
+	/// Goes to the part of the conversation that is at this height of the ruler, or to what the
+	/// mark there is of.
+	fn look_at(&mut self, y: Pixels, marked: Option<usize>, cx: &mut Context<Self>) {
+		let ruler = self.ruler.get();
+		let at = ((y - ruler.top()) / ruler.size.height.max(px(1.))).clamp(0., 1.);
+		let marked = marked.filter(|index| (place_in(&self.list, *index) - at).abs() < 0.05);
+		let (view, content) = (
+			self.list.viewport_bounds().size.height,
+			self.list.content_height(),
+		);
+		let top = match marked {
+			Some(index) => self.list.item_top(index) - view * 0.25,
+			None => content * at - view * 0.5,
+		};
+		let top = top.min(content - view).max(px(0.));
+		self.list.set_offset_from_scrollbar(point(px(0.), -top));
+		cx.notify();
 	}
 }
 

@@ -17,7 +17,8 @@ use std::sync::Arc;
 
 use astreo_ui::{ActiveTheme, Appearance, ShownHint, TextExt};
 use gpui::{
-	AnyView, App, AppContext, Context, Entity, Global, Render, Window, div, prelude::*, px,
+	AnyView, App, AppContext, Context, Entity, Focusable, Global, Render, Window, div, prelude::*,
+	px,
 };
 
 use crate::{
@@ -198,6 +199,36 @@ fn open(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
 
 fn review() -> Vec<Board> {
 	vec![
+		board("Cambios", |workspace, window, cx| {
+			let state = workspace.read(cx).state().clone();
+			let changes = state.read(cx).changes(sample::PDF);
+			let steps = changes.files.iter().find(|file| file.path == STEPS);
+			let review = Review {
+				notes: steps
+					.and_then(|file| sample::note(file))
+					.map(Arc::new)
+					.into_iter()
+					.collect(),
+				..review_at_hand(workspace, cx)
+			};
+			say_review(workspace, review, cx);
+			state.update(cx, |state, cx| {
+				if state.sidebar_open {
+					state.toggle_sidebar(cx);
+				}
+			});
+			let Some(screen) = workspace.read(cx).task(sample::PDF) else {
+				return;
+			};
+			let panel = screen.read(cx).panel().clone();
+			panel.update(cx, |panel, cx| panel.set_expanded(true, cx));
+			let view = panel.read(cx).changes().clone();
+			view.update(cx, |view, cx| {
+				view.show(STEPS, cx);
+				view.point_at(STEPS, 13, cx);
+			});
+			view.focus_handle(cx).focus(window, cx);
+		}),
 		board("Auditoria", |workspace, _, cx| {
 			show_audit(workspace, cx);
 			cx.set_global(ShownHint(
@@ -219,6 +250,9 @@ fn review() -> Vec<Board> {
 		},
 	]
 }
+
+/// The file that has a note in the drawings.
+const STEPS: &str = "src/receta/Pasos.tsx";
 
 fn show_audit(workspace: &Entity<Workspace>, cx: &mut App) -> Option<Entity<Panel>> {
 	let screen = workspace.read(cx).task(sample::PDF)?;

@@ -12,8 +12,8 @@ use astreo_engine::{
 	limits::Act,
 };
 use astreo_ui::{
-	ActiveTheme, HintAlign, HintSide, IconName, TextExt, Tone, agent_mark, badge, counts,
-	icon, icon_button, inline_code, piece, rich,
+	ActiveTheme, HintAlign, HintSide, IconName, TextExt, Tone, agent_mark, badge, counts, icon,
+	icon_button, inline_code, piece, rich,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, EventEmitter, Hsla, Render, Role, Subscription, Window,
@@ -379,9 +379,13 @@ impl AuditView {
 					),
 			)
 			.when(shown, |row| {
-				row.child(div().pb(px(6.)).children(runs.iter().enumerate().map(
-					|(index, run)| output_of(format!("{id} {index}"), run, cx),
-				)))
+				row.child(
+					div().pb(px(6.)).children(
+						runs.iter()
+							.enumerate()
+							.map(|(index, run)| output_of(format!("{id} {index}"), run, cx)),
+					),
+				)
 			})
 			.into_any_element()
 	}
@@ -840,8 +844,10 @@ fn inside(copy: &Path, name: &str) -> Option<PathBuf> {
 fn is_safe_to_open(file: &Path) -> bool {
 	let extension = file.extension().and_then(|extension| extension.to_str());
 	extension.is_some_and(|extension| {
-		["pdf", "png", "jpg", "jpeg", "gif", "webp", "txt", "md", "csv"]
-			.contains(&extension.to_lowercase().as_str())
+		[
+			"pdf", "png", "jpg", "jpeg", "gif", "webp", "txt", "md", "csv",
+		]
+		.contains(&extension.to_lowercase().as_str())
 	})
 }
 

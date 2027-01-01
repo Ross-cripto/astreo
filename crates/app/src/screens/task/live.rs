@@ -2,9 +2,7 @@
 //! code being written.
 
 use astreo_engine::{CodeText, Command, Question, TaskId};
-use astreo_ui::{
-	ActiveTheme, LineChange, TextExt, code_line, sheen,
-};
+use astreo_ui::{ActiveTheme, LineChange, TextExt, code_line, sheen};
 use gpui::{App, BoxShadow, Div, Entity, Hsla, Role, div, prelude::*, px};
 
 use crate::{AppState, look, text::board as words};

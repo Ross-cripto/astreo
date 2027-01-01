@@ -5,13 +5,13 @@ use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, dot, hint, icon_button, pane, progress_dashes,
 };
 use gpui::{
-	AnyElement, App, Context, Entity, EventEmitter, Render, Subscription, Window, div, prelude::*,
-	px,
+	AnyElement, App, Context, Entity, EventEmitter, Focusable, Render, Subscription, Window, div,
+	prelude::*, px,
 };
 
 use super::{
 	audit::{AuditEvent, AuditView},
-	changes::ChangesView,
+	changes::{ChangesEvent, ChangesView},
 };
 use crate::{AppState, Changed, text::task as text};
 
@@ -65,10 +65,9 @@ pub struct Panel {
 	task: TaskId,
 	state: Entity<AppState>,
 	view: PanelView,
-	expanded: bool,
 	changes: Entity<ChangesView>,
 	audit: Entity<AuditView>,
-	_subscriptions: [Subscription; 2],
+	_subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<PanelEvent> for Panel {}
@@ -81,6 +80,7 @@ impl Panel {
 		cx: &mut Context<Self>,
 	) -> Self {
 		let audit = cx.new(|cx| AuditView::new(task, state.clone(), cx));
+		let changes = cx.new(|cx| ChangesView::new(task, state.clone(), cx));
 		let subscriptions = [
 			cx.subscribe(&state, move |_, _, event, cx| match event {
 				Changed::Conversation(id) | Changed::Changes(id) | Changed::Review(id)
@@ -94,14 +94,16 @@ impl Panel {
 				let AuditEvent::Read(path) = event;
 				this.read(path.as_deref(), cx);
 			}),
+			cx.subscribe(&changes, |this: &mut Self, _, event, cx| match event {
+				ChangesEvent::Smaller => this.set_expanded(false, cx),
+			}),
 		];
 		Self {
-			changes: cx.new(|cx| ChangesView::new(task, state.clone(), cx)),
+			changes,
 			audit,
 			task,
 			state,
 			view: PanelView::default(),
-			expanded: false,
 			_subscriptions: subscriptions,
 		}
 	}
@@ -109,8 +111,16 @@ impl Panel {
 	pub fn show(&mut self, view: PanelView, cx: &mut Context<Self>) {
 		self.view = view;
 		if view != PanelView::Changes {
-			self.expanded = false;
+			self.set_expanded(false, cx);
 		}
+		cx.emit(PanelEvent::Moved);
+		cx.notify();
+	}
+
+	/// Gives the changes the whole window, or only the side of the conversation.
+	pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+		self.changes
+			.update(cx, |changes, cx| changes.set_wide(expanded, cx));
 		cx.emit(PanelEvent::Moved);
 		cx.notify();
 	}
@@ -118,7 +128,8 @@ impl Panel {
 	/// Shows the changes, from a file on if there is one.
 	pub fn read(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
 		if let Some(path) = path {
-			self.changes.update(cx, |changes, cx| changes.show(path, cx));
+			self.changes
+				.update(cx, |changes, cx| changes.show(path, cx));
 		}
 		self.show(PanelView::Changes, cx);
 	}
@@ -128,8 +139,13 @@ impl Panel {
 		&self.audit
 	}
 
-	pub fn is_expanded(&self) -> bool {
-		self.expanded
+	#[cfg(feature = "sample")]
+	pub fn changes(&self) -> &Entity<ChangesView> {
+		&self.changes
+	}
+
+	pub fn is_expanded(&self, cx: &App) -> bool {
+		self.changes.read(cx).is_wide()
 	}
 
 	/// Whether the person can read and answer the open question here.
@@ -146,7 +162,10 @@ impl Panel {
 		};
 		let unchecked = || {
 			let review = self.state.read(cx).review(self.task);
-			review.audit.as_ref().is_some_and(|audit| !audit.unchecked.is_empty())
+			review
+				.audit
+				.as_ref()
+				.is_some_and(|audit| !audit.unchecked.is_empty())
 		};
 		let attention = view == PanelView::Audit && !on && unchecked();
 		div()
@@ -173,11 +192,6 @@ impl Panel {
 		}
 		let changes = self.state.read(cx).changes(self.task);
 		let (read, total) = (changes.read(), changes.files.len());
-		let (glyph, name) = if self.expanded {
-			(IconName::Collapse, text::smaller(cx))
-		} else {
-			(IconName::Expand, text::full_screen(cx))
-		};
 		Some(
 			div()
 				.flex()
@@ -192,19 +206,18 @@ impl Panel {
 									.flex()
 									.items_center()
 									.h(px(24.))
-									.child(progress_dashes(read, total, cx)),
+									.child(progress_dashes(read, total, 14., cx)),
 							),
 					)
 				})
 				.child(
-					icon_button("expand", glyph, name)
+					icon_button("expand", IconName::Expand, text::full_screen(cx))
 						.size(26., 13.)
 						.radius(6.)
 						.hint(HintSide::Above, HintAlign::Right)
-						.on_click(cx.listener(|this, _, _, cx| {
-							this.expanded = !this.expanded;
-							cx.emit(PanelEvent::Moved);
-							cx.notify();
+						.on_click(cx.listener(|this, _, window, cx| {
+							this.changes.focus_handle(cx).focus(window, cx);
+							this.set_expanded(true, cx);
 						})),
 				)
 				.into_any_element(),
@@ -214,6 +227,9 @@ impl Panel {
 
 impl Render for Panel {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		if self.is_expanded(cx) {
+			return pane(true, cx).size_full().child(self.changes.clone());
+		}
 		let theme = cx.theme();
 		let tabs: Vec<_> = PanelView::ALL.map(|view| self.tab(view, cx)).into();
 		let bar = div()

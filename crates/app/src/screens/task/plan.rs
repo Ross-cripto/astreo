@@ -78,7 +78,8 @@ impl PlanCard {
 	}
 
 	pub fn waits(&self) -> bool {
-		self.plan().is_some_and(|plan| plan.state == PlanState::Waiting)
+		self.plan()
+			.is_some_and(|plan| plan.state == PlanState::Waiting)
 	}
 
 	pub fn approve(&self, cx: &mut Context<Self>) {
@@ -151,7 +152,13 @@ impl PlanCard {
 			this.comment = None;
 			cx.notify();
 		});
-		Some(write::writing(&comment.field, review::send(cx), send, cancel, cx))
+		Some(write::writing(
+			&comment.field,
+			review::send(cx),
+			send,
+			cancel,
+			cx,
+		))
 	}
 
 	fn head(&self, plan: &Plan, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -166,9 +173,10 @@ impl PlanCard {
 					.child(text::done_of(done, plan.parts.len(), cx))
 			})
 		} else {
-			let touches = plan.touches.iter().map(|delicate| {
-				chip(review::touches(*delicate, cx), Tone::Warning, cx)
-			});
+			let touches = plan
+				.touches
+				.iter()
+				.map(|delicate| chip(review::touches(*delicate, cx), Tone::Warning, cx));
 			Some(div().flex().gap(px(4.)).children(touches))
 		};
 		let head = div()
@@ -315,7 +323,11 @@ impl PlanCard {
 
 impl Render for PlanCard {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let Some(plan) = self.plan.clone().filter(|plan| plan.state != PlanState::Free) else {
+		let Some(plan) = self
+			.plan
+			.clone()
+			.filter(|plan| plan.state != PlanState::Free)
+		else {
 			return div();
 		};
 		let approved = plan.state == PlanState::Approved;

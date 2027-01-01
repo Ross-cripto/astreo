@@ -10,7 +10,10 @@ use super::{
 	BoardScreen,
 	items::{self, Item, Key},
 };
-use crate::{look, sidebar, text::{board as words, review}};
+use crate::{
+	look, sidebar,
+	text::{board as words, review},
+};
 
 /// What is said of a task, in the fewest words that tell what is going on.
 fn note(task: &Task, card: &Card, waits: bool, cx: &App) -> Option<String> {
