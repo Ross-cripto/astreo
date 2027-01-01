@@ -3,6 +3,7 @@
 mod audit;
 mod harness;
 mod plan;
+pub mod agents;
 mod project_code;
 mod project_history;
 mod project_summary;
@@ -44,6 +45,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		agents: agents::sample(now),
 	}
 }
 

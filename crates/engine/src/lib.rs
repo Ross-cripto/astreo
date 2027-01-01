@@ -7,6 +7,7 @@
 
 pub mod agent;
 pub mod audit;
+mod agents;
 mod changes;
 mod code;
 mod conversation;
@@ -26,6 +27,12 @@ pub mod terminal;
 mod world;
 
 pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
+pub use agents::{
+	AgentRequest, Agents, Face, Finding, FindingStatus, Found, Included, Installed, Listing,
+	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
+	Trial, TrialRow, compare,
+};
+pub use changes::{Changes, FileChange, LineChange, Row, RowLine};
 pub use code::{CodeText, Span, Token};
 pub use conversation::{
 	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
