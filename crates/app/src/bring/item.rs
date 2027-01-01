@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use astreo_engine::{
 	Agent, Brought, Changes, FileChange, Task,
-	reach::{AtHand, NameKind, ProjectFile, is_text},
+	reach::{AtHand, NameKind, ProjectFile, Who, is_text},
 };
 use astreo_ui::{
 	ActiveTheme, BotColor, BotShape, IconName, TextExt, agent_mark, bot, counts, icon, piece, rich,
@@ -58,7 +58,7 @@ impl Item {
 				return Some(Self::task(task, thing.key(), around, cx));
 			}
 			Thing::Bot(bot) => Brought::Bot {
-				id: Some(bot.id),
+				who: Who::Bot(bot.id),
 				name: bot.name.clone(),
 				purpose: bot.purpose.clone(),
 				shape: bot.shape,
@@ -116,15 +116,15 @@ impl Item {
 				)
 			}
 			Brought::Bot {
-				id,
+				who,
 				name,
 				purpose,
 				shape,
 				color,
 			} => {
-				let kind = match id {
-					Some(_) => text::a_bot(cx),
-					None => text::an_agent(cx),
+				let kind = match who {
+					Who::Bot(_) => text::a_bot(cx),
+					Who::Agent(_) => text::an_agent(cx),
 				};
 				(
 					Start::Bot(look::shape(*shape), *color),

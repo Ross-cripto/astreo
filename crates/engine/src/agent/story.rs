@@ -13,13 +13,14 @@ use agent_client_protocol_schema::v1::{
 use serde_json::Value;
 
 use super::{
+	ask::Shown,
 	lines::Lines,
 	live::Doing,
 	outcome::{failure, outcome, without_colours},
 };
 use crate::{
 	CodeLine, CodeText, Context, Conversation, Entry, Outcome, PlanStep, Question, QuestionId,
-	Step, Work,
+	Step, Work, Written,
 };
 
 /// Turns what the agent tells into the conversation.
@@ -227,11 +228,11 @@ impl Story {
 		!self.open.is_empty()
 	}
 
-	pub fn person(&mut self, text: String, files: Vec<PathBuf>) {
+	pub fn person(&mut self, text: Written, files: Vec<PathBuf>) {
 		self.count();
 		self.close_work();
 		if !text.is_empty() {
-			self.push(Entry::Person { text: text.into() });
+			self.push(Entry::Person { text });
 		}
 		if !files.is_empty() {
 			self.push(Entry::Files { paths: files });
@@ -250,12 +251,7 @@ impl Story {
 		}
 	}
 
-	pub fn ask(
-		&mut self,
-		text: String,
-		options: Vec<String>,
-		about: Option<CodeLine>,
-	) -> QuestionId {
+	pub fn ask(&mut self, shown: Shown, about: Option<CodeLine>) -> QuestionId {
 		self.count();
 		self.close_work();
 		let ids = self
@@ -269,8 +265,9 @@ impl Story {
 		let id = QuestionId(ids.max().unwrap_or_default() + 1);
 		self.push(Entry::Question(Question {
 			id,
-			text,
-			options,
+			text: shown.text,
+			options: shown.options,
+			details: shown.details,
 			about,
 			answer: None,
 		}));

@@ -4,7 +4,7 @@ pub mod orders;
 
 use std::{cmp::Reverse, rc::Rc, sync::Arc, time::SystemTime};
 
-use astreo_engine::{Command, Project, ProjectId, Reach, Task, TaskState, World};
+use astreo_engine::{Command, Project, ProjectId, Reach, Task, TaskState, World, reach::Beside};
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, IconName, TextExt, agent_mark,
 	field_actions::{Motion, Move},
@@ -38,6 +38,8 @@ pub struct Search {
 	opened: Option<Kind>,
 	/// Which of the rows that can be chosen.
 	chosen: usize,
+	/// Enter came before the answer to what is written.
+	is_hurried: bool,
 	scroll: ScrollHandle,
 	width: f32,
 	/// How far from the top of the window it is, so it does not move as it grows.
@@ -119,10 +121,10 @@ impl Search {
 				.type_size(16., 22.)
 		});
 		let subscriptions = [
-			cx.subscribe(&state, |this: &mut Self, _, event, cx| match event {
+			cx.subscribe_in(&state, window, |this, _, event, window, cx| match event {
 				Changed::World | Changed::Settings | Changed::Reach => {
 					this.known = None;
-					this.ask(cx);
+					this.ask(window, cx);
 				}
 				Changed::Time => cx.notify(),
 				_ => {}
@@ -130,7 +132,8 @@ impl Search {
 			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
 				FieldEvent::Changed => {
 					this.opened = None;
-					this.ask(cx);
+					this.is_hurried = false;
+					this.ask(window, cx);
 				}
 				FieldEvent::Sent => this.choose(window, cx),
 				_ => {}
@@ -150,17 +153,18 @@ impl Search {
 			rows: Vec::new(),
 			opened: None,
 			chosen: 0,
+			is_hurried: false,
 			scroll: ScrollHandle::new(),
 			width: 620.,
 			top: 120.,
 			_subscriptions: subscriptions,
 		};
-		this.ask(cx);
+		this.ask(window, cx);
 		this
 	}
 
 	/// Looks for what is written, out of this thread. What shows stays until the answer is here.
-	fn ask(&mut self, cx: &mut Context<Self>) {
+	fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let state = self.state.read(cx);
 		let text = self.field.read(cx).text();
 		let is_empty = text.trim().is_empty();
@@ -185,7 +189,7 @@ impl Search {
 			.iter()
 			.filter_map(|project| {
 				Some(Place {
-					shelf: state.reach.files(project.id)?,
+					shelf: state.reach.files(Beside::Project(project.id))?,
 					group: group_of(Kind::File),
 					pull: if in_sight == Some(project.id) {
 						HERE
@@ -216,13 +220,16 @@ impl Search {
 			};
 			Some((known, turn.find(&question)?))
 		});
-		cx.spawn(async move |this, cx| {
+		cx.spawn_in(window, async move |this, cx| {
 			let Some((known, groups)) = found.await else {
 				return;
 			};
-			this.update(cx, |this, cx| {
+			this.update_in(cx, |this, window, cx| {
 				this.known = Some(known);
 				this.answered(text, groups, cx);
+				if std::mem::take(&mut this.is_hurried) {
+					this.choose(window, cx);
+				}
 			})
 			.ok();
 		})
@@ -369,8 +376,9 @@ impl Search {
 	}
 
 	fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		// What shows may be what was found for the word before.
+		// What shows is what was found for the word before, so it is done when the answer is here.
 		if self.answer.to != self.field.read(cx).text() {
+			self.is_hurried = true;
 			return;
 		}
 		match self.chosen_row() {

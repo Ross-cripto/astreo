@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Called, Command, Conversation, Entry, Preview, Question, Ready, Said, Step, TaskId, Work,
-	Written, reach::Beside,
+	BoardCommand, Called, Command, Conversation, Entry, Preview, Question, Ready, Said, Step, Task,
+	TaskId, TaskState, Work, Written, reach::Beside,
 };
 use astreo_ui::{
 	ActiveTheme, BotColor, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName,
@@ -22,12 +22,17 @@ use gpui::{
 	size,
 };
 
-use super::{branch_name, changes::answers};
+use super::{
+	branch_name,
+	changes::answers,
+	halt::{self, is_at_work},
+	live,
+};
 use crate::{
 	AppState, Changed,
 	bring::{self, Bring, mention},
 	look,
-	text::{common, task as text},
+	text::{board as words, common, task as text},
 };
 
 pub struct Chat {
@@ -45,6 +50,12 @@ pub struct Chat {
 	alone: bool,
 	/// The open question is answered in the panel, under its line.
 	question_in_panel: bool,
+	/// It is one of several open side by side, inside a pane of its own.
+	beside: bool,
+	/// The option of the open question the keyboard is on.
+	chosen: usize,
+	/// The task as it was last drawn, to tell whether the world changed it.
+	seen: Option<Arc<Task>>,
 	/// What the person is writing. It stays there while they look at another task.
 	field: Entity<Field>,
 	bring: Entity<Bring>,
@@ -88,12 +99,22 @@ impl Chat {
 			}),
 			cx.subscribe(&state, move |this: &mut Self, _, event, cx| match event {
 				Changed::Conversation(id) if *id == task => this.load(cx),
-				Changed::World | Changed::Changes(_) => cx.notify(),
-				Changed::Settings => {
-					let placeholder = text::placeholder(cx);
-					this.field
-						.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+				Changed::World => {
+					this.name_field(cx);
+					let now = this.state.read(cx).world.task(this.task).cloned();
+					if !this.beside {
+						cx.notify();
+					} else if this.seen != now {
+						// The step in hand is marked only while the task works.
+						this.list.remeasure();
+						this.seen = now;
+						cx.notify();
+					}
 				}
+				Changed::Changes(id) if this.beside && *id != task => {}
+				Changed::Changes(_) => cx.notify(),
+				Changed::Desk(id) if *id == task => cx.notify(),
+				Changed::Settings => this.name_field(cx),
 				_ => {}
 			}),
 			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
@@ -111,6 +132,9 @@ impl Chat {
 			opened: HashSet::new(),
 			alone: false,
 			question_in_panel: false,
+			beside: false,
+			chosen: 0,
+			seen: None,
 			field,
 			bring,
 			is_going: false,
@@ -119,6 +143,86 @@ impl Chat {
 		};
 		this.load(cx);
 		this
+	}
+
+	/// The conversation as a piece of a pane that shows several tasks at once.
+	pub fn beside(
+		task: TaskId,
+		state: Entity<AppState>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let mut this = Self::new(task, state, window, cx);
+		this.beside = true;
+		this.seen = this.state.read(cx).world.task(task).cloned();
+		this.name_field(cx);
+		this
+	}
+
+	fn placeholder(&self, cx: &App) -> &'static str {
+		let works = |task: &Arc<Task>| matches!(task.state, TaskState::Working { .. });
+		if self.beside && self.state.read(cx).world.task(self.task).is_some_and(works) {
+			words::write_while_it_works(cx)
+		} else {
+			text::placeholder(cx)
+		}
+	}
+
+	fn name_field(&mut self, cx: &mut Context<Self>) {
+		let placeholder = self.placeholder(cx);
+		self.field
+			.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+	}
+
+	/// What waits for the person in this conversation and can be chosen with the keyboard: a plan,
+	/// or a question with its options explained.
+	fn asks(&self) -> Option<&Entry> {
+		self.conversation
+			.entries
+			.iter()
+			.rev()
+			.map(|entry| &**entry)
+			.find(|entry| match entry {
+				Entry::Proposal(proposal) => proposal.approved.is_none(),
+				Entry::Question(question) => {
+					question.answer.is_none() && !question.details.is_empty()
+				}
+				_ => false,
+			})
+	}
+
+	/// Moves to another option of the open question.
+	pub fn choose(&mut self, option: impl FnOnce(usize) -> usize, cx: &mut Context<Self>) {
+		let Some(Entry::Question(question)) = self.asks() else {
+			return;
+		};
+		let last = question.options.len().saturating_sub(1);
+		self.chosen = option(self.chosen).min(last);
+		self.list.remeasure();
+		cx.notify();
+	}
+
+	/// What enter does: approves the plan that waits, or answers with the option chosen.
+	pub fn confirm(&mut self, cx: &mut Context<Self>) {
+		let task = self.task;
+		let command = match self.asks() {
+			Some(Entry::Proposal(_)) => Command::Board(BoardCommand::Decide {
+				task,
+				approve: true,
+			}),
+			Some(Entry::Question(question)) => {
+				let Some(option) = question.options.get(self.chosen) else {
+					return;
+				};
+				Command::Answer {
+					task,
+					question: question.id,
+					text: option.clone(),
+				}
+			}
+			_ => return,
+		};
+		self.state.read(cx).send(command);
 	}
 
 	fn load(&mut self, cx: &mut Context<Self>) {
@@ -191,6 +295,12 @@ impl Chat {
 			Entry::Agent { text } => self.said((index, 0), text, cx).into_any_element(),
 			Entry::Called(called) => self.called(index, called, cx).into_any_element(),
 			Entry::Work(work) => self.work(index, work, cx),
+			Entry::Proposal(proposal) => {
+				live::proposal(self.task, proposal, self.beside, &self.state, cx).into_any_element()
+			}
+			Entry::Question(question) if !question.details.is_empty() => {
+				live::options(self.task, question, self.chosen, &self.state, cx).into_any_element()
+			}
 			Entry::Result { name, previews } => result(name, previews, cx).into_any_element(),
 			Entry::Question(question) => self.question(question, cx).into_any_element(),
 		};
@@ -203,6 +313,14 @@ impl Chat {
 		if self.is_framed {
 			row.pl(px(54.))
 				.pr(px(28.))
+				.child(content)
+				.into_any_element()
+		} else if self.beside {
+			let last = index + 1 == self.conversation.entries.len();
+			row.when(index > 0, |row| row.pt(px(13.)))
+				.when(last, |row| row.pb(px(4.)))
+				.pl(px(if has_face { 54. } else { 16. }))
+				.pr(px(20.))
 				.child(content)
 				.into_any_element()
 		} else if self.alone {
@@ -267,6 +385,21 @@ impl Chat {
 	/// What the agent did in one go, in a line that opens.
 	fn work(&self, index: usize, work: &Work, cx: &mut Context<Self>) -> AnyElement {
 		let theme = cx.theme();
+		let working = self
+			.state
+			.read(cx)
+			.world
+			.task(self.task)
+			.is_some_and(|task| matches!(task.state, TaskState::Working { .. }));
+		// Work still going on shows its steps, and has no time to sum up.
+		if work.seconds == 0 {
+			return div()
+				.flex()
+				.flex_col()
+				.gap(px(2.))
+				.children(work.steps.iter().map(|step| step_row(step, working, cx)))
+				.into_any_element();
+		}
 		let open = self.opened.contains(&index);
 		let chevron = if open {
 			IconName::ChevronDown
@@ -316,7 +449,7 @@ impl Chat {
 						.pt(px(4.))
 						.pb(px(2.))
 						.pl(px(5.))
-						.children(work.steps.iter().map(|step| step_row(step, cx))),
+						.children(work.steps.iter().map(|step| step_row(step, working, cx))),
 				)
 			})
 			.into_any_element()
@@ -449,6 +582,14 @@ impl Chat {
 		.pt(px(14.))
 	}
 
+	/// Why the agent is not working, if something is in the way.
+	fn halted(&self, cx: &App) -> Option<Div> {
+		let state = self.state.read(cx);
+		let agent = state.world.task(self.task)?.agent;
+		let row = halt::row(self.task, agent, &state.desk(self.task), &self.state, cx)?;
+		Some(self.column(row).pt(px(14.)))
+	}
+
 	/// What sits under the conversation, as wide as it reads well.
 	fn column(&self, content: Div) -> Div {
 		let row = div().flex_none();
@@ -470,14 +611,19 @@ impl Chat {
 		let changed = state.changes(self.task).files.len();
 		let agent = task.as_ref().map(|task| task.agent).unwrap_or_default();
 		let context = self.conversation.context;
-		let branch = task.and_then(|task| task.branch.clone()).map(|branch| {
-			branch_name(branch, cx).when(changed > 0, |branch| {
-				branch.child(div().text_color(theme.ok_ink).child(format!("+{changed}")))
-			})
-		});
+		let branch = task
+			.as_ref()
+			.and_then(|task| task.branch.clone())
+			.map(|branch| {
+				branch_name(branch, cx).when(changed > 0, |branch| {
+					branch.child(div().text_color(theme.ok_ink).child(format!("+{changed}")))
+				})
+			});
 		let mark = agent_mark(look::mark(agent), 13., false, cx).into_any_element();
 		let model = self.conversation.model.clone();
-		let writer = composer(text::placeholder(cx))
+		// What is written while it works is sent, and with nothing written it can be stopped.
+		let stops = is_at_work(&state.desk(self.task).now) && self.field.read(cx).text().is_empty();
+		let writer = composer(self.placeholder(cx))
 			.field(&self.field)
 			.when(context.total > 0 && !self.is_framed, |composer| {
 				composer.context(context.share(), common::thousands(context.total))
@@ -488,18 +634,23 @@ impl Chat {
 			.children(branch.filter(|_| !self.is_framed))
 			.action(bring::button(&self.bring, cx))
 			.action(
-				icon_button("dictate", IconName::Microphone, text::dictate(cx))
-					.size(30., 14.)
-					.hint(HintSide::Above, HintAlign::Right),
-			)
-			.action(
-				icon_button("send", IconName::Enter, text::send(cx))
-					.size(30., 14.)
-					.radius(15.)
-					.background(theme.fill_3)
-					.color(theme.text_1)
-					.hint(HintSide::Above, HintAlign::Right)
-					.on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
+				if stops {
+					icon_button("stop", IconName::Stop, text::stop(cx)).key("esc")
+				} else {
+					icon_button("send", IconName::Enter, text::send(cx))
+				}
+				.size(30., 14.)
+				.radius(15.)
+				.background(theme.fill_3)
+				.color(theme.text_1)
+				.hint(HintSide::Above, HintAlign::Right)
+				.on_click(cx.listener(move |this, _, window, cx| {
+					if stops {
+						this.state.read(cx).send(Command::Stop(this.task));
+					} else {
+						this.say(window, cx);
+					}
+				})),
 			);
 		let (above, below) = match (self.bring.read(cx).is_open(), self.is_framed) {
 			(true, _) => (8., if self.is_framed { 22. } else { 14. }),
@@ -603,15 +754,21 @@ fn place_in(list: &ListState, index: usize) -> f32 {
 
 impl Render for Chat {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let menu = self.bring.clone();
+		// Side by side, the pane and its bar are of the screen that holds it, and what the person
+		// is asked takes the place of the writer.
+		let root = if self.beside {
+			div().size_full().min_h_0().flex().flex_col()
+		} else {
+			pane(true, cx).size_full()
+		};
+		let writes = !self.beside || self.asks().is_none();
 		let menu = self
-			.column(div().min_h_0().flex().flex_col().child(menu))
+			.column(div().min_h_0().flex().flex_col().child(self.bring.clone()))
 			.flex_shrink_1()
 			.min_h_0()
 			.flex()
 			.flex_col();
-		bring::takes_files(pane(true, cx), &self.bring)
-			.size_full()
+		bring::takes_files(root, &self.bring)
 			.children(self.frame(cx).filter(|_| self.is_framed))
 			.child(
 				list(
@@ -626,18 +783,20 @@ impl Render for Chat {
 				.flex_1()
 				.min_h_0(),
 			)
-			.when(!self.is_framed, |pane| {
-				pane.child(self.ruler(cx))
-					.children(self.conversation.ready.map(|ready| self.ready(ready, cx)))
+			.when(!self.beside && !self.is_framed, |chat| {
+				chat.child(self.ruler(cx))
 			})
-			.child(menu)
-			.child(self.writer(cx))
+			.children(self.halted(cx))
+			.when(!self.beside && !self.is_framed, |chat| {
+				chat.children(self.conversation.ready.map(|ready| self.ready(ready, cx)))
+			})
+			.when(writes, |chat| chat.child(menu).child(self.writer(cx)))
 	}
 }
 
 /// What the person said. `is_airy` when it has the whole width of a column.
 fn bubble(said: &Written, is_airy: bool, cx: &App) -> Div {
-	let has_brought = mention::has_brought(said);
+	let has_brought = said.has_brought();
 	// The boxes of what was brought need room between the lines.
 	let line = if has_brought || is_airy { 25. } else { 20. };
 	let content = if has_brought {
@@ -709,7 +868,8 @@ fn attached(paths: &[PathBuf], cx: &App) -> Div {
 }
 
 /// One thing the agent did: what, on what, and how it went.
-fn step_row(step: &Step, cx: &App) -> AnyElement {
+/// `working` is whether the task is at it now, which marks the step of its plan in hand.
+fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 	let theme = cx.theme();
 	let row = |glyph: IconName, color, name: &'static str| {
 		div()
@@ -753,9 +913,14 @@ fn step_row(step: &Step, cx: &App) -> AnyElement {
 						.py(px(2.))
 						.border_l_1()
 						.border_color(theme.line_2)
-						.children(steps.iter().map(|step| {
+						.children(steps.iter().enumerate().map(|(index, step)| {
+							let current = working
+								&& !step.done
+								&& steps[..index].iter().all(|step| step.done);
 							let ring = if step.done {
 								done_ring(cx).into_any_element()
+							} else if current {
+								live::current_ring(cx).into_any_element()
 							} else {
 								div()
 									.flex_none()
@@ -770,7 +935,7 @@ fn step_row(step: &Step, cx: &App) -> AnyElement {
 								.items_center()
 								.gap(px(8.))
 								.h(px(24.))
-								.text_color(theme.text_3)
+								.text_color(if current { theme.text_1 } else { theme.text_3 })
 								.child(ring)
 								.child(step.text.clone())
 						})),
@@ -856,6 +1021,56 @@ fn step_row(step: &Step, cx: &App) -> AnyElement {
 					.child(common::seconds(*seconds, cx)),
 			)
 			.into_any_element(),
+		Step::Search {
+			query,
+			places,
+			files,
+			seconds,
+		} => row(IconName::Search, theme.text_3, words::search(cx))
+			.child(inline_code(query.clone(), 12.5, cx).min_w_0().truncate())
+			.child(
+				div()
+					.min_w_0()
+					.truncate()
+					.text_color(theme.text_3)
+					.child(words::places(*places, *files, cx)),
+			)
+			.child(tail().child(common::seconds(*seconds, cx)))
+			.into_any_element(),
+		Step::Tests {
+			line,
+			passed,
+			failed,
+			seconds,
+		} => row(IconName::Terminal, theme.text_3, text::terminal(cx))
+			.child(inline_code(line.clone(), 12.5, cx).min_w_0().truncate())
+			.child(
+				tail()
+					.when(*failed > 0, |tail| {
+						tail.child(chip(words::failed(*failed, cx), Tone::Bad, cx))
+					})
+					.child(chip(words::passed(*passed, cx), Tone::Good, cx))
+					// A test run takes whole seconds more often than not.
+					.child(if seconds.fract() == 0. {
+						common::lasted(*seconds as u64, cx)
+					} else {
+						common::seconds(*seconds, cx)
+					}),
+			)
+			.into_any_element(),
+		Step::Writing { path, added, lines } => {
+			let (folder, name) = path.split_at(path.rfind('/').map_or(0, |at| at + 1));
+			let head = row(IconName::Pencil, theme.text_3, text::edit(cx))
+				.child(file_path(folder, name, cx))
+				.child(tail().child(live::writing(*added, cx)));
+			div()
+				.flex()
+				.flex_col()
+				.gap(px(13.))
+				.child(head)
+				.child(live::written(lines, cx))
+				.into_any_element()
+		}
 		Step::Stopped { line } => row(IconName::Shield, theme.bad_ink, text::limit(cx))
 			.child(inline_code(line.clone(), 12.5, cx).min_w_0().truncate())
 			.child(tail().child(chip(text::stopped(cx), Tone::Bad, cx)))

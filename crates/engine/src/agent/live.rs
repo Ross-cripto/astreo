@@ -1,8 +1,10 @@
 use std::{path::PathBuf, sync::Arc};
 
-use crate::{Agent, Conversation, QuestionId};
+use serde::{Deserialize, Serialize};
 
-use super::Trouble;
+use crate::{Agent, Conversation, QuestionId, Written, reach::Source};
+
+use super::{Attachment, Trouble};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,7 +109,8 @@ pub enum Choice {
 }
 
 /// How much it does without asking.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
 	/// Everything: what it cannot do is what the box does not let it. Without a box it is
 	/// [`Mode::Careful`].
@@ -141,4 +144,26 @@ pub struct Start {
 	pub session: Option<Arc<str>>,
 	/// What was said the last time.
 	pub conversation: Arc<Conversation>,
+	/// What the person answered since then to questions of the conversation.
+	pub answered: Vec<(QuestionId, String)>,
+	/// What the person said since then, which is not in the conversation. It gets it first.
+	pub said: Vec<Told>,
+}
+
+/// What the person says to an agent.
+#[derive(Clone, Debug, Default)]
+pub struct Told {
+	pub written: Written,
+	/// Where what they brought into it is. It is read when it is said.
+	pub source: Source,
+	pub attachments: Vec<Attachment>,
+}
+
+impl From<&str> for Told {
+	fn from(text: &str) -> Self {
+		Self {
+			written: text.into(),
+			..Self::default()
+		}
+	}
 }

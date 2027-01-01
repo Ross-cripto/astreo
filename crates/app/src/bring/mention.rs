@@ -52,11 +52,6 @@ fn lines(first: u32, last: u32, cx: &App) -> String {
 	}
 }
 
-pub fn has_brought(written: &Written) -> bool {
-	let mut parts = written.parts().iter();
-	parts.any(|part| matches!(part, Part::Brought(_)))
-}
-
 /// The text of a message, without what was brought.
 pub fn text_of(written: &Written) -> String {
 	let parts = written.parts().iter().map(|part| match part {

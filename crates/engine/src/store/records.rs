@@ -14,7 +14,8 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::{Ids, Settings, StoreError};
 use crate::{
-	Bot, BotId, Conversation, FileChange, Project, ProjectId, Row as ChangeRow, Task, TaskId, World,
+	Bot, BotId, Conversation, FileChange, Project, ProjectId, Row as ChangeRow, Task, TaskId,
+	World, desk::Kept,
 };
 
 fn to_json(value: &impl Serialize) -> String {
@@ -40,30 +41,6 @@ fn time(stamp: i64) -> SystemTime {
 	UNIX_EPOCH + Duration::from_nanos(stamp.max(0) as u64)
 }
 
-/// A task, from its columns in the order that [`world`] asks for them.
-fn task(row: &Row) -> rusqlite::Result<Arc<Task>> {
-	Ok(Arc::new(Task {
-		id: TaskId(row.get(0)?),
-		project: ProjectId(row.get(1)?),
-		title: row.get(2)?,
-		agent: from_json(row, 3)?,
-		state: from_json(row, 4)?,
-		changed_at: time(row.get(5)?),
-		branch: row.get(6)?,
-	}))
-}
-
-/// The last closed goes last.
-pub(super) fn closed_tasks(db: &Connection) -> Result<Vec<Arc<Task>>, StoreError> {
-	Ok(db
-		.prepare(
-			"SELECT id, project, title, agent, state, changed_at, branch FROM tasks
-			WHERE closed_at IS NOT NULL ORDER BY closed_at, id",
-		)?
-		.query_map([], task)?
-		.collect::<Result<_, _>>()?)
-}
-
 pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 	let mut tasks: HashMap<ProjectId, Vec<Arc<Task>>> = HashMap::new();
 	let mut query = db.prepare(
@@ -72,8 +49,16 @@ pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 	)?;
 	let mut rows = query.query([])?;
 	while let Some(row) = rows.next()? {
-		let task = task(row)?;
-		tasks.entry(task.project).or_default().push(task);
+		let project = ProjectId(row.get(1)?);
+		tasks.entry(project).or_default().push(Arc::new(Task {
+			id: TaskId(row.get(0)?),
+			project,
+			title: row.get(2)?,
+			agent: from_json(row, 3)?,
+			state: from_json(row, 4)?,
+			changed_at: time(row.get(5)?),
+			branch: row.get(6)?,
+		}));
 	}
 
 	let projects = db
@@ -244,6 +229,23 @@ pub(super) fn task_exists(db: &Connection, task: TaskId) -> Result<bool, StoreEr
 	Ok(db
 		.prepare_cached("SELECT 1 FROM tasks WHERE id = ?1")?
 		.exists([task.0])?)
+}
+
+pub(super) fn place(db: &Connection, task: TaskId) -> Result<Kept, StoreError> {
+	let kept = db
+		.prepare_cached("SELECT content FROM places WHERE task = ?1")?
+		.query_row([task.0], |row| from_json(row, 0))
+		.optional()?;
+	Ok(kept.unwrap_or_default())
+}
+
+pub(super) fn save_place(db: &Connection, task: TaskId, kept: &Kept) -> Result<(), StoreError> {
+	db.prepare_cached(
+		"INSERT INTO places (task, content) VALUES (?1, ?2)
+			ON CONFLICT (task) DO UPDATE SET content = excluded.content",
+	)?
+	.execute(params![task.0, to_json(kept)])?;
+	Ok(())
 }
 
 /// What is stored of a task's conversation, which is empty if nothing was ever said.

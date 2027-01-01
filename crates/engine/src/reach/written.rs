@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BotId, BotShape, TaskId};
+use crate::{BotId, BotShape, SpecialistId, TaskId};
 
 /// What the person wrote, with what they brought into it kept as what it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -48,10 +48,10 @@ pub enum Brought {
 		id: TaskId,
 		title: String,
 	},
-	/// A bot of the person or, without an `id`, an agent for one job. How it looks is kept, because
-	/// the message is still there when the bot is not.
+	/// Somebody who is called to help. How they look is kept, because the message is still there when
+	/// they are not.
 	Bot {
-		id: Option<BotId>,
+		who: Who,
 		name: String,
 		purpose: String,
 		shape: BotShape,
@@ -66,6 +66,15 @@ pub enum Brought {
 		path: PathBuf,
 		name: String,
 	},
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Who {
+	/// A bot of the person.
+	Bot(BotId),
+	/// An agent for one job.
+	Agent(SpecialistId),
 }
 
 impl Brought {
@@ -147,6 +156,10 @@ impl Written {
 		self.0
 			.retain(|part| !matches!(part, Part::Text(text) if text.is_empty()));
 		self
+	}
+
+	pub fn has_brought(&self) -> bool {
+		self.0.iter().any(|part| matches!(part, Part::Brought(_)))
 	}
 
 	pub fn is_empty(&self) -> bool {

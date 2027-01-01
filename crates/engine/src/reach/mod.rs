@@ -14,9 +14,9 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::SystemTime};
 
 pub use copies::{CopyFailure, Dropped};
 pub use files::{ProjectFile, is_text};
-pub use hand::{Found, Handed, MOST_OF_ALL, MOST_OF_ONE, Place, hand, is_address};
+pub use hand::{Found, Handed, MOST_OF_ALL, MOST_OF_ONE, Source, hand, is_address};
 pub use lately::Lately;
-pub use written::{Brought, Part, Written};
+pub use written::{Brought, Part, Who, Written};
 
 pub use crate::syntax::{NameKind, Named};
 use crate::{
@@ -51,8 +51,6 @@ pub enum Reach {
 		ticket: u64,
 		what: Dropped,
 	},
-	/// Put a closed task in its project again.
-	Reopen(TaskId),
 	/// The person just used something. What it is called is up to the window.
 	Used(String),
 }
@@ -63,7 +61,8 @@ pub enum Reached {
 	Lately(Arc<Lately>),
 	/// The closed tasks of every project, the last closed first.
 	Closed(Arc<[Arc<Task>]>),
-	Files(ProjectId, Arc<[ProjectFile]>),
+	/// The files of a project, or those a task has in its own copy of it.
+	Files(Beside, Arc<[ProjectFile]>),
 	AtHand(TaskId, Arc<AtHand>),
 	/// There are none when the file is not text or it is gone.
 	Lines {
@@ -109,8 +108,8 @@ impl State {
 					self.reach.lately.clone().unwrap_or_default(),
 				)));
 				self.tell_closed();
-				for (project, files) in &self.data.files {
-					self.tell_reached(Reached::Files(*project, files.clone()));
+				for (beside, files) in &self.data.files {
+					self.tell_reached(Reached::Files(*beside, files.clone()));
 				}
 				self.read_every_project(first);
 			}
@@ -165,7 +164,6 @@ impl State {
 					},
 				);
 			}
-			Reach::Reopen(task) => self.reopen(task),
 			Reach::Used(thing) => {
 				self.load_lately();
 				let now = SystemTime::now();
@@ -201,7 +199,12 @@ impl State {
 
 	fn tell_closed(&self) {
 		self.tell_reached(Reached::Closed(
-			self.data.closed.iter().rev().cloned().collect(),
+			self.data
+				.board
+				.closed
+				.iter()
+				.map(|closed| closed.task.clone())
+				.collect(),
 		));
 	}
 
@@ -223,7 +226,8 @@ impl State {
 					let Some(files) = files::list(&folder) else {
 						continue;
 					};
-					if !back.apply(move |state| state.found_files(project, files)) {
+					let beside = Beside::Project(project);
+					if !back.apply(move |state| state.found_files(beside, files)) {
 						return;
 					}
 				}
@@ -232,24 +236,32 @@ impl State {
 		);
 	}
 
-	fn found_files(&mut self, project: ProjectId, files: Vec<ProjectFile>) {
-		let known = self.data.files.get(&project);
-		if known.is_some_and(|known| **known == *files)
-			|| self.data.world.project(project).is_none()
-		{
+	fn found_files(&mut self, beside: Beside, files: Vec<ProjectFile>) {
+		let known = self.data.files.get(&beside);
+		let is_there = match beside {
+			Beside::Project(project) => self.data.world.project(project).is_some(),
+			Beside::Task(task) => self.data.world.task(task).is_some(),
+			Beside::Nothing => false,
+		};
+		if !is_there || known.is_some_and(|known| **known == *files) {
 			return;
 		}
 		let files: Arc<[ProjectFile]> = files.into();
-		self.data.files.insert(project, files.clone());
-		self.tell_reached(Reached::Files(project, files));
+		self.data.files.insert(beside, files.clone());
+		self.tell_reached(Reached::Files(beside, files));
 	}
 
 	fn gather(&mut self, task: TaskId) {
-		let Some(folder) = self.folder_of(task) else {
-			return;
-		};
 		let Some(project) = self.data.world.task(task).map(|task| task.project) else {
 			return;
+		};
+		// The files of its copy are its own; without one, they are those of the project.
+		let (beside, folder) = match self.copy_of(task) {
+			Some(copy) => (Beside::Task(task), copy),
+			None => match self.folder_beside(Beside::Project(project)) {
+				Some(folder) => (Beside::Project(project), folder),
+				None => return,
+			},
 		};
 		let changed: Vec<String> = self
 			.data
@@ -265,7 +277,7 @@ impl State {
 			"gather",
 			move || {
 				let files = files::list(&folder)?;
-				back.apply(move |state| state.found_files(project, files));
+				back.apply(move |state| state.found_files(beside, files));
 				let names = |path| match read_file(&folder, None, path) {
 					Ok(Content::Text { text, .. }) => syntax::names(path, &text),
 					_ => Vec::new(),
@@ -290,7 +302,7 @@ impl State {
 		);
 	}
 
-	fn folder_beside(&self, beside: Beside) -> Option<PathBuf> {
+	fn folder_beside(&mut self, beside: Beside) -> Option<PathBuf> {
 		match beside {
 			Beside::Task(task) => self.folder_of(task),
 			Beside::Project(project) => Some(self.data.world.project(project)?.path.clone()),
@@ -298,8 +310,11 @@ impl State {
 		}
 	}
 
-	/// Where the files of a task are.
-	fn folder_of(&self, task: TaskId) -> Option<PathBuf> {
+	/// Where the files of a task are: in its copy, or in its project while it has none.
+	fn folder_of(&mut self, task: TaskId) -> Option<PathBuf> {
+		if let Some(copy) = self.copy_of(task) {
+			return Some(copy);
+		}
 		let world = &self.data.world;
 		let project = world.project(world.task(task)?.project)?;
 		Some(project.path.clone())
@@ -324,31 +339,42 @@ impl State {
 			.join("brought")
 	}
 
-	/// What is needed to tell an agent what a message holds: in a thread of work, [`Place::hand`]
-	/// turns it into what [`Session::say`](crate::agent::Session::say) takes.
-	#[allow(dead_code)]
-	pub(crate) fn place(&mut self, task: TaskId, written: &Written) -> Option<Place> {
-		let folder = self.folder_of(task)?;
-		let mut tasks = HashMap::new();
+	/// Where what a message of a task brings is, for the thread that hands it to the agent.
+	pub(crate) fn source_of(&mut self, task: TaskId, written: &Written) -> Source {
+		let (mut tasks, mut agents) = (HashMap::new(), HashMap::new());
 		for part in written.parts() {
-			if let Part::Brought(Brought::Task { id, .. }) = part {
-				self.load_conversation(*id);
-				let closed = || self.data.closed.iter().find(|task| task.id == *id);
-				if let Some(other) = self.data.world.task(*id).or_else(closed) {
-					let conversation = self.data.conversations.get(id).map(|it| &**it);
-					tasks.insert(*id, hand::of_task(other, conversation));
+			match part {
+				Part::Brought(Brought::Task { id, .. }) => {
+					self.load_conversation(*id);
+					let mut closed = self.data.board.closed.iter().map(|closed| &closed.task);
+					let closed = || closed.find(|task| task.id == *id);
+					if let Some(other) = self.data.world.task(*id).or_else(closed) {
+						let conversation = self.data.conversations.get(id).map(|it| &**it);
+						tasks.insert(*id, hand::of_task(other, conversation));
+					}
 				}
+				Part::Brought(Brought::Bot {
+					who: Who::Agent(id),
+					..
+				}) => {
+					let known = self.data.agents.mine.iter().find(|agent| agent.id == *id);
+					if let Some(agent) = known {
+						agents.insert(*id, hand::of_agent(&agent.manual));
+					}
+				}
+				_ => {}
 			}
 		}
 		let (preview, terminal) = self.shown_in(task);
-		Some(Place {
-			folder,
+		Source {
+			folder: self.folder_of(task).unwrap_or_default(),
 			copies: self.copies(),
 			changes: self.data.changes.get(&task).cloned(),
 			tasks,
+			agents,
 			preview,
 			terminal,
-		})
+		}
 	}
 }
 

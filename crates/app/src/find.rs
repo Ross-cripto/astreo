@@ -95,6 +95,11 @@ impl Recent {
 		Self(lately.iter().map(|(key, at)| (hash(key), *at)).collect())
 	}
 
+	/// Puts first the last ones used, and leaves the rest as they were.
+	pub fn sort<T>(&self, things: &mut [T], key: impl Fn(&T) -> String) {
+		things.sort_by_cached_key(|thing| std::cmp::Reverse(self.0.get(&hash(&key(thing)))));
+	}
+
 	/// From 0, never or long ago, to 1, now.
 	fn of(&self, key: u64, now: SystemTime) -> f32 {
 		const DAY: f32 = 24. * 60. * 60.;

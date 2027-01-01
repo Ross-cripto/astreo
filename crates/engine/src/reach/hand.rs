@@ -7,9 +7,9 @@ use std::{
 	sync::Arc,
 };
 
-use super::{Brought, Part, Written};
+use super::{Brought, Part, Who, Written};
 use crate::{
-	Changes, Conversation, Entry, LineChange, Row, Task, TaskId,
+	Changes, Conversation, Entry, LineChange, Manual, Row, SpecialistId, Task, TaskId,
 	project::{Content, read_file},
 };
 
@@ -165,7 +165,7 @@ pub fn is_address(what: &str) -> bool {
 
 /// Where the things of a message are. It is made when the message is sent, and it reads the disk.
 #[derive(Clone, Debug, Default)]
-pub struct Place {
+pub struct Source {
 	/// Of the task, or of its project while it has no copy of its own. Nothing out of it is read.
 	pub folder: PathBuf,
 	/// Where what is pasted is copied.
@@ -173,13 +173,15 @@ pub struct Place {
 	pub changes: Option<Arc<Changes>>,
 	/// What there is to say of the other tasks that were brought.
 	pub tasks: HashMap<TaskId, String>,
+	/// What the agents that were called are told to do.
+	pub agents: HashMap<SpecialistId, String>,
 	/// A picture of the preview, for the part that takes them.
 	pub preview: Option<PathBuf>,
 	/// The last that came out of the terminal of the task, for the part that runs it.
 	pub terminal: Option<String>,
 }
 
-impl Place {
+impl Source {
 	pub fn hand(&self, written: &Written) -> Handed {
 		hand(written, |brought| self.find(brought))
 	}
@@ -202,11 +204,14 @@ impl Place {
 				Found::Text(text[start..].into())
 			})),
 			Brought::Task { id, .. } => found(self.tasks.get(id).cloned().map(Found::Text)),
-			Brought::Bot { purpose, .. } => {
-				if purpose.trim().is_empty() {
-					Found::Named
-				} else {
-					Found::Text(purpose.clone())
+			Brought::Bot { who, purpose, .. } => {
+				let orders = match who {
+					Who::Agent(agent) => self.agents.get(agent),
+					Who::Bot(_) => None,
+				};
+				match orders.unwrap_or(purpose) {
+					text if text.trim().is_empty() => Found::Named,
+					text => Found::Text(text.clone()),
 				}
 			}
 			Brought::Web { .. } => Found::Named,
@@ -308,6 +313,20 @@ pub(super) fn of_task(task: &Task, conversation: Option<&Conversation>) -> Strin
 	text
 }
 
+/// What the agent of a task is told when another one is called into it.
+pub(super) fn of_agent(manual: &Manual) -> String {
+	let limit = if manual.read_only {
+		" This agent only looks: what it is asked for is done without changing anything."
+	} else {
+		""
+	};
+	format!(
+		"The person calls this agent for what they ask in this message. Do it as this agent, \
+		with its instructions.{limit}\n\n{}",
+		manual.instructions.trim()
+	)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -378,12 +397,12 @@ mod tests {
 		std::os::unix::fs::symlink(other.path(), project.path().join("out")).unwrap();
 		std::os::unix::fs::symlink(other.path().join("secret"), project.path().join("link"))
 			.unwrap();
-		let place = Place {
+		let source = Source {
 			folder: project.path().into(),
 			copies: project.path().join("none"),
-			..Place::default()
+			..Source::default()
 		};
-		let find = |path: &str| place.find(&Brought::File { path: path.into() });
+		let find = |path: &str| source.find(&Brought::File { path: path.into() });
 		assert_eq!(find("a.css"), Found::Text("one\ntwo\nthree\n".into()));
 		assert_eq!(
 			find("photo.png"),
@@ -398,10 +417,10 @@ mod tests {
 			path: other.path().join("secret"),
 			name: "secret".into(),
 		};
-		assert_eq!(place.find(&secret), Found::Gone);
+		assert_eq!(source.find(&secret), Found::Gone);
 
-		assert_eq!(place.find(&lines(2, 9)), Found::Text("two\nthree".into()));
-		assert_eq!(place.find(&lines(8, 9)), Found::Gone);
-		assert_eq!(place.find(&lines(3, 1)), Found::Gone);
+		assert_eq!(source.find(&lines(2, 9)), Found::Text("two\nthree".into()));
+		assert_eq!(source.find(&lines(8, 9)), Found::Gone);
+		assert_eq!(source.find(&lines(3, 1)), Found::Gone);
 	}
 }

@@ -1,6 +1,7 @@
 use std::{
 	collections::{BTreeMap, VecDeque},
 	mem,
+	path::PathBuf,
 	process::Command,
 	sync::{
 		Arc,
@@ -17,7 +18,7 @@ use super::{
 	Attachment, Trouble,
 	ask::{Asked, What},
 	link::{Failure, Heard, Link},
-	live::{Ask, AskKind, Live, Mode, Model, Now, Start},
+	live::{Ask, AskKind, Live, Mode, Model, Now, Start, Told},
 	settings::{Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
@@ -61,8 +62,8 @@ impl Session {
 
 	/// What the person writes. While the agent works it gets it without stopping. With a question
 	/// open, it is the answer to it in the person's own words.
-	pub fn say(&self, text: String, attachments: Vec<Attachment>) {
-		self.order(Event::Say(Message { text, attachments }));
+	pub fn say(&self, told: Told) {
+		self.order(Event::Say(told));
 	}
 
 	/// With the texts of the options that were chosen, or something else. With nothing, the
@@ -104,7 +105,7 @@ impl Drop for Session {
 
 #[derive(Debug)]
 enum Event {
-	Say(Message),
+	Say(Told),
 	Answer(QuestionId, Vec<String>),
 	Stop,
 	Model(Arc<str>),
@@ -269,6 +270,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn run(mut self, events: &Receiver<Event>) {
 		self.begin();
+		for (question, said) in mem::take(&mut self.start.answered) {
+			self.answer_late(question, &said);
+		}
+		for told in mem::take(&mut self.start.said) {
+			self.say(told);
+		}
 		loop {
 			if !self.publish() {
 				break;
@@ -293,7 +300,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	fn take(&mut self, event: Event) {
 		self.dirty = true;
 		match event {
-			Event::Say(message) => self.say(message),
+			Event::Say(told) => self.say(told),
 			Event::Answer(question, answers) => self.answer(question, answers),
 			Event::Stop => self.stop(),
 			Event::Model(model) => {
@@ -305,7 +312,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.change_mode();
 			}
 			Event::Retry => self.retry(),
-			Event::Heard(life, heard) if life == self.life => self.hear(heard),
+			// Of one that was let go there is nothing to hear, and its end says nothing new.
+			Event::Heard(life, heard) if life == self.life && self.link.is_some() => {
+				self.hear(heard)
+			}
 			Event::Heard(..) | Event::Close => {}
 		}
 	}
@@ -410,7 +420,23 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	// What the person does.
 
-	fn say(&mut self, message: Message) {
+	fn say(&mut self, told: Told) {
+		let files = told.attachments.iter().map(|it| it.path().to_owned());
+		let files: Vec<PathBuf> = files.collect();
+		let handed = told.source.hand(&told.written);
+		let mut message = Message {
+			text: handed.text,
+			attachments: told.attachments,
+		};
+		for file in handed.files {
+			match Attachment::read(&file, &self.start.folder) {
+				Ok(attachment) => message.attachments.push(attachment),
+				Err(_) => {
+					let name = file.file_name().unwrap_or_default().to_string_lossy();
+					message.text += &format!("\n\n({name} could not be sent with this message.)");
+				}
+			}
+		}
 		if message.text.trim().is_empty() && message.attachments.is_empty() {
 			return;
 		}
@@ -421,18 +447,13 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			match permission {
 				// Saying something else is not a yes nor a no.
 				true => {}
-				false if message.attachments.is_empty() => {
+				false if message.attachments.is_empty() && !told.written.has_brought() => {
 					return self.answer(question, vec![message.text]);
 				}
 				false => self.answer(question, Vec::new()),
 			}
 		}
-		let files = message
-			.attachments
-			.iter()
-			.map(|it| it.path().to_owned())
-			.collect();
-		self.story.person(message.text.clone(), files);
+		self.story.person(told.written, files);
 		self.send(message);
 	}
 
@@ -451,19 +472,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			.front()
 			.is_none_or(|ask| ask.question != Some(question))
 		{
-			// From another day: nobody waits for it, but the agent remembers what it asked.
-			if let Some(asked) = self
+			if self
 				.question(question)
-				.filter(|asked| asked.answer.is_none())
+				.is_some_and(|asked| asked.answer.is_none())
 			{
-				let text = format!("{}\n\n{said}", asked.text);
-				self.story.answer(question, said);
-				if !answers.is_empty() {
-					self.send(Message {
-						text,
-						attachments: Vec::new(),
-					});
-				}
+				self.answer_late(question, &said);
 			}
 			return;
 		}
@@ -492,6 +505,21 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		self.show_ask();
 		if let Some(text) = answered.say {
+			self.send(Message {
+				text,
+				attachments: Vec::new(),
+			});
+		}
+	}
+
+	/// A question from another day: nobody waits for it, but the agent remembers what it asked.
+	fn answer_late(&mut self, question: QuestionId, said: &str) {
+		let Some(asked) = self.question(question) else {
+			return;
+		};
+		let text = format!("{}\n\n{said}", asked.text);
+		self.story.answer(question, said.to_owned());
+		if !said.is_empty() {
 			self.send(Message {
 				text,
 				attachments: Vec::new(),
@@ -758,7 +786,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			};
 			let shown = ask.shown();
 			let about = about.or_else(|| self.story.about_text(&shown.text));
-			ask.question = Some(self.story.ask(shown.text, shown.options, about));
+			ask.question = Some(self.story.ask(shown, about));
 		}
 		if matches!(self.phase, Phase::Working { .. }) {
 			self.story.wait(stops);

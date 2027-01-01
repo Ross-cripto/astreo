@@ -3,8 +3,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use astreo_engine::{
-	Agent, Bot, BotId, Command, Project, ProjectId, Reach, Reached, Task, TaskId,
-	reach::{AtHand, Beside, Brought, Dropped, ProjectFile},
+	Agent, BoardCommand, Bot, BotId, Command, Project, ProjectId, Reach, Reached, Task, TaskId,
+	reach::{AtHand, Beside, Brought, Dropped, ProjectFile, Who},
 };
 use gpui::{AppContext, Context, TaskExt};
 
@@ -60,10 +60,11 @@ impl Thing {
 			Self::Bot(bot) => key_of_bot(bot.id),
 			Self::Setting(page) => format!("setting:{page:?}"),
 			Self::Order(order) => format!("order:{}", order.key),
-			Self::Bring(brought) => match brought {
-				Brought::Bot { name, .. } => format!("helper:{name}"),
-				_ => String::new(),
+			Self::Bring(Brought::Bot { who, .. }) => match who {
+				Who::Bot(id) => key_of_bot(*id),
+				Who::Agent(id) => format!("agent:{}", id.0),
 			},
+			Self::Bring(_) => String::new(),
 		}
 	}
 }
@@ -99,11 +100,8 @@ pub struct AtReach {
 	pub recent: Arc<Recent>,
 	/// The last closed first.
 	pub closed: Arc<[Arc<Task>]>,
-	files: HashMap<ProjectId, Files>,
+	files: HashMap<Beside, Files>,
 	at_hand: HashMap<TaskId, Arc<AtHand>>,
-	/// The agents that can be called, which are not bots of this person. Whoever knows which are
-	/// installed puts them here.
-	pub helpers: Arc<[Brought]>,
 	/// The file that was looked for last, which the code of its project shows when it is there.
 	pub file: Option<(ProjectId, String)>,
 	/// The lines of the last file that was asked for.
@@ -134,9 +132,10 @@ enum Awaited {
 }
 
 impl AtReach {
-	/// The files of a project, to look for one. Nothing until they have been read.
-	pub fn files(&self, project: ProjectId) -> Option<Arc<Shelf<Thing>>> {
-		Some(self.files.get(&project)?.shelf.clone())
+	/// The files of a project, or those of the copy of a task, to look for one. Nothing until they
+	/// have been read.
+	pub fn files(&self, beside: Beside) -> Option<Arc<Shelf<Thing>>> {
+		Some(self.files.get(&beside)?.shelf.clone())
 	}
 
 	pub fn at_hand(&self, task: TaskId) -> Arc<AtHand> {
@@ -149,7 +148,7 @@ impl AppState {
 		match reached {
 			Reached::Lately(lately) => self.reach.recent = Arc::new(Recent::new(&lately)),
 			Reached::Closed(closed) => self.reach.closed = closed,
-			Reached::Files(project, list) => return self.shelve(project, list, cx),
+			Reached::Files(beside, list) => return self.shelve(beside, list, cx),
 			Reached::AtHand(task, at_hand) => {
 				self.reach.at_hand.insert(task, at_hand);
 			}
@@ -172,11 +171,19 @@ impl AppState {
 	}
 
 	/// Reads the names of the files apart, as a project can have a hundred thousand.
-	fn shelve(&mut self, project: ProjectId, list: Arc<[ProjectFile]>, cx: &mut Context<Self>) {
+	fn shelve(&mut self, beside: Beside, list: Arc<[ProjectFile]>, cx: &mut Context<Self>) {
+		let project = match beside {
+			Beside::Project(project) => Some(project),
+			Beside::Task(task) => self.world.task(task).map(|task| task.project),
+			Beside::Nothing => None,
+		};
+		let Some(project) = project else {
+			return;
+		};
 		let before = self
 			.reach
 			.files
-			.get(&project)
+			.get(&beside)
 			.map(|files| files.list.clone());
 		let read = cx.background_spawn(async move {
 			if before.is_some_and(|before| before == list) {
@@ -190,7 +197,7 @@ impl AppState {
 				return Ok(());
 			};
 			state.update(cx, |state, cx| {
-				state.reach.files.insert(project, files);
+				state.reach.files.insert(beside, files);
 				cx.emit(Changed::Reach);
 			})
 		})
@@ -241,7 +248,7 @@ impl AppState {
 	/// Puts a closed task in its project again, and opens it.
 	pub fn reopen(&mut self, task: TaskId) {
 		self.reach.awaited = Some(Awaited::Back(task));
-		self.send(Command::Reach(Reach::Reopen(task)));
+		self.send(Command::Board(BoardCommand::Reopen(task)));
 	}
 
 	pub(crate) fn open_awaited(&mut self, cx: &mut Context<Self>) {

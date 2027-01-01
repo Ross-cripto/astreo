@@ -3,37 +3,13 @@
 use std::{collections::HashMap, sync::Arc, time::SystemTime};
 
 use crate::{
-	BotShape, Brought, Called, Conversation, Entry, Part, Preview, ProjectId, Said, Task,
-	TaskState, Written,
-	reach::{AtHand, NameKind, Named, ProjectFile},
+	BotShape, Brought, Called, Conversation, Entry, Part, Preview, ProjectId, Said, Title, Written,
+	reach::{AtHand, Beside, NameKind, Named, ProjectFile, Who},
 };
 
 const RECETARIO: ProjectId = ProjectId(1);
 
-/// The closed tasks of `recetario`, the last closed at the end.
-pub(super) fn closed(now: SystemTime) -> Vec<Arc<Task>> {
-	let mut closed = super::tasks_page().closed;
-	closed.sort_by_key(|task| task.at);
-	closed
-		.into_iter()
-		.map(|task| {
-			let ago = SystemTime::now()
-				.duration_since(task.at)
-				.unwrap_or_default();
-			Arc::new(Task {
-				id: task.task,
-				project: RECETARIO,
-				title: task.title,
-				agent: task.agent,
-				state: TaskState::Done,
-				changed_at: now - ago,
-				branch: None,
-			})
-		})
-		.collect()
-}
-
-pub(super) fn files() -> HashMap<ProjectId, Arc<[ProjectFile]>> {
+pub(super) fn files() -> HashMap<Beside, Arc<[ProjectFile]>> {
 	let tree = super::tree();
 	let text = tree.files().map(|path| ProjectFile {
 		path: path.into(),
@@ -43,7 +19,7 @@ pub(super) fn files() -> HashMap<ProjectId, Arc<[ProjectFile]>> {
 		path: "publico/recetas/foto-cocido.jpg".into(),
 		size: Some(6_000_000),
 	};
-	HashMap::from([(RECETARIO, text.chain([picture]).collect())])
+	HashMap::from([(Beside::Project(RECETARIO), text.chain([picture]).collect())])
 }
 
 pub(super) fn at_hand() -> AtHand {
@@ -60,22 +36,22 @@ pub(super) fn at_hand() -> AtHand {
 	}
 }
 
-fn specialist(name: &str, purpose: &str, shape: BotShape, color: u32) -> Brought {
-	Brought::Bot {
-		id: None,
-		name: name.into(),
-		purpose: purpose.into(),
-		shape,
-		color,
-	}
-}
-
-/// The agents for one job that are called from a message.
-pub fn helpers() -> Vec<Brought> {
-	vec![
-		specialist("Revisor", "Busca fallos", BotShape::Egg, 0xe8824a),
-		specialist("Interfaz", "Lo que se ve", BotShape::Capsule, 0x5b86e0),
-	]
+/// An agent of the person, as it is called in a message.
+fn agent(name: &str) -> Brought {
+	let agents = super::agents::sample(SystemTime::now());
+	let called = agents.mine.iter().find_map(|agent| match &agent.title {
+		Title::Own {
+			name: own, summary, ..
+		} if own == name => Some(Brought::Bot {
+			who: Who::Agent(agent.id),
+			name: name.into(),
+			purpose: summary.clone(),
+			shape: agent.face.shape,
+			color: agent.face.color,
+		}),
+		_ => None,
+	});
+	called.expect("it is in the sample")
 }
 
 fn file(path: &str) -> Part {
@@ -92,15 +68,12 @@ fn conversation(entries: Vec<Entry>) -> Conversation {
 
 /// The person called an agent, and it answered with a picture.
 pub fn calling() -> Conversation {
-	let [_, interface] = &helpers()[..] else {
-		unreachable!();
-	};
 	let said = |text: &str| Said::Text(text.into());
 	let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/src/sample/boton.png");
 	conversation(vec![
 		Entry::Person {
 			text: Written::new([
-				Part::Brought(interface.clone()),
+				Part::Brought(agent("Interfaz")),
 				Part::Text(" ¿se ve bien ".into()),
 				file("src/receta/BotonPdf.tsx"),
 				Part::Text(" en un móvil?".into()),
@@ -121,9 +94,6 @@ pub fn calling() -> Conversation {
 
 /// What came after, with the message the person is writing.
 pub fn looking_for() -> (Conversation, Written) {
-	let [reviewer, _] = &helpers()[..] else {
-		unreachable!();
-	};
 	let said = conversation(vec![
 		Entry::Person { text: "Sí".into() },
 		Entry::Agent {
@@ -131,7 +101,7 @@ pub fn looking_for() -> (Conversation, Written) {
 		},
 	]);
 	let writing = Written::new([
-		Part::Brought(reviewer.clone()),
+		Part::Brought(agent("Revisor")),
 		Part::Text(" mira si ".into()),
 		Part::Brought(Brought::Lines {
 			path: "src/receta/imprimir.css".into(),

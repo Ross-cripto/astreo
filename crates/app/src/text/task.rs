@@ -27,6 +27,7 @@ texts! {
 	placeholder = "Ask for another change or a question" / "Pide otro cambio o pregunta";
 	dictate = "Dictate" / "Dictar";
 	send = "Send" / "Enviar";
+	stop = "Stop" / "Parar";
 	copy_code = "Copy the code" / "Copiar el código";
 
 	changes = "Changes" / "Cambios";

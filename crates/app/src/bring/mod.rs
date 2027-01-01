@@ -15,8 +15,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Brought, Changes, Command, Fate, ProjectId, Reach, TaskId, TaskState, Written,
-	reach::{Beside, Dropped, is_address},
+	AgentRequest, Brought, Changes, Command, Fate, ProjectId, Reach, TaskId, TaskState, Written,
+	reach::{Beside, Dropped, Who, is_address},
 };
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, MenuKey, TextExt, float,
@@ -35,7 +35,7 @@ use crate::{
 	AppState, Changed,
 	find::{Finder, Group as Found, Label, Place, Question, Shelf, bytes_of},
 	reach::{Thing, key_of_bot, key_of_file, key_of_task},
-	text::search as text,
+	text::{agents as words, search as text},
 };
 
 pub struct Bring {
@@ -100,7 +100,7 @@ impl Bring {
 				}
 				let is_about_this = match event {
 					Changed::Changes(task) => this.task() == Some(*task),
-					Changed::World | Changed::Reach | Changed::Settings => true,
+					Changed::World | Changed::Reach | Changed::Settings | Changed::Agents => true,
 					_ => false,
 				};
 				if is_about_this {
@@ -269,6 +269,9 @@ impl Bring {
 		if !self.has_asked_for_all {
 			self.has_asked_for_all = true;
 			state.send(Command::Reach(Reach::Everything { first }));
+			if !state.agents.ready {
+				state.send(Command::Agents(AgentRequest::Open));
+			}
 		}
 		self.places = None;
 	}
@@ -355,6 +358,30 @@ impl Bring {
 			.unwrap_or_default()
 	}
 
+	/// The agents the person has, the last called first.
+	fn agents(&self, cx: &App) -> Vec<Brought> {
+		let state = self.state.read(cx);
+		let mine = state.agents.mine.iter().map(|agent| Brought::Bot {
+			who: Who::Agent(agent.id),
+			name: words::name(&agent.title, cx),
+			purpose: words::summary(&agent.title, cx),
+			shape: agent.face.shape,
+			color: agent.face.color,
+		});
+		let mut mine: Vec<_> = mine.collect();
+		let recent = &state.reach.recent;
+		recent.sort(&mut mine, |agent| Thing::Bring(agent.clone()).key());
+		mine
+	}
+
+	/// The files of the copy of the task, or those of the project while it has none.
+	fn all_files(&self, cx: &App) -> Option<Arc<Shelf<Thing>>> {
+		let files = &self.state.read(cx).reach;
+		files
+			.files(self.beside)
+			.or_else(|| files.files(Beside::Project(self.project(cx)?)))
+	}
+
 	/// What can be brought of the task itself.
 	fn of_the_task(&self, cx: &App) -> Vec<Brought> {
 		let Some(task) = self.task() else {
@@ -391,7 +418,7 @@ impl Bring {
 				.collect(),
 		};
 		let brought = |all: Vec<Brought>| all.into_iter().map(Thing::Bring).collect::<Vec<_>>();
-		let helpers = || brought(state.reach.helpers.to_vec());
+		let helpers = || brought(self.agents(cx));
 		let bots = || {
 			state
 				.world
@@ -457,10 +484,10 @@ impl Bring {
 				Thing::Bring(Brought::File { path })
 			})
 			.collect();
-		let shelf = self
-			.project(cx)
-			.and_then(|project| state.reach.files(project));
-		if let Some(shelf) = shelf.filter(|_| files.is_empty() || most == MANY) {
+		if let Some(shelf) = self
+			.all_files(cx)
+			.filter(|_| files.is_empty() || most == MANY)
+		{
 			let changed: HashSet<&str> = there().map(|file| &*file.path).collect();
 			let others = shelf.lately(&state.reach.recent, SystemTime::now(), most);
 			let others = others.into_iter().filter(
@@ -557,8 +584,8 @@ impl Bring {
 		}
 		if is_in(Tab::Agents) {
 			let (mut helpers, mut bots) = (Shelf::default(), Shelf::default());
-			for brought in &*state.reach.helpers {
-				if let Brought::Bot { name, purpose, .. } = brought {
+			for brought in self.agents(cx) {
+				if let Brought::Bot { name, purpose, .. } = &brought {
 					let thing = Thing::Bring(brought.clone());
 					let key = thing.key();
 					add(&mut helpers, name, purpose, &key, 200, thing);
@@ -594,7 +621,7 @@ impl Bring {
 			put(elsewhere, -IN_THE_PROJECT);
 		}
 		if is_in(Tab::Files)
-			&& let Some(shelf) = project.and_then(|project| state.reach.files(project))
+			&& let Some(shelf) = self.all_files(cx)
 		{
 			places.push(Place {
 				shelf,
@@ -707,7 +734,7 @@ impl Bring {
 
 	fn tabs(&self, cx: &App) -> Vec<(Tab, &'static str)> {
 		let state = self.state.read(cx);
-		let has_agents = !(state.reach.helpers.is_empty() && state.world.bots.is_empty());
+		let has_agents = !(state.agents.mine.is_empty() && state.world.bots.is_empty());
 		[
 			(Tab::All, text::everything(cx), true),
 			(Tab::Files, text::files(cx), self.beside != Beside::Nothing),
@@ -810,10 +837,12 @@ pub fn button(bring: &Entity<Bring>, cx: &App) -> impl IntoElement + use<> {
 				}
 			});
 		});
-	// The field keeps the keyboard: without it, the menu closes before the click.
-	div()
-		.capture_any_mouse_down(|_, window, _| window.prevent_default())
-		.child(button)
+	keeps_keyboard(div()).child(button)
+}
+
+/// A click in `area` leaves the keyboard in the field: without it, the menu closes before the click.
+fn keeps_keyboard(area: Div) -> Div {
+	area.capture_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
 /// Takes the files that are dropped on `area`, which is where the composer is.
@@ -1014,7 +1043,7 @@ impl Render for Bring {
 		if !self.is_open() {
 			return div();
 		}
-		let menu = float(cx)
+		let menu = keeps_keyboard(float(cx))
 			.min_h_0()
 			.flex()
 			.flex_col()

@@ -4,8 +4,8 @@ use async_channel::Receiver;
 
 use super::*;
 use crate::{
-	Agent, Changes, Command, Engine, Failure, FileChange, TaskId, Update, engine::Message,
-	project::testing::Folder,
+	Agent, BoardCommand, Changes, Command, Conversation, Engine, Entry, Failure, FileChange,
+	TaskId, Update, engine::Message, project::testing::Folder,
 };
 
 struct Open {
@@ -103,7 +103,7 @@ fn a_closed_task_is_found_and_comes_back_even_in_another_session() {
 	while updates.recv_blocking().is_ok() {}
 
 	let (engine, updates) = Engine::open(&data.path().join("astreo.db")).unwrap();
-	engine.send(Command::Reach(Reach::Reopen(ONE)));
+	engine.send(Command::Board(BoardCommand::Reopen(ONE)));
 	// It is open, so there is nothing to undo that would bring it twice.
 	engine.send(Command::UndoClose);
 	engine.send(Command::Reach(Reach::Everything { first: None }));
@@ -191,9 +191,13 @@ fn what_is_dropped_is_kept_next_to_the_database_and_reaches_the_agent() {
 	let other = Folder::new();
 	other.write("photo.png", "png");
 	open.project.write("a.txt", "what it says");
-	open.engine.send(Command::Say {
-		task: TWO,
-		text: "make the button green".into(),
+	// Said this way, no agent starts.
+	open.run(|state| {
+		let mut conversation = Conversation::default();
+		conversation.entries.push(Arc::new(Entry::Person {
+			text: "make the button green".into(),
+		}));
+		state.data.conversations.insert(TWO, Arc::new(conversation));
 	});
 	open.ask(Reach::Copy {
 		beside: Beside::Task(ONE),
@@ -219,11 +223,11 @@ fn what_is_dropped_is_kept_next_to_the_database_and_reaches_the_agent() {
 			title: "two".into(),
 		}),
 	]);
-	let place = open.run({
+	let source = open.run({
 		let text = text.clone();
-		move |state| state.place(ONE, &text)
+		move |state| state.source_of(ONE, &text)
 	});
-	let handed = place.unwrap().hand(&text);
+	let handed = source.hand(&text);
 	assert!(
 		handed
 			.text
