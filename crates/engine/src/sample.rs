@@ -15,7 +15,7 @@ pub use harness::harness;
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
-pub use project_summary::{new_project, summary};
+pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
 
 use std::{
@@ -47,7 +47,9 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
-		summaries: HashMap::from([((RECETARIO, Period::Month), Arc::new(summary()))]),
+		summaries: [Period::Week, Period::Month, Period::All]
+			.map(|period| ((RECETARIO, period), Arc::new(summary_of(period))))
+			.into(),
 		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
 	}
 }

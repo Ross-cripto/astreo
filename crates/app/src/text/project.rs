@@ -34,8 +34,8 @@ texts! {
 	as_table = "See it as a table" / "Verlo en tabla";
 	as_charts = "See it as charts" / "Verlo en gráficas";
 	tokens_spent = "Tokens spent" / "Tokens gastados";
-	more_than(percent: u64, days: i64) = "{percent}% more than the {days} days before" / "{percent} % más que los {days} días anteriores";
-	less_than(percent: u64, days: i64) = "{percent}% less than the {days} days before" / "{percent} % menos que los {days} días anteriores";
+	more_than(percent: &str, days: i64) = "{percent}% more than the {days} days before" / "{percent} % más que los {days} días anteriores";
+	less_than(percent: &str, days: i64) = "{percent}% less than the {days} days before" / "{percent} % menos que los {days} días anteriores";
 	same_as(days: i64) = "The same as the {days} days before" / "Lo mismo que los {days} días anteriores";
 	tasks_finished = "Tasks finished" / "Tareas terminadas";
 	without_changes[count] = "1 without asking for changes" | "{count} without asking for changes" / "1 sin pedir cambios" | "{count} sin pedir cambios";
@@ -278,33 +278,70 @@ pub fn grouped(count: u64, cx: &App) -> String {
 	text
 }
 
-/// «48,2 M», «24 K» or «310».
+/// «4.820 M», «690 M», «48,2 M», «24 K» or «310».
 pub fn tokens(count: u64, cx: &App) -> String {
 	match count {
+		100_000_000.. => unit(grouped((count + 500_000) / 1_000_000, cx), "M", cx),
 		100_000.. => {
 			let tenths = (count + 50_000) / 100_000;
-			unit(&format!("{}.{}", tenths / 10, tenths % 10), "M", cx)
+			unit(decimal(tenths as f32 / 10., 1, cx), "M", cx)
 		}
-		1_000.. => unit(&((count + 500) / 1_000).to_string(), "K", cx),
+		1_000.. => unit(((count + 500) / 1_000).to_string(), "K", cx),
 		_ => count.to_string(),
 	}
 }
 
 /// Beside a line of the chart, where the figure is round: «4 M», «2,5 M», «250 K».
 pub fn round_tokens(count: f32, cx: &App) -> String {
-	if count >= 1_000_000. {
-		unit(&format!("{}", count / 1_000_000.), "M", cx)
+	let short = |count: f32| {
+		let digits = usize::from((count - count.round()).abs() > 0.01);
+		decimal(count, digits, cx)
+	};
+	if count >= 1e9 {
+		unit(grouped((count / 1_000_000.).round() as u64, cx), "M", cx)
+	} else if count >= 1_000_000. {
+		unit(short(count / 1_000_000.), "M", cx)
 	} else if count >= 1_000. {
-		unit(&format!("{}", count / 1_000.), "K", cx)
+		unit(short(count / 1_000.), "K", cx)
 	} else {
 		format!("{count:.0}")
 	}
 }
 
-fn unit(number: &str, unit: &str, cx: &App) -> String {
+/// The lines added and removed in large: whole, or «732 K» and «21 K» when they would not fit.
+pub fn lines_changed(added: u64, removed: u64, cx: &App) -> (String, String) {
+	let long = added.max(removed) >= 100_000;
+	let short = |count: u64| {
+		if long && count >= 1_000 {
+			unit(grouped((count + 500) / 1_000, cx), "K", cx)
+		} else {
+			grouped(count, cx)
+		}
+	};
+	(format!("+{}", short(added)), format!("−{}", short(removed)))
+}
+
+/// Beside a line of the chart of lines of code, which has room for five figures: «1.000», «25 K».
+pub fn round_lines(count: f32, cx: &App) -> String {
+	if count >= 10_000. {
+		round_tokens(count, cx)
+	} else {
+		grouped(count as u64, cx)
+	}
+}
+
+fn decimal(number: f32, digits: usize, cx: &App) -> String {
+	let number = format!("{number:.digits$}");
+	match language(cx) {
+		Language::English => number,
+		Language::Spanish => number.replace('.', ","),
+	}
+}
+
+fn unit(number: String, unit: &str, cx: &App) -> String {
 	match language(cx) {
 		Language::English => format!("{number}{unit}"),
-		Language::Spanish => format!("{} {unit}", number.replace('.', ",")),
+		Language::Spanish => format!("{number} {unit}"),
 	}
 }
 
@@ -313,8 +350,8 @@ pub fn compared(now: u64, before: u64, days: i64, cx: &App) -> String {
 	let percent = (now.abs_diff(before) * 200 / before.max(1)).div_ceil(2);
 	match percent {
 		0 => same_as(days, cx),
-		_ if now > before => more_than(percent, days, cx),
-		_ => less_than(percent, days, cx),
+		_ if now > before => more_than(&grouped(percent, cx), days, cx),
+		_ => less_than(&grouped(percent, cx), days, cx),
 	}
 }
 

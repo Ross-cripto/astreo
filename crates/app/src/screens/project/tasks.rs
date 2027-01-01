@@ -321,7 +321,7 @@ impl ProjectTasksScreen {
 				div()
 					.flex_none()
 					.text_color(theme.text_3)
-					.child(count.to_string()),
+					.child(text::grouped(count as u64, cx)),
 			)
 			.child(
 				div()

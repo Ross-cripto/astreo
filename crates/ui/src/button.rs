@@ -121,9 +121,14 @@ impl RenderOnce for Button {
 	}
 }
 
-/// The ring around what the keyboard is on.
+/// The ring around what the keyboard is on. It is inside the edge: one outside is painted under the
+/// whole box too, and would fill a button without background.
 pub(crate) fn focus(color: Hsla) -> Vec<gpui::BoxShadow> {
-	vec![gpui::BoxShadow::new(px(0.), px(0.), color).spread_radius(px(2.))]
+	vec![
+		gpui::BoxShadow::new(px(0.), px(0.), color)
+			.spread_radius(px(2.))
+			.inset(),
+	]
 }
 
 /// A button that is only an icon: its name shows while the pointer is over it.

@@ -55,7 +55,13 @@ pub fn table(summary: &Arc<Summary>, scroll: &UniformListScrollHandle, cx: &App)
 	let shown = summary.clone();
 	let rows = uniform_list("days", count, move |range, _, cx| {
 		range
-			.map(|ix| day_row(&shown, &shown.days[days[ix]], several, cx))
+			.map(|ix| {
+				let day = &shown.days[days[ix]];
+				div()
+					.w_full()
+					.px(px(24.))
+					.child(day_row(&shown, day, several, cx))
+			})
 			.collect()
 	})
 	.track_scroll(scroll)
@@ -101,7 +107,6 @@ fn day_row(summary: &Summary, day: &DayTotals, several: bool, cx: &App) -> Div {
 	});
 	row()
 		.h(px(33.))
-		.mx(px(24.))
 		.border_t_1()
 		.border_color(theme.line_1)
 		.child(

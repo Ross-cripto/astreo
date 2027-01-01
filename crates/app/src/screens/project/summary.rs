@@ -528,21 +528,17 @@ fn results(summary: &Summary, cx: &App) -> Div {
 		"0".to_owned()
 	};
 	let (changed, files) = match &summary.no_lines {
-		Some(error) => (
-			div().text_color(theme.text_3).child("—"),
-			Some(text::lines_problem(error, cx).to_owned()),
-		),
-		None => (
-			div()
+		// The chart of below says why.
+		Some(_) => (div().text_color(theme.text_3).child("—"), None),
+		None => {
+			let (added, removed) = text::lines_changed(summary.added, summary.removed, cx);
+			let changed = div()
 				.flex()
-				.child(format!("+{} ", text::grouped(summary.added, cx)))
-				.child(
-					div()
-						.text_color(theme.text_3)
-						.child(format!("−{}", text::grouped(summary.removed, cx))),
-				),
-			(summary.files > 0).then(|| text::in_files(summary.files, cx)),
-		),
+				.child(format!("{added} "))
+				.child(div().text_color(theme.text_3).child(removed));
+			let files = (summary.files > 0).then(|| text::in_files(summary.files, cx));
+			(changed, files)
+		}
 	};
 	figures(
 		[
@@ -614,16 +610,20 @@ fn lines(summary: &Summary, unit: Unit, groups: &[Group], cx: &App) -> Div {
 		.child(
 			div()
 				.flex()
-				.gap(px(16.))
-				.child(heading(name).min_w_0().truncate())
-				.child(
-					div()
-						.ml_auto()
-						.flex()
-						.gap(px(16.))
-						.child(legend(theme.ok, text::added(cx), None, cx))
-						.child(legend(theme.bad, text::removed(cx), None, cx)),
-				),
+				.flex_wrap()
+				.gap_x(px(16.))
+				.gap_y(px(4.))
+				.child(heading(name).flex_none())
+				.when(summary.no_lines.is_none(), |head| {
+					head.child(
+						div()
+							.ml_auto()
+							.flex()
+							.gap(px(16.))
+							.child(legend(theme.ok, text::added(cx), None, cx))
+							.child(legend(theme.bad, text::removed(cx), None, cx)),
+					)
+				}),
 		)
 		.child(
 			div()
@@ -681,10 +681,10 @@ fn lines_chart(
 		.height(186.)
 		.scale(-down, top, 11.)
 		.thickness(0.6, 20., 3.)
-		.line(-down, format!("−{}", text::grouped(down as u64, cx)))
+		.line(-down, format!("−{}", text::round_lines(down, cx)))
 		.line(0., "0")
-		.line(step, format!("+{}", text::grouped(step as u64, cx)))
-		.line(top, format!("+{}", text::grouped(top as u64, cx)));
+		.line(step, format!("+{}", text::round_lines(step, cx)))
+		.line(top, format!("+{}", text::round_lines(top, cx)));
 	match &summary.no_lines {
 		Some(error) => chart.child(quiet(text::lines_problem(error, cx), cx)),
 		None => chart.bars(bars),
@@ -718,7 +718,7 @@ fn share_row(mark: Div, name: AnyElement, tokens: u64, most: f32, color: Hsla, c
 				.flex_none()
 				.flex()
 				.justify_end()
-				.w(px(46.))
+				.w(px(if most < 1e9 { 46. } else { 58. }))
 				.tabular()
 				.whitespace_nowrap()
 				.text_color(cx.theme().text_2)
