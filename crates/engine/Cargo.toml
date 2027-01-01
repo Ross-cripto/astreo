@@ -24,7 +24,7 @@ polling = "3"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
 tree-sitter = "0.27.3"
@@ -58,9 +58,27 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 httparse = "1"
 minisign-verify = "0.3.2"
 image = { workspace = true, features = ["bmp", "gif", "jpeg", "tiff", "webp"] }
+hyper = { version = "1", default-features = false, features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "time", "macros"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+rustls-native-certs = "0.8"
+zeroize = "1"
+memchr = "2"
+getrandom = "0.4"
 
 [dev-dependencies]
+futures-core = "0.3"
 minisign = "0.11.0"
 tempfile = "3"
+tokio = "1"
+
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-lite = "2"
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
 rustix = { version = "1", features = ["net", "thread", "process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

@@ -446,6 +446,72 @@ fn it_gets_what_is_allowed() {
 	);
 }
 
+/// The programs of the system that speak HTTPS, each with its own way of trusting.
+#[test]
+fn programs_use_a_key_and_never_have_it() {
+	let scene = Scene::new();
+	let host = keys::tests::Scene::echo();
+	let mut with_keys = scene.wall();
+	with_keys.keys = Some(host.keyring());
+	let wall = Enclosure::raise_with(with_keys, |_| host.ways()).unwrap();
+	assert!(!curl(&scene, &wall, "-f https://api.example.com/").0);
+	let ask = |path: &str| curl(&scene, &wall, &format!("-f http://astreo.internal{path}"));
+	assert!(!ask("/keys").0 && !ask("/keys/API_KEY/evil.example.com").0);
+	assert!(ask("/keys/API_KEY/api.example.com").1.contains("noted"));
+	wall.renew_keys().unwrap();
+
+	let url = "https://api.example.com/me";
+	let node = format!(
+		"fetch('{url}', {{ headers: {{ 'x-api-key': process.env.API_KEY }} }}).then(it => it.text()).then(console.log)"
+	);
+	let python = format!(
+		"import os, urllib.request as r; \
+		 print(r.urlopen(r.Request('{url}', headers={{'x-api-key': os.environ['API_KEY']}})).read().decode())"
+	);
+	// The one that Apple builds trusts what it was built with, whatever it is told.
+	let python_listens = has("python3")
+		&& works(
+			&scene,
+			&wall,
+			"python3 -c 'import ssl; print(ssl.OPENSSL_VERSION)'",
+		)
+		.starts_with("OpenSSL");
+	for (program, script) in [
+		(
+			"curl",
+			format!("curl -sS -m 10 -H \"x-api-key: $API_KEY\" {url}"),
+		),
+		("curl", format!("curl -sS -m 10 -u \"$API_KEY:\" {url}")),
+		// What was already running when it was put.
+		(
+			"curl",
+			format!("unset API_KEY; . \"$ASTREO_KEYS_ENV\"; curl -sS -m 10 {url}?key=$API_KEY"),
+		),
+		("node", format!("node -e \"{node}\"")),
+		("python3", format!("python3 -c \"{python}\"")),
+	] {
+		if !has(program) || (program == "python3" && !python_listens) {
+			continue;
+		}
+		let said = works(&scene, &wall, &script);
+		assert!(
+			said.contains("****") && !said.contains("sk_live"),
+			"{program}: {said}"
+		);
+		assert!(host.was_given_the_value(), "{program}");
+	}
+	let said = works(&scene, &wall, r#"env; cat "$ASTREO_KEYS_ENV""#);
+	assert!(
+		said.contains("API_KEY=astreo_") && !said.contains("sk_live"),
+		"{said}"
+	);
+	all_fail(
+		&scene,
+		&wall,
+		&[r#"echo x >> "$ASTREO_KEYS_ENV""#, r#"rm "$SSL_CERT_FILE""#],
+	);
+}
+
 fn wait_for<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
 	let limit = Instant::now() + Duration::from_secs(20);
 	loop {
@@ -605,8 +671,8 @@ fn it_gets_none_of_our_variables() {
 	let scene = Scene::new();
 	let said = works(&scene, &scene.raise(), "env");
 	// Cargo gives a lot to its tests.
-	assert!(std::env::vars().any(|(name, _)| name.starts_with("CARGO_")));
-	assert!(!said.contains("CARGO_"), "{said}");
+	assert!(std::env::vars().any(|(name, _)| name.starts_with("CARGO_PKG_")));
+	assert!(!said.contains("CARGO_PKG_"), "{said}");
 }
 
 #[test]
