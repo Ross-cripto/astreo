@@ -407,6 +407,23 @@ fn keys_are_not_read() {
 }
 
 #[test]
+fn the_keys_of_the_person_are_not_read_by_their_whole_path() {
+	let computer = Computer::new();
+	let place = computer.place();
+	let home = std::env::home_dir().unwrap();
+	let harness = Harness::default();
+	for key in [".codex/auth.json", ".aws/config", ".config/gh/hosts.yml"] {
+		let key = home.join(key);
+		let line = format!("cat '{}'", key.display());
+		assert_eq!(act(&place, &line), Some(Act::Stop), "{line}");
+		let read = Attempt::Read(key.to_string_lossy().into_owned());
+		assert_eq!(harness.judge(&place, &read).act(), Some(Act::Stop));
+	}
+	let public = home.join(".ssh/known_hosts");
+	assert_eq!(act(&place, &format!("cat '{}'", public.display())), None);
+}
+
+#[test]
 fn what_cannot_be_followed_is_stopped() {
 	let computer = Computer::new();
 	all_give(
