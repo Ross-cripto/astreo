@@ -9,7 +9,7 @@ mod element;
 mod layout;
 mod links;
 mod parse;
-mod select;
+pub(crate) mod select;
 
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
