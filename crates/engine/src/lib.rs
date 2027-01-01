@@ -14,6 +14,7 @@ mod engine;
 mod failure;
 pub mod forge;
 mod git;
+mod harnesses;
 mod ids;
 pub mod limits;
 pub mod plan;
@@ -33,6 +34,7 @@ pub use conversation::{
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
+pub use harnesses::{HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;

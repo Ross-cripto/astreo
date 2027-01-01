@@ -11,7 +11,7 @@ mod project_tasks;
 mod tests;
 
 pub use audit::{audit, facts};
-pub use harness::harness;
+pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
@@ -44,6 +44,8 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		harnesses: harnesses(now),
+		harness_talks: HashMap::from([(ProjectId(1), Arc::new(harness_talk()))]),
 	}
 }
 

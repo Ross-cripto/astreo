@@ -11,6 +11,8 @@ use async_channel::{Receiver, Sender, WeakSender};
 use crate::{
 	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
 	StoreError, Task, TaskId, TaskState, World,
+	harnesses::Harnesses,
+	limits::{Area, GuardrailId, Proposal, Scope},
 	store::{Ids, Store},
 };
 
@@ -66,6 +68,30 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Try a guardrail and keep it, in place of another if it says which. When it lets more through
+	/// than that one, it waits for the person's yes.
+	KeepGuardrail {
+		proposal: Proposal,
+		scope: Scope,
+		replaces: Option<GuardrailId>,
+	},
+	/// Take a guardrail out. It waits for the person's yes.
+	RemoveGuardrail(GuardrailId),
+	/// What the person says, in the window, to one of [`Harnesses::softer`], by its number.
+	AnswerSofter {
+		number: u64,
+		yes: bool,
+	},
+	/// The person has seen the guardrails of a kind that hold in a project.
+	SeeGuardrails {
+		project: ProjectId,
+		area: Area,
+	},
+	/// Say something in the conversation where the harness of a project is made.
+	SayOfHarness {
+		project: ProjectId,
+		text: String,
+	},
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -76,6 +102,9 @@ pub enum Update {
 	Changes(TaskId, Arc<Changes>),
 	Settings(Arc<Settings>),
 	Failed(Failure),
+	Harnesses(Arc<Harnesses>),
+	/// The conversation where the harness of a project is made.
+	HarnessTalk(ProjectId, Arc<Conversation>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -139,6 +168,9 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub harnesses: Harnesses,
+	/// The conversations where the harness of each project is made.
+	pub harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -179,6 +211,9 @@ impl State {
 		if self.store.is_some() {
 			self.tell_settings();
 		}
+		self.read_harnesses();
+		self.tell_harnesses();
+		self.tell_harness_talks();
 		self.tell_world();
 		if self.store.is_some() {
 			self.check_folders();
@@ -253,6 +288,23 @@ impl State {
 			} => self.new_task(project, &title, agent),
 			Command::CheckFolders => self.check_folders(),
 			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::KeepGuardrail {
+				proposal,
+				scope,
+				replaces,
+			} => self.keep_guardrail(proposal, scope, replaces, |state, kept| {
+				if let Err(failure) = kept {
+					state.tell(Update::Failed(failure));
+				}
+			}),
+			Command::RemoveGuardrail(id) => {
+				if let Err(failure) = self.remove_guardrail(&id) {
+					self.tell(Update::Failed(failure));
+				}
+			}
+			Command::AnswerSofter { number, yes } => self.answer_softer(number, yes),
+			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
+			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 		}
 	}
 
@@ -416,9 +468,14 @@ mod tests {
 	}
 
 	fn next_titles(updates: &Receiver<Update>) -> Vec<String> {
-		match updates.recv_blocking() {
-			Ok(Update::World(world)) => world.tasks().map(|task| task.title.clone()).collect(),
-			other => panic!("expected the world, got {other:?}"),
+		loop {
+			match updates.recv_blocking() {
+				Ok(Update::World(world)) => {
+					return world.tasks().map(|task| task.title.clone()).collect();
+				}
+				Ok(Update::Harnesses(_)) => {}
+				other => panic!("expected the world, got {other:?}"),
+			}
 		}
 	}
 

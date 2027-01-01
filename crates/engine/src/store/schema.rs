@@ -62,6 +62,14 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	) WITHOUT ROWID;",
+	// Without a project it holds in all of them. Without content it was taken out: its row stays so
+	// that its id is never given to another.
+	"CREATE TABLE guardrails (
+		id TEXT PRIMARY KEY NOT NULL,
+		project INTEGER REFERENCES projects (id) ON DELETE CASCADE,
+		content TEXT
+	);
+	CREATE INDEX guardrails_of_project ON guardrails (project);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
