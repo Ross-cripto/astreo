@@ -51,6 +51,7 @@ const RULES: &str = r#"(version 1)
 	(subpath "/usr/bin") (subpath "/usr/sbin") (subpath "/usr/lib") (subpath "/usr/libexec") (subpath "/usr/share")
 	(subpath "/bin") (subpath "/sbin")
 	(subpath "/Library/Apple") (subpath "/Library/Developer") (subpath "/Library/Frameworks") (subpath "/Library/Java")
+	(subpath "/Library/Perl") (subpath "/Library/Ruby")
 	(subpath "/private/etc/ssl") (subpath "/private/etc/paths.d") (subpath "/private/var/db/timezone")
 	(subpath "/private/var/select") (literal "/private/var/db/xcode_select_link")
 	(literal "/Library/Preferences/com.apple.dt.Xcode.plist"))
@@ -90,9 +91,11 @@ const RULES: &str = r#"(version 1)
 	(sysctl-name "security.mac.lockdown_mode_state")))
 (allow sysctl-write (sysctl-name "kern.tcsm_enable"))
 
-; Who the user is, and what changes in the folders: it only tells what can be read from here. Without
-; the rest there is no Keychain, no pasteboard, no other apps and nothing started by someone else.
+; Who the user is, what changes in the folders (it only tells what can be read from here) and how the
+; network is set up, without which `uv` and others written in Rust end at once. Without the rest there is
+; no Keychain, no pasteboard, no other apps and nothing started by someone else.
 (allow mach-lookup (require-any
+	(global-name "com.apple.SystemConfiguration.configd")
 	(global-name "com.apple.system.opendirectoryd.libinfo")
 	(global-name "com.apple.system.opendirectoryd.membership")
 	(global-name "com.apple.FSEvents")))
