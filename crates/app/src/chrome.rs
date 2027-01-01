@@ -3,11 +3,11 @@
 use astreo_ui::{ActiveTheme, IconName, dot, icon_button, pane};
 use gpui::{
 	AnyElement, App, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-	RenderOnce, SharedString, StatefulInteractiveElement, Window, div, prelude::*, px,
+	RenderOnce, StatefulInteractiveElement, Window, div, prelude::*, px,
 };
 use smallvec::SmallVec;
 
-use crate::{AppState, text};
+use crate::{AppState, actions::ToggleSidebar, keys, text};
 
 /// The height of the bars on top of the sidebar and of the main area.
 pub const BAR: f32 = 40.;
@@ -128,7 +128,7 @@ impl RenderOnce for TopBar {
 				.child(div().mr(px(6.)).child(window_buttons(cx)))
 				.child(
 					icon_button("show-sidebar", IconName::Sidebar, text::sidebar::show(cx))
-						.key(key_name("B"))
+						.key(keys::name(&ToggleSidebar, cx))
 						.on_click(move |_, _, cx| {
 							state.update(cx, |state, cx| state.toggle_sidebar(cx));
 						}),
@@ -173,13 +173,4 @@ pub fn blank_screen(state: &Entity<AppState>, cx: &App) -> Div {
 		.flex_col()
 		.child(top_bar(state))
 		.child(panes().child(pane(false, cx).flex_1()))
-}
-
-/// A key with the one each system uses for commands: «⌘N» or «Ctrl+N».
-pub fn key_name(key: &str) -> SharedString {
-	if cfg!(target_os = "macos") {
-		format!("⌘{key}").into()
-	} else {
-		format!("Ctrl+{key}").into()
-	}
 }

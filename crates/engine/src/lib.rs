@@ -13,6 +13,7 @@ mod board;
 pub mod browse;
 mod changes;
 mod code;
+mod computer;
 mod conversation;
 mod desk;
 mod engine;
@@ -22,11 +23,14 @@ mod git;
 mod harnesses;
 mod ids;
 pub mod limits;
+mod notices;
+mod place;
 pub mod plan;
 pub mod project;
 mod pulls;
 pub mod release;
 mod review;
+mod roles;
 #[cfg(feature = "sample")]
 pub mod sample;
 pub mod sandbox;
@@ -49,6 +53,10 @@ pub use board::{
 };
 pub use changes::{Changes, Fate, FileChange, LineChange, Numbers, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};
+pub use computer::{
+	Account, Computer, ComputerFailure, Copies, Device, DeviceId, DeviceKind, Load, ModelChoice,
+	Other, Program, ProgramTrouble, Service, Share, Signing,
+};
 pub use conversation::{
 	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
 };
@@ -58,12 +66,17 @@ pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use harnesses::{HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, NoteId, ProjectId, QuestionId, TaskId};
+pub use notices::{Channel, Channels, Notice, Notices, Quiet, TimeOfDay};
+pub use place::Place;
 pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use review::{
 	Columns, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };
+pub use roles::{Effort, Role, Roles};
 pub use start::{Available, Bases};
-pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
+pub use store::{
+	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,
+};
 pub use syntax::color;
 pub use welcome::{Welcome, Writer, WriterState};
 pub use world::{

@@ -172,10 +172,11 @@ impl PlanCard {
 		let approved = plan.state == PlanState::Approved;
 		let tail = if approved {
 			(done > 0).then(|| {
-				div()
-					.text_size(px(12.))
-					.text_color(theme.text_3)
-					.child(text::done_of(done, plan.parts.len(), cx))
+				div().small().text_color(theme.text_3).child(text::done_of(
+					done,
+					plan.parts.len(),
+					cx,
+				))
 			})
 		} else {
 			let touches = plan
@@ -195,7 +196,7 @@ impl PlanCard {
 			.child(div().weight(600.).child(text::plan(cx)))
 			.child(
 				div()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(words::about_files(plan.files.len(), cx)),
 			)

@@ -71,7 +71,7 @@ fn title(mark: impl IntoElement, title: String, when: String, waiting: bool, cx:
 				.ml_auto()
 				.flex_none()
 				.tabular()
-				.text_size(px(12.))
+				.small()
 				.text_color(if waiting {
 					theme.warn_ink
 				} else {
@@ -211,7 +211,7 @@ impl BoardScreen {
 						.gap(px(8.))
 						.mt(px(8.))
 						.tabular()
-						.text_size(px(12.))
+						.small()
 						.text_color(theme.text_3)
 						.children(
 							card.changed
@@ -389,7 +389,7 @@ impl BoardScreen {
 				div()
 					.flex_none()
 					.tabular()
-					.text_size(px(12.))
+					.small()
 					.text_color(if waiting {
 						theme.warn_ink
 					} else {

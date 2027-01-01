@@ -1,4 +1,4 @@
-use crate::{HarnessFailure, PhotoFailure, ProjectFailure, StoreError};
+use crate::{ComputerFailure, HarnessFailure, PhotoFailure, ProjectFailure, StoreError};
 
 /// Something that was asked for, or that the engine does by itself, did not work. The window says
 /// it in the person's language. Each part of the engine adds its own kind.
@@ -6,6 +6,7 @@ use crate::{HarnessFailure, PhotoFailure, ProjectFailure, StoreError};
 pub enum Failure {
 	Store(StoreError),
 	Project(ProjectFailure),
+	Computer(ComputerFailure),
 	Harness(HarnessFailure),
 	Photo(PhotoFailure),
 }
@@ -19,6 +20,12 @@ impl From<StoreError> for Failure {
 impl From<ProjectFailure> for Failure {
 	fn from(failure: ProjectFailure) -> Self {
 		Self::Project(failure)
+	}
+}
+
+impl From<ComputerFailure> for Failure {
+	fn from(failure: ComputerFailure) -> Self {
+		Self::Computer(failure)
 	}
 }
 

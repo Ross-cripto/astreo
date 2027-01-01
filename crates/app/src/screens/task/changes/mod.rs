@@ -16,7 +16,7 @@ use astreo_engine::{
 	Changes, Command, FileChange, LineChange, Note, NoteId, Numbers, Question, Review,
 	ReviewCommand, Row, TaskId,
 };
-use astreo_ui::{Field, FieldEvent, button};
+use astreo_ui::{Field, FieldEvent, button, code_height};
 use gpui::{
 	App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
 	ListState, Pixels, Subscription, Window, div, prelude::*, px,
@@ -100,6 +100,8 @@ impl ChangesView {
 			{
 				this.load(cx);
 			}
+			// The lines have another height when the person chooses another size.
+			Changed::Settings => this.list.remeasure(),
 			_ => {}
 		});
 		let list = ListState::new(0, ListAlignment::Top, px(400.));
@@ -239,7 +241,7 @@ impl ChangesView {
 		};
 		let is_head = |item: &Item| matches!(item, Item::Head { .. });
 		let lines = self.items.iter().rev().take_while(|item| !is_head(item));
-		let height = px(20. * (lines.count() - 1) as f32);
+		let height = code_height(20.) * (lines.count() - 1) as f32;
 		let room = (self.list.viewport_bounds().size.height - height).max(px(0.));
 		if self.room_below != room {
 			self.room_below = room;

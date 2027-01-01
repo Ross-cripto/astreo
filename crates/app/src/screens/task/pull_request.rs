@@ -14,6 +14,7 @@ use super::chat::{Chat, ChatEvent};
 use crate::{
 	AppState,
 	text::{
+		project,
 		pull_request::{self as text, Fix, Said},
 		task,
 	},
@@ -104,7 +105,7 @@ pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App)
 		.children(
 			pull.opened
 				.as_ref()
-				.map(|opened| standing(opened, &waits, cx))
+				.map(|opened| standing(opened, &waits, state.read(cx), cx))
 				.unwrap_or_default(),
 		);
 
@@ -230,7 +231,7 @@ fn number(opened: &Opened, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// How the pull request is doing, a few words for each thing.
-fn standing(opened: &Opened, waits: &Waits, cx: &App) -> Vec<Stateful<Div>> {
+fn standing(opened: &Opened, waits: &Waits, state: &AppState, cx: &App) -> Vec<Stateful<Div>> {
 	let theme = cx.theme();
 	let said = |id: &'static str, mark: Option<(IconName, Hsla)>, what: SharedString| {
 		fact(id, cx)
@@ -239,11 +240,13 @@ fn standing(opened: &Opened, waits: &Waits, cx: &App) -> Vec<Stateful<Div>> {
 	};
 	match opened.state {
 		forge::State::Merged { at } => {
-			let what = match text::closes_on(at, cx) {
-				Some(day) => text::merged_closes(day, cx),
-				None => text::merged(cx).into(),
-			};
-			return vec![said("pull-merged", None, what.into())];
+			let closes = forge::closes_at(at, state.settings.close_after_days);
+			let day = project::closes_on(closes, state.now, cx);
+			return vec![said(
+				"pull-merged",
+				None,
+				text::merged_closes(&day, cx).into(),
+			)];
 		}
 		forge::State::Closed => {
 			let mark = Some((IconName::Close, theme.bad_ink));

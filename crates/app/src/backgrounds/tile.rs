@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
-use astreo_ui::{ActiveTheme, TextExt};
+use astreo_ui::{ActiveTheme, IconName, TextExt, icon};
 use gpui::{
 	Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity,
 	FocusHandle, IntoElement, Pixels, RenderImage, RenderOnce, Role, ScrollHandle, SharedString,
@@ -204,12 +204,14 @@ impl Thumbs {
 #[derive(IntoElement)]
 pub struct Tile {
 	choice: Choice,
+	name: SharedString,
 	picture: Option<Arc<RenderImage>>,
 	lines: Option<Lines>,
 	focus: Option<FocusHandle>,
 	scroll: Option<ScrollHandle>,
 	chosen: bool,
 	signed: bool,
+	in_settings: bool,
 	exact: Option<Size<Pixels>>,
 	radius: f32,
 	on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
@@ -217,6 +219,7 @@ pub struct Tile {
 
 pub fn tile(choice: Choice) -> Tile {
 	Tile {
+		name: choice.name().into(),
 		choice,
 		picture: None,
 		lines: None,
@@ -224,6 +227,7 @@ pub fn tile(choice: Choice) -> Tile {
 		scroll: None,
 		chosen: false,
 		signed: false,
+		in_settings: false,
 		exact: None,
 		radius: 7.,
 		on_click: None,
@@ -236,6 +240,15 @@ impl Tile {
 	pub fn signed(mut self, exact: Size<Pixels>) -> Self {
 		self.signed = true;
 		self.exact = Some(exact);
+		self.radius = 8.;
+		self
+	}
+
+	/// As the settings show it, with the name it has there: no picture is a cross, and the chosen
+	/// one has the colour of what is in use.
+	pub fn in_settings(mut self, name: impl Into<SharedString>) -> Self {
+		self.in_settings = true;
+		self.name = name.into();
 		self.radius = 8.;
 		self
 	}
@@ -296,7 +309,8 @@ impl Lines {
 	}
 }
 
-fn reveal(tile: Bounds<Pixels>, scroll: &ScrollHandle, window: &Window) {
+/// Scrolls until a tile, or whatever has the keyboard, can be seen.
+pub fn reveal(tile: Bounds<Pixels>, scroll: &ScrollHandle, window: &Window) {
 	// With room for the ring around it.
 	let (tile, view) = (tile.dilate(px(12.)), scroll.bounds());
 	let moves = if tile.top() < view.top() {
@@ -401,11 +415,13 @@ impl RenderOnce for Tile {
 				.border_color(color)
 		};
 		let label: SharedString = match self.choice.author() {
-			Some(author) => format!("{}, {author}", self.choice.name()).into(),
-			None => self.choice.name().into(),
+			Some(author) => format!("{}, {author}", self.name).into(),
+			None => self.name.clone(),
 		};
 		let ground = if is_quote && self.signed && theme.is_dark {
 			rgb(0x14120f).into()
+		} else if self.in_settings {
+			theme.page
 		} else {
 			theme.pane
 		};
@@ -421,6 +437,8 @@ impl RenderOnce for Tile {
 			.weight(500.)
 			.text_color(if self.signed {
 				theme.text_1.opacity(0.9)
+			} else if self.in_settings {
+				theme.text_3
 			} else {
 				theme.text_2
 			})
@@ -437,7 +455,13 @@ impl RenderOnce for Tile {
 					.items_center()
 					.justify_center()
 					.child(picture)
-					.when(!is_picture, |tile| tile.child(self.choice.name()))
+					.when(!is_picture, |tile| {
+						if self.in_settings {
+							tile.child(icon(IconName::Close).size(14.))
+						} else {
+							tile.child(self.name.clone())
+						}
+					})
 					.child(
 						div()
 							.absolute()
@@ -450,10 +474,9 @@ impl RenderOnce for Tile {
 					.children(name),
 			)
 			.when(self.chosen || focused, |tile| {
-				let color = if focused && !self.chosen {
-					theme.accent
-				} else {
-					theme.text_1
+				let color = match (self.in_settings, focused, self.chosen) {
+					(true, false, _) | (false, true, false) => theme.accent,
+					_ => theme.text_1,
 				};
 				tile.child(ring(2., theme.pane)).child(ring(4., color))
 			})
@@ -485,11 +508,11 @@ impl Tile {
 			.bg(fade)
 			.type_size(12., 15.)
 			.text_color(white())
-			.child(div().truncate().child(self.choice.name()))
+			.child(div().truncate().child(self.name.clone()))
 			.children(self.choice.author().filter(|_| self.signed).map(|author| {
 				div()
 					.truncate()
-					.text_size(px(11.))
+					.text_px(11.)
 					.text_color(white().opacity(0.84))
 					.child(author)
 			}))
@@ -523,7 +546,7 @@ pub fn add_tile(
 			tile.tab_index(0)
 				.hover(|style| style.bg(theme.fill_3).text_color(theme.text_1))
 				.focus_visible(|style| style.border_2().border_color(theme.accent))
-				.child(astreo_ui::icon(astreo_ui::IconName::Plus).size(13.))
+				.child(icon(IconName::Plus).size(13.))
 				.on_click(on_click)
 		})
 		.child(label)

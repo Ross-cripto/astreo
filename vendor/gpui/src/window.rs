@@ -1598,6 +1598,7 @@ pub struct Window {
     pub(crate) refreshing: bool,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
+    pub(crate) focused_bounds: Option<(FocusId, Bounds<Pixels>)>,
     focus_enabled: bool,
     /// Incremented every time focus moves. Used to invalidate a
     /// pending keyboard activation state when focus changes.
@@ -2804,6 +2805,7 @@ impl Window {
             refreshing: false,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
+            focused_bounds: None,
             focus_enabled: true,
             focus_generation: 0,
             pending_input: None,
@@ -3106,6 +3108,13 @@ impl Window {
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+    }
+
+    /// Where the focused element was the last time it was laid out.
+    pub fn focused_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.focused_bounds
+            .filter(|(id, _)| self.focus == Some(*id))
+            .map(|(_, bounds)| bounds)
     }
 
     /// While focus-lost listeners are being dispatched, returns the closest ancestor of the

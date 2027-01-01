@@ -181,7 +181,7 @@ impl ChangesView {
 							.flex_none()
 							.mx(px(6.))
 							.tabular()
-							.text_size(px(12.))
+							.small()
 							.text_color(theme.text_3)
 							.child(said),
 					)

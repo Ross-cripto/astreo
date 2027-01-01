@@ -23,11 +23,13 @@ mod tests;
 mod trouble;
 
 pub use account::Account;
+pub(crate) use account::wait;
 pub use adapter::{Adapter, AdapterError, prepare};
 pub use attachment::{Attachment, AttachmentError};
 pub use find::{FindError, Installed, SignIn, find};
-pub(crate) use find::{is_there, person_path};
+pub(crate) use find::{ask, is_there, person_path, places};
 pub use judge::{Action, Judge, Ruling};
 pub use live::{Ask, AskKind, Choice, Doing, Live, Mode, Model, Now, Spent, Start};
+pub(crate) use run::run;
 pub use session::Session;
 pub use trouble::Trouble;

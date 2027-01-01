@@ -7,8 +7,8 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, agent_mark, button,
-	code_letter, code_line, counts, file_path, float, hint, icon, icon_button, inline_code, note,
-	piece, rich, tick,
+	code_height, code_letter, code_line, counts, file_path, float, hint, icon, icon_button,
+	inline_code, note, piece, rich, tick,
 };
 use gpui::{
 	AnyElement, App, Context, Div, ElementId, MouseButton, Render, Role, ScrollEvent, Window, div,
@@ -18,11 +18,10 @@ use gpui::{
 use super::{ChangesView, Place, answers, page::Item};
 use crate::{
 	actions::{
-		CHANGES, CommentLine, LeaveChanges, MarkRead, NextFile, NextLine, PickNextLine,
-		PickPreviousLine, PreviousFile, PreviousLine, SearchChanges, SendNotes,
+		CHANGES, CommentLine, FindInChanges, LeaveChanges, MarkRead, NextFile, NextLine,
+		PickNextLine, PickPreviousLine, PreviousFile, PreviousLine, SendComments,
 	},
-	chrome::key_name,
-	look,
+	keys, look,
 	screens::task::write,
 	text::{review, task as text},
 };
@@ -52,7 +51,7 @@ impl ChangesView {
 			tools
 				.child(
 					step("search", IconName::Search, review::search_changes(cx))
-						.key(key_name("F"))
+						.key(keys::name(&FindInChanges, cx))
 						.on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx))),
 				)
 				.child(
@@ -115,7 +114,7 @@ impl ChangesView {
 			} else {
 				HintAlign::Center
 			})
-			.when(here, |hint| hint.key("V"))
+			.when(here, |hint| hint.key(keys::name(&MarkRead, cx)))
 			.child(
 				div()
 					.id(id)
@@ -166,7 +165,7 @@ impl ChangesView {
 			Item::Pair { file, before, now } => {
 				let change = &changes.files[file];
 				let mut side = |row: Option<usize>, before: bool| {
-					let blank = || div().h(px(20.)).bg(cx.theme().fill_1);
+					let blank = || div().h(code_height(20.)).bg(cx.theme().fill_1);
 					let Some(row) = row else {
 						return blank();
 					};
@@ -247,7 +246,7 @@ impl ChangesView {
 		let plus = pointed.then(|| {
 			let name = review::comment_line(line.number, cx);
 			hint("comment-line", name.clone())
-				.key("C")
+				.key(keys::name(&CommentLine, cx))
 				.side(HintSide::Above)
 				.align(HintAlign::Left)
 				.child(
@@ -403,7 +402,7 @@ impl ChangesView {
 									.items_center()
 									.gap(px(8.))
 									.mb(px(4.))
-									.text_size(px(12.))
+									.small()
 									.text_color(theme.text_2)
 									.children(code.filter(|code| !code.is_empty()).map(|code| {
 										inline_code(code, 12., cx).min_w_0().truncate()
@@ -430,7 +429,7 @@ impl ChangesView {
 							tail.child(
 								div()
 									.mr(px(6.))
-									.text_size(px(12.))
+									.small()
 									.text_color(theme.text_2)
 									.child(review::not_sent(cx)),
 							)
@@ -505,7 +504,7 @@ impl ChangesView {
 					button("send-notes", review::send(cx))
 						.kind(ButtonKind::Main)
 						.height(28.)
-						.key(key_name("⏎"))
+						.key(keys::name(&SendComments, cx))
 						.on_click(cx.listener(|this, _, window, cx| this.send_notes(window, cx))),
 				)
 		})
@@ -588,10 +587,10 @@ impl Render for ChangesView {
 			.on_action(cx.listener(|this, _: &PickNextLine, _, cx| this.step(true, true, cx)))
 			.on_action(cx.listener(|this, _: &PickPreviousLine, _, cx| this.step(false, true, cx)))
 			.on_action(cx.listener(|this, _: &CommentLine, window, cx| this.comment(window, cx)))
-			.on_action(cx.listener(|this, _: &SearchChanges, window, cx| {
+			.on_action(cx.listener(|this, _: &FindInChanges, window, cx| {
 				this.open_search(window, cx);
 			}))
-			.on_action(cx.listener(|this, _: &SendNotes, window, cx| {
+			.on_action(cx.listener(|this, _: &SendComments, window, cx| {
 				this.send_notes(window, cx);
 			}))
 			.on_action(cx.listener(|this, _: &LeaveChanges, window, cx| {

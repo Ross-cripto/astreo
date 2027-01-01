@@ -9,10 +9,12 @@ mod blocked;
 #[cfg(feature = "sample")]
 pub mod boards;
 mod chrome;
+mod keys;
 mod known_code;
 mod look;
 mod marks;
 mod menus;
+mod motion;
 mod place;
 mod projects;
 mod screens;

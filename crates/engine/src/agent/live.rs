@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, Conversation, QuestionId};
+use crate::{Agent, Conversation, Effort, QuestionId};
 
 use super::{Attachment, Judge, Trouble};
 
@@ -153,6 +153,8 @@ pub struct Start {
 	pub judge: Option<Judge>,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,
+	/// How much it thinks, if it is not for the agent to say.
+	pub effort: Option<Effort>,
 	/// [`Live::session`] of the last time, to go on with it.
 	pub session: Option<Arc<str>>,
 	/// What was said the last time.

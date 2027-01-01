@@ -205,8 +205,13 @@ impl State {
 		{
 			self.tell(Update::Failed(error.into()));
 		}
+		let days = self.settings.close_after_days;
 		self.settings = settings;
 		self.tell_settings();
+		if self.settings.close_after_days != days {
+			self.close_all_due();
+			self.close_merged_when_due();
+		}
 	}
 
 	pub(crate) fn tell_settings(&self) {

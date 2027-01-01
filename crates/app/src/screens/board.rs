@@ -313,7 +313,7 @@ impl BoardScreen {
 							.ml_auto()
 							.weight(400.)
 							.tabular()
-							.text_size(px(12.))
+							.small()
 							.text_color(theme.text_3)
 							.child(column.count().to_string()),
 					),

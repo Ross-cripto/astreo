@@ -136,7 +136,7 @@ impl ChangesView {
 								.flex()
 								.items_center()
 								.gap(px(3.))
-								.text_size(px(12.))
+								.small()
 								.text_color(theme.text_2)
 								.child(icon(IconName::Comment).size(12.))
 								.child(comments.to_string()),

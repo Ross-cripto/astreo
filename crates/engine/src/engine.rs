@@ -10,11 +10,13 @@ use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
 	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
-	Conversation, Desk, Entry, Failure, GitError, Need, ProjectId, QuestionId, Review,
-	ReviewCommand, ReviewData, Settings, Start, StoreError, Task, TaskId, TaskState, World, Writer,
+	Computer, Conversation, Desk, DeviceId, Entry, Failure, GitError, Need, Place, ProjectId,
+	QuestionId, Review, ReviewCommand, ReviewData, Service, Settings, Start, StoreError, Task,
+	TaskId, TaskState, World, Writer,
 	agent::Mode,
 	board::BoardState,
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
+	computer::Looks,
 	desk::Places,
 	harnesses::Harnesses,
 	limits::{Area, GuardrailId, Proposal, Scope},
@@ -113,6 +115,21 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Find out who is signed in and what is installed.
+	LookAtComputer,
+	/// Measure how busy the computer is, once.
+	MeasureComputer,
+	MeasureCopies,
+	/// Delete the copies of the tasks that were closed.
+	DeleteClosedCopies,
+	/// Open the browser for the person to sign in to a service.
+	Connect(Service),
+	StopConnecting,
+	Disconnect(Service),
+	StartWithComputer(bool),
+	ForgetDevice(DeviceId),
+	/// Where the person is, to open there the next time.
+	RememberPlace(Place),
 	/// Send how a project is going, and again when something of it changes.
 	OpenSummary {
 		project: ProjectId,
@@ -172,6 +189,9 @@ pub enum Update {
 	Desk(TaskId, Arc<Desk>),
 	Review(TaskId, Arc<Review>),
 	Settings(Arc<Settings>),
+	Computer(Arc<Computer>),
+	/// Where the person was the last time. It comes once, when they want to go back there.
+	Place(Place),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Writers(Arc<Vec<Writer>>),
@@ -244,6 +264,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			looks: Looks::default(),
 			pages: Pages::default(),
 			board: BoardState::default(),
 			writers: Writers::default(),
@@ -279,6 +300,7 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub computer: Arc<Computer>,
 	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	pub agents: Agents,
@@ -307,6 +329,7 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
 	pub(crate) writers: Writers,
@@ -343,7 +366,11 @@ impl State {
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
+		if *self.data.computer != Computer::default() {
+			self.tell_computer();
+		}
 		if self.store.is_some() {
+			self.tell_place();
 			self.check_folders();
 			self.look_for_merged();
 			self.read_wanted_pages();
@@ -364,6 +391,7 @@ impl State {
 				}
 			}
 			self.save();
+			self.keep_awake();
 			self.read_wanted_pages();
 			self.tell_board();
 		}
@@ -458,6 +486,16 @@ impl State {
 				self.start_waiting();
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
+			Command::LookAtComputer => self.look_at_computer(),
+			Command::MeasureComputer => self.measure_computer(),
+			Command::MeasureCopies => self.measure_copies(),
+			Command::DeleteClosedCopies => self.delete_closed_copies(),
+			Command::Connect(service) => self.connect(service),
+			Command::StopConnecting => self.stop_connecting(),
+			Command::Disconnect(service) => self.disconnect(service),
+			Command::StartWithComputer(on) => self.start_with_computer(on),
+			Command::ForgetDevice(device) => self.forget_device(device),
+			Command::RememberPlace(place) => self.remember_place(place),
 			Command::OpenSummary { project, period } => self.open_summary(project, period),
 			Command::OpenTasks(project) => self.open_tasks(project),
 			Command::Agents(request) => self.agents_asked(request),
@@ -535,6 +573,10 @@ impl State {
 			self.refresh_page();
 			self.follow_pull(id);
 		}
+	}
+
+	pub(crate) fn closing_task(&self) -> Option<&Task> {
+		self.closed.as_ref().map(|closed| &*closed.task)
 	}
 
 	/// The closed task of a project that is gone has nowhere to come back to.

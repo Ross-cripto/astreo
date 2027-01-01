@@ -116,7 +116,7 @@ impl AuditView {
 			.child(
 				div()
 					.mt(px(5.))
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(when),
 			)
@@ -616,7 +616,7 @@ impl AuditView {
 								.child(format!("{did} {what}{space}"))
 								.children(name.map(|name| {
 									inline_code(name, 12., cx)
-										.line_height(px(18.))
+										.type_size(12., 18.)
 										.max_w_full()
 										.truncate()
 								}))

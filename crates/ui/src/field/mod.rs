@@ -89,6 +89,20 @@ struct Options {
 	is_read_only: bool,
 }
 
+/// Whether enter sends in the fields that have [`Field::enter_sends`]. The person can prefer it to
+/// break the line there too.
+struct EnterSends(bool);
+
+impl Global for EnterSends {}
+
+pub fn set_enter_sends(sends: bool, cx: &mut App) {
+	cx.set_global(EnterSends(sends));
+}
+
+fn enter_sends(cx: &App) -> bool {
+	cx.try_global::<EnterSends>().is_none_or(|sends| sends.0)
+}
+
 /// How much a drag selects at once.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Unit {
@@ -115,6 +129,8 @@ impl Global for Copied {}
 /// It paints only the text, so its box is of whoever shows it.
 pub struct Field {
 	options: Options,
+	/// How much bigger than asked the text of the window is.
+	scale: f32,
 	model: Model,
 	layout: Option<Layout>,
 	focus: FocusHandle,
@@ -174,6 +190,7 @@ impl Field {
 				is_disabled: false,
 				is_read_only: false,
 			},
+			scale: 1.,
 			model: Model::default(),
 			layout: None,
 			focus,
@@ -403,9 +420,9 @@ impl Field {
 	/// With mentions the rows leave room for their boxes.
 	fn row_height(&self) -> Pixels {
 		if self.has_mentions() {
-			(self.options.line_height + px(6.)).max(chip::CHIP_HEIGHT)
+			(self.options.line_height * self.scale + px(6.)).max(chip::CHIP_HEIGHT)
 		} else {
-			self.options.line_height
+			self.options.line_height * self.scale
 		}
 	}
 
@@ -959,7 +976,7 @@ impl Field {
 			cx.emit(FieldEvent::Sent);
 			// A form can also do something with enter.
 			cx.propagate();
-		} else if self.options.enter_sends {
+		} else if self.options.enter_sends && enter_sends(cx) {
 			cx.emit(FieldEvent::Sent);
 		} else {
 			self.insert(Content::from_text("\n"), EditKind::Typed, window, cx);

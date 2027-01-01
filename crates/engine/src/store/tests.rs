@@ -211,7 +211,6 @@ fn everything_is_the_same_the_next_time() {
 	open.send(Command::SetSettings(Settings {
 		appearance: Appearance::Light,
 		language: Language::Es,
-		tasks_at_once: Default::default(),
 		welcome: Welcome::Tour,
 		..Settings::default()
 	}));

@@ -206,7 +206,7 @@ impl AddingScreen {
 			div()
 				.flex_none()
 				.tabular()
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_3)
 				.child(common::lasted(seconds, cx))
 		};
@@ -288,7 +288,7 @@ impl AddingScreen {
 				.px(px(7.))
 				.rounded(px(6.))
 				.bg(theme.fill_2)
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_2)
 				.child(icon(glyph).size(12.))
 				.child(words)

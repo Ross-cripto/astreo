@@ -31,6 +31,8 @@ pub struct Button {
 	roomy: bool,
 	key: Option<SharedString>,
 	icon: Option<IconName>,
+	color: Option<Hsla>,
+	name: Option<SharedString>,
 	enter: bool,
 	disabled: bool,
 	on_click: Option<OnClick>,
@@ -47,6 +49,8 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		roomy: false,
 		key: None,
 		icon: None,
+		color: None,
+		name: None,
 		enter: false,
 		disabled: false,
 		on_click: None,
@@ -93,6 +97,18 @@ impl Button {
 		self
 	}
 
+	/// The colour of its words, when they are not those of its kind.
+	pub fn color(mut self, color: Hsla) -> Self {
+		self.color = Some(color);
+		self
+	}
+
+	/// What a screen reader says, when the words alone don't tell what it is about.
+	pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+		self.name = Some(name.into());
+		self
+	}
+
 	/// Shows at its end that the Enter key does the same.
 	pub fn enter(mut self) -> Self {
 		self.enter = true;
@@ -132,7 +148,7 @@ impl RenderOnce for Button {
 		div()
 			.id(self.id)
 			.role(Role::Button)
-			.aria_label(self.label.clone())
+			.aria_label(self.name.unwrap_or_else(|| self.label.clone()))
 			.when(!self.disabled, |button| button.tab_index(0))
 			.flex_none()
 			.flex()
@@ -151,7 +167,7 @@ impl RenderOnce for Button {
 				(false, false) => 7.,
 			})))
 			.bg(background)
-			.text_color(color)
+			.text_color(self.color.unwrap_or(color))
 			.type_size(if big || self.roomy { 15. } else { 13. }, 16.)
 			.weight(500.)
 			.whitespace_nowrap()
@@ -164,7 +180,7 @@ impl RenderOnce for Button {
 				self.key.map(|key| {
 					div()
 						.font_family(".SystemUIFont")
-						.text_size(px(11.))
+						.text_px(11.)
 						.opacity(0.8)
 						.child(key)
 				}),

@@ -1,7 +1,7 @@
 //! What the keyboard does. A screen adds its actions and keys here and handles them in its view.
 
 use astreo_ui::{CODE, MARKDOWN, code_keys, markdown_keys};
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, NoAction, actions};
+use gpui::{Action, App, KeyBinding, NoAction, actions};
 
 actions!(
 	astreo,
@@ -27,8 +27,8 @@ actions!(
 		PickNextLine,
 		PickPreviousLine,
 		CommentLine,
-		SearchChanges,
-		SendNotes,
+		FindInChanges,
+		SendComments,
 		LeaveChanges,
 		Continue,
 		GoForward,
@@ -78,6 +78,11 @@ pub const TERMINAL: &str = "Terminal";
 pub const LAYER: &str = "Layer";
 
 pub fn init(cx: &mut App) {
+	crate::keys::init(cx);
+	cx.on_action(|_: &Quit, cx| cx.quit());
+}
+
+pub(crate) fn bind(cx: &mut App) {
 	cx.bind_keys([
 		key("secondary-n", NewTask, None, cx),
 		key("secondary-k", Search, None, cx),
@@ -103,8 +108,8 @@ pub fn init(cx: &mut App) {
 		key("shift-down", PickNextLine, Some(READING), cx),
 		key("shift-up", PickPreviousLine, Some(READING), cx),
 		key("c", CommentLine, Some(READING), cx),
-		key("secondary-f", SearchChanges, Some(CHANGES), cx),
-		key("secondary-enter", SendNotes, Some(READING), cx),
+		key("secondary-f", FindInChanges, Some(CHANGES), cx),
+		key("secondary-enter", SendComments, Some(READING), cx),
 		key("escape", LeaveChanges, Some(READING), cx),
 		key("enter", Continue, Some(WELCOME), cx),
 		key("right", GoForward, Some(TOUR), cx),
@@ -154,17 +159,10 @@ pub fn init(cx: &mut App) {
 		let of_the_shell = ["ctrl-n", "ctrl-k", "ctrl-b", "ctrl-t", "ctrl-q"];
 		cx.bind_keys(of_the_shell.map(|keys| key(keys, NoAction, Some(TERMINAL), cx)));
 	}
-	cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
 /// Ties a key to an action, everywhere or only inside `place`. `secondary` is ⌘ on macOS and Ctrl
-/// elsewhere.
+/// elsewhere. The person can change it.
 fn key(keys: &str, action: impl Action, place: Option<&str>, cx: &App) -> KeyBinding {
-	let place = place.map(|place| {
-		KeyBindingContextPredicate::parse(place)
-			.expect("the place is a name")
-			.into()
-	});
-	KeyBinding::load(keys, Box::new(action), place, false, None, cx)
-		.expect("the keys are written right")
+	crate::keys::binding(keys, action, place, cx)
 }
