@@ -417,24 +417,22 @@ fn card_of(conversation: &Conversation, changes: Option<&Changes>, working: bool
 	let mut plan_seen = false;
 	let mut tests_seen = false;
 	for entry in conversation.entries.iter().rev() {
-		match &**entry {
-			Entry::Work(work) => {
-				for step in work.steps.iter().rev() {
-					match step {
-						Step::Plan { steps } if working && !plan_seen => {
-							plan_seen = true;
-							let done = steps.iter().filter(|step| step.done).count();
-							card.progress = Some((done, steps.len()));
-						}
-						Step::Tests { passed, failed, .. } if !tests_seen => {
-							tests_seen = true;
-							card.tests = (*failed == 0).then_some(*passed);
-						}
-						_ => {}
-					}
+		let Entry::Work(work) = &**entry else {
+			continue;
+		};
+		for step in work.steps.iter().rev() {
+			match step {
+				Step::Plan { steps } if working && !plan_seen => {
+					plan_seen = true;
+					let done = steps.iter().filter(|step| step.done).count();
+					card.progress = Some((done, steps.len()));
 				}
+				Step::Tests { passed, failed, .. } if !tests_seen => {
+					tests_seen = true;
+					card.tests = (*failed == 0).then_some(*passed);
+				}
+				_ => {}
 			}
-			_ => {}
 		}
 	}
 	card
