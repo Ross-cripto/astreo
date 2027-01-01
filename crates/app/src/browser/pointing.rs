@@ -17,7 +17,7 @@ const NOTE_HEIGHT: f32 = 68.;
 /// Between what was chosen and its note.
 const GAP: f32 = 12.;
 /// The note starts this much before what it is about.
-const BEFORE: f32 = 35.;
+const BEFORE: f32 = 31.;
 const MARGIN: f32 = 12.;
 /// The outline, and the air between it and what it surrounds.
 const LINE: f32 = 2.;
@@ -141,7 +141,12 @@ impl Pointing {
 	}
 
 	fn outline(&self, pointed: &Pointed, cx: &App) -> Div {
+		// Where its edges are painted, which is in whole pixels of the screen.
+		let scale = self.page.scale();
+		let edge = |at: f32| (at * scale).round() / scale;
 		let [left, top, width, height] = self.place(pointed);
+		let (width, height) = (edge(left + width) - edge(left), edge(top + height) - edge(top));
+		let (left, top) = (edge(left), edge(top));
 		let out = LINE + AIR;
 		div()
 			.absolute()

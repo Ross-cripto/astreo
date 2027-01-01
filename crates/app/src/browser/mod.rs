@@ -86,6 +86,8 @@ pub struct PageView {
 	in_sight: bool,
 	/// Where the page was painted, in the window.
 	bounds: Bounds<Pixels>,
+	/// From where it was laid out to there, as it is painted in whole pixels of the screen.
+	shift: Point<Pixels>,
 	focus: FocusHandle,
 	/// The key that is being given to the input method.
 	typed: Option<Keystroke>,
@@ -156,6 +158,7 @@ impl PageView {
 			waiting: None,
 			in_sight: true,
 			bounds: Bounds::default(),
+			shift: Point::default(),
 			focus,
 			typed: None,
 			composing: None,
@@ -406,8 +409,19 @@ impl PageView {
 	}
 
 	/// The page is told the place it has, as it was just laid out.
-	fn laid_out(&mut self, bounds: Bounds<Pixels>, cx: &App) {
-		self.bounds = bounds;
+	fn laid_out(
+		&mut self,
+		place: Bounds<Pixels>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Bounds<Pixels> {
+		let bounds = window.pixel_snap_bounds(place);
+		let shift = bounds.origin - place.origin;
+		if shift != self.shift {
+			// What goes over the page was already laid out with the one before.
+			cx.defer_in(window, |_, _, cx| cx.notify());
+		}
+		(self.bounds, self.shift) = (bounds, shift);
 		let long = |value: Pixels| (f32::from(value) / self.zoom() - 0.01).ceil().max(1.) as u32;
 		self.page.resize(Viewport {
 			width: long(bounds.size.width),
@@ -415,6 +429,7 @@ impl PageView {
 			phone: self.fit == Fit::Phone,
 			dark: cx.theme().is_dark,
 		});
+		bounds
 	}
 
 	/// What the browser can't show by itself when it breaks.
@@ -455,8 +470,7 @@ impl Render for PageView {
 		let (laid, painted) = (cx.entity(), cx.entity());
 		let screen = canvas(
 			move |bounds, window, cx| {
-				let bounds = window.pixel_snap_bounds(bounds);
-				laid.update(cx, |view, cx| view.laid_out(bounds, cx));
+				let bounds = laid.update(cx, |view, cx| view.laid_out(bounds, window, cx));
 				(
 					bounds,
 					window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
@@ -511,8 +525,15 @@ impl Render for PageView {
 			.on_any_mouse_down(cx.listener(Self::mouse_down))
 			.on_scroll(cx.listener(Self::scroll))
 			.child(screen)
-			.children(touched)
-			.children(pointing)
+			.child(
+				div()
+					.absolute()
+					.left(self.shift.x)
+					.top(self.shift.y)
+					.size_full()
+					.children(touched)
+					.children(pointing),
+			)
 			.children(taken)
 			.children(downloads)
 			.children(trouble)

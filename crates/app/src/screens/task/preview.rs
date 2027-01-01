@@ -192,10 +192,12 @@ impl Preview {
 		let now = page.read(cx).sight().address.clone();
 		let text = path_in(&now, &served.address).unwrap_or(&now).to_owned();
 		let field = cx.new(|cx| {
-			Field::new(window, cx)
+			let mut field = Field::new(window, cx)
 				.label(page_text::address(cx))
 				.text_to_edit(&text)
-				.enter_sends()
+				.enter_sends();
+			field.select_all(window, cx);
+			field
 		});
 		self.address = Some(self.hear(field, window, cx, |this, window, cx| {
 			this.go(window, cx);

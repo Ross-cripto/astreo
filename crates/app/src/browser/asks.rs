@@ -70,10 +70,12 @@ impl AskView {
 				_ => text::answer(cx),
 			};
 			let field = cx.new(|cx| {
-				Field::new(window, cx)
+				let mut field = Field::new(window, cx)
 					.label(label)
 					.text_to_edit(&value)
-					.enter_sends()
+					.enter_sends();
+				field.select_all(window, cx);
+				field
 			});
 			let subscription = cx.subscribe(&field, |this, _, event, cx| match event {
 				FieldEvent::Sent => this.accept(cx),
@@ -233,6 +235,7 @@ impl AskView {
 				.map(|ix| {
 					let row = div()
 						.id(ix)
+						.w_full()
 						.flex()
 						.items_center()
 						.h(px(ROW))
