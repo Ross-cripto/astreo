@@ -4,7 +4,9 @@ use std::{sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Ability, Browser, Line, Measure, Piece, Power, Run, Schedule, Tells, Verdict, View};
+use super::{
+	Ability, Browser, Go, Line, Measure, Piece, Power, Run, Schedule, Tells, Verdict, View,
+};
 use crate::{
 	BotId, JobId, Project, ProjectId,
 	engine::{Back, State},
@@ -22,6 +24,9 @@ pub trait Mind: Send + Sync {
 
 	/// Gives the person the browser of a bot, or the bot its browser back.
 	fn control(&self, _bot: BotId, _person: bool) {}
+
+	/// Moves the browser of a bot for the person, who has the control of it.
+	fn go(&self, _bot: BotId, _to: Go) {}
 }
 
 /// Something for a bot to do, with all it has to know about itself.

@@ -9,9 +9,10 @@ use std::{
 use chrono::{DateTime, Local};
 
 use super::{
-	Ability, Asked, Brings, Chart, Choices, Control, Did, Face, Friend, Heard, Inside, Job, Keeps,
-	Leave, Measure, Memory, Mind, NewJob, Owner, Piece, Point, Power, Ran, Request, Run, Said,
-	Source, Steps, Talk, Tells, Turn, Verdict, View, Voice, What, Why, clock::Clock, keep, may,
+	Ability, Asked, Brings, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Inside, Job,
+	Keeps, Leave, Measure, Memory, Mind, NewJob, Owner, Piece, Point, Power, Ran, Request, Run,
+	Said, Source, Steps, Talk, Tells, Turn, Verdict, View, Voice, What, Why, clock::Clock, keep,
+	may,
 };
 use crate::{
 	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, TaskId, Update,
@@ -97,6 +98,11 @@ pub enum BotCommand {
 	Control {
 		bot: BotId,
 		control: Control,
+	},
+	/// Moves its browser. Only the person does it this way, while they have the control.
+	Go {
+		bot: BotId,
+		to: Go,
 	},
 	/// When something learnt is kept.
 	Keep(Keeps),
@@ -294,6 +300,15 @@ impl State {
 							browser.control = control;
 						}
 					});
+				}
+			}
+			BotCommand::Go { bot, to } => {
+				let inside = self.inside(bot);
+				let browser = inside.browser.as_ref();
+				if browser.is_some_and(|browser| browser.control == Control::Person)
+					&& let Some(mind) = self.bots.mind.clone()
+				{
+					mind.go(bot, to);
 				}
 			}
 			BotCommand::Keep(keeps) => self.change_memory(|memory| memory.keeps = keeps),

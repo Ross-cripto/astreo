@@ -147,6 +147,14 @@ pub enum Control {
 	Person,
 }
 
+/// Where the person moves a browser to, without touching the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Go {
+	Back,
+	Forward,
+	Reload,
+}
+
 /// How a bot looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Face {
@@ -158,10 +166,10 @@ pub struct Face {
 impl Face {
 	/// The ones of the first bots. After them, each new one takes what fewest have.
 	const FIRST: [(BotShape, u32); 8] = [
-		(BotShape::Cloud, 0xb866cb),
-		(BotShape::Hexagon, 0xe2689f),
-		(BotShape::Peak, 0xcfa63a),
-		(BotShape::Drop, 0x3f9fd8),
+		(BotShape::Cloud, 0xbb5fd6),
+		(BotShape::Hexagon, 0xee5f9f),
+		(BotShape::Peak, 0xe3ab2f),
+		(BotShape::Drop, 0x38a3ea),
 		(BotShape::Capsule, 0x45b07f),
 		(BotShape::Egg, 0xe8824a),
 		(BotShape::Box, 0x858b99),
