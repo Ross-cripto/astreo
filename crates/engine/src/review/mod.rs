@@ -1,0 +1,106 @@
+//! What the person does with the work of an agent: reading it, writing on its lines, asking for what
+//! nobody checked and saying yes to its plan.
+//!
+//! What starts a task hands in here what it finds out, with [`State::set_changes`],
+//! [`State::set_copy`], [`State::add_fact`] and [`State::set_plan`]. All that the person sends
+//! from here to the agent goes through `State::say`.
+//!
+//! [`State::set_changes`]: crate::engine::State::set_changes
+//! [`State::set_copy`]: crate::engine::State::set_copy
+//! [`State::add_fact`]: crate::engine::State::add_fact
+//! [`State::set_plan`]: crate::engine::State::set_plan
+
+mod message;
+mod note;
+mod records;
+mod state;
+#[cfg(test)]
+mod tests;
+
+use std::{path::Path, sync::Arc};
+
+use serde::{Deserialize, Serialize};
+
+pub use note::{Note, NoteLine, Standing};
+
+use crate::{
+	NoteId,
+	audit::{Audit, Facts},
+	plan::Plan,
+};
+
+/// What there is to review in a task, besides its [`Changes`](crate::Changes).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Review {
+	/// From the first written to the last.
+	pub notes: Vec<Arc<Note>>,
+	/// None while nothing has happened in the task.
+	pub audit: Option<Arc<Audit>>,
+	pub plan: Option<Arc<Plan>>,
+	/// Where the task works, while Astreo looks at it: then the lines behind a fold can be brought.
+	pub copy: Option<Arc<Path>>,
+}
+
+/// What the engine keeps of a task to make its [`Review`].
+#[derive(Clone, Debug, Default)]
+pub struct ReviewData {
+	pub notes: Vec<Arc<Note>>,
+	pub facts: Facts,
+	pub plan: Option<Arc<Plan>>,
+}
+
+/// What the person does in the review of a task.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReviewCommand {
+	/// Show what is behind the fold that starts at this line of the file as it is now.
+	OpenFold {
+		path: String,
+		line: u32,
+	},
+	/// Keep a note until it is sent. The engine gives it its id.
+	AddNote(Note),
+	/// Say something else in a note. One that was sent waits to be sent again.
+	ChangeNote {
+		note: NoteId,
+		text: String,
+	},
+	RemoveNote(NoteId),
+	/// Send the agent every note it does not have.
+	SendNotes,
+	/// Ask the agent to check something of «not checked», or all of it with nothing.
+	Check(Option<String>),
+	/// Say yes to a version of the plan. If there is another by now, nothing happens.
+	ApprovePlan {
+		version: u32,
+	},
+	LeavePlan {
+		version: u32,
+	},
+	/// Ask for something else in the plan, or in one of its parts.
+	CommentPlan {
+		version: u32,
+		part: Option<usize>,
+		text: String,
+	},
+}
+
+/// What the person sent to the agent from the review, for whoever reads the conversation. What the
+/// agent gets says more.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asked {
+	Notes(Vec<NoteSent>),
+	/// The things to check, in a few words. Empty when it is the whole change.
+	Check(Vec<String>),
+	Approved,
+	/// Something else in the plan, and the part it is about.
+	Plan { part: Option<String>, text: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteSent {
+	pub path: String,
+	/// The first line and the last.
+	pub lines: (u32, u32),
+	pub text: String,
+}

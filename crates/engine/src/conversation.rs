@@ -2,7 +2,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CodeText, QuestionId};
+use crate::{Asked, CodeText, QuestionId};
 
 /// Everything said and done in a task, from the first message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -73,6 +73,11 @@ pub enum Entry {
 	/// What the person attached to the message that comes before.
 	Files {
 		paths: Vec<PathBuf>,
+	},
+	/// What the person sent from the review. `text` is what the agent got.
+	Asked {
+		asked: Asked,
+		text: String,
 	},
 }
 

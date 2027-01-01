@@ -210,6 +210,8 @@ impl State {
 		for task in &project.tasks {
 			self.data.conversations.remove(&task.id);
 			self.data.changes.remove(&task.id);
+			self.data.reviews.remove(&task.id);
+			self.watching.remove(&task.id);
 		}
 		self.forget_closed(id);
 		self.tell_world();

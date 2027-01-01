@@ -69,6 +69,53 @@ impl FileChange {
 		self.path
 			.split_at(self.path.rfind('/').map_or(0, |at| at + 1))
 	}
+
+	/// The number of each row in the file as it was and as it is. A fold has those of the first line
+	/// that it hides.
+	pub fn numbers(&self) -> Vec<Numbers> {
+		let (mut lines_more, mut last) = (0, 0);
+		let rows = self.rows.iter().map(|row| match row {
+			Row::Line(line) => match line.change {
+				LineChange::Same => {
+					last = i64::from(line.number);
+					Numbers::new(Some(last - lines_more), Some(last))
+				}
+				LineChange::Added => {
+					last = i64::from(line.number);
+					lines_more += 1;
+					Numbers::new(None, Some(last))
+				}
+				LineChange::Removed => {
+					lines_more -= 1;
+					Numbers::new(Some(i64::from(line.number)), None)
+				}
+			},
+			Row::Fold { count, .. } => {
+				let first = last + 1;
+				last += *count as i64;
+				Numbers::new(Some(first - lines_more), Some(first))
+			}
+		});
+		rows.collect()
+	}
+}
+
+/// Where a row is in the file before and after the change. A line that is only in one has nothing in
+/// the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Numbers {
+	pub old: Option<u32>,
+	pub new: Option<u32>,
+}
+
+impl Numbers {
+	fn new(old: Option<i64>, new: Option<i64>) -> Self {
+		let number = |number: Option<i64>| number.and_then(|number| u32::try_from(number).ok());
+		Self {
+			old: number(old),
+			new: number(new),
+		}
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

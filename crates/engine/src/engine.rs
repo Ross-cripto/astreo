@@ -9,8 +9,8 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Review,
+	ReviewCommand, ReviewData, Settings, StoreError, Task, TaskId, TaskState, Watching, World,
 	store::{Ids, Store},
 };
 
@@ -63,6 +63,8 @@ pub enum Command {
 		title: String,
 		agent: Agent,
 	},
+	/// What the person does in the review of a task.
+	Review(TaskId, ReviewCommand),
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
@@ -74,6 +76,7 @@ pub enum Update {
 	World(Arc<World>),
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
+	Review(TaskId, Arc<Review>),
 	Settings(Arc<Settings>),
 	Failed(Failure),
 }
@@ -118,6 +121,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			watching: HashMap::new(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -139,6 +143,7 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub reviews: HashMap<TaskId, ReviewData>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -152,6 +157,8 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	/// The copy of each task and who looks at it.
+	pub(crate) watching: HashMap<TaskId, (Arc<Path>, Watching)>,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -220,6 +227,7 @@ impl State {
 				self.load_conversation(task);
 				self.tell_conversation(task);
 				self.tell_changes(task);
+				self.tell_review(task);
 			}
 			Command::CloseTask(task) => self.close(task),
 			Command::UndoClose => self.undo_close(),
@@ -251,6 +259,7 @@ impl State {
 				title,
 				agent,
 			} => self.new_task(project, &title, agent),
+			Command::Review(task, command) => self.review(task, command),
 			Command::CheckFolders => self.check_folders(),
 			Command::SetSettings(settings) => self.set_settings(settings),
 		}
@@ -293,10 +302,12 @@ impl State {
 		if let Some(closed) = self.closed.take_if(|closed| closed.project == project) {
 			self.data.conversations.remove(&closed.task.id);
 			self.data.changes.remove(&closed.task.id);
+			self.data.reviews.remove(&closed.task.id);
+			self.watching.remove(&closed.task.id);
 		}
 	}
 
-	fn say(&mut self, task: TaskId, text: String) {
+	pub(crate) fn say(&mut self, task: TaskId, text: String) {
 		if !self.load_conversation(task) {
 			return;
 		}
@@ -342,6 +353,7 @@ impl State {
 		{
 			Arc::make_mut(file).read = read;
 			self.save_mark(task, path, read);
+			self.tick(task, path, read);
 			self.tell_changes(task);
 		}
 	}

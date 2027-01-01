@@ -142,7 +142,7 @@ impl State {
 			match records::marks(&store.db, task) {
 				Ok(marks) => {
 					let wanted = |file: &crate::FileChange| {
-						marks.get(&file.path) == Some(&records::content_hash(file))
+						marks.get(&file.path) == Some(&(file.version as i64))
 					};
 					if changes.files.iter().any(|file| file.read != wanted(file)) {
 						for file in &mut Arc::make_mut(changes).files {
@@ -170,14 +170,14 @@ impl State {
 		let Some(Store { db, .. }) = &self.store else {
 			return;
 		};
-		let hash = self
+		let version = self
 			.data
 			.changes
 			.get(&task)
 			.and_then(|changes| changes.files.iter().find(|file| file.path == path))
 			.filter(|_| read)
-			.map(|file| records::content_hash(file));
-		if let Err(error) = records::save_mark(db, task, path, hash) {
+			.map(|file| file.version as i64);
+		if let Err(error) = records::save_mark(db, task, path, version) {
 			self.tell(Update::Failed(error.into()));
 		}
 	}

@@ -14,7 +14,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::{Ids, Settings, StoreError};
 use crate::{
-	Bot, BotId, Conversation, FileChange, Project, ProjectId, Row as ChangeRow, Task, TaskId, World,
+	Bot, BotId, Conversation, Project, ProjectId, Task, TaskId, World,
 };
 
 fn to_json(value: &impl Serialize) -> String {
@@ -298,28 +298,6 @@ pub(super) fn save_conversation(
 	Ok(())
 }
 
-/// What a file's change looked like, without its colours. The same in every version of Astreo,
-/// which `std`'s hashers do not promise.
-pub(super) fn content_hash(file: &FileChange) -> i64 {
-	let mut hash = 0xcbf29ce484222325u64;
-	let mut add = |bytes: &[u8]| {
-		for byte in bytes {
-			hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
-		}
-	};
-	add(&(file.added as u64).to_le_bytes());
-	add(&(file.removed as u64).to_le_bytes());
-	for row in &file.rows {
-		if let ChangeRow::Line(line) = row {
-			add(&line.number.to_le_bytes());
-			add(&[line.change as u8]);
-			add(&(line.code.text.len() as u64).to_le_bytes());
-			add(line.code.text.as_bytes());
-		}
-	}
-	hash as i64
-}
-
 pub(super) fn marks(db: &Connection, task: TaskId) -> Result<HashMap<String, i64>, StoreError> {
 	Ok(db
 		.prepare_cached("SELECT path, hash FROM read_files WHERE task = ?1")?
@@ -332,13 +310,13 @@ pub(super) fn save_mark(
 	db: &Connection,
 	task: TaskId,
 	path: &str,
-	hash: Option<i64>,
+	version: Option<i64>,
 ) -> Result<(), StoreError> {
-	match hash {
-		Some(hash) => db.execute(
+	match version {
+		Some(version) => db.execute(
 			"INSERT OR REPLACE INTO read_files (task, path, hash)
 			SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ?1)",
-			params![task.0, path, hash],
+			params![task.0, path, version],
 		)?,
 		None => db.execute(
 			"DELETE FROM read_files WHERE task = ?1 AND path = ?2",

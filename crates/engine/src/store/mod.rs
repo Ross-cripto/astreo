@@ -30,7 +30,7 @@ pub(crate) use projects::Ids;
 pub use projects::ProjectFailure;
 pub use settings::{Appearance, Language, Settings};
 
-use crate::{Changes, Conversation, Data, TaskId, World};
+use crate::{Changes, Conversation, Data, TaskId, Ticks, World};
 
 /// Why what Astreo knows could not be read or written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,9 +122,22 @@ struct Saved {
 
 impl Store {
 	/// For the parts that keep tables of their own, added as migrations in `schema.rs`.
-	#[allow(dead_code)]
 	pub(crate) fn db(&self) -> &Connection {
 		&self.db
+	}
+
+	/// Whether the tables have a task. One made by this very message is not there yet.
+	pub(crate) fn has_task(&self, task: TaskId) -> bool {
+		records::task_exists(&self.db, task).unwrap_or(false)
+	}
+
+	/// Which version of each file of a task the person has read.
+	pub(crate) fn ticks(&self, task: TaskId) -> Result<Ticks, StoreError> {
+		let marks = records::marks(&self.db, task)?;
+		Ok(marks
+			.into_iter()
+			.map(|(path, version)| (path, version as u64))
+			.collect())
 	}
 
 	pub(crate) fn open(path: &Path) -> Result<(Self, Data, Settings, Ids), StoreError> {

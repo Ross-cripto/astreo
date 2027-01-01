@@ -18,6 +18,7 @@ mod ids;
 pub mod limits;
 pub mod plan;
 pub mod project;
+mod review;
 #[cfg(feature = "sample")]
 pub mod sample;
 mod store;
@@ -25,7 +26,7 @@ mod syntax;
 pub mod terminal;
 mod world;
 
-pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
+pub use changes::{Changes, Fate, FileChange, LineChange, Numbers, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};
 pub use conversation::{
 	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
@@ -33,7 +34,10 @@ pub use conversation::{
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
-pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+pub use ids::{BotId, NoteId, ProjectId, QuestionId, TaskId};
+pub use review::{
+	Asked, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Standing,
+};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;
 pub use world::{
