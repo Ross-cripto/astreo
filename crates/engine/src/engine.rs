@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc, thread, time::SystemTime};
 
-use async_channel::{Receiver, Sender};
+use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
 	BotId, Changes, Conversation, Entry, Need, QuestionId, Task, TaskId, TaskState, World,
@@ -48,21 +48,28 @@ pub enum Update {
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
 #[derive(Clone)]
 pub struct Engine {
-	inbox: Sender<Command>,
+	inbox: Sender<Message>,
+}
+
+pub(crate) enum Message {
+	Command(Command),
+	/// What to do with what some work outside the thread found out.
+	Apply(Box<dyn FnOnce(&mut State) + Send>),
 }
 
 impl Engine {
 	pub fn start(data: Data) -> (Self, Receiver<Update>) {
-		let (inbox, commands) = async_channel::unbounded();
+		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
 		let state = State {
 			data,
 			updates,
+			inbox: inbox.downgrade(),
 			closed: None,
 		};
 		thread::Builder::new()
 			.name("engine".into())
-			.spawn(move || state.run(&commands))
+			.spawn(move || state.run(&messages))
 			.expect("the system can start a thread");
 		(Self { inbox }, outbox)
 	}
@@ -70,7 +77,7 @@ impl Engine {
 	/// Asks for something. What comes of it arrives as an [`Update`].
 	pub fn send(&self, command: Command) {
 		// The thread only ends after every sender is gone, so there is someone to hear it.
-		self.inbox.try_send(command).ok();
+		self.inbox.try_send(Message::Command(command)).ok();
 	}
 }
 
@@ -82,10 +89,26 @@ pub struct Data {
 	pub changes: HashMap<TaskId, Arc<Changes>>,
 }
 
-struct State {
-	data: Data,
+/// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
+pub(crate) struct State {
+	pub(crate) data: Data,
 	updates: Sender<Update>,
+	/// Weak, so the thread ends with the last [`Engine`].
+	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+}
+
+/// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
+#[derive(Clone)]
+pub(crate) struct Back(WeakSender<Message>);
+
+impl Back {
+	/// Runs `change` in the engine's thread. Returns false when the engine is gone, and the work should end.
+	pub(crate) fn apply(&self, change: impl FnOnce(&mut State) + Send + 'static) -> bool {
+		self.0
+			.upgrade()
+			.is_some_and(|inbox| inbox.try_send(Message::Apply(Box::new(change))).is_ok())
+	}
 }
 
 /// A task that was just closed, and where it was.
@@ -96,11 +119,36 @@ struct Closed {
 }
 
 impl State {
-	fn run(mut self, commands: &Receiver<Command>) {
+	fn run(mut self, messages: &Receiver<Message>) {
 		self.tell_world();
-		while let Ok(command) = commands.recv_blocking() {
-			self.handle(command);
+		while let Ok(message) = messages.recv_blocking() {
+			match message {
+				Message::Command(command) => self.handle(command),
+				Message::Apply(change) => change(&mut self),
+			}
 		}
+	}
+
+	pub(crate) fn back(&self) -> Back {
+		Back(self.inbox.clone())
+	}
+
+	/// Does slow work, such as reading a repository, in a thread of its own, and then `apply` with
+	/// what came of it. The engine's own thread never waits for a disk, a process or the network.
+	pub(crate) fn work<T: Send + 'static>(
+		&self,
+		name: &str,
+		work: impl FnOnce() -> T + Send + 'static,
+		apply: impl FnOnce(&mut State, T) + Send + 'static,
+	) {
+		let back = self.back();
+		thread::Builder::new()
+			.name(name.into())
+			.spawn(move || {
+				let found = work();
+				back.apply(move |state| apply(state, found));
+			})
+			.expect("the system can start a thread");
 	}
 
 	fn handle(&mut self, command: Command) {
@@ -209,7 +257,7 @@ impl State {
 		}
 	}
 
-	fn change_task(&mut self, id: TaskId, change: impl FnOnce(&mut Task)) {
+	pub(crate) fn change_task(&mut self, id: TaskId, change: impl FnOnce(&mut Task)) {
 		for project in &mut self.data.world.projects {
 			if let Some(position) = project.tasks.iter().position(|task| task.id == id) {
 				change(Arc::make_mut(&mut Arc::make_mut(project).tasks[position]));
@@ -219,23 +267,23 @@ impl State {
 		}
 	}
 
-	fn tell_world(&self) {
+	pub(crate) fn tell_world(&self) {
 		self.tell(Update::World(Arc::new(self.data.world.clone())));
 	}
 
-	fn tell_conversation(&self, task: TaskId) {
+	pub(crate) fn tell_conversation(&self, task: TaskId) {
 		if let Some(conversation) = self.data.conversations.get(&task) {
 			self.tell(Update::Conversation(task, conversation.clone()));
 		}
 	}
 
-	fn tell_changes(&self, task: TaskId) {
+	pub(crate) fn tell_changes(&self, task: TaskId) {
 		if let Some(changes) = self.data.changes.get(&task) {
 			self.tell(Update::Changes(task, changes.clone()));
 		}
 	}
 
-	fn tell(&self, update: Update) {
+	pub(crate) fn tell(&self, update: Update) {
 		// Nobody listens once the window is gone, and the thread is about to end.
 		self.updates.try_send(update).ok();
 	}
@@ -291,6 +339,29 @@ mod tests {
 		assert_eq!(next_titles(&updates), ["one", "three"]);
 		engine.send(Command::UndoClose);
 		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
+	}
+
+	#[test]
+	fn work_outside_the_thread_comes_back_to_it() {
+		let (engine, updates) = engine();
+		next_titles(&updates);
+		let start = Message::Apply(Box::new(|state| {
+			state.work(
+				"test",
+				|| "renamed",
+				|state, title| state.change_task(TaskId(1), |task| task.title = title.into()),
+			);
+		}));
+		engine.inbox.try_send(start).unwrap();
+		assert_eq!(next_titles(&updates), ["renamed", "two", "three"]);
+	}
+
+	#[test]
+	fn the_thread_ends_with_the_last_engine() {
+		let (engine, updates) = engine();
+		next_titles(&updates);
+		drop(engine);
+		assert!(updates.recv_blocking().is_err());
 	}
 
 	#[test]
