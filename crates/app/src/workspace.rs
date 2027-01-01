@@ -17,9 +17,11 @@ use crate::{
 		ToggleSidebar, UndoClose,
 	},
 	place,
-	screens::{self, bots::sidebar::BotsSidebar, task::TaskScreen},
+	screens::{
+		self, bots::sidebar::BotsSidebar, project::tasks::ProjectTasksScreen, task::TaskScreen,
+	},
 	sidebar::Sidebar,
-	state::{Layer, SettingsPage, Side},
+	state::{Layer, ProjectPage, SettingsPage, Side},
 	text, window as system_window,
 };
 
@@ -113,6 +115,9 @@ impl Workspace {
 		// Where a screen has one place to write, the person can write at once.
 		let writes = match screen {
 			Screen::Task(id) => self.task(id).map(|task| task.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Tasks) => self
+				.screen::<ProjectTasksScreen>(screen)
+				.map(|tasks| tasks.focus_handle(cx)),
 			_ => None,
 		};
 		if self.layer.is_none() {

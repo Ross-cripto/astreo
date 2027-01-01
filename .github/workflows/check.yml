@@ -33,6 +33,12 @@ jobs:
           sudo apt-get install --no-install-recommends --yes \
             bubblewrap libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+      - name: Let bubblewrap make namespaces, as the package does
+        if: runner.os == 'Linux'
+        run: |
+          sudo install -m 644 packaging/linux/bwrap.apparmor /etc/apparmor.d/astreo-bwrap
+          sudo apparmor_parser --replace /etc/apparmor.d/astreo-bwrap
+          bwrap --unshare-all --ro-bind / / true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Format
         if: runner.os == 'Linux'

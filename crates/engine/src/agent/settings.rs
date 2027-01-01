@@ -171,12 +171,33 @@ impl Change {
 }
 
 /// What only Claude's adapter understands, when it starts a session.
-pub(super) fn claude_meta(boxed: bool) -> Option<Map<String, Value>> {
-	// Its own box cannot be made inside another, and then its commands would not run.
-	let settings = json!({ "sandbox": { "enabled": false } });
+pub(super) fn claude_meta(boxed: bool, judged: bool) -> Option<Map<String, Value>> {
+	let mut settings = Map::new();
+	if boxed {
+		// Its own box cannot be made inside another, and then its commands would not run.
+		settings.insert("sandbox".into(), json!({ "enabled": false }));
+	}
+	if judged {
+		// A rule to ask is above every mode, also the one that skips all permissions.
+		settings.insert("permissions".into(), json!({ "ask": JUDGED }));
+	}
+	if settings.is_empty() {
+		return None;
+	}
 	let meta = json!({ "claudeCode": { "options": { "settings": settings } } });
-	meta.as_object().filter(|_| boxed).cloned()
+	meta.as_object().cloned()
 }
+
+/// Claude's tools that do something a [`Judge`](super::Judge) has to hear of first.
+const JUDGED: &[&str] = &[
+	"Bash",
+	"Edit",
+	"NotebookEdit",
+	"Read",
+	"WebFetch",
+	"WebSearch",
+	"Write",
+];
 
 #[cfg(test)]
 mod tests {
