@@ -807,6 +807,8 @@ impl State {
 				boxed: true,
 				judge: Some(judge),
 				instructions,
+				tools: None,
+				bare: false,
 				mode: place.kept.mode,
 				model: (place.kept.model.clone())
 					.or_else(|| writes.as_ref()?.model.as_deref().map(Into::into)),

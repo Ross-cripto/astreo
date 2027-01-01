@@ -539,6 +539,8 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		boxed: true,
 		mode: Mode::Free,
 		instructions: None,
+		tools: None,
+		bare: false,
 		judge: None,
 		model: None,
 		effort: None,

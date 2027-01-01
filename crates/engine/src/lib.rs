@@ -40,6 +40,7 @@ mod start;
 mod store;
 mod syntax;
 pub mod terminal;
+pub mod tools;
 mod welcome;
 mod world;
 

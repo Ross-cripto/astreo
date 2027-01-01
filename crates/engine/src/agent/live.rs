@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, Conversation, Effort, QuestionId, Written, reach::Source};
+use crate::{Agent, Conversation, Effort, QuestionId, Written, reach::Source, tools::Door};
 
 use super::{Attachment, Judge, Trouble};
 
@@ -152,6 +152,10 @@ pub struct Start {
 	pub judge: Option<Judge>,
 	/// What it is told once, besides what its maker tells it.
 	pub instructions: Option<String>,
+	/// The tools of Astreo that it has besides its own. The judge is not asked about them.
+	pub tools: Option<Door>,
+	/// It has no tool of its maker, nor is told anything but the instructions.
+	pub bare: bool,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,
 	/// How much it thinks, if it is not for the agent to say.
