@@ -5,24 +5,28 @@ use std::collections::HashMap;
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
-	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, Render, StyleRefinement,
-	Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black,
-	div, point, prelude::*, px, size,
+	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke,
+	Modifiers, Render, StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds,
+	WindowDecorations, WindowOptions, black, div, point, prelude::*, px, size,
 };
 
 use crate::{
 	AppState, Changed, Screen,
-	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
+	actions::{
+		About, AddProject, CloseLayer, LAYER, NewTask, OpenSettings, Search, ShowNotices,
+		ToggleSidebar, UndoClose,
+	},
+	place,
 	screens::{
 		self,
 		bots::sidebar::BotsSidebar,
-		project::{code::CodeScreen, tasks::ProjectTasksScreen},
+		project::{code::CodeScreen, harness::HarnessScreen, tasks::ProjectTasksScreen},
 		task::TaskScreen,
 		welcome::WelcomeScreen,
 	},
 	sidebar::Sidebar,
 	state::{Layer, ProjectPage, SettingsPage, Side},
-	text,
+	text, window as system_window,
 };
 
 pub struct Workspace {
@@ -34,7 +38,7 @@ pub struct Workspace {
 	layer: Option<OpenLayer>,
 	focus: FocusHandle,
 	only_seen: bool,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 4],
 }
 
 struct OpenLayer {
@@ -66,6 +70,12 @@ impl Workspace {
 					this.state.read(cx).send(Command::CheckFolders);
 				}
 			}),
+			// What had the keyboard is gone, like a row that led somewhere else. Without this no key
+			// would do anything until the next click.
+			cx.on_focus_lost(window, |this, window, cx| {
+				let near = window.focus_lost_restore_target(cx);
+				near.unwrap_or(this.focus.clone()).focus(window, cx);
+			}),
 		];
 		astreo_ui::system_appearance_changed(window, cx);
 		let focus = cx.focus_handle();
@@ -81,6 +91,8 @@ impl Workspace {
 			_subscriptions: subscriptions,
 		};
 		this.prepare_screen(window, cx);
+		place::watch(window, cx);
+		system_window::keep_open(window, cx);
 		this
 	}
 
@@ -131,12 +143,32 @@ impl Workspace {
 			Screen::Project(_, ProjectPage::Code) => self
 				.screen::<CodeScreen>(screen)
 				.map(|code| code.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Harness) => self
+				.screen::<HarnessScreen>(screen)
+				.and_then(|harness| harness.read(cx).writer(cx)),
 			Screen::Welcome => self.welcome().map(|welcome| welcome.focus_handle(cx)),
 			_ => None,
 		};
 		if self.layer.is_none() && !self.only_seen {
 			writes.unwrap_or(self.focus.clone()).focus(window, cx);
 		}
+	}
+
+	/// Tab goes around what can be pressed, unless what has the keyboard keeps that key for itself.
+	fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+		let Keystroke { key, modifiers, .. } = &event.keystroke;
+		if key != "tab" || self.layer.is_some() {
+			return;
+		}
+		if *modifiers == Modifiers::shift() {
+			window.focus_prev(cx);
+		} else if !modifiers.modified() {
+			window.focus_next(cx);
+		} else {
+			return;
+		}
+		// Or the field that had the keyboard would write it.
+		cx.stop_propagation();
 	}
 
 	fn change_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -250,6 +282,16 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
 				this.state.update(cx, |state, cx| state.toggle_sidebar(cx));
 			}))
+			.on_action(cx.listener(|this, _: &AddProject, _, cx| {
+				this.state.update(cx, |state, cx| state.choose_project(cx));
+			}))
+			.on_action(cx.listener(|this, _: &About, _, cx| {
+				this.toggle_layer(Layer::About, cx);
+			}))
+			.on_action(cx.listener(|this, _: &ShowNotices, _, cx| {
+				this.state
+					.update(cx, |state, cx| state.show_layer(Some(Layer::Notices), cx));
+			}))
 			.on_action(cx.listener(|this, _: &UndoClose, _, cx| {
 				this.state.update(cx, |state, cx| state.undo_close(cx));
 			}))
@@ -260,6 +302,7 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
 				this.toggle_layer(Layer::Settings(SettingsPage::default()), cx);
 			}))
+			.on_key_down(cx.listener(Self::key_down))
 			.children(sidebar)
 			.child(
 				div()

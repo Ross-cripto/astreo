@@ -30,6 +30,17 @@ actions!(
 		ChooseRow,
 		CloseFile,
 		Quit,
+		About,
+		ShowNotices,
+		AddProject,
+		CloseWindow,
+		Minimize,
+		Zoom,
+		HideApp,
+		HideOthers,
+		ShowAll,
+		OpenHelp,
+		ReportProblem,
 	]
 );
 
@@ -93,6 +104,17 @@ pub fn init(cx: &mut App) {
 		key("shift-up", code_keys::SelectUp, Some(CODE), cx),
 		key("shift-down", code_keys::SelectDown, Some(CODE), cx),
 	]);
+	if cfg!(target_os = "macos") {
+		cx.bind_keys([
+			key("secondary-w", CloseWindow, None, cx),
+			key("secondary-m", Minimize, None, cx),
+			key("secondary-h", HideApp, None, cx),
+			key("secondary-alt-h", HideOthers, None, cx),
+		]);
+	} else {
+		// There is no menu bar to find it in.
+		cx.bind_keys([key("f1", About, None, cx)]);
+	}
 	cx.on_action(|_: &Quit, cx| cx.quit());
 }
 

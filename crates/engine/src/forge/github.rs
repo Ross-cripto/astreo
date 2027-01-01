@@ -50,6 +50,16 @@ impl Default for GitHub {
 	}
 }
 
+#[cfg(test)]
+impl GitHub {
+	/// With a script in the place of `gh`.
+	pub(crate) fn fake(script: &Path) -> Self {
+		Self {
+			gh: Some(vec!["sh".into(), script.into()]),
+		}
+	}
+}
+
 /// A window opened from the desktop does not get the `PATH` of a terminal, so the places where
 /// programs are usually installed are looked in too.
 fn find_program(name: &str) -> Option<PathBuf> {

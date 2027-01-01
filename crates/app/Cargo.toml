@@ -20,6 +20,8 @@ gpui.workspace = true
 gpui_platform.workspace = true
 image = { workspace = true, features = ["jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
 jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 smallvec.workspace = true
 sys-locale.workspace = true
 

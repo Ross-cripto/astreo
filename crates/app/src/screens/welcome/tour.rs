@@ -110,7 +110,7 @@ impl Stop {
 
 	/// Whether the app has what it points at. One more goes here once its view has its mark.
 	fn is_built(self) -> bool {
-		!matches!(self, Self::Audit | Self::Bots | Self::Guardrails)
+		!matches!(self, Self::Audit | Self::Bots)
 	}
 
 	fn side(self) -> Side {
@@ -511,6 +511,8 @@ fn example(
 		world,
 		conversations,
 		changes,
+		harnesses,
+		harness_talks,
 		..
 	} = match language(cx) {
 		Language::English => sample::in_english(data),
@@ -526,6 +528,10 @@ fn example(
 		}
 		for (task, changes) in changes {
 			state.apply(Update::Changes(task, changes), cx);
+		}
+		state.apply(Update::Harnesses(Arc::new(harnesses)), cx);
+		for (project, talk) in harness_talks {
+			state.apply(Update::HarnessTalk(project, talk), cx);
 		}
 		state.screen = Screen::Task(sample::PDF);
 		state

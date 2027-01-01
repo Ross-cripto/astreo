@@ -25,6 +25,7 @@ use self::{
 	parse::{Document, Kind},
 	select::{Place, Selection},
 };
+use crate::field::actions as field_actions;
 use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, Token, float, icon_button};
 
 /// The actions of a message. The app ties them to its keys, inside [`MARKDOWN`].
@@ -416,6 +417,15 @@ impl Render for Markdown {
 			.key_context(MARKDOWN)
 			.on_action(cx.listener(Self::copy))
 			.on_action(cx.listener(Self::select_all))
+			// The menu of the system asks with the actions of a field.
+			.on_action(cx.listener(|this, _: &field_actions::Copy, window, cx| {
+				this.copy(&Copy, window, cx);
+			}))
+			.on_action(
+				cx.listener(|this, _: &field_actions::SelectAll, window, cx| {
+					this.select_all(&SelectAll, window, cx);
+				}),
+			)
 			.on_action(cx.listener(|this, _: &NextLink, _, cx| this.choose(1, cx)))
 			.on_action(cx.listener(|this, _: &PreviousLink, _, cx| this.choose(-1, cx)))
 			.on_action(cx.listener(|this, _: &OpenLink, _, cx| match this.chosen {

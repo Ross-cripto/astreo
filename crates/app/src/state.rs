@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
-	Settings, Task, TaskId, Update, Welcome, World, Writer,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, Harnesses,
+	ProjectId, Pull, Settings, Task, TaskId, Update, Welcome, World, Writer,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 };
@@ -27,12 +27,15 @@ pub struct AppState {
 	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
 	code: HashMap<CodeOf, KnownCode>,
+	pulls: HashMap<TaskId, Arc<Pull>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
 	pub board: Arc<Board>,
 	/// Who can write the code. Empty until someone asks.
 	pub writers: Arc<Vec<Writer>>,
+	pub harnesses: Arc<Harnesses>,
+	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -42,6 +45,8 @@ pub struct AppState {
 	pub failure: Option<Failure>,
 	/// The task just closed, while it can be brought back.
 	pub closed: Option<Arc<Task>>,
+	/// A newer version that runs the next time Astreo starts.
+	pub release: Option<Arc<str>>,
 	/// What the times on screen count from. It moves on its own.
 	pub now: SystemTime,
 }
@@ -91,6 +96,9 @@ pub enum MarketPage {
 pub enum Layer {
 	Search,
 	Settings(SettingsPage),
+	About,
+	/// The licenses of everything Astreo is built with.
+	Notices,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -131,10 +139,16 @@ pub enum Changed {
 	Desk(TaskId),
 	/// Some code that someone looks at, or its history.
 	Code(CodeOf),
+	/// Its pull request is not as it was.
+	Pull(TaskId),
 	Settings,
 	Agents,
 	Board,
 	Writers,
+	/// The guardrails of some project, or the conversation where they are made.
+	Harness,
+	/// A newer version is in place.
+	Release,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -175,16 +189,20 @@ impl AppState {
 			tasks_pages: HashMap::new(),
 			desks: HashMap::new(),
 			code: HashMap::new(),
+			pulls: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
 			writers: Arc::default(),
+			harnesses: Arc::default(),
+			harness_talks: HashMap::new(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
 			side: Side::default(),
 			failure: None,
 			closed: None,
+			release: None,
 			now: SystemTime::now(),
 		}
 	}
@@ -223,6 +241,10 @@ impl AppState {
 				self.code.entry(of).or_default().apply(update);
 				cx.emit(Changed::Code(of));
 			}
+			Update::Pull(task, pull) => {
+				self.pulls.insert(task, pull);
+				cx.emit(Changed::Pull(task));
+			}
 			Update::Settings(settings) => {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
@@ -238,6 +260,18 @@ impl AppState {
 			Update::Writers(writers) => {
 				self.writers = writers;
 				cx.emit(Changed::Writers);
+			}
+			Update::Harnesses(harnesses) => {
+				self.harnesses = harnesses;
+				cx.emit(Changed::Harness);
+			}
+			Update::HarnessTalk(project, talk) => {
+				self.harness_talks.insert(project, talk);
+				cx.emit(Changed::Harness);
+			}
+			Update::Release(version) => {
+				self.release = Some(version);
+				cx.emit(Changed::Release);
 			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
@@ -269,6 +303,10 @@ impl AppState {
 		self.desks.get(&task).cloned().unwrap_or_default()
 	}
 
+	pub fn pull(&self, task: TaskId) -> Arc<Pull> {
+		self.pulls.get(&task).cloned().unwrap_or_default()
+	}
+
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
 	}
@@ -291,6 +329,11 @@ impl AppState {
 	pub fn close_code(&mut self, of: CodeOf) {
 		self.code.remove(&of);
 		self.send(Command::Code(of, CodeCommand::Close));
+	}
+
+	/// Where the harness of a project is made by talking, once Ayudante has that conversation.
+	pub fn harness_talk(&self, project: ProjectId) -> Option<Arc<Conversation>> {
+		self.harness_talks.get(&project).cloned()
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {

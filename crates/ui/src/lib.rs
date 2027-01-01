@@ -27,7 +27,7 @@ mod theme;
 
 pub use assets::{AgentMark, Assets, IconName, TileName};
 pub use bar_chart::{BarChart, ChartBar, bar_chart, chart_step};
-pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
+pub use bot::{Bot, BotColor, BotMood, BotShape, bot, bot_picture};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
 pub use code_view::{BarKind, CODE, CodeRow, CodeShape, CodeView, CodeViewEvent, code_keys};
@@ -40,7 +40,7 @@ pub use field::{
 	field_area,
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
-pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
+pub use icon::{Arrow, Icon, Tile, TileLook, agent_mark, arrow, done_ring, icon, tile};
 pub use live_bot::{BotMotion, BotPlace, FULL, HALF, LITTLE, LiveBot, launch, swell};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};

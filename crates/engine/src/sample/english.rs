@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use super::PDF;
-use crate::{Data, Entry, TaskState};
+use crate::{Data, Entry, TaskState, limits::Name};
 
-const WORDS: [(&str, &str); 34] = [
+const WORDS: [(&str, &str); 59] = [
 	("recetario", "recipes"),
 	("tienda", "shop"),
 	("agenda", "calendar"),
@@ -58,6 +58,55 @@ const WORDS: [(&str, &str); 34] = [
 	),
 	("Quítalo", "Remove it"),
 	("Déjalo así", "Leave it"),
+	(
+		"He leído recetario. ¿Qué te daría rabia que pasara?",
+		"I’ve read recipes. What would you hate to see happen?",
+	),
+	(
+		"Que toque las recetas guardadas",
+		"That it touches the saved recipes",
+	),
+	(
+		"Las recetas guardadas no se tocan",
+		"Saved recipes are not touched",
+	),
+	(
+		"Y que luego no haya quien lea el código. Ninguna función de más de 40 líneas",
+		"And that nobody can read the code later. No function over 40 lines",
+	),
+	(
+		"Funciones de menos de 40 líneas",
+		"Functions under 40 lines",
+	),
+	(
+		"Hay tres sitios con letra de 11 px. ¿Pongo 13 como mínimo?",
+		"There are three places with 11 px type. Shall I make 13 the smallest?",
+	),
+	("Solo tus colores", "Only your colors"),
+	(
+		"Solo tu letra, en cinco tamaños",
+		"Only your typeface, in five sizes",
+	),
+	("Nada se sale en un móvil", "Nothing overflows on a phone"),
+	("Se puede usar sin ratón", "Works without a mouse"),
+	("Archivos de menos de 300 líneas", "Files under 300 lines"),
+	("el mayor, 214", "the longest, 214"),
+	("Nada de código repetido", "No repeated code"),
+	("Sin librerías nuevas", "No new libraries"),
+	("hay 11", "there are 11"),
+	("la mayor, 31", "the longest one, 31"),
+	("Sin nombres de una letra", "No one-letter names"),
+	("Nada de código comentado", "No commented-out code"),
+	(
+		"Nada termina con pruebas en rojo",
+		"Nothing ends with failing tests",
+	),
+	("42 en verde", "42 passing"),
+	("Interfaz", "Interface"),
+	("Revisor", "Reviewer"),
+	("Seguridad", "Security"),
+	("Lectura", "Reading"),
+	("Datos", "Data"),
 ];
 
 pub fn in_english(mut data: Data) -> Data {
@@ -88,11 +137,23 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 		change(&mut bot.purpose);
 		change(&mut bot.last);
 	}
-	if let Some(conversation) = data.conversations.get_mut(&PDF) {
+	for guardrail in data.harnesses.own.values_mut().flatten().flatten() {
+		if let Name::Own(name) = &mut guardrail.name {
+			change(name);
+		}
+		guardrail.now.iter_mut().for_each(&mut change);
+	}
+	if let Ok(harness) = &mut data.harnesses.everywhere {
+		for reviewer in &mut harness.reviewers {
+			change(&mut reviewer.name);
+		}
+	}
+	let in_front = data.conversations.get_mut(&PDF);
+	for conversation in in_front.into_iter().chain(data.harness_talks.values_mut()) {
 		for entry in &mut Arc::make_mut(conversation).entries {
 			match Arc::make_mut(entry) {
 				Entry::Person { text } | Entry::Agent { text } => change(text),
-				Entry::Result { name, .. } => change(name),
+				Entry::Result { name, .. } | Entry::Guardrail { name, .. } => change(name),
 				Entry::Question(question) => {
 					change(&mut question.text);
 					question.options.iter_mut().for_each(&mut change);
