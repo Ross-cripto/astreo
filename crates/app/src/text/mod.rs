@@ -7,6 +7,7 @@ use gpui::{App, Global};
 
 pub mod agents;
 pub mod board;
+pub mod code;
 pub mod common;
 pub mod failure;
 pub mod halt;

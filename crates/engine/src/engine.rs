@@ -14,6 +14,7 @@ use crate::{
 	TaskState, World,
 	agent::Mode,
 	board::BoardState,
+	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
 	desk::Places,
 	harnesses::Harnesses,
 	limits::{Area, GuardrailId, Proposal, Scope},
@@ -101,6 +102,8 @@ pub enum Command {
 	},
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	/// Look at the code of a project or of a task.
+	Code(CodeOf, CodeCommand),
 	/// Try a guardrail and keep it, in place of another if it says which. When it lets more through
 	/// than that one, it waits for the person's yes.
 	KeepGuardrail {
@@ -137,6 +140,7 @@ pub enum Update {
 	Settings(Arc<Settings>),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
+	Code(CodeOf, CodeUpdate),
 	Failed(Failure),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
@@ -188,6 +192,7 @@ impl Engine {
 			settings,
 			ids,
 			places,
+			browsing: Browsing::default(),
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
@@ -228,6 +233,9 @@ pub struct Data {
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	pub agents: Agents,
 	pub board: BoardData,
+	/// Code that is drawn and in no disk.
+	#[cfg(feature = "sample")]
+	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
 	pub harnesses: Harnesses,
 	/// The conversations where the harness of each project is made.
 	pub harness_talks: HashMap<ProjectId, Arc<Conversation>>,
@@ -241,6 +249,7 @@ pub(crate) struct State {
 	pub(crate) settings: Settings,
 	pub(crate) ids: Ids,
 	pub(crate) places: Places,
+	pub(crate) browsing: Browsing,
 	updates: Sender<Update>,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
@@ -385,6 +394,7 @@ impl State {
 			} => self.start_task(project, text, agent),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::Code(of, command) => self.browse(of, command),
 			Command::KeepGuardrail {
 				proposal,
 				scope,

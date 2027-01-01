@@ -3,6 +3,7 @@
 pub mod agents;
 mod audit;
 mod board;
+mod browse;
 mod harness;
 mod plan;
 mod project_code;
@@ -14,6 +15,7 @@ mod tests;
 
 pub use audit::{audit, facts};
 pub use board::empty_board;
+pub use browse::DrawnCode;
 pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
@@ -58,6 +60,7 @@ pub fn data(now: SystemTime) -> Data {
 		harnesses: harnesses(now),
 		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness_talk()))]),
 		board: Default::default(),
+		code: browse::code(now),
 	};
 	board::add(&mut data, now);
 	data

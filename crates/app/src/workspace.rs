@@ -16,7 +16,7 @@ use crate::{
 	screens::{
 		self,
 		bots::sidebar::BotsSidebar,
-		project::{harness::HarnessScreen, tasks::ProjectTasksScreen},
+		project::{code::CodeScreen, harness::HarnessScreen, tasks::ProjectTasksScreen},
 		task::TaskScreen,
 	},
 	sidebar::Sidebar,
@@ -121,6 +121,9 @@ impl Workspace {
 			Screen::Project(_, ProjectPage::Tasks) => self
 				.screen::<ProjectTasksScreen>(screen)
 				.map(|tasks| tasks.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Code) => self
+				.screen::<CodeScreen>(screen)
+				.map(|code| code.focus_handle(cx)),
 			Screen::Project(_, ProjectPage::Harness) => self
 				.screen::<HarnessScreen>(screen)
 				.and_then(|harness| harness.read(cx).writer(cx)),
