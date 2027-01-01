@@ -130,7 +130,7 @@ pub fn limit_row(limit: &Limit, whole: bool, cx: &App) -> Div {
 					.when(more > 0, |sentence| {
 						sentence.child(
 							div()
-								.text_size(px(12.))
+								.small()
 								.text_color(theme.text_3)
 								.child(format!("+{more}")),
 						)

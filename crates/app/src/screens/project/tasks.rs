@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use astreo_engine::{
-	Agent, BoardCommand, Command, Need, Project, ProjectId, Task, TaskId, TaskState, forge,
+	Agent, BoardCommand, Command, Need, Project, ProjectId, Start, Task, TaskId, TaskState, forge,
 	project::{ClosedTask, Closing, Lines, MissingKey, TasksPage},
 };
 use astreo_ui::{
@@ -21,6 +21,7 @@ use crate::{
 	AppState, Changed, Screen,
 	chrome::{is_drawing, panes},
 	look,
+	screens::home::empty_project::EmptyProject,
 	sidebar::task_note,
 	state::{Layer, ProjectPage, SettingsPage},
 	text::{common, project as text, task as task_text},
@@ -41,6 +42,8 @@ pub struct ProjectTasksScreen {
 	field: Entity<Field>,
 	/// Who the next task is for, if the person chose.
 	agent: Option<Agent>,
+	/// What there is while it has no tasks.
+	empty: Entity<EmptyProject>,
 	_subscriptions: [Subscription; 2],
 }
 
@@ -165,6 +168,7 @@ impl ProjectTasksScreen {
 				_ => {}
 			}),
 		];
+		let empty = cx.new(|cx| EmptyProject::new(project, state.clone(), window, cx));
 		let mut this = Self {
 			project,
 			state,
@@ -174,11 +178,17 @@ impl ProjectTasksScreen {
 			every_closed: false,
 			field,
 			agent: None,
+			empty,
 			_subscriptions: subscriptions,
 		};
 		this.load(cx);
 		this.ask(cx);
 		this
+	}
+
+	#[cfg(feature = "sample")]
+	pub fn empty(&self) -> &Entity<EmptyProject> {
+		&self.empty
 	}
 
 	fn ask(&self, cx: &App) {
@@ -230,10 +240,12 @@ impl ProjectTasksScreen {
 		if text.is_empty() {
 			return;
 		}
-		self.state.read(cx).send(Command::StartTask {
+		self.state.read(cx).send(Command::NewTask {
 			project: self.project,
 			text,
 			agent: self.agent(),
+			model: None,
+			base: Start::DefaultBranch,
 		});
 		self.field.update(cx, |field, cx| field.clear(window, cx));
 	}
@@ -300,7 +312,7 @@ impl ProjectTasksScreen {
 				div()
 					.min_w_0()
 					.truncate()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(problem)
 			});
@@ -369,7 +381,8 @@ impl ProjectTasksScreen {
 			// The name of the section already says it.
 			TaskState::Paused => None,
 			TaskState::Sent | TaskState::Done => pull_request.map(|pull_request| {
-				let (note, warns) = pull_request_note(pull_request, now, cx);
+				let keep = self.state.read(cx).settings.close_after_days;
+				let (note, warns) = pull_request_note(pull_request, keep, now, cx);
 				let color = if warns { theme.warn_ink } else { theme.text_3 };
 				div().text_color(color).child(note).into_any_element()
 			}),
@@ -483,7 +496,7 @@ impl ProjectTasksScreen {
 									.min_w_0()
 									.truncate()
 									.mono()
-									.text_size(px(12.5))
+									.text_px(12.5)
 									.weight(400.)
 									.line_height(px(15.))
 									.mt(px(1.))
@@ -565,7 +578,7 @@ impl ProjectTasksScreen {
 					.flex_1()
 					.flex_shrink_0()
 					.whitespace_nowrap()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(how),
 			)
@@ -672,7 +685,11 @@ impl ProjectTasksScreen {
 
 impl Focusable for ProjectTasksScreen {
 	fn focus_handle(&self, cx: &App) -> FocusHandle {
-		self.field.focus_handle(cx)
+		if self.rows.is_empty() {
+			self.empty.focus_handle(cx)
+		} else {
+			self.field.focus_handle(cx)
+		}
 	}
 }
 
@@ -698,7 +715,9 @@ impl Render for ProjectTasksScreen {
 				ProjectPage::Tasks,
 				cx,
 			))
-			.child(
+			.child(if self.rows.is_empty() {
+				panes().child(self.empty.clone())
+			} else {
 				panes().child(
 					pane(false, cx).flex_1().child(rows).child(
 						div()
@@ -710,8 +729,8 @@ impl Render for ProjectTasksScreen {
 							.pb(px(16.))
 							.child(div().w_full().max_w(px(WIDTH)).children(writer)),
 					),
-				),
-			)
+				)
+			})
 	}
 }
 
@@ -725,6 +744,7 @@ fn asks(state: &Entity<AppState>, project: ProjectId, cx: &App) -> String {
 /// How a pull request is doing, and whether it asks for something.
 fn pull_request_note(
 	pull_request: &forge::PullRequest,
+	close_after_days: u32,
 	now: std::time::SystemTime,
 	cx: &App,
 ) -> (String, bool) {
@@ -733,7 +753,7 @@ fn pull_request_note(
 	let warns = |note: &str| (note.to_owned(), true);
 	match pull_request.state {
 		State::Merged { at } => {
-			let closes = forge::closes_at(at);
+			let closes = forge::closes_at(at, close_after_days);
 			if closes > now {
 				(
 					text::merged_closes(&text::closes_on(closes, now, cx), cx),
@@ -802,7 +822,7 @@ fn time_box(time: String, cx: &App) -> Div {
 		.justify_end()
 		.w(px(56.))
 		.tabular()
-		.text_size(px(12.))
+		.small()
 		.whitespace_nowrap()
 		.text_color(cx.theme().text_3)
 		.child(time)

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	Agent, Update,
-	agent::{FindError, SignIn, find, sign_in},
+	agent::{Account, FindError, SignIn, find},
 	engine::State,
 };
 
@@ -78,15 +78,19 @@ const WRITERS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 impl State {
 	/// Looks for the agents and tells what there is.
 	pub(crate) fn find_writers(&mut self) {
+		let Some(accounts) = self.accounts() else {
+			return;
+		};
 		if std::mem::replace(&mut self.writers.looking, true) {
 			return;
 		}
 		self.work(
 			"find agents",
-			|| {
+			move || {
 				thread::scope(|scope| {
-					WRITERS
-						.map(|agent| scope.spawn(move || look(agent)))
+					accounts
+						.each_ref()
+						.map(|account| scope.spawn(move || look(account)))
 						.map(|looking| looking.join().ok())
 				})
 			},
@@ -102,7 +106,8 @@ impl State {
 
 	/// Opens the agent's own page to sign in. Only the person asks for it.
 	pub(crate) fn sign_in(&mut self, agent: Agent) {
-		let Some(program) = self.writers.programs.get(&agent).cloned() else {
+		let accounts = self.accounts().into_iter().flatten();
+		let Some(account) = accounts.into_iter().find(|account| account.agent == agent) else {
 			return;
 		};
 		if self.writers.signing_in.contains_key(&agent) {
@@ -111,11 +116,15 @@ impl State {
 		let stop = Arc::new(AtomicBool::new(false));
 		self.writers.signing_in.insert(agent, stop.clone());
 		self.set_writer(agent, WriterState::SigningIn);
+		let program = self.writers.programs.get(&agent).cloned();
 		self.work(
 			"sign in",
 			move || {
-				_ = sign_in(agent, &program, &stop);
-				(look(agent), stop)
+				let program = program.or_else(|| Some(find(agent).ok()?.program));
+				if let Some(program) = program {
+					_ = account.sign_in(&program, &stop);
+				}
+				(look(&account), stop)
 			},
 			move |state, ((mut writer, program), stop)| {
 				let signing_in = &mut state.writers.signing_in;
@@ -130,10 +139,21 @@ impl State {
 				if let WriterState::SignedOut { tried } = &mut writer.state {
 					*tried = true;
 				}
+				let is_in = matches!(writer.state, WriterState::Ready { .. });
 				state.put_writer(writer, program);
 				state.tell_writers();
+				state.look_again();
+				if is_in {
+					state.start_signed_out(agent);
+				}
 			},
 		);
+	}
+
+	/// There are none without a folder for Astreo.
+	fn accounts(&self) -> Option<[Account; 2]> {
+		let data = &self.places.tools.as_ref()?.data;
+		Some(WRITERS.map(|agent| Account::of(agent, data)))
 	}
 
 	pub(crate) fn stop_signing_in(&mut self, agent: Agent) {
@@ -173,10 +193,15 @@ impl State {
 	}
 
 	fn set_writer(&mut self, agent: Agent, state: WriterState) {
-		for writer in &mut self.writers.list {
-			if writer.agent == agent {
-				writer.state = state.clone();
-			}
+		let list = &mut self.writers.list;
+		match list.iter_mut().find(|writer| writer.agent == agent) {
+			Some(writer) => writer.state = state,
+			// Nobody looked for it: the person signs in from a task.
+			None => list.push(Writer {
+				agent,
+				state,
+				has_specialists: false,
+			}),
 		}
 		self.tell_writers();
 	}
@@ -186,10 +211,11 @@ impl State {
 	}
 }
 
-fn look(agent: Agent) -> (Writer, Option<PathBuf>) {
+fn look(account: &Account) -> (Writer, Option<PathBuf>) {
+	let agent = account.agent;
 	let (state, program) = match find(agent) {
 		Ok(found) => {
-			let state = match found.sign_in {
+			let state = match account.status(&found.program) {
 				SignIn::In { plan } => WriterState::Ready { plan },
 				SignIn::Out => WriterState::SignedOut { tried: false },
 				// Its first session will tell.

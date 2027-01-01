@@ -1,7 +1,7 @@
 //! What a guardrail holds to, drawn with the project's own colours, letter and screen.
 
 use astreo_engine::limits::{Show, Swatch};
-use astreo_ui::{ActiveTheme, IconName, MONO, TextExt, icon};
+use astreo_ui::{ActiveTheme, IconName, TextExt, icon};
 use gpui::{
 	AnyElement, App, BoxShadow, Div, Font, FontFallbacks, SharedString, div, font,
 	linear_color_stop, linear_gradient, prelude::*, px, rgb, white,
@@ -40,7 +40,7 @@ pub fn drawing(show: &Show, cx: &App) -> AnyElement {
 
 fn measure(text: String, cx: &App) -> Div {
 	div()
-		.font_family(MONO)
+		.mono()
 		.type_size(12., 16.)
 		.text_color(cx.theme().text_3)
 		.child(text)
@@ -238,7 +238,7 @@ fn keyboard(field: &str, button: &str, cx: &App) -> Div {
 		.bg(rgb(page::PAPER))
 		.text_color(rgb(page::INK))
 		.font(serif("Georgia"))
-		.text_size(px(13.))
+		.text_px(13.)
 		.child(
 			div()
 				.flex_1()

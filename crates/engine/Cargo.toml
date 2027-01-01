@@ -26,6 +26,7 @@ rustix = { version = "1.1", default-features = false, features = ["std", "proces
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
 tree-sitter = "0.27.3"
 tree-sitter-bash = "0.25.1"
 tree-sitter-c = "0.24.2"
@@ -50,6 +51,7 @@ tree-sitter-toml-ng = "0.7.0"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-yaml = "0.8.0"
 unicode-normalization = "0.1.26"
+unicode-segmentation = "1.10"
 brush-parser = "0.5.0"
 glob = "0.3.4"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }

@@ -1,14 +1,11 @@
-//! What a conversation shows while its task is going: the plan that waits, a question with its
-//! options explained and the code being written.
+//! What a conversation shows while its task is going: a question with its options explained and the
+//! code being written.
 
-use astreo_engine::{BoardCommand, CodeText, Command, Proposal, Question, TaskId};
-use astreo_ui::{
-	ActiveTheme, ButtonKind, IconName, LineChange, TextExt, Tone, button, card, chip, code_line,
-	icon, piece, rich, sheen,
-};
+use astreo_engine::{CodeText, Command, Question, TaskId};
+use astreo_ui::{ActiveTheme, LineChange, TextExt, code_line, sheen};
 use gpui::{App, BoxShadow, Div, Entity, Hsla, Role, div, prelude::*, px};
 
-use crate::{AppState, Screen, look, text::board as words, text::task as text};
+use crate::{AppState, look, text::board as words};
 
 /// A line of one pixel around a box, inside or outside it.
 fn ring(color: Hsla, inside: bool) -> Vec<BoxShadow> {
@@ -59,125 +56,6 @@ pub fn written(lines: &[(u32, CodeText)], cx: &App) -> Div {
 				.change(LineChange::Added, [])
 				.height(20.)
 		}))
-}
-
-/// A plan, and what the person can say to it while it waits. `beside` is for the panes side by
-/// side, from where the conversation can be opened to ask for a change.
-pub fn proposal(
-	task: TaskId,
-	proposal: &Proposal,
-	beside: bool,
-	state: &Entity<AppState>,
-	cx: &App,
-) -> Div {
-	let theme = cx.theme();
-	let head = div()
-		.flex()
-		.items_center()
-		.gap(px(8.))
-		.h(px(34.))
-		.px(px(12.))
-		.child(icon(IconName::Tasks).color(theme.text_3))
-		.child(div().weight(600.).child(text::plan(cx)))
-		.child(
-			div()
-				.text_size(px(12.))
-				.text_color(theme.text_3)
-				.child(words::about_files(proposal.files, cx)),
-		)
-		.children(
-			proposal
-				.reason
-				.clone()
-				.map(|reason| div().ml_auto().child(chip(reason, Tone::Warning, cx))),
-		);
-	let line = || div().border_t_1().border_color(theme.line_1);
-	let steps = proposal.steps.iter().enumerate().map(|(index, step)| {
-		line()
-			.flex()
-			.gap(px(10.))
-			.px(px(12.))
-			// Half a pixel up, where a browser puts the baseline of these two lines.
-			.pt(px(6.5))
-			.pb(px(7.5))
-			.child(
-				div()
-					.flex_none()
-					.w(px(14.))
-					.pt(px(1.))
-					.type_size(13., 16.)
-					.tabular()
-					.text_color(theme.text_3)
-					.child((index + 1).to_string()),
-			)
-			.child(
-				div()
-					.flex_1()
-					.min_w_0()
-					.child(div().type_size(13., 17.).child(step.text.clone()))
-					.child(
-						div()
-							.mt(px(1.))
-							.type_size(12., 15.)
-							.text_color(theme.text_3)
-							.child(step.detail.clone()),
-					),
-			)
-	});
-	let plan = card(cx)
-		.rounded(px(10.))
-		.child(head)
-		.children(steps)
-		.children(proposal.untouched.clone().map(|untouched| {
-			line()
-				.px(px(12.))
-				.py(px(8.))
-				.type_size(13., 19.)
-				.text_color(theme.text_2)
-				.child(rich([
-					piece(format!("{} ", words::leaves_alone(cx))).color(theme.text_3),
-					piece(untouched),
-				]))
-		}));
-	let decide = |approve| {
-		let state = state.clone();
-		move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
-			let command = BoardCommand::Decide { task, approve };
-			state.read(cx).send(Command::Board(command));
-		}
-	};
-	let buttons = proposal.approved.is_none().then(|| {
-		let open = state.clone();
-		div()
-			.flex()
-			.flex_wrap()
-			.gap(px(6.))
-			.mt(px(13.))
-			.pb(px(12.))
-			.child(
-				button("approve", words::approve(cx))
-					.kind(ButtonKind::Main)
-					.height(28.)
-					.key("⏎")
-					.on_click(decide(true)),
-			)
-			.when(beside, |buttons| {
-				buttons.child(
-					button("ask-change", words::ask_change(cx))
-						.height(28.)
-						.on_click(move |_, _, cx| {
-							open.update(cx, |state, cx| state.open(Screen::Task(task), cx));
-						}),
-				)
-			})
-			.child(
-				button("not-now", words::not_now(cx))
-					.kind(ButtonKind::Bare)
-					.height(28.)
-					.on_click(decide(false)),
-			)
-	});
-	div().child(plan).children(buttons)
 }
 
 /// A question whose options say what each one means, one under another.

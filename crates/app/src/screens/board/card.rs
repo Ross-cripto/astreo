@@ -10,7 +10,10 @@ use super::{
 	BoardScreen,
 	items::{self, Item, Key},
 };
-use crate::{look, sidebar, text::board as words};
+use crate::{
+	look, sidebar,
+	text::{board as words, review},
+};
 
 /// What is said of a task, in the fewest words that tell what is going on.
 fn note(task: &Task, card: &Card, waits: bool, cx: &App) -> Option<String> {
@@ -26,8 +29,8 @@ fn note(task: &Task, card: &Card, waits: bool, cx: &App) -> Option<String> {
 			}
 		}),
 		TaskState::Waiting(Need::Plan) | TaskState::Paused => {
-			card.plan.as_ref().map(|reason| match reason {
-				Some(reason) => words::approve_first(reason, cx),
+			card.plan.as_ref().map(|reasons| match reasons.first() {
+				Some(reason) => words::approve_first(&review::reason(*reason, cx), cx),
 				None => words::approve_plan(cx).to_owned(),
 			})
 		}
@@ -68,7 +71,7 @@ fn title(mark: impl IntoElement, title: String, when: String, waiting: bool, cx:
 				.ml_auto()
 				.flex_none()
 				.tabular()
-				.text_size(px(12.))
+				.small()
 				.text_color(if waiting {
 					theme.warn_ink
 				} else {
@@ -208,7 +211,7 @@ impl BoardScreen {
 						.gap(px(8.))
 						.mt(px(8.))
 						.tabular()
-						.text_size(px(12.))
+						.small()
 						.text_color(theme.text_3)
 						.children(
 							card.changed
@@ -386,7 +389,7 @@ impl BoardScreen {
 				div()
 					.flex_none()
 					.tabular()
-					.text_size(px(12.))
+					.small()
 					.text_color(if waiting {
 						theme.warn_ink
 					} else {

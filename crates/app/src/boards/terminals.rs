@@ -93,6 +93,7 @@ pub fn boards() -> Vec<Board> {
 					let (changes, conversation) = Default::default();
 					state.apply(Update::Changes(sample::PDF, changes), cx);
 					state.apply(Update::Conversation(sample::PDF, conversation), cx);
+					state.apply(Update::Review(sample::PDF, Arc::default()), cx);
 					let mut world = (*state.world).clone();
 					let projects = world.projects.iter_mut().map(Arc::make_mut);
 					let mut tasks = projects.flat_map(|project| &mut project.tasks);

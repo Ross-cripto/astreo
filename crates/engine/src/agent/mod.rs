@@ -4,6 +4,7 @@
 //! Client Protocol, and [`Session::open`] starts it and turns what it says into a [`Live`]
 //! picture each time something changes. The session lives in a thread of its own.
 
+mod account;
 mod adapter;
 mod ask;
 mod attachment;
@@ -16,18 +17,19 @@ mod outcome;
 mod run;
 mod session;
 mod settings;
-mod sign_in;
 mod story;
 #[cfg(test)]
 mod tests;
 mod trouble;
 
+pub use account::Account;
+pub(crate) use account::wait;
 pub use adapter::{Adapter, AdapterError, prepare};
 pub use attachment::{Attachment, AttachmentError};
 pub use find::{FindError, Installed, SignIn, find};
-pub(crate) use find::{is_there, person_path};
+pub(crate) use find::{ask, is_there, person_path, places};
 pub use judge::{Action, Judge, Ruling};
 pub use live::{Ask, AskKind, Choice, Doing, Live, Mode, Model, Now, Spent, Start};
+pub(crate) use run::run;
 pub use session::Session;
-pub use sign_in::sign_in;
 pub use trouble::Trouble;

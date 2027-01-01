@@ -196,12 +196,22 @@ fn what_was_deleted_by_hand_comes_back() {
 	assert_eq!(repository.copies().unwrap(), std::slice::from_ref(&copy));
 	assert!(!repository.recover(&copy).unwrap());
 
+	// The folder again, when Astreo puts it away.
+	write(&copy.root, "src/a.ts", "the last");
+	repository.put_away(&copy).unwrap();
+	assert!(!copy.root.exists());
+	assert_eq!(repository.copies().unwrap(), []);
+	assert!(repository.recover(&copy).unwrap());
+	assert_eq!(read(&copy.root, "src/a.ts"), "the last");
+	assert_eq!(read(&copy.root, "new"), "new");
+	assert_eq!(git(&copy.root, &["rev-parse", "HEAD"]), tip);
+
 	// All of it.
 	fs::remove_dir_all(project.folder.join(".git/worktrees")).unwrap();
 	fs::remove_dir_all(&copy.root).unwrap();
 	git(&project.folder, &["update-ref", "-d", "refs/heads/one"]);
 	assert!(repository.recover(&copy).unwrap());
-	assert_eq!(read(&copy.root, "src/a.ts"), "not committed");
+	assert_eq!(read(&copy.root, "src/a.ts"), "the last");
 }
 
 #[test]

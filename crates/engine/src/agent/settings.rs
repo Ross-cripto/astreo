@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use super::live::{Mode, Model};
-use crate::Agent;
+use crate::{Agent, Effort};
 
 /// What can be changed in a session, as the agent last told it.
 #[derive(Default)]
@@ -25,6 +25,8 @@ pub(super) struct Change {
 
 const MODE: &str = "mode";
 const MODEL: &str = "model";
+/// Each agent has another name for it, in this category.
+const EFFORT: &str = "thought_level";
 /// Codex keeps apart whether it plans and what it may do.
 const PLANS: &str = "collaboration_mode";
 
@@ -137,6 +139,17 @@ impl Change {
 		Self::new(MODEL, &[id])
 	}
 
+	pub fn effort(effort: Effort) -> Self {
+		let levels: &[&str] = match effort {
+			Effort::Low => &["low"],
+			Effort::Medium => &["medium"],
+			Effort::High => &["high"],
+			Effort::VeryHigh => &["xhigh", "high"],
+			Effort::Most => &["max", "xhigh", "high"],
+		};
+		Self::new(EFFORT, levels)
+	}
+
 	pub fn mode(agent: Agent, mode: Mode, boxed: bool) -> Vec<Self> {
 		if agent != Agent::Codex {
 			let values: &[&str] = match mode {
@@ -230,6 +243,20 @@ mod tests {
 			settings("bypassPermissions", &["bypassPermissions"]).left(free),
 			None
 		);
+	}
+
+	#[test]
+	fn it_thinks_as_much_as_its_model_can() {
+		let settings = Settings::read(&json!([
+			{ "id": "effort", "category": "thought_level", "currentValue": "medium", "options": [
+				{ "value": "low" }, { "value": "medium" }, { "value": "high" },
+			]},
+		]))
+		.unwrap();
+		let high = Some(("effort".into(), vec!["high".into()]));
+		assert_eq!(settings.left(&Change::effort(Effort::Most)), high);
+		assert_eq!(settings.left(&Change::effort(Effort::Medium)), None);
+		assert_eq!(Settings::default().left(&Change::effort(Effort::Low)), None);
 	}
 
 	#[test]

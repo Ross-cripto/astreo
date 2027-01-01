@@ -310,7 +310,6 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	}
 
 	fn take(&mut self, event: Event) {
-		self.dirty = true;
 		match event {
 			Event::Say(message) => self.say(message),
 			Event::Answer(question, answers) => self.answer(question, answers),
@@ -328,8 +327,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			Event::Heard(life, heard) if life == self.life && self.link.is_some() => {
 				self.hear(heard)
 			}
-			Event::Heard(..) | Event::Close => {}
+			Event::Heard(..) | Event::Close => return,
 		}
+		self.dirty = true;
 	}
 
 	// Starting.
@@ -426,6 +426,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		if let Some(model) = &self.start.model {
 			self.changes.push_back(Change::model(model));
 		}
+		// After the model, because each one has its own.
+		self.changes.extend(self.start.effort.map(Change::effort));
 		self.change_mode();
 		self.learn_settings();
 	}

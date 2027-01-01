@@ -70,11 +70,13 @@ impl Scene {
 			}
 		};
 		let project_id = world(&|world| !world.projects.is_empty()).projects[0].id;
-		engine.send(Command::NewTask {
-			project: project_id,
-			title: "Cart".into(),
-			agent: Agent::Claude,
-		});
+		let make = move |state: &mut State| {
+			state.make_task(project_id, "Cart".into(), Agent::Claude);
+		};
+		engine
+			.inbox
+			.try_send(Message::Apply(Box::new(make)))
+			.unwrap();
 		let task = world(&|world| world.tasks().next().is_some());
 		let task = task.tasks().next().unwrap().id;
 		let copies = Repository::open(&project, &data.join("copies")).unwrap();

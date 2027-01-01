@@ -116,7 +116,7 @@ fn rules(check: &Check, others: &[Limit], added: bool, whole: bool, cx: &App) ->
 			.map(|limit| changed(added, limits::limit_row(&limit, whole, cx), cx))
 			.collect(),
 		Check::Script(script) => {
-			let file = div().mono().text_size(px(12.)).child(script.file.clone());
+			let file = div().mono().small().child(script.file.clone());
 			vec![changed(added, file, cx)]
 		}
 		Check::Ends(kind) => vec![changed(added, div().child(text::ends_with(*kind, cx)), cx)],

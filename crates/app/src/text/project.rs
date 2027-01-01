@@ -372,14 +372,16 @@ pub fn closed_at(at: SystemTime, now: SystemTime, cx: &App) -> String {
 	}
 }
 
-/// The days that are left are few, so they have a name: «hoy», «mañana», «el sábado».
+/// The days that are left have a name while they are few: «hoy», «mañana», «el sábado», «el 2 dic».
 pub fn closes_on(at: SystemTime, now: SystemTime, cx: &App) -> String {
 	let day = day_of(at);
 	match ((day - day_of(now)).num_days(), language(cx)) {
 		(..=0, _) => today(cx).to_owned(),
 		(1, _) => tomorrow(cx).to_owned(),
-		(_, Language::English) => format!("on {}", weekday(day, cx)),
-		(_, Language::Spanish) => format!("el {}", weekday(day, cx)),
+		(2..=6, Language::English) => format!("on {}", weekday(day, cx)),
+		(2..=6, Language::Spanish) => format!("el {}", weekday(day, cx)),
+		(_, Language::English) => format!("on {}", short_day(day, cx)),
+		(_, Language::Spanish) => format!("el {}", short_day(day, cx)),
 	}
 }
 

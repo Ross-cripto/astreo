@@ -13,12 +13,16 @@ use gpui::{
 	HitboxBehavior, Hsla, KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton,
 	MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString,
 	Subscription, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div,
-	fill, font, outline, point, prelude::*, px, rgb, size,
+	fill, outline, point, prelude::*, px, rgb, size,
 };
 
-use crate::{ActiveTheme, MONO, Theme, field::actions as field_actions};
+use crate::{
+	ActiveTheme, Theme,
+	code_look::{code_font, code_scale, code_size},
+	field::actions as field_actions,
+};
 
-const FONT_SIZE: Pixels = px(12.5);
+/// How tall a row is while the code has the size it is drawn with.
 const LINE: f32 = 19.;
 const PADDING_X: f32 = 16.;
 const PADDING_Y: f32 = 12.;
@@ -167,6 +171,7 @@ pub enum TerminalInput {
 struct Grid {
 	origin: Point<Pixels>,
 	cell: Pixels,
+	line: f32,
 	columns: u16,
 	rows: u16,
 }
@@ -175,7 +180,7 @@ impl Grid {
 	/// The column, the row (which may be outside) and the half of the cell under `at`.
 	fn place(&self, at: Point<Pixels>) -> (u16, i32, bool) {
 		let x = f32::from(at.x - self.origin.x) / f32::from(self.cell).max(1.);
-		let row = (f32::from(at.y - self.origin.y) / LINE).floor() as i32;
+		let row = (f32::from(at.y - self.origin.y) / self.line.max(1.)).floor() as i32;
 		let column = (x.floor().max(0.) as u16).min(self.columns.saturating_sub(1));
 		let right = x - f32::from(column) >= 0.5;
 		(column, row, right)
@@ -185,9 +190,9 @@ impl Grid {
 		Bounds::new(
 			point(
 				self.origin.x + self.cell * f32::from(column),
-				self.origin.y + px(LINE) * f32::from(row),
+				self.origin.y + px(self.line) * f32::from(row),
 			),
-			size(self.cell * f32::from(cells), px(LINE)),
+			size(self.cell * f32::from(cells), px(self.line)),
 		)
 	}
 }
@@ -269,8 +274,8 @@ impl<P: TerminalPicture> TerminalView<P> {
 	}
 
 	fn laid_out(&mut self, grid: Grid, scale: f32, cx: &mut Context<Self>) {
-		let resized = (grid.columns, grid.rows, grid.cell)
-			!= (self.grid.columns, self.grid.rows, self.grid.cell);
+		let size = |grid: &Grid| (grid.columns, grid.rows, grid.cell, grid.line);
+		let resized = size(&grid) != size(&self.grid);
 		self.grid = grid;
 		if resized {
 			let pixels = |value: f32| (value * scale).round() as u16;
@@ -278,7 +283,7 @@ impl<P: TerminalPicture> TerminalView<P> {
 				columns: grid.columns,
 				rows: grid.rows,
 				cell_width: pixels(f32::from(grid.cell)),
-				cell_height: pixels(LINE),
+				cell_height: pixels(grid.line),
 			});
 		}
 	}
@@ -509,9 +514,10 @@ impl<P: TerminalPicture> TerminalView<P> {
 	}
 
 	fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-		self.wheel += f32::from(event.delta.pixel_delta(px(LINE)).y);
-		let lines = (self.wheel / LINE).trunc();
-		self.wheel -= lines * LINE;
+		let line = self.grid.line.max(1.);
+		self.wheel += f32::from(event.delta.pixel_delta(px(line)).y);
+		let lines = (self.wheel / line).trunc();
+		self.wheel -= lines * line;
 		cx.stop_propagation();
 		if lines == 0. {
 			return;
@@ -648,15 +654,19 @@ impl<P: TerminalPicture> Render for TerminalView<P> {
 				canvas(
 					move |bounds, window, cx| {
 						let cell = cell_width(window);
+						let line = (LINE * code_scale()).round();
 						let width = f32::from(bounds.size.width) - 2. * PADDING_X;
 						let height = f32::from(bounds.size.height) - 2. * PADDING_Y;
 						let grid = Grid {
-							origin: window.pixel_snap_point(
-								bounds.origin + point(px(PADDING_X), px(PADDING_Y)),
+							// Only the lines: letters go at any fraction of a pixel.
+							origin: point(
+								window.text_left(bounds) + px(PADDING_X),
+								window.pixel_snap_point(bounds.origin).y + px(PADDING_Y),
 							),
 							cell,
+							line,
 							columns: (width / f32::from(cell)).floor().max(2.) as u16,
-							rows: (height / LINE).floor().max(1.) as u16,
+							rows: (height / line).floor().max(1.) as u16,
 						};
 						let scale = window.scale_factor();
 						view.update(cx, |view, cx| view.laid_out(grid, scale, cx));
@@ -733,15 +743,16 @@ fn mono() -> Font {
 	Font {
 		// One glyph per cell: no ligature may join two.
 		features: FontFeatures(Arc::new(vec![("calt".into(), 0)])),
-		..font(MONO)
+		..code_font()
 	}
 }
 
 fn cell_width(window: &Window) -> Pixels {
 	let text = window.text_system();
 	let font = text.resolve_font(&mono());
-	text.advance(font, FONT_SIZE, 'm')
-		.map_or(FONT_SIZE * 0.6, |advance| advance.width)
+	let size = code_size();
+	text.advance(font, size, 'm')
+		.map_or(size * 0.6, |advance| advance.width)
 }
 
 struct Painter {
@@ -780,7 +791,7 @@ impl Painter {
 			true,
 			window,
 		);
-		let baseline = (px(LINE) - sample.ascent - sample.descent) / 2. + sample.ascent;
+		let baseline = (px(self.grid.line) - sample.ascent - sample.descent) / 2. + sample.ascent;
 		for row in 0..rows {
 			for run in picture.runs(row) {
 				self.run(&run, row, baseline, None, window, cx);
@@ -820,11 +831,19 @@ impl Painter {
 		);
 		let mut bounds = self.grid.cell_bounds(cursor.column, cursor.row, 1);
 		bounds.size.width = line.width;
-		window.paint_quad(fill(bounds, self.theme.pane));
+		window.paint_quad(fill(window.pixel_snap_bounds(bounds), self.theme.pane));
 		let mut origin = bounds.origin;
-		origin.y += baseline - ((px(LINE) - line.ascent - line.descent) / 2. + line.ascent);
-		line.paint(origin, px(LINE), TextAlign::Left, None, window, cx)
-			.ok();
+		origin.y +=
+			baseline - ((px(self.grid.line) - line.ascent - line.descent) / 2. + line.ascent);
+		line.paint(
+			origin,
+			px(self.grid.line),
+			TextAlign::Left,
+			None,
+			window,
+			cx,
+		)
+		.ok();
 		let style = UnderlineStyle {
 			thickness: px(1.),
 			color: Some(color),
@@ -916,7 +935,7 @@ impl Painter {
 		let width = in_cells.then_some(self.grid.cell);
 		window
 			.text_system()
-			.shape_line(text, FONT_SIZE, &runs, width)
+			.shape_line(text, code_size(), &runs, width)
 	}
 
 	/// A run's text and strokes. `only` paints a single cell of it in one colour, under a cursor.
@@ -941,13 +960,21 @@ impl Painter {
 			let line = self.shape(part.to_string().into(), run, color, in_cells, window);
 			let cell = self.grid.cell_bounds(column, row, cells);
 			let mut origin = cell.origin;
-			origin.y += baseline - ((px(LINE) - line.ascent - line.descent) / 2. + line.ascent);
+			origin.y +=
+				baseline - ((px(self.grid.line) - line.ascent - line.descent) / 2. + line.ascent);
 			if !in_cells && cells > 1 {
 				origin.x += (cell.size.width - line.width).max(px(0.)) / 2.;
 			}
 			// A line that can't be painted leaves its cells empty; the next frame tries again.
-			line.paint(origin, px(LINE), TextAlign::Left, None, window, cx)
-				.ok();
+			line.paint(
+				origin,
+				px(self.grid.line),
+				TextAlign::Left,
+				None,
+				window,
+				cx,
+			)
+			.ok();
 		};
 
 		if !in_cells {
@@ -977,7 +1004,7 @@ impl Painter {
 			}
 			if run.strikeout {
 				let mut cells = self.grid.cell_bounds(run.column, row, run.cells);
-				cells.origin.y += px(LINE / 2.);
+				cells.origin.y += px(self.grid.line / 2.);
 				cells.size.height = px(1.);
 				window.paint_quad(fill(cells, color));
 			}

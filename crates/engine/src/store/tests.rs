@@ -5,6 +5,7 @@ use std::{
 		Arc,
 		atomic::{AtomicUsize, Ordering},
 	},
+	time::SystemTime,
 };
 
 use async_channel::Receiver;
@@ -13,7 +14,7 @@ use rusqlite::Connection;
 use super::{schema, *};
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
-	FileChange, Look, Project, Question, QuestionId, TaskState, Update, Welcome,
+	FileChange, Look, Project, ProjectId, Question, QuestionId, TaskState, Update, Welcome,
 	engine::{Message, State},
 };
 
@@ -110,6 +111,11 @@ impl Open {
 		self.world(|world| world.projects.iter().any(|project| project.path == path))
 	}
 
+	pub(super) fn make_task(&self, project: ProjectId, title: &str, agent: Agent) {
+		let title = title.to_owned();
+		self.run(move |state| state.make_task(project, title, agent));
+	}
+
 	/// Waits until everything is on the disk and the database is free.
 	pub(super) fn close(self) {
 		drop(self.engine);
@@ -152,11 +158,7 @@ fn everything_is_the_same_the_next_time() {
 
 	let project = world.projects[0].id;
 	for title in ["first", "second", "third"] {
-		open.send(Command::NewTask {
-			project,
-			title: title.into(),
-			agent: Agent::Codex,
-		});
+		open.make_task(project, title, Agent::Codex);
 	}
 	let world = open.world(|world| world.tasks().count() == 3);
 	let task = world.projects[0].tasks[1].id;
@@ -187,7 +189,7 @@ fn everything_is_the_same_the_next_time() {
 			color: 0x123456,
 			state: BotState::News,
 			last: "done".into(),
-			changed_at: std::time::SystemTime::UNIX_EPOCH,
+			changed_at: SystemTime::UNIX_EPOCH,
 			pinned: false,
 		}));
 		state.tell_world();
@@ -209,7 +211,6 @@ fn everything_is_the_same_the_next_time() {
 	open.send(Command::SetSettings(Settings {
 		appearance: Appearance::Light,
 		language: Language::Es,
-		tasks_at_once: Default::default(),
 		welcome: Welcome::Tour,
 		..Settings::default()
 	}));
@@ -245,11 +246,7 @@ fn one_more_message_writes_one_row_after_the_stored_ones() {
 	let temp = Temp::new();
 	let open = Open::new(&temp.database());
 	let project = open.add(&temp.folder("app")).projects[0].id;
-	open.send(Command::NewTask {
-		project,
-		title: "t".into(),
-		agent: Agent::Claude,
-	});
+	open.make_task(project, "t", Agent::Claude);
 	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
 	let say = |open: &Open, text: &str| {
 		open.send(Command::Say {
@@ -297,11 +294,7 @@ fn closing_and_undoing_are_kept() {
 	let open = Open::new(&temp.database());
 	let project = open.add(&temp.folder("app")).projects[0].id;
 	for title in ["a", "b", "c"] {
-		open.send(Command::NewTask {
-			project,
-			title: title.into(),
-			agent: Agent::Claude,
-		});
+		open.make_task(project, title, Agent::Claude);
 	}
 	let world = open.world(|world| world.tasks().count() == 3);
 	open.send(Command::CloseTask(world.projects[0].tasks[1].id));
@@ -322,11 +315,7 @@ fn a_removed_project_leaves_its_folder_and_its_ids_are_not_given_again() {
 	fs::write(folder.join("keep"), "mine").unwrap();
 	let open = Open::new(&temp.database());
 	let project = open.add(&folder).projects[0].id;
-	open.send(Command::NewTask {
-		project,
-		title: "t".into(),
-		agent: Agent::Claude,
-	});
+	open.make_task(project, "t", Agent::Claude);
 	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
 	open.send(Command::Say {
 		task,
@@ -345,11 +334,7 @@ fn a_removed_project_leaves_its_folder_and_its_ids_are_not_given_again() {
 	let open = Open::new(&temp.database());
 	let world = open.add(&folder);
 	assert!(world.projects[0].id > project);
-	open.send(Command::NewTask {
-		project: world.projects[0].id,
-		title: "u".into(),
-		agent: Agent::Claude,
-	});
+	open.make_task(world.projects[0].id, "u", Agent::Claude);
 	let world = open.world(|world| world.tasks().count() == 1);
 	assert!(world.projects[0].tasks[0].id > task);
 	open.close();
@@ -377,6 +362,19 @@ fn a_folder_is_added_once_and_kept_when_it_is_gone() {
 	fs::create_dir(&folder).unwrap();
 	open.send(Command::CheckFolders);
 	open.world(|world| !world.projects[0].missing);
+	open.close();
+}
+
+#[test]
+fn folders_added_together_keep_their_order() {
+	let temp = Temp::new();
+	let asked = ["c", "a", "b", "a"];
+	let open = Open::new(&temp.database());
+	open.send(Command::AddProjects(
+		asked.map(|name| temp.folder(name)).into(),
+	));
+	let world = open.world(|world| world.projects.len() == 3);
+	assert_eq!(names(&world), ["c", "a", "b"]);
 	open.close();
 }
 
@@ -409,11 +407,7 @@ fn a_tick_lasts_while_the_file_stays_as_it_was_read() {
 	let temp = Temp::new();
 	let open = Open::new(&temp.database());
 	let project = open.add(&temp.folder("app")).projects[0].id;
-	open.send(Command::NewTask {
-		project,
-		title: "t".into(),
-		agent: Agent::Claude,
-	});
+	open.make_task(project, "t", Agent::Claude);
 	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
 
 	// As the part that reads the repository would put them: without ticks.
@@ -427,7 +421,7 @@ fn a_tick_lasts_while_the_file_stays_as_it_was_read() {
 				rows: Vec::new(),
 				fate: Fate::Modified,
 				unshown: None,
-				version: 0,
+				version: added as u64,
 			};
 			let changes = Changes {
 				files: vec![Arc::new(file)],

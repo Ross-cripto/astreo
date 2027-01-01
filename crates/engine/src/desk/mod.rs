@@ -29,11 +29,12 @@ use terminals::Held;
 
 use crate::{
 	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, StoreError,
-	Task, TaskId, TaskState, Ticks, Update, Watching, WorkCopy,
+	Task, TaskId, TaskState, Update, Watching, WorkCopy,
 	agent::{
 		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
-		Spent, Start,
+		Spent, Start, Trouble,
 	},
+	board::places,
 	engine::State,
 	sandbox::{Enclosure, WallError},
 };
@@ -53,6 +54,8 @@ pub struct Desk {
 	pub unsent: usize,
 	/// Why it did not start. It is tried again with the next message, or with a retry.
 	pub halt: Option<Halt>,
+	/// It starts when another task ends: the person says how many work at once.
+	pub waits: bool,
 }
 
 impl Default for Desk {
@@ -65,6 +68,7 @@ impl Default for Desk {
 			models: Arc::default(),
 			unsent: 0,
 			halt: None,
+			waits: false,
 		}
 	}
 }
@@ -91,6 +95,8 @@ pub(crate) struct Kept {
 	session: Option<Arc<str>>,
 	mode: Mode,
 	model: Option<Arc<str>>,
+	/// What the copy is made from.
+	base: Option<crate::Start>,
 	/// How many of the last messages of the person the agent never received.
 	unsent: usize,
 	/// What was answered with no agent at work, until one has it.
@@ -101,7 +107,7 @@ pub(crate) struct Kept {
 #[derive(Default)]
 pub(crate) struct Places {
 	/// Without it nothing starts: what is said only goes to the conversation.
-	tools: Option<Tools>,
+	pub(crate) tools: Option<Tools>,
 	pub(crate) of: HashMap<TaskId, Place>,
 	turns: u64,
 	sessions: u64,
@@ -141,8 +147,8 @@ pub(crate) struct CopyAt {
 	pub copy: WorkCopy,
 }
 
-struct Tools {
-	data: PathBuf,
+pub(crate) struct Tools {
+	pub(crate) data: PathBuf,
 	raise: fn(&Job) -> Result<Enclosure, Halt>,
 	bring: fn(&Job) -> Result<Brought, Halt>,
 }
@@ -168,6 +174,8 @@ pub(crate) struct Place {
 
 enum Stage {
 	Off,
+	/// Until there is a place for it.
+	Waiting,
 	Starting,
 	On(Session),
 }
@@ -206,7 +214,7 @@ enum Watch {
 	Off,
 	Starting,
 	/// It looks for as long as this is here.
-	On(#[expect(dead_code)] Watching),
+	On(Watching),
 }
 
 impl State {
@@ -285,6 +293,19 @@ impl State {
 		}
 	}
 
+	/// Who looks at the copy of a task, while someone does.
+	pub(crate) fn watching(&self, task: TaskId) -> Option<&Watching> {
+		match &self.places.of.get(&task)?.watch {
+			Watch::On(watching) => Some(watching),
+			Watch::Off | Watch::Starting => None,
+		}
+	}
+
+	pub(crate) fn copy_folder(&self, task: TaskId) -> Option<&Path> {
+		let copy = self.places.of.get(&task)?.kept.copy.as_ref()?;
+		Some(&copy.folder)
+	}
+
 	/// Gives what the person says to the agent, which adds it to the conversation. False if it is not
 	/// at work.
 	pub(crate) fn say_at_work(&self, task: TaskId, text: &str) -> bool {
@@ -303,6 +324,21 @@ impl State {
 		if let Some(place) = self.place(task) {
 			place.kept.unsent += 1;
 			self.start(task);
+		}
+	}
+
+	/// Starts the agent of a new task for its first message, in a copy made from `base`.
+	pub(crate) fn start_agent_from(
+		&mut self,
+		task: TaskId,
+		base: crate::Start,
+		model: Option<Arc<str>>,
+	) {
+		if let Some(place) = self.place(task) {
+			place.kept.base = Some(base);
+			place.kept.model.clone_from(&model);
+			self.show_desk(task, |desk| desk.model = model);
+			self.start_agent(task);
 		}
 	}
 
@@ -329,12 +365,15 @@ impl State {
 	pub(crate) fn stop_agent(&mut self, task: TaskId) {
 		match self.places.of.get(&task).map(|place| &place.stage) {
 			Some(Stage::On(session)) => session.stop(),
-			Some(Stage::Starting) => {
+			Some(Stage::Starting | Stage::Waiting) => {
 				if let Some(place) = self.places.of.get_mut(&task) {
 					place.turn = 0;
 					place.stage = Stage::Off;
 				}
-				self.show_desk(task, |desk| desk.now = Now::Gone { trouble: None });
+				self.show_desk(task, |desk| {
+					desk.now = Now::Gone { trouble: None };
+					desk.waits = false;
+				});
 				self.set_state(task, TaskState::Paused);
 			}
 			Some(Stage::Off) | None => {}
@@ -347,6 +386,34 @@ impl State {
 			session.retry();
 		} else if self.load_conversation(task) {
 			self.start(task);
+		}
+	}
+
+	/// Goes on with the tasks that were waiting for the person to sign in.
+	pub(crate) fn start_signed_out(&mut self, agent: Agent) {
+		let waiting = |place: &Place| {
+			matches!(
+				place.desk.now,
+				Now::Idle {
+					trouble: Some(Trouble::SignedOut)
+				} | Now::Gone {
+					trouble: Some(Trouble::SignedOut)
+				}
+			)
+		};
+		let tasks: Vec<_> = (self.places.of.iter())
+			.filter(|(_, place)| waiting(place))
+			.map(|(task, _)| *task)
+			.collect();
+		for task in tasks {
+			if self
+				.data
+				.world
+				.task(task)
+				.is_some_and(|known| known.agent == agent)
+			{
+				self.retry_agent(task);
+			}
 		}
 	}
 
@@ -386,6 +453,7 @@ impl State {
 		self.show_desk(task, |desk| {
 			desk.now = Now::Gone { trouble: None };
 			desk.ask = None;
+			desk.waits = false;
 		});
 		let state = self.data.world.task(task).map(|task| &task.state);
 		if matches!(state, Some(TaskState::Working { .. })) {
@@ -426,21 +494,55 @@ impl State {
 		let Some(place) = self.place(task) else {
 			return;
 		};
-		if !matches!(place.stage, Stage::Off) {
+		if !matches!(place.stage, Stage::Off | Stage::Waiting) {
 			return;
 		}
-		place.stage = Stage::Starting;
-		place.turn = turn;
-		self.places.turns = turn;
-		self.show_desk(task, |desk| {
-			desk.now = Now::Starting;
-			desk.ask = None;
-			desk.halt = None;
-		});
+		// From here on it wants a place, and the first that wanted one has it.
 		let doing = String::new();
 		self.set_state(task, TaskState::Working { doing });
+		let fits = self.running().contains(&task);
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		if fits {
+			place.stage = Stage::Starting;
+			place.turn = turn;
+			self.places.turns = turn;
+		} else {
+			place.stage = Stage::Waiting;
+		}
+		self.show_desk(task, |desk| {
+			desk.now = if fits {
+				Now::Starting
+			} else {
+				Now::Gone { trouble: None }
+			};
+			desk.ask = None;
+			desk.halt = None;
+			desk.waits = !fits;
+		});
+		if !fits {
+			return;
+		}
 		self.raise_wall(task);
 		self.bring_agent(task);
+	}
+
+	fn running(&self) -> Vec<TaskId> {
+		places(&self.data.world, self.settings.tasks_at_once).running
+	}
+
+	/// Starts the tasks that waited for a place and have one now.
+	pub(crate) fn start_waiting(&mut self) {
+		let waits = |place: &Place| matches!(place.stage, Stage::Waiting);
+		if !self.places.of.values().any(waits) {
+			return;
+		}
+		for task in self.running() {
+			if self.places.of.get(&task).is_some_and(waits) {
+				self.start(task);
+			}
+		}
 	}
 
 	/// Brings the copy of the task and puts its wall up, if it is not there nor coming. What waits for
@@ -465,12 +567,13 @@ impl State {
 		place.wall = Barrier::Rising;
 		place.rise = rise;
 		let known = place.kept.copy.clone();
+		let base = place.kept.base.unwrap_or(crate::Start::CheckedOut);
 		self.places.turns = rise;
 		let folders = Folders::new(data, task);
 		let copies = folders.copies.clone();
 		self.work(
 			"copy",
-			move || bring::copy(&project, &copies, &title, known),
+			move || bring::copy(&project, &copies, &title, base, known),
 			move |state, copy| state.copied(task, rise, folders, copy),
 		);
 	}
@@ -601,6 +704,8 @@ impl State {
 			.get(&task)
 			.cloned()
 			.unwrap_or_default();
+		let writes = &self.settings.roles.writes;
+		let writes = (writes.agent == agent).then(|| writes.clone());
 		let Some(place) = self.at_turn(task, turn) else {
 			return;
 		};
@@ -646,7 +751,9 @@ impl State {
 				boxed: true,
 				judge: Some(judge),
 				mode: place.kept.mode,
-				model: place.kept.model.clone(),
+				model: (place.kept.model.clone())
+					.or_else(|| writes.as_ref()?.model.as_deref().map(Into::into)),
+				effort: writes.map(|writes| writes.effort),
 				session: place.kept.session.clone(),
 				conversation,
 				answered: place.kept.answers.clone(),
@@ -750,6 +857,7 @@ impl State {
 			return;
 		};
 		let back = self.back();
+		let ticks = self.ticks(task);
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
@@ -761,7 +869,7 @@ impl State {
 			"watch",
 			move || {
 				let tell = move |told| back.apply(move |state| state.changed(task, told));
-				Repository::open(&project, &copies)?.watch(&copy, Ticks::default(), tell)
+				Repository::open(&project, &copies)?.watch(&copy, ticks, tell)
 			},
 			move |state, watching| {
 				if let Some(place) = state.places.of.get_mut(&task)
@@ -769,6 +877,7 @@ impl State {
 					&& matches!(place.watch, Watch::Starting)
 				{
 					place.watch = watching.map_or(Watch::Off, Watch::On);
+					state.tell_review(task);
 				}
 			},
 		);
@@ -781,10 +890,7 @@ impl State {
 		match told {
 			_ if matches!(place.watch, Watch::Off) => {}
 			Ok(changes) => {
-				let known = self.data.changes.insert(task, changes.clone());
-				if known.is_none_or(|known| known != changes) {
-					self.tell_changes(task);
-				}
+				self.set_changes(task, changes);
 				if self.set_ready(task) {
 					self.tell_conversation(task);
 				}
@@ -794,7 +900,10 @@ impl State {
 				}
 			}
 			// There is nothing to look at. The next start brings the copy back.
-			Err(GitError::Gone) => place.watch = Watch::Off,
+			Err(GitError::Gone) => {
+				place.watch = Watch::Off;
+				self.tell_review(task);
+			}
 			// It is tried again with the next change.
 			Err(_) => {}
 		}
@@ -806,6 +915,7 @@ impl State {
 			return false;
 		};
 		let rests = matches!(place.desk.now, Now::Idle { .. } | Now::Gone { .. });
+		let unchecked = self.unchecked(task);
 		place.guard.change(|rules| {
 			if let (Some(changes), Some(copy)) = (self.data.changes.get(&task), &place.kept.copy) {
 				rules.see(changes, copy);
@@ -823,7 +933,7 @@ impl State {
 				files: changes.files.len(),
 				added: changes.files.iter().map(|file| file.added).sum(),
 				removed: changes.files.iter().map(|file| file.removed).sum(),
-				unchecked: 0,
+				unchecked,
 			});
 		match self.data.conversations.get_mut(&task) {
 			Some(conversation) if conversation.ready != ready => {
@@ -914,6 +1024,9 @@ impl State {
 			}
 			task.state = state;
 		});
+		if !is_same_kind {
+			self.start_waiting();
+		}
 	}
 
 	/// Nothing runs when Astreo opens, whatever it was doing when it closed.

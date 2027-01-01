@@ -6,7 +6,7 @@ use astreo_engine::{
 	browse::{CodeFiles, CodeOf, Mark},
 	project::{Error, Tree},
 };
-use astreo_ui::{ActiveTheme, Field, FieldEvent, IconName, MenuKey, field_area, icon};
+use astreo_ui::{ActiveTheme, Field, FieldEvent, IconName, MenuKey, TextExt, field_area, icon};
 use gpui::{
 	AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, KeyDownEvent,
 	Render, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, div,
@@ -351,7 +351,7 @@ impl FileTree {
 					.flex_1()
 					.min_w(px(24.))
 					.truncate()
-					.text_size(px(12.))
+					.small()
 					.text_color(quiet)
 					.child(folder.clone()),
 			),
@@ -386,7 +386,7 @@ impl FileTree {
 					Mark::New => "N",
 					Mark::Changed => "M",
 				};
-				div().ml_auto().flex_none().text_size(px(11.)).child(letter)
+				div().ml_auto().flex_none().text_px(11.).child(letter)
 			}))
 			.on_click(cx.listener(move |this, _, window, cx| {
 				window.focus(&this.focus, cx);

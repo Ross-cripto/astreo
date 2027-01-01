@@ -21,7 +21,6 @@ use crate::{
 /// How often a pull request no one is looking at is asked about.
 const SELDOM: Duration = Duration::from_secs(15 * 60);
 const MINUTE: Duration = Duration::from_secs(60);
-const LONGEST_TITLE: usize = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Page {
@@ -298,17 +297,24 @@ impl State {
 		}
 	}
 
+	pub(crate) fn close_all_due(&mut self) {
+		let projects: Vec<ProjectId> = self.data.world.projects.iter().map(|p| p.id).collect();
+		for project in projects {
+			self.close_due(project);
+		}
+	}
+
 	/// Closes the tasks whose pull request was merged days ago, but those the person brought back.
 	fn close_due(&mut self, project: ProjectId) {
 		let (Some(page), Some(store)) = (self.data.tasks_pages.get(&project), &self.store) else {
 			return;
 		};
-		let now = SystemTime::now();
+		let (keep, now) = (self.settings.close_after_days, SystemTime::now());
 		let due: Vec<TaskId> = page
 			.pull_requests
 			.iter()
 			.filter(|(task, pr)| {
-				matches!(pr.state, forge::State::Merged { at } if forge::is_due(at, now))
+				matches!(pr.state, forge::State::Merged { at } if forge::is_due(at, keep, now))
 					&& matches!(self.data.world.task(*task), Some(task) if task.state == TaskState::Done)
 					// When that can't be read, the task stays.
 					&& matches!(store.was_brought_back(*task), Ok(false))
@@ -420,18 +426,6 @@ impl State {
 		}
 		self.refresh_page();
 	}
-
-	pub(crate) fn start_task(&mut self, project: ProjectId, text: String, agent: Agent) {
-		let last = |state: &Self| {
-			let project = state.data.world.project(project)?;
-			project.tasks.last().map(|task| task.id)
-		};
-		let before = last(self);
-		self.new_task(project, &title_of(&text), agent);
-		if let Some(task) = last(self).filter(|task| Some(*task) != before) {
-			self.say(task, text);
-		}
-	}
 }
 
 fn look(github: &GitHub, folder: &Path, branch: &str) -> Look {
@@ -452,22 +446,4 @@ fn installed() -> Vec<Model> {
 			name: String::new(),
 		})
 		.collect()
-}
-
-/// The first line of what the person wrote, cut between words.
-fn title_of(text: &str) -> String {
-	let line = text.lines().find(|line| !line.trim().is_empty());
-	let mut title = String::new();
-	for word in line.unwrap_or_default().split_whitespace() {
-		let long = title.chars().count() + word.chars().count() > LONGEST_TITLE;
-		if long && !title.is_empty() {
-			title.push('…');
-			break;
-		}
-		if !title.is_empty() {
-			title.push(' ');
-		}
-		title.extend(word.chars().take(LONGEST_TITLE));
-	}
-	title
 }

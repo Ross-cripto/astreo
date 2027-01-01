@@ -31,6 +31,8 @@ pub struct Button {
 	roomy: bool,
 	key: Option<SharedString>,
 	icon: Option<IconName>,
+	color: Option<Hsla>,
+	name: Option<SharedString>,
 	enter: bool,
 	disabled: bool,
 	on_click: Option<OnClick>,
@@ -47,6 +49,8 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		roomy: false,
 		key: None,
 		icon: None,
+		color: None,
+		name: None,
 		enter: false,
 		disabled: false,
 		on_click: None,
@@ -93,6 +97,18 @@ impl Button {
 		self
 	}
 
+	/// The colour of its words, when they are not those of its kind.
+	pub fn color(mut self, color: Hsla) -> Self {
+		self.color = Some(color);
+		self
+	}
+
+	/// What a screen reader says, when the words alone don't tell what it is about.
+	pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+		self.name = Some(name.into());
+		self
+	}
+
 	/// Shows at its end that the Enter key does the same.
 	pub fn enter(mut self) -> Self {
 		self.enter = true;
@@ -132,7 +148,7 @@ impl RenderOnce for Button {
 		div()
 			.id(self.id)
 			.role(Role::Button)
-			.aria_label(self.label.clone())
+			.aria_label(self.name.unwrap_or_else(|| self.label.clone()))
 			.when(!self.disabled, |button| button.tab_index(0))
 			.flex_none()
 			.flex()
@@ -151,7 +167,7 @@ impl RenderOnce for Button {
 				(false, false) => 7.,
 			})))
 			.bg(background)
-			.text_color(color)
+			.text_color(self.color.unwrap_or(color))
 			.type_size(if big || self.roomy { 15. } else { 13. }, 16.)
 			.weight(500.)
 			.whitespace_nowrap()
@@ -160,8 +176,14 @@ impl RenderOnce for Button {
 			.children(self.icon.map(|name| icon(name).size(13.)))
 			.child(self.label)
 			.children(
-				self.key
-					.map(|key| div().text_size(px(11.)).opacity(0.8).child(key)),
+				// In this weight the system's keys don't come in for the ones Geist lacks.
+				self.key.map(|key| {
+					div()
+						.font_family(".SystemUIFont")
+						.text_px(11.)
+						.opacity(0.8)
+						.child(key)
+				}),
 			)
 			.when(self.enter, |button| {
 				button.child(
@@ -186,7 +208,7 @@ impl RenderOnce for Button {
 
 /// The ring around what the keyboard is on. It is inside the edge: one outside is painted under the
 /// whole box too, and would fill a button without background.
-pub(crate) fn focus(color: Hsla) -> Vec<gpui::BoxShadow> {
+pub fn focus(color: Hsla) -> Vec<gpui::BoxShadow> {
 	vec![
 		gpui::BoxShadow::new(px(0.), px(0.), color)
 			.spread_radius(px(2.))
@@ -211,6 +233,8 @@ pub struct IconButton {
 	side: HintSide,
 	align: HintAlign,
 	over: Option<Hsla>,
+	note: Option<SharedString>,
+	tab_stop: bool,
 	count: Option<(SharedString, Hsla, SharedString)>,
 	on_click: Option<OnClick>,
 }
@@ -235,6 +259,8 @@ pub fn icon_button(
 		side: HintSide::default(),
 		align: HintAlign::default(),
 		over: None,
+		note: None,
+		tab_stop: true,
 		count: None,
 		on_click: None,
 	}
@@ -280,6 +306,18 @@ impl IconButton {
 	/// Where its name shows. Without it, below and centred.
 	pub fn hint(mut self, side: HintSide, align: HintAlign) -> Self {
 		(self.side, self.align) = (side, align);
+		self
+	}
+
+	/// A few quiet words after its name.
+	pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+		self.note = Some(note.into());
+		self
+	}
+
+	/// Whether the tab key stops at it, for buttons that are not always in sight.
+	pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+		self.tab_stop = tab_stop;
 		self
 	}
 
@@ -338,6 +376,7 @@ impl RenderOnce for IconButton {
 			.role(Role::Button)
 			.aria_label(said)
 			.tab_index(0)
+			.tab_stop(self.tab_stop)
 			.flex()
 			.items_center()
 			.justify_center()
@@ -353,6 +392,7 @@ impl RenderOnce for IconButton {
 		let named = hint(self.id, self.name)
 			.side(self.side)
 			.align(self.align)
+			.when_some(self.note, |named, note| named.note(note))
 			.child(button);
 		let named = match self.count {
 			Some((count, color, _)) => named.count(count, color),

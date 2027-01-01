@@ -74,8 +74,6 @@ pub enum Entry {
 	Files {
 		paths: Vec<PathBuf>,
 	},
-	/// A plan that waits to be approved before anything is done.
-	Proposal(Proposal),
 	/// A guardrail that came out of what was said.
 	Guardrail {
 		area: Area,
@@ -83,24 +81,6 @@ pub enum Entry {
 		/// It was tried with something that it has to stop, and it did.
 		tried: bool,
 	},
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Proposal {
-	/// About how many files it will change.
-	pub files: usize,
-	/// Why it has to be approved, in a few words.
-	pub reason: Option<String>,
-	pub steps: Vec<ProposedStep>,
-	/// What it leaves as it is.
-	pub untouched: Option<String>,
-	pub approved: Option<bool>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProposedStep {
-	pub text: String,
-	pub detail: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

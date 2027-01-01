@@ -74,37 +74,31 @@ pub fn changes(doing: Option<String>, cx: &App) -> Div {
 		.children(doing.map(|doing| subtitle(doing, cx)))
 }
 
-/// Of the parts that are not built yet: they only have their drawing.
-#[cfg(feature = "sample")]
-pub mod drawn {
-	use super::*;
-	use crate::text::terminal::drawn as text;
+/// A line of a pixel and a half inside the edge.
+fn edge(color: Hsla) -> Vec<gpui::BoxShadow> {
+	let edge = gpui::BoxShadow::new(px(0.), px(0.), color);
+	vec![edge.spread_radius(px(1.5)).inset()]
+}
 
-	/// A line of a pixel and a half inside the edge.
-	fn edge(color: Hsla) -> Vec<gpui::BoxShadow> {
-		let edge = gpui::BoxShadow::new(px(0.), px(0.), color);
-		vec![edge.spread_radius(px(1.5)).inset()]
-	}
-
-	pub fn audit(cx: &App) -> Div {
-		let theme = cx.theme();
-		let sketch = [110., 140., 84.].map(|width| {
-			div()
-				.flex()
-				.items_center()
-				.gap(px(10.))
-				.h(px(26.))
-				.child(
-					div()
-						.flex_none()
-						.size(px(16.))
-						.rounded_full()
-						.shadow(edge(theme.line_3)),
-				)
-				.child(bar(width, theme.line_1))
-		});
-		column()
-			.child(div().w(px(180.)).flex().flex_col().children(sketch))
-			.child(title(text::written_at_the_end(cx)))
-	}
+/// There is nothing to tell yet.
+pub fn audit(cx: &App) -> Div {
+	let theme = cx.theme();
+	let sketch = [110., 140., 84.].map(|width| {
+		div()
+			.flex()
+			.items_center()
+			.gap(px(10.))
+			.h(px(26.))
+			.child(
+				div()
+					.flex_none()
+					.size(px(16.))
+					.rounded_full()
+					.shadow(edge(theme.line_3)),
+			)
+			.child(bar(width, theme.line_1))
+	});
+	column()
+		.child(div().w(px(180.)).flex().flex_col().children(sketch))
+		.child(title(text::written_at_the_end(cx)))
 }

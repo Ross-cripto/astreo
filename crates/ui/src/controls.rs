@@ -43,7 +43,7 @@ pub fn chip(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
 		.rounded(px(6.))
 		.bg(background)
 		.text_color(color)
-		.text_size(px(12.))
+		.small()
 		.whitespace_nowrap()
 		.child(text.into())
 }
@@ -60,7 +60,7 @@ pub fn dot(color: Hsla, size: f32) -> Div {
 /// A key or a number beside a label.
 pub fn kbd(text: impl Into<SharedString>, cx: &App) -> Div {
 	div()
-		.text_size(px(12.))
+		.small()
 		.weight(400.)
 		.text_color(cx.theme().text_3)
 		.child(text.into())
@@ -89,7 +89,7 @@ pub fn counts(added: usize, removed: usize, cx: &App) -> Div {
 	div()
 		.flex_none()
 		.tabular()
-		.text_size(px(12.))
+		.small()
 		.whitespace_nowrap()
 		.child(rich(pieces))
 }
@@ -102,7 +102,7 @@ pub fn row_label(text: impl Into<SharedString>, cx: &App) -> Div {
 		.h(px(24.))
 		.pl(px(8.))
 		.pr(px(3.))
-		.text_size(px(12.))
+		.small()
 		.weight(500.)
 		.text_color(cx.theme().text_3)
 		.child(div().flex_1().child(text.into()))
@@ -124,16 +124,20 @@ pub fn tick(on: bool, size: f32, cx: &App) -> Div {
 		.child(svg().path(shape.path()).size(px(size)).text_color(color))
 }
 
-/// How many of a few things are done: a dash each.
-pub fn progress_dashes(done: usize, total: usize, cx: &App) -> Div {
+/// How many things are done: a dash of this width for each or, when there are many, a bar.
+pub fn progress_dashes(done: usize, total: usize, width: f32, cx: &App) -> Div {
+	const MOST: usize = 12;
+	const GAP: f32 = 3.;
 	let theme = cx.theme();
-	div().flex().gap(px(3.)).children((0..total).map(|index| {
-		div()
-			.w(px(14.))
-			.h(px(4.))
-			.rounded(px(2.))
-			.bg(if index < done { theme.ok } else { theme.fill_3 })
-	}))
+	let dash = |width: f32, color| div().w(px(width)).h(px(4.)).rounded(px(2.)).bg(color);
+	if total > MOST {
+		let whole = (width + GAP) * (MOST / 2) as f32 - GAP;
+		let part = whole * done.min(total) as f32 / total as f32;
+		return dash(whole, theme.fill_3).child(dash(part, theme.ok));
+	}
+	div().flex().gap(px(GAP)).children(
+		(0..total).map(|index| dash(width, if index < done { theme.ok } else { theme.fill_3 })),
+	)
 }
 
 /// A choice among a few, all in sight. Each has a name and, if it counts something, how many and its colour.
@@ -143,6 +147,19 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 	choices: impl IntoIterator<Item = (T, SharedString, Option<(usize, Hsla)>)>,
 	chosen: T,
 	on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
+	cx: &App,
+) -> Stateful<Div> {
+	choices_in_sight(id, name, choices, chosen, on_choose, 8., cx)
+}
+
+/// The same with the room each choice has at its sides.
+pub(crate) fn choices_in_sight<T: Copy + PartialEq + 'static>(
+	id: impl Into<ElementId>,
+	name: impl Into<SharedString>,
+	choices: impl IntoIterator<Item = (T, SharedString, Option<(usize, Hsla)>)>,
+	chosen: T,
+	on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
+	room: f32,
 	cx: &App,
 ) -> Stateful<Div> {
 	let theme = cx.theme();
@@ -174,9 +191,9 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 						.justify_center()
 						.gap(px(5.))
 						.h(px(24.))
-						.px(px(8.))
+						.px(px(room))
 						.rounded(px(6.))
-						.text_size(px(12.))
+						.small()
 						.weight(500.)
 						.whitespace_nowrap()
 						.text_color(if on { theme.text_1 } else { theme.text_2 })

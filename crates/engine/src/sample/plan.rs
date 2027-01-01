@@ -6,7 +6,7 @@ const HANDED_IN: &str = r#"{
 		{"what": "Apuntar el pago solo cuando el banco lo confirme", "detail": "Si tarda, el pedido queda en espera"},
 		{"what": "Devolver desde el pedido", "detail": "Igual que una tarjeta"}
 	],
-	"leaves": "Pagos con tarjeta ni pedidos ya hechos",
+	"leaves": "pagos con tarjeta ni pedidos ya hechos",
 	"proof": "Con el banco en modo de prueba",
 	"files": [
 		"src/pago/Pago.tsx",
