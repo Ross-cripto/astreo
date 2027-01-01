@@ -1,8 +1,8 @@
 //! The wall on Linux: namespaces, through bubblewrap.
 //!
 //! A first process, the holder, keeps a network and a tree of processes for the task. Each program of
-//! the task enters them and then sees only its own files. When the holder ends, the system kills all that
-//! is in its tree, and it ends by itself if the app does.
+//! the task enters there and then puts on a view with only its own files. When the holder ends, the
+//! system kills all that is in its tree, and it ends by itself if the app does.
 
 use std::{
 	collections::HashMap,
@@ -105,9 +105,12 @@ impl Holder {
 				"--unshare-net",
 				"--cap-drop",
 				"ALL",
-				"--bind",
+				"--dev-bind",
 				"/",
 				"/",
+				// Each bubblewrap that enters looks there for what it starts, by its number in this tree.
+				"--proc",
+				"/proc",
 			])
 			// It says that it is there, and then waits for the end of what it reads, which comes with ours.
 			.args(["--info-fd", "1", "/bin/sh", "-c", "echo >&2; read -r _"])
@@ -346,8 +349,13 @@ impl Beginning {
 	pub(super) fn finish(self, places: &Places) -> Result<System, WallError> {
 		let mut enter: Vec<OsString> = vec!["--preserve-credentials".into()];
 		enter.extend(
-			["user", "net", "pid"]
-				.map(|space| format!("--{space}={}", self.holder.space(space)).into()),
+			[
+				("user", "user"),
+				("net", "net"),
+				("pid", "pid"),
+				("mount", "mnt"),
+			]
+			.map(|(option, space)| format!("--{option}={}", self.holder.space(space)).into()),
 		);
 		enter.push(self.bwrap.into());
 		enter.extend(View::of(places)?.0);
@@ -503,6 +511,8 @@ impl System {
 	/// Tries to read from inside something that is outside.
 	pub(super) fn check(&self) -> Result<(), WallError> {
 		fs::write(&self.outside, "")?;
+		// Not a pipe: when bubblewrap fails it can leave behind a process that never closes it.
+		let said = self.outside.with_file_name("said");
 		let done = Command::new(&self.nsenter)
 			.args(&self.enter)
 			.args([
@@ -515,11 +525,13 @@ impl System {
 			.env_clear()
 			.env("PATH", "/usr/bin:/bin")
 			.stdin(Stdio::null())
-			.output()?;
-		match done.status.code() {
+			.stdout(Stdio::null())
+			.stderr(fs::File::create(&said)?)
+			.status()?;
+		match done.code() {
 			Some(0) => Ok(()),
 			Some(3) => Err(WallError::Leaks),
-			_ => Err(rejection(&String::from_utf8_lossy(&done.stderr))),
+			_ => Err(rejection(&String::from_utf8_lossy(&fs::read(said)?))),
 		}
 	}
 

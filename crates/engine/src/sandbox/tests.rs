@@ -3,7 +3,7 @@
 use std::{
 	fs,
 	io::{Read, Write},
-	net::{SocketAddr, TcpListener, TcpStream},
+	net::{SocketAddr, TcpListener},
 	path::PathBuf,
 	process::{Command, Output, Stdio},
 	thread,
@@ -20,7 +20,14 @@ struct Scene {
 
 impl Scene {
 	fn new() -> Self {
-		let folder = tempfile::tempdir().unwrap();
+		// On Linux what is inside has its own `/tmp` and `/var/tmp`, where it may write: a folder there would
+		// prove nothing.
+		let folder = if cfg!(target_os = "linux") {
+			tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap())
+		} else {
+			tempfile::tempdir()
+		}
+		.unwrap();
 		// A name that would break the profile if it was written in it.
 		let root = folder
 			.path()
@@ -553,7 +560,13 @@ fn it_has_the_terminal_it_is_given() {
 	let (mut master, slave) = unsafe {
 		let nothing = std::ptr::null_mut();
 		assert_eq!(
-			libc::openpty(&mut master, &mut slave, nothing, nothing.cast(), &mut size),
+			libc::openpty(
+				&mut master,
+				&mut slave,
+				nothing,
+				nothing.cast(),
+				&raw mut size
+			),
 			0
 		);
 		(fs::File::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
@@ -697,6 +710,8 @@ fn npm_installs() {
 
 #[cfg(target_os = "macos")]
 mod on_macos {
+	use std::net::TcpStream;
+
 	use super::*;
 
 	#[test]
@@ -724,6 +739,23 @@ mod on_macos {
 			],
 		);
 		assert!(listener.accept().is_err());
+	}
+
+	#[test]
+	fn it_reads_how_the_network_is_set_up_and_does_not_change_it() {
+		let scene = Scene::new();
+		let wall = scene.raise();
+		works(
+			&scene,
+			&wall,
+			"/usr/sbin/scutil --proxy | grep -q dictionary",
+		);
+		let said = works(
+			&scene,
+			&wall,
+			r#"printf 'd.init\nset State:/astreo-test\nshow State:/astreo-test\n' | /usr/sbin/scutil"#,
+		);
+		assert!(said.contains("No such key"), "{said}");
 	}
 
 	#[test]
