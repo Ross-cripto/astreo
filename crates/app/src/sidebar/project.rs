@@ -161,7 +161,6 @@ impl Sidebar {
 			.flex()
 			.items_center()
 			.h(px(30.))
-			.pl(px(6.))
 			.pr(px(3.))
 			.rounded(px(7.))
 			.when(selected, |head| head.bg(theme.fill_3))
@@ -188,6 +187,7 @@ impl Sidebar {
 					.items_center()
 					.gap(px(8.))
 					.h(px(30.))
+					.pl(px(6.))
 					.rounded(px(7.))
 					.weight(600.)
 					.child(

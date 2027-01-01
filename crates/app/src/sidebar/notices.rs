@@ -44,8 +44,10 @@ impl Sidebar {
 					button("undo-close", text::undo(cx))
 						.kind(ButtonKind::Bare)
 						.height(24.)
-						.on_click(cx.listener(|this, _, _, cx| {
+						.on_click(cx.listener(|this, _, window, cx| {
 							this.state.update(cx, |state, cx| state.undo_close(cx));
+							// The button goes away with the notice.
+							this.focus.focus(window, cx);
 						})),
 				),
 		)
