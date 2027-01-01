@@ -794,6 +794,7 @@ fn bubble(said: &Written, is_airy: bool, cx: &App) -> Div {
 	};
 	div().flex().justify_end().child(
 		div()
+			.min_w_0()
 			.max_w(px(if is_airy { 500. } else { 440. }))
 			.mt(px(8.))
 			.mb(px(4.))
