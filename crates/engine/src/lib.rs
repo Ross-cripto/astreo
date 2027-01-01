@@ -12,6 +12,7 @@ mod engine;
 mod ids;
 #[cfg(feature = "sample")]
 pub mod sample;
+mod syntax;
 mod world;
 
 pub use changes::{Changes, FileChange, LineChange, Row, RowLine};
@@ -21,6 +22,7 @@ pub use conversation::{
 };
 pub use engine::{Command, Data, Engine, Update};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+pub use syntax::color;
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,
 };
