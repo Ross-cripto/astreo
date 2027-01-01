@@ -8,13 +8,17 @@ use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path, process::Comma
 
 use serde_json::{Map, Value, json};
 
+use super::link::Failure;
+
 /// The mode where it asks for everything because the wall is its sandbox: one inside another can't be
 /// put up.
 pub(super) const ASKS: &str = "external-sandbox";
 
 /// What holds in every session, as it is written in `config.toml`.
 const ALWAYS: &[(&str, &str)] = &[
-	("approval_policy", r#""untrusted""#),
+	// For a turn that wasn't told its mode, which shouldn't be: `untrusted` can't be written here.
+	("approval_policy", r#""on-request""#),
+	("sandbox_mode", r#""read-only""#),
 	("approvals_reviewer", r#""user""#),
 	// Such a shell begins with files that the agent can write.
 	("allow_login_shell", "false"),
@@ -24,6 +28,8 @@ const ALWAYS: &[(&str, &str)] = &[
 	("skills.bundled.enabled", "false"),
 	// They run programs by themselves, and can say yes for the person.
 	("features.hooks", "false"),
+	// A file with what the shell had, which each command begins with and the agent can write.
+	("features.shell_snapshot", "false"),
 	// With one, it could write in a program that is already running, which is not asked.
 	("features.unified_exec_tty", "false"),
 	// It reads any file without asking.
@@ -170,11 +176,67 @@ pub(super) fn words(text: &str) -> &str {
 	}
 }
 
+/// It only says that it failed. Why was a message, just before.
+pub(super) fn fails_without_a_word(failure: &Failure) -> bool {
+	failure.data["message"] == "Codex turn failed."
+}
+
+/// The line that Codex wrote, without the shell it puts around each one: `/bin/zsh -c 'git status'`.
+/// Only to be shown, because what is judged is the whole.
+pub(super) fn line(command: &str) -> Option<String> {
+	let (shell, rest) = command.split_once(" -c ")?;
+	if !["bash", "sh", "zsh"].contains(&shell.rsplit('/').next()?) || shell.contains(' ') {
+		return None;
+	}
+	let (mut line, mut inside) = (String::new(), None);
+	let mut letters = rest.chars().peekable();
+	while let Some(letter) = letters.next() {
+		match (inside, letter) {
+			(Some(quote), _) if letter == quote => inside = None,
+			(None, '\'' | '"') => inside = Some(letter),
+			(Some('"'), '\\') if letters.peek().is_some_and(|next| "\"\\$`".contains(*next)) => {
+				line.extend(letters.next());
+			}
+			(None, '\\') => line.extend(letters.next()),
+			// There is more than one word, so it isn't all of it.
+			(None, _) if letter.is_whitespace() || ";&|<>()$`".contains(letter) => return None,
+			_ => line.push(letter),
+		}
+	}
+	inside.is_none().then_some(line)
+}
+
 #[cfg(test)]
 mod tests {
 	use std::os::unix::fs::symlink;
 
 	use super::*;
+
+	#[test]
+	fn the_shell_around_a_line_is_not_shown() {
+		let all = [
+			("/bin/zsh -c 'git status && ls'", "git status && ls"),
+			("/bin/bash -c ls", "ls"),
+			(
+				r#"/bin/zsh -c "echo 'a \$B' > \"c d\"""#,
+				r#"echo 'a $B' > "c d""#,
+			),
+			(r#"/bin/sh -c 'it'"'"'s'"#, "it's"),
+		];
+		for (command, says) in all {
+			assert_eq!(line(command).as_deref(), Some(says));
+		}
+		let others = [
+			"ls -la",
+			"/bin/zsh -c 'a'; b",
+			"/bin/zsh -c 'a' b",
+			"python -c 'a'",
+			"/bin/sh -c 'a",
+		];
+		for other in others {
+			assert_eq!(line(other), None, "{other}");
+		}
+	}
 
 	#[test]
 	fn the_file_says_the_same_as_the_session() {
@@ -184,7 +246,7 @@ mod tests {
 		for (key, value) in file.as_object().unwrap() {
 			assert_eq!(session[key], *value, "{key}");
 		}
-		assert_eq!(session["approval_policy"], "untrusted");
+		assert_eq!(session["approval_policy"], "on-request");
 		assert_eq!(session["features"]["hooks"], false);
 		assert_eq!(session["web_search"], "disabled");
 	}

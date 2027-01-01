@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::{
 	ask::Shown,
+	codex,
 	lines::Lines,
 	live::Doing,
 	outcome::{failure, outcome, without_colours},
@@ -165,23 +166,24 @@ impl Story {
 	}
 
 	/// Claude says an error as one more message before it fails with it. It is told once, apart.
-	/// Returns whether nothing else came in this turn.
-	pub fn take_back(&mut self, error: &str) -> bool {
-		let is_it = |entry: &Arc<Entry>| match &**entry {
-			Entry::Agent { text } => !text.trim().is_empty() && error.contains(text.trim()),
-			_ => false,
+	/// Codex fails without a word, and the error is the message that has no name: `error` is `None`.
+	/// Returns what it said, and whether nothing else came in this turn.
+	pub fn take_back(&mut self, error: Option<&str>) -> Option<(String, bool)> {
+		let (last, before) = self.conversation.entries[self.began..].split_last()?;
+		let Entry::Agent { text } = &**last else {
+			return None;
 		};
-		let entries = &self.conversation.entries[self.began..];
-		if !entries.last().is_some_and(is_it) {
-			return false;
+		let said = text.trim().to_owned();
+		let unnamed = || matches!(&self.message, Some(message) if message.id.is_none());
+		if said.is_empty() || !error.map_or_else(unnamed, |error| error.contains(&said)) {
+			return None;
 		}
-		let (_, before) = entries.split_last().unwrap();
 		let alone = before
 			.iter()
 			.all(|it| matches!(&**it, Entry::Person { .. } | Entry::Files { .. }));
 		Arc::make_mut(&mut self.conversation).entries.pop();
 		self.message = None;
-		alone
+		Some((said, alone))
 	}
 
 	/// What was not finished will not be. The turn can take a while to end.
@@ -344,7 +346,7 @@ impl Story {
 				}
 			}
 			ToolKind::Edit | ToolKind::Delete | ToolKind::Move => Doing::Editing { path: path() },
-			ToolKind::Execute if call.command.is_some() => Doing::Running { line: call.line() },
+			_ if call.runs() => Doing::Running { line: call.line() },
 			ToolKind::Read => Doing::Looking { at: path() },
 			ToolKind::Search => Doing::Looking {
 				at: call.looks_for(),
@@ -829,7 +831,9 @@ impl Call {
 		self.exit = meta(&["terminal_exit", "exit_code"])
 			.and_then(Value::as_i64)
 			.or(self.exit);
-		self.compacts |= self.name == "compact" || meta(&["contextCompaction"]).is_some();
+		self.compacts |= self.name == "compact"
+			|| self.kind == ToolKind::Think && self.title == "Compact conversation"
+			|| meta(&["contextCompaction"]).is_some();
 
 		let not_run = meta(&["claudeCode", "nonExecutionKind"]).and_then(Value::as_str);
 		self.end = match (self.end, fields.status) {
@@ -859,7 +863,7 @@ impl Call {
 				// Until here it was writing it.
 				self.since = now;
 			}
-			self.command = Some(command);
+			self.command = Some(codex::line(&command).unwrap_or(command));
 		}
 		let what = ["pattern", "query", "url"]
 			.iter()
@@ -951,7 +955,7 @@ impl Call {
 				outcome: self.outcome(),
 				seconds,
 			}],
-			(ToolKind::Execute, _) if self.command.is_some() => vec![Step::Command {
+			_ if self.runs() => vec![Step::Command {
 				line: self.line(),
 				outcome: self.outcome(),
 				seconds,
@@ -966,6 +970,16 @@ impl Call {
 			_ => vec![other(self.outcome())],
 		};
 		Drawn::Steps(steps)
+	}
+
+	/// Codex says of `ls` that it reads and of `rg` that it searches, with a title in its own words.
+	fn runs(&self) -> bool {
+		self.command.is_some()
+			&& match self.kind {
+				ToolKind::Execute | ToolKind::Search => true,
+				ToolKind::Read => self.paths.is_empty(),
+				_ => false,
+			}
 	}
 
 	fn outcome(&self) -> Option<Outcome> {

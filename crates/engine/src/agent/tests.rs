@@ -805,7 +805,7 @@ fn a_patch_of_codex_is_judged_whole_and_it_goes_on_after_a_no() {
 		panic!("{live:#?}");
 	};
 	let config: Value = serde_json::from_str(text).unwrap();
-	assert_eq!(config["approval_policy"], "untrusted");
+	assert_eq!(config["sandbox_mode"], "read-only");
 	assert_eq!(config["web_search"], "disabled");
 	let changes: Vec<_> = trial
 		.received("session/set_config_option")
