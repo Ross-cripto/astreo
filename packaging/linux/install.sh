@@ -1,0 +1,32 @@
+#!/bin/sh
+# Installs the Astreo of this folder for you alone, or takes it away with --remove. A copy
+# installed this way keeps itself up to date. Your tasks and settings are never touched.
+set -eu
+from=$(cd "$(dirname "$0")" && pwd)
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+program=$HOME/.local/lib/astreo
+command=$HOME/.local/bin/astreo
+
+if [ "${1:-}" = --remove ]; then
+	rm -rf "$program"
+	rm -f "$command" "$data/applications/astreo.desktop" \
+		"$data/metainfo/astreo.metainfo.xml" "$data"/icons/hicolor/*/apps/astreo.png
+	echo "Astreo is removed."
+	exit 0
+fi
+
+mkdir -p "$program" "$HOME/.local/bin" "$data/applications" "$data/metainfo"
+cp "$from/LICENSE" "$from/notices.txt" "$program/"
+# Renamed into place: an Astreo that is running can't be written over.
+cp "$from/astreo" "$program/astreo.new"
+mv -f "$program/astreo.new" "$program/astreo"
+: >"$program/self-update"
+ln -sfn "$program/astreo" "$command"
+# The menu of the desktop may not have ~/.local/bin in its PATH.
+sed "s|^Exec=astreo\$|Exec=\"$program/astreo\"|" "$from/share/applications/astreo.desktop" \
+	>"$data/applications/astreo.desktop"
+cp "$from/share/metainfo/astreo.metainfo.xml" "$data/metainfo/"
+cp -R "$from/share/icons" "$data/"
+echo "Astreo is installed: it is in your applications, and as $command."
+command -v bwrap >/dev/null ||
+	echo "Install bubblewrap with your package manager: without it no task can be fenced in."
