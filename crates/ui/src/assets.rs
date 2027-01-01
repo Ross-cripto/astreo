@@ -97,6 +97,7 @@ IconName, ICONS, {
 	SingleColumn => "icons/single-column.svg",
 	Slash => "icons/slash.svg",
 	Swap => "icons/swap.svg",
+	Stop => "icons/stop.svg",
 	Tasks => "icons/tasks.svg",
 	Terminal => "icons/terminal.svg",
 	Today => "icons/today.svg",

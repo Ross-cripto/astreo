@@ -210,7 +210,9 @@ fn everything_is_the_same_the_next_time() {
 		language: Language::Es,
 	}));
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
-	let before = open.world(|world| world.tasks().count() == 2);
+	// The answer starts the agent, which can't make a copy of something that isn't a repository.
+	let is_working = |task: &Arc<crate::Task>| matches!(task.state, TaskState::Working { .. });
+	let before = open.world(|world| world.tasks().count() == 2 && !world.tasks().any(is_working));
 	let said = open.conversation(task);
 	assert_eq!(said.entries.len(), 2);
 	assert_eq!(said.open_question(), None);

@@ -19,7 +19,11 @@ use gpui::{
 	size,
 };
 
-use super::{branch_name, changes::answers};
+use super::{
+	branch_name,
+	changes::answers,
+	halt::{self, is_at_work},
+};
 use crate::{
 	AppState, Changed, look,
 	text::{common, task as text},
@@ -70,6 +74,7 @@ impl Chat {
 			cx.subscribe(&state, move |this: &mut Self, _, event, cx| match event {
 				Changed::Conversation(id) if *id == task => this.load(cx),
 				Changed::World | Changed::Changes(_) => cx.notify(),
+				Changed::Desk(id) if *id == task => cx.notify(),
 				Changed::Settings => {
 					let placeholder = text::placeholder(cx);
 					this.field
@@ -379,6 +384,14 @@ impl Chat {
 		.pt(px(14.))
 	}
 
+	/// Why the agent is not working, if something is in the way.
+	fn halted(&self, cx: &App) -> Option<Div> {
+		let state = self.state.read(cx);
+		let agent = state.world.task(self.task)?.agent;
+		let row = halt::row(self.task, agent, &state.desk(self.task), &self.state, cx)?;
+		Some(self.column(row).pt(px(14.)))
+	}
+
 	/// What sits under the conversation, as wide as it reads well.
 	fn column(&self, content: Div) -> Div {
 		let row = div().flex_none();
@@ -406,6 +419,8 @@ impl Chat {
 		let mark = agent_mark(look::mark(agent), 13., false, cx).into_any_element();
 		let model = self.conversation.model.clone();
 		let field = self.field.clone();
+		// What is written while it works is sent, and with nothing written it can be stopped.
+		let stops = is_at_work(&state.desk(self.task).now) && self.field.read(cx).text().is_empty();
 		let writer = composer(text::placeholder(cx))
 			.field(&self.field)
 			.when(context.total > 0, |composer| {
@@ -431,13 +446,23 @@ impl Chat {
 					.hint(HintSide::Above, HintAlign::Right),
 			)
 			.action(
-				icon_button("send", IconName::Enter, text::send(cx))
-					.size(30., 14.)
-					.radius(15.)
-					.background(theme.fill_3)
-					.color(theme.text_1)
-					.hint(HintSide::Above, HintAlign::Right)
-					.on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
+				if stops {
+					icon_button("stop", IconName::Stop, text::stop(cx)).key("esc")
+				} else {
+					icon_button("send", IconName::Enter, text::send(cx))
+				}
+				.size(30., 14.)
+				.radius(15.)
+				.background(theme.fill_3)
+				.color(theme.text_1)
+				.hint(HintSide::Above, HintAlign::Right)
+				.on_click(cx.listener(move |this, _, window, cx| {
+					if stops {
+						this.state.read(cx).send(Command::Stop(this.task));
+					} else {
+						this.say(window, cx);
+					}
+				})),
 			);
 		self.column(div().child(writer)).pt(px(26.)).pb(px(14.))
 	}
@@ -506,6 +531,7 @@ impl Render for Chat {
 				.min_h_0(),
 			)
 			.child(self.ruler(cx))
+			.children(self.halted(cx))
 			.children(self.conversation.ready.map(|ready| self.ready(ready, cx)))
 			.child(self.writer(cx))
 	}

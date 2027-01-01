@@ -269,6 +269,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn run(mut self, events: &Receiver<Event>) {
 		self.begin();
+		for (question, said) in mem::take(&mut self.start.answered) {
+			self.answer_late(question, &said);
+		}
+		for (text, attachments) in mem::take(&mut self.start.said) {
+			self.say(Message { text, attachments });
+		}
 		loop {
 			if !self.publish() {
 				break;
@@ -305,7 +311,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.change_mode();
 			}
 			Event::Retry => self.retry(),
-			Event::Heard(life, heard) if life == self.life => self.hear(heard),
+			// Of one that was let go there is nothing to hear, and its end says nothing new.
+			Event::Heard(life, heard) if life == self.life && self.link.is_some() => {
+				self.hear(heard)
+			}
 			Event::Heard(..) | Event::Close => {}
 		}
 	}
@@ -451,19 +460,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			.front()
 			.is_none_or(|ask| ask.question != Some(question))
 		{
-			// From another day: nobody waits for it, but the agent remembers what it asked.
-			if let Some(asked) = self
+			if self
 				.question(question)
-				.filter(|asked| asked.answer.is_none())
+				.is_some_and(|asked| asked.answer.is_none())
 			{
-				let text = format!("{}\n\n{said}", asked.text);
-				self.story.answer(question, said);
-				if !answers.is_empty() {
-					self.send(Message {
-						text,
-						attachments: Vec::new(),
-					});
-				}
+				self.answer_late(question, &said);
 			}
 			return;
 		}
@@ -492,6 +493,21 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		self.show_ask();
 		if let Some(text) = answered.say {
+			self.send(Message {
+				text,
+				attachments: Vec::new(),
+			});
+		}
+	}
+
+	/// A question from another day: nobody waits for it, but the agent remembers what it asked.
+	fn answer_late(&mut self, question: QuestionId, said: &str) {
+		let Some(asked) = self.question(question) else {
+			return;
+		};
+		let text = format!("{}\n\n{said}", asked.text);
+		self.story.answer(question, said.to_owned());
+		if !said.is_empty() {
 			self.send(Message {
 				text,
 				attachments: Vec::new(),

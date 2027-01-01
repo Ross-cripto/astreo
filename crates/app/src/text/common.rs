@@ -38,6 +38,16 @@ pub fn ago(at: SystemTime, now: SystemTime, cx: &App) -> String {
 	}
 }
 
+/// A moment to come: «15:00» if it is today and «3 ene» if it isn't, and whether it is today.
+pub fn when(at: SystemTime, now: SystemTime, cx: &App) -> Option<(String, bool)> {
+	let (at, now) = (local(at)?, local(now)?);
+	if at.date() == now.date() {
+		Some((format!("{}:{:02}", at.hour(), at.minute()), true))
+	} else {
+		Some((day(&at, cx), false))
+	}
+}
+
 /// How long something took: «31 min», «1 h 5 min», «41 s».
 pub fn lasted(seconds: u64, cx: &App) -> String {
 	match (seconds / 3600, seconds / 60 % 60) {

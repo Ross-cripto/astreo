@@ -1,8 +1,10 @@
 use std::{path::PathBuf, sync::Arc};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Agent, Conversation, QuestionId};
 
-use super::Trouble;
+use super::{Attachment, Trouble};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,7 +109,8 @@ pub enum Choice {
 }
 
 /// How much it does without asking.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
 	/// Everything: what it cannot do is what the box does not let it. Without a box it is
 	/// [`Mode::Careful`].
@@ -141,4 +144,8 @@ pub struct Start {
 	pub session: Option<Arc<str>>,
 	/// What was said the last time.
 	pub conversation: Arc<Conversation>,
+	/// What the person answered since then to questions of the conversation.
+	pub answered: Vec<(QuestionId, String)>,
+	/// What the person said since then, which is not in the conversation. It gets it first.
+	pub said: Vec<(String, Vec<Attachment>)>,
 }

@@ -70,6 +70,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	CREATE TABLE agent_sources (
 		tool TEXT PRIMARY KEY
 	) WITHOUT ROWID;",
+	"CREATE TABLE places (
+		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

@@ -6,7 +6,13 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
-use astreo_engine::{AgentRequest, Command, sample};
+use astreo_engine::{
+	AgentRequest, Command, Desk, Update,
+	agent::{Doing, Now, Trouble},
+	sample,
+};
+use std::sync::Arc;
+
 use astreo_ui::{Appearance, ShownHint};
 use gpui::{App, AppContext, Entity, Global, Window};
 
@@ -46,6 +52,14 @@ fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App))
 	}
 }
 
+/// Its agent is as said, which the sample never is.
+fn with_desk(workspace: &Entity<Workspace>, desk: Desk, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.apply(Update::Desk(sample::PDF, Arc::new(desk)), cx);
+	});
+}
+
 fn task() -> Vec<Board> {
 	vec![
 		board("Main", |_, _, _| {}),
@@ -59,6 +73,34 @@ fn task() -> Vec<Board> {
 				screen.update(cx, |screen, cx| screen.set_panel_open(false, cx));
 			}
 			cx.set_global(ShownHint("toggle-panel".into()));
+		}),
+		// These two have no drawing.
+		board("SinSesion", |workspace, _, cx| {
+			let trouble = Some(Trouble::SignedOut);
+			let now = Now::Gone { trouble };
+			with_desk(
+				workspace,
+				Desk {
+					now,
+					..Desk::default()
+				},
+				cx,
+			);
+		}),
+		board("Trabajando", |workspace, _, cx| {
+			let now = Now::Working {
+				doing: Doing::Writing,
+				step: None,
+			};
+			with_desk(
+				workspace,
+				Desk {
+					now,
+					..Desk::default()
+				},
+				cx,
+			);
+			cx.set_global(ShownHint("stop".into()));
 		}),
 	]
 }
