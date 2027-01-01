@@ -1,0 +1,1193 @@
+use std::{
+	collections::{BTreeMap, VecDeque},
+	mem,
+	process::Command,
+	sync::{
+		Arc,
+		mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+	},
+	thread,
+	time::{Duration, Instant},
+};
+
+use agent_client_protocol_schema::v1::{ContentBlock, SessionUpdate, TextContent};
+use serde_json::{Value, json};
+
+use super::{
+	Attachment, Trouble,
+	ask::{Asked, What},
+	link::{Failure, Heard, Link},
+	live::{Ask, AskKind, Live, Mode, Model, Now, Start},
+	settings::{Change, Settings, claude_meta},
+	story::Story,
+	trouble::NOT_FOUND,
+};
+use crate::{Agent, Entry, Question, QuestionId};
+
+/// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
+/// else is told.
+///
+/// Nothing here waits: each order is taken when its turn comes, and what it makes is told as any
+/// other change.
+#[derive(Debug)]
+pub struct Session {
+	orders: Sender<Event>,
+}
+
+impl Session {
+	/// Runs `command`, which is [`Adapter::command`](super::Adapter::command) or the box around it.
+	///
+	/// `tell` gets a whole picture each time something changes, thirty times per second at most,
+	/// and says whether there is still somebody to tell. It runs in the thread of the session.
+	pub fn open(
+		command: Command,
+		start: Start,
+		tell: impl FnMut(Live) -> bool + Send + 'static,
+	) -> Self {
+		Self::with(command, start, Limits::default(), tell)
+	}
+
+	pub(super) fn with(
+		command: Command,
+		start: Start,
+		limits: Limits,
+		tell: impl FnMut(Live) -> bool + Send + 'static,
+	) -> Self {
+		let (orders, events) = channel();
+		let heard = orders.clone();
+		thread::spawn(move || Worker::new(command, start, limits, heard, tell).run(&events));
+		Self { orders }
+	}
+
+	/// What the person writes. While the agent works it gets it without stopping. With a question
+	/// open, it is the answer to it in the person's own words.
+	pub fn say(&self, text: String, attachments: Vec<Attachment>) {
+		self.order(Event::Say(Message { text, attachments }));
+	}
+
+	/// With the texts of the options that were chosen, or something else. With nothing, the
+	/// question is left without an answer and the agent goes on by itself.
+	pub fn answer(&self, question: QuestionId, answers: Vec<String>) {
+		self.order(Event::Answer(question, answers));
+	}
+
+	/// Stops what it is doing. Asking again while it stops does not wait for it any longer.
+	pub fn stop(&self) {
+		self.order(Event::Stop);
+	}
+
+	/// The id of one of [`Live::models`].
+	pub fn set_model(&self, model: Arc<str>) {
+		self.order(Event::Model(model));
+	}
+
+	pub fn set_mode(&self, mode: Mode) {
+		self.order(Event::Mode(mode));
+	}
+
+	/// Goes on after a [`Trouble`], from where it was.
+	pub fn retry(&self) {
+		self.order(Event::Retry);
+	}
+
+	fn order(&self, event: Event) {
+		// Without a thread, the engine is closing.
+		_ = self.orders.send(event);
+	}
+}
+
+impl Drop for Session {
+	fn drop(&mut self) {
+		self.order(Event::Close);
+	}
+}
+
+#[derive(Debug)]
+enum Event {
+	Say(Message),
+	Answer(QuestionId, Vec<String>),
+	Stop,
+	Model(Arc<str>),
+	Mode(Mode),
+	Retry,
+	Close,
+	/// From the program that was started the given time: another can have taken its place.
+	Heard(u32, Heard),
+}
+
+#[derive(Clone, Debug)]
+struct Message {
+	text: String,
+	attachments: Vec<Attachment>,
+}
+
+/// How long each thing can take.
+#[derive(Clone)]
+pub(super) struct Limits {
+	pub start: Duration,
+	/// To change something in the session.
+	pub change: Duration,
+	pub stop: Duration,
+	/// Without hearing anything, when it works without having been told to.
+	pub quiet: Duration,
+	/// The same, in the middle of a command.
+	pub quiet_in_call: Duration,
+	/// To end by itself when it is closed.
+	pub close: Duration,
+}
+
+impl Default for Limits {
+	fn default() -> Self {
+		Self {
+			start: Duration::from_secs(90),
+			change: Duration::from_secs(30),
+			stop: Duration::from_secs(10),
+			quiet: Duration::from_secs(3),
+			quiet_in_call: Duration::from_secs(120),
+			close: Duration::from_secs(2),
+		}
+	}
+}
+
+const PICTURE: Duration = Duration::from_millis(33);
+const TICK: Duration = Duration::from_secs(1);
+
+enum Phase {
+	Starting {
+		until: Instant,
+	},
+	Idle {
+		trouble: Option<Trouble>,
+	},
+	/// Without a prompt, it is something it does by itself, such as going on when a command it
+	/// left running ends.
+	Working {
+		prompted: bool,
+		heard: Instant,
+	},
+	Stopping {
+		until: Instant,
+	},
+	Gone {
+		trouble: Option<Trouble>,
+	},
+}
+
+/// What is expected from the agent.
+enum Expected {
+	Hello,
+	New,
+	/// The session of another day. `again`: what was said comes with it.
+	Old {
+		again: bool,
+	},
+	Change {
+		change: Change,
+		until: Instant,
+	},
+	End,
+	Steer(Vec<Message>),
+}
+
+struct Worker<T> {
+	command: Command,
+	start: Start,
+	limits: Limits,
+	tell: T,
+	events: Sender<Event>,
+	life: u32,
+	link: Option<Link>,
+	/// When to take the program for lost, once it ended.
+	ending: Option<Instant>,
+	phase: Phase,
+	/// By the number of the message, so in the order they were sent.
+	expected: BTreeMap<i64, Expected>,
+	/// There is a session to talk to.
+	ready: bool,
+	/// Something was said in this session, so there is something to come back to.
+	spoken: bool,
+	can_steer: bool,
+	/// This turn does not take more messages.
+	closed: bool,
+	settings: Settings,
+	changes: VecDeque<Change>,
+	models: Arc<[Model]>,
+	story: Story,
+	asks: VecDeque<Asked>,
+	queue: VecDeque<Message>,
+	/// The queue waits until the person says something else.
+	held: bool,
+	/// The last message that was sent, and whether anything came back.
+	last: Vec<Message>,
+	progress: bool,
+	greeting: Option<Trouble>,
+	dirty: bool,
+	told: Option<Instant>,
+	ticked: Instant,
+}
+
+impl<T: FnMut(Live) -> bool> Worker<T> {
+	fn new(
+		command: Command,
+		mut start: Start,
+		limits: Limits,
+		events: Sender<Event>,
+		tell: T,
+	) -> Self {
+		start.mode = allowed(start.mode, start.boxed);
+		let story = Story::new(&start.folder, start.conversation.clone());
+		Self {
+			command,
+			limits,
+			tell,
+			events,
+			life: 0,
+			link: None,
+			ending: None,
+			phase: Phase::Gone { trouble: None },
+			expected: BTreeMap::new(),
+			ready: false,
+			spoken: start.session.is_some(),
+			can_steer: false,
+			closed: false,
+			settings: Settings::default(),
+			changes: VecDeque::new(),
+			models: Arc::default(),
+			story,
+			asks: VecDeque::new(),
+			queue: VecDeque::new(),
+			held: false,
+			last: Vec::new(),
+			progress: false,
+			greeting: None,
+			dirty: true,
+			told: None,
+			ticked: Instant::now(),
+			start,
+		}
+	}
+
+	fn run(mut self, events: &Receiver<Event>) {
+		self.begin();
+		loop {
+			if !self.publish() {
+				break;
+			}
+			let wait = self.next().saturating_duration_since(Instant::now());
+			match events.recv_timeout(wait) {
+				Ok(Event::Close) | Err(RecvTimeoutError::Disconnected) => break,
+				Ok(event) => self.take(event),
+				Err(RecvTimeoutError::Timeout) => {}
+			}
+			self.on_time();
+			self.advance();
+		}
+		if matches!(self.phase, Phase::Working { .. }) {
+			self.cancel();
+		}
+		if let Some(link) = self.link.take() {
+			link.close(self.limits.close);
+		}
+	}
+
+	fn take(&mut self, event: Event) {
+		self.dirty = true;
+		match event {
+			Event::Say(message) => self.say(message),
+			Event::Answer(question, answers) => self.answer(question, answers),
+			Event::Stop => self.stop(),
+			Event::Model(model) => {
+				self.changes.push_back(Change::model(&model));
+				self.start.model = Some(model);
+			}
+			Event::Mode(mode) => {
+				self.start.mode = allowed(mode, self.start.boxed);
+				self.change_mode();
+			}
+			Event::Retry => self.retry(),
+			Event::Heard(life, heard) if life == self.life => self.hear(heard),
+			Event::Heard(..) | Event::Close => {}
+		}
+	}
+
+	// Starting.
+
+	fn begin(&mut self) {
+		self.life += 1;
+		self.dirty = true;
+		self.ending = None;
+		self.ready = false;
+		self.closed = false;
+		self.greeting = None;
+		let (events, life) = (self.events.clone(), self.life);
+		let hear = move |heard| events.send(Event::Heard(life, heard)).is_ok();
+		match Link::open(&mut self.command, hear) {
+			Ok(mut link) => {
+				self.phase = Phase::Starting {
+					until: Instant::now() + self.limits.start,
+				};
+				let id = link.ask("initialize", &hello());
+				self.expected.insert(id, Expected::Hello);
+				self.link = Some(link);
+			}
+			Err(error) => self.lose(Some(Trouble::NotStarted {
+				said: error.to_string(),
+			})),
+		}
+	}
+
+	fn hear_hello(&mut self, answer: &Value) {
+		if answer["protocolVersion"] != 1 {
+			let said = format!("protocol {}", answer["protocolVersion"]);
+			return self.lose(Some(Trouble::NotStarted { said }));
+		}
+		self.can_steer = answer["_meta"]["steering"]["supported"] == true;
+		let can = &answer["agentCapabilities"];
+		let resumes = can["sessionCapabilities"]["resume"].is_object();
+		let loads = can["loadSession"] == true;
+		// Only the whole session brings what was said, for who does not have it.
+		let again = self.story.is_empty();
+		let way = match () {
+			() if loads && (again || !resumes) => "session/load",
+			() if resumes => "session/resume",
+			() => "session/new",
+		};
+		let Some(session) = self.start.session.clone() else {
+			return self.open_new();
+		};
+		if way == "session/new" {
+			return self.forget();
+		}
+		self.story.remember(again);
+		let params = self.place(Some(&session));
+		self.ask(way, &params, Expected::Old { again });
+	}
+
+	fn open_new(&mut self) {
+		let params = self.place(None);
+		self.ask("session/new", &params, Expected::New);
+	}
+
+	/// The agent does not have the session any more.
+	fn forget(&mut self) {
+		self.greeting = Some(Trouble::Forgot);
+		self.start.session = None;
+		self.spoken = false;
+		self.progress = false;
+		// The person decides what to say to somebody who remembers nothing.
+		self.held = true;
+		self.open_new();
+	}
+
+	fn place(&self, session: Option<&str>) -> Value {
+		let mut params = json!({ "cwd": self.start.folder, "mcpServers": [] });
+		if let Some(session) = session {
+			params["sessionId"] = session.into();
+		}
+		if self.start.agent != Agent::Codex
+			&& let Some(meta) = claude_meta(self.start.boxed)
+		{
+			params["_meta"] = meta.into();
+		}
+		params
+	}
+
+	fn hear_session(&mut self, answer: &Value) {
+		if let Some(session) = answer["sessionId"].as_str() {
+			self.start.session = Some(session.into());
+		}
+		self.ready = true;
+		if let Some(settings) = Settings::read(&answer["configOptions"]) {
+			self.settings = settings;
+		}
+		self.changes.clear();
+		if let Some(model) = &self.start.model {
+			self.changes.push_back(Change::model(model));
+		}
+		self.change_mode();
+		self.learn_settings();
+	}
+
+	// What the person does.
+
+	fn say(&mut self, message: Message) {
+		if message.text.trim().is_empty() && message.attachments.is_empty() {
+			return;
+		}
+		if let Some(question) = self.open_question() {
+			let permission = self.asks.front().is_some_and(|ask| {
+				ask.question == Some(question) && ask.is_permission() && !ask.is_plan()
+			});
+			match permission {
+				// Saying something else is not a yes nor a no.
+				true => {}
+				false if message.attachments.is_empty() => {
+					return self.answer(question, vec![message.text]);
+				}
+				false => self.answer(question, Vec::new()),
+			}
+		}
+		let files = message
+			.attachments
+			.iter()
+			.map(|it| it.path().to_owned())
+			.collect();
+		self.story.person(message.text.clone(), files);
+		self.send(message);
+	}
+
+	fn send(&mut self, message: Message) {
+		self.queue.push_back(message);
+		self.held = false;
+		if matches!(self.phase, Phase::Gone { .. }) {
+			self.begin();
+		}
+	}
+
+	fn answer(&mut self, question: QuestionId, answers: Vec<String>) {
+		let said = answers.join(", ");
+		if self
+			.asks
+			.front()
+			.is_none_or(|ask| ask.question != Some(question))
+		{
+			// From another day: nobody waits for it, but the agent remembers what it asked.
+			if let Some(asked) = self
+				.question(question)
+				.filter(|asked| asked.answer.is_none())
+			{
+				let text = format!("{}\n\n{said}", asked.text);
+				self.story.answer(question, said);
+				if !answers.is_empty() {
+					self.send(Message {
+						text,
+						attachments: Vec::new(),
+					});
+				}
+			}
+			return;
+		}
+		let Some(mut ask) = self.asks.pop_front() else {
+			return;
+		};
+		let answered = ask.answer(&answers);
+		self.story.answer(question, said);
+		match answered.reply {
+			None => {
+				ask.question = None;
+				self.asks.push_front(ask);
+			}
+			Some(reply) => {
+				if ask.is_plan() {
+					self.decide_plan(answered.yes);
+				} else if let What::Permission(permission) = &ask.what
+					&& !answered.yes
+				{
+					self.story.refuse(permission.call.tool_call_id.to_string());
+				}
+				if let Some(link) = &self.link {
+					link.reply(&ask.request, &reply);
+				}
+			}
+		}
+		self.show_ask();
+		if let Some(text) = answered.say {
+			self.send(Message {
+				text,
+				attachments: Vec::new(),
+			});
+		}
+	}
+
+	fn decide_plan(&mut self, yes: bool) {
+		if !yes {
+			// The turn ends with the no, and what is said next is for another.
+			self.closed = true;
+			return;
+		}
+		self.start.mode = if self.start.boxed {
+			Mode::Free
+		} else {
+			Mode::Careful
+		};
+		// Claude changes it with the yes. Codex starts at once with what it may do at that moment.
+		if self.start.agent == Agent::Codex {
+			self.change_mode();
+			self.change_next();
+		}
+	}
+
+	fn stop(&mut self) {
+		self.held = true;
+		match self.phase {
+			Phase::Working { prompted, .. } => {
+				self.cancel();
+				self.withdraw_all();
+				self.story.interrupt();
+				if prompted {
+					self.phase = Phase::Stopping {
+						until: Instant::now() + self.limits.stop,
+					};
+				} else {
+					self.rest(None);
+				}
+			}
+			Phase::Stopping { .. } => self.lose(None),
+			_ => {}
+		}
+	}
+
+	fn cancel(&self) {
+		if let (Some(link), Some(session)) = (&self.link, &self.start.session) {
+			link.tell("session/cancel", &json!({ "sessionId": session }));
+		}
+	}
+
+	fn retry(&mut self) {
+		let (Phase::Idle { trouble } | Phase::Gone { trouble }) = &self.phase else {
+			return;
+		};
+		if trouble.is_some() && self.queue.is_empty() && !self.last.is_empty() {
+			if self.progress {
+				let text = "Continue from where you left off.".into();
+				self.queue.push_back(Message {
+					text,
+					attachments: Vec::new(),
+				});
+			} else {
+				self.queue.extend(self.last.clone());
+			}
+		}
+		self.held = false;
+		if matches!(self.phase, Phase::Gone { .. }) {
+			self.begin();
+		}
+	}
+
+	// What the agent says.
+
+	fn hear(&mut self, heard: Heard) {
+		match heard {
+			Heard::Reply { id, result } => match (self.expected.remove(&id), result) {
+				(Some(expected), Ok(answer)) => self.hear_answer(expected, &answer),
+				(Some(expected), Err(failure)) => self.hear_failure(expected, &failure),
+				(None, _) => {}
+			},
+			Heard::Request { id, method, params } => self.hear_request(id, &method, params),
+			Heard::Note { method, params } => match method.as_str() {
+				"session/update" => self.hear_update(params),
+				"$/cancel_request" => self.withdraw(&params["requestId"]),
+				_ => {}
+			},
+			// What it complained about can still be on its way.
+			Heard::End => self.ending = Some(Instant::now() + Duration::from_millis(100)),
+		}
+	}
+
+	fn hear_answer(&mut self, expected: Expected, answer: &Value) {
+		match expected {
+			Expected::Hello => self.hear_hello(answer),
+			Expected::New => self.hear_session(answer),
+			Expected::Old { .. } => {
+				self.story.remember(false);
+				self.hear_session(answer);
+			}
+			Expected::Change { .. } => {
+				if let Some(settings) = Settings::read(&answer["configOptions"]) {
+					self.settings = settings;
+				}
+				self.learn_settings();
+			}
+			Expected::End => {
+				let trouble = match answer["stopReason"].as_str() {
+					Some("max_tokens" | "max_turn_requests") => Some(Trouble::CutShort),
+					Some("refusal") => Some(Trouble::Refused),
+					_ => None,
+				};
+				self.rest(trouble);
+			}
+			Expected::Steer(messages) => match answer["outcome"].as_str() {
+				Some("injected" | "startedNewTurn") => {}
+				_ => self.not_steered(messages),
+			},
+		}
+	}
+
+	fn hear_failure(&mut self, expected: Expected, failure: &Failure) {
+		let trouble = || Trouble::from_failure(failure);
+		if matches!(expected, Expected::End) && self.story.take_back(&failure.message) {
+			self.progress = false;
+		}
+		match expected {
+			Expected::Hello | Expected::New => self.lose(Some(match trouble() {
+				Trouble::Other { said } | Trouble::Died { said } => Trouble::NotStarted { said },
+				trouble => trouble,
+			})),
+			Expected::Old { .. } => {
+				self.story.remember(false);
+				if is_not_found(failure) {
+					self.forget();
+				} else {
+					self.lose(Some(trouble()));
+				}
+			}
+			Expected::Change { change, .. } => self.not_changed(change, &trouble()),
+			Expected::End if failure.code == CANCELLED => self.rest(None),
+			Expected::End => match self.unheard(trouble()) {
+				// Who signs in again does it outside, and this program would not know.
+				trouble @ (Trouble::SignedOut | Trouble::Died { .. }) => self.lose(Some(trouble)),
+				trouble => self.rest(Some(trouble)),
+			},
+			Expected::Steer(messages) => self.not_steered(messages),
+		}
+	}
+
+	/// When the turn did not even start, what was said is still to be sent.
+	fn unheard(&mut self, trouble: Trouble) -> Trouble {
+		if !self.progress && trouble != Trouble::Full {
+			let last = mem::take(&mut self.last);
+			self.put_back(last);
+		}
+		trouble
+	}
+
+	fn put_back(&mut self, messages: Vec<Message>) {
+		for message in messages.into_iter().rev() {
+			self.queue.push_front(message);
+		}
+	}
+
+	/// The turn was ending when the message arrived: it goes at the start of another.
+	fn not_steered(&mut self, messages: Vec<Message>) {
+		self.put_back(messages);
+		match self.phase {
+			Phase::Working { prompted: true, .. } => self.closed = true,
+			Phase::Working { .. } => self.rest(None),
+			_ => {}
+		}
+	}
+
+	fn hear_update(&mut self, mut params: Value) {
+		if params["sessionId"].as_str() != self.start.session.as_deref() {
+			return;
+		}
+		// What is said of something newer than this version of the protocol is not understood.
+		let update = params["update"].take();
+		match update["sessionUpdate"].as_str() {
+			Some("config_option_update") => {
+				if let Some(settings) = Settings::read(&update["configOptions"]) {
+					self.settings = settings;
+					self.learn_settings();
+				}
+				return;
+			}
+			Some("current_mode_update") => {
+				self.settings
+					.set_mode(update["currentModeId"].as_str().unwrap_or_default());
+				return self.learn_settings();
+			}
+			_ => {}
+		}
+		let Ok(update) = serde_json::from_value::<SessionUpdate>(update) else {
+			return;
+		};
+		if self.is_deaf() {
+			return;
+		}
+		let works = self.story.hear(update);
+		self.progress |= works;
+		match &mut self.phase {
+			Phase::Working { heard, .. } => *heard = Instant::now(),
+			Phase::Idle { .. } if works => {
+				// The time of this turn starts with what has just arrived.
+				self.story.wait(false);
+				self.phase = Phase::Working {
+					prompted: false,
+					heard: Instant::now(),
+				};
+			}
+			_ => {}
+		}
+	}
+
+	/// It is telling again what is already in the conversation.
+	fn is_deaf(&self) -> bool {
+		self.expected
+			.values()
+			.any(|it| matches!(it, Expected::Old { again: false }))
+	}
+
+	fn hear_request(&mut self, id: Value, method: &str, params: Value) {
+		let Some(link) = &self.link else { return };
+		let asked = match method {
+			"session/request_permission" => {
+				let free = self.start.boxed;
+				Asked::permission(id.clone(), params, free)
+			}
+			"elicitation/create" => Asked::form(id.clone(), &params),
+			_ => return link.refuse(&id, -32601, "Method not found"),
+		};
+		let Some(asked) = asked else {
+			return link.refuse(&id, -32602, "Invalid params");
+		};
+		if matches!(self.phase, Phase::Stopping { .. } | Phase::Gone { .. }) {
+			return link.reply(&id, &asked.nobody());
+		}
+		if let What::Permission(permission) = &asked.what {
+			self.story.hear_asked((*permission.call).clone());
+		}
+		self.asks.push_back(asked);
+		self.show_ask();
+	}
+
+	// Questions.
+
+	/// One at a time: the next is made when this one is answered.
+	fn show_ask(&mut self) {
+		let stops = self.asks.iter().any(|ask| ask.stops);
+		if let Some(ask) = self.asks.front_mut()
+			&& ask.question.is_none()
+		{
+			let about = match &ask.what {
+				What::Permission(permission) => {
+					self.story
+						.says(permission.plan.as_deref().unwrap_or_default());
+					self.story.about_call(&permission.call.fields)
+				}
+				What::Form(_) => None,
+			};
+			let shown = ask.shown();
+			let about = about.or_else(|| self.story.about_text(&shown.text));
+			ask.question = Some(self.story.ask(shown.text, shown.options, about));
+		}
+		if matches!(self.phase, Phase::Working { .. }) {
+			self.story.wait(stops);
+		}
+	}
+
+	/// The agent does not wait for the answer any more.
+	fn withdraw(&mut self, request: &Value) {
+		let Some(at) = self.asks.iter().position(|ask| ask.request == *request) else {
+			return;
+		};
+		if let Some(ask) = self.asks.remove(at) {
+			if let Some(link) = &self.link {
+				link.refuse(&ask.request, CANCELLED, "Request cancelled");
+			}
+			if let Some(question) = ask.question {
+				self.story.answer(question, String::new());
+			}
+			self.show_ask();
+		}
+	}
+
+	fn withdraw_all(&mut self) {
+		for ask in mem::take(&mut self.asks) {
+			if let Some(link) = &self.link {
+				link.reply(&ask.request, &ask.nobody());
+			}
+			if let Some(question) = ask.question {
+				self.story.answer(question, String::new());
+			}
+		}
+	}
+
+	fn question(&self, id: QuestionId) -> Option<&Question> {
+		self.story
+			.conversation()
+			.entries
+			.iter()
+			.rev()
+			.find_map(|entry| match &**entry {
+				Entry::Question(question) if question.id == id => Some(question),
+				_ => None,
+			})
+	}
+
+	fn open_question(&self) -> Option<QuestionId> {
+		self.story
+			.conversation()
+			.open_question()
+			.map(|question| question.id)
+	}
+
+	// Settings.
+
+	fn change_mode(&mut self) {
+		let Start {
+			agent, mode, boxed, ..
+		} = self.start;
+		self.changes.extend(Change::mode(agent, mode, boxed));
+	}
+
+	fn is_changing(&self) -> bool {
+		self.expected
+			.values()
+			.any(|it| matches!(it, Expected::Change { .. }))
+	}
+
+	/// One at a time, because each answer brings all the settings.
+	fn change_next(&mut self) {
+		while self.ready && !self.is_changing() {
+			let Some(change) = self.changes.pop_front() else {
+				return;
+			};
+			let Some((id, values)) = self.settings.left(&change) else {
+				continue;
+			};
+			let params =
+				json!({ "sessionId": self.start.session, "configId": id, "value": values[0] });
+			let until = Instant::now() + self.limits.change;
+			let change = Change { id, values };
+			self.ask(
+				"session/set_config_option",
+				&params,
+				Expected::Change { change, until },
+			);
+		}
+	}
+
+	fn not_changed(&mut self, mut change: Change, trouble: &Trouble) {
+		change.values.remove(0);
+		if change.values.is_empty() {
+			if let (
+				Phase::Idle { trouble: shown },
+				Trouble::NotAvailable { .. } | Trouble::Other { .. },
+			) = (&mut self.phase, trouble)
+			{
+				*shown = Some(trouble.clone());
+			}
+			self.learn_settings();
+		} else {
+			self.changes.push_front(change);
+		}
+	}
+
+	fn learn_settings(&mut self) {
+		self.models = self.settings.models();
+		if !self.changes.is_empty() || self.is_changing() {
+			return;
+		}
+		if let Some((id, name)) = self.settings.model() {
+			self.start.model = Some(id);
+			self.story.set_model(name);
+		}
+		if let Some(mode) = self.settings.mode(self.start.agent, self.start.boxed) {
+			self.start.mode = mode;
+		}
+	}
+
+	// The turns.
+
+	fn ask(&mut self, method: &str, params: &Value, expected: Expected) {
+		if let Some(link) = &mut self.link {
+			let id = link.ask(method, params);
+			self.expected.insert(id, expected);
+		}
+	}
+
+	/// Does what was waiting for its moment.
+	fn advance(&mut self) {
+		self.change_next();
+		let settled = self.ready && self.changes.is_empty() && !self.is_changing();
+		if settled && matches!(self.phase, Phase::Starting { .. }) {
+			self.learn_settings();
+			self.phase = Phase::Idle {
+				trouble: self.greeting.take(),
+			};
+			self.dirty = true;
+		}
+		if self.queue.is_empty() || self.held {
+			return;
+		}
+		match self.phase {
+			Phase::Idle { .. } if settled => self.prompt(),
+			Phase::Working { .. } if self.can_steer && !self.closed => self.steer(),
+			_ => {}
+		}
+	}
+
+	fn prompt(&mut self) {
+		let messages: Vec<_> = self.queue.drain(..).collect();
+		let params = json!({ "sessionId": self.start.session, "prompt": blocks(&messages) });
+		self.last = messages;
+		self.progress = false;
+		self.spoken = true;
+		self.closed = false;
+		self.phase = Phase::Working {
+			prompted: true,
+			heard: Instant::now(),
+		};
+		self.story.begin_turn();
+		self.ask("session/prompt", &params, Expected::End);
+		self.dirty = true;
+	}
+
+	fn steer(&mut self) {
+		let messages: Vec<_> = self.queue.drain(..).collect();
+		let params = json!({
+			"sessionId": self.start.session,
+			"prompt": blocks(&messages),
+			"_meta": { "steering": { "idleBehavior": "promptRequired" } },
+		});
+		self.ask("_session/steering", &params, Expected::Steer(messages));
+		self.dirty = true;
+	}
+
+	/// The turn ended, and the program is there for another.
+	fn rest(&mut self, trouble: Option<Trouble>) {
+		// The ones it goes on without can still be answered.
+		let (gone, left) = mem::take(&mut self.asks)
+			.into_iter()
+			.partition(|ask| ask.stops);
+		self.asks = gone;
+		self.withdraw_all();
+		self.asks = left;
+		self.story.end_turn();
+		self.closed = false;
+		self.held |= trouble.is_some();
+		self.phase = Phase::Idle { trouble };
+	}
+
+	/// There is no program any more, or there will not be.
+	fn lose(&mut self, trouble: Option<Trouble>) {
+		if let Some(link) = self.link.take() {
+			link.close(Duration::ZERO);
+		}
+		self.ready = false;
+		self.ending = None;
+		self.changes.clear();
+		let mut unheard = Vec::new();
+		for expected in mem::take(&mut self.expected).into_values() {
+			match expected {
+				Expected::Steer(messages) => unheard.extend(messages),
+				Expected::End if !self.progress && trouble.is_some() => {
+					unheard.append(&mut self.last);
+				}
+				_ => {}
+			}
+		}
+		self.put_back(unheard);
+		// A question can be answered when it comes back. A permission was for that moment.
+		for ask in mem::take(&mut self.asks) {
+			if let Some(question) = ask.question.filter(|_| ask.is_permission()) {
+				self.story.answer(question, String::new());
+			}
+		}
+		self.story.remember(false);
+		self.story.interrupt();
+		self.story.end_turn();
+		if !self.spoken {
+			self.start.session = None;
+		}
+		self.held = true;
+		self.phase = Phase::Gone { trouble };
+		self.dirty = true;
+	}
+
+	// The time.
+
+	fn on_time(&mut self) {
+		let now = Instant::now();
+		if self.ending.is_some_and(|ending| now >= ending) {
+			let said = self
+				.link
+				.as_ref()
+				.map(Link::last_complaint)
+				.unwrap_or_default();
+			let trouble = match self.phase {
+				Phase::Starting { .. } => Some(Trouble::NotStarted { said }),
+				Phase::Stopping { .. } => None,
+				_ => Some(Trouble::Died { said }),
+			};
+			return self.lose(trouble);
+		}
+		match self.phase {
+			Phase::Starting { until } if now >= until => {
+				let said = self
+					.link
+					.as_ref()
+					.map(Link::last_complaint)
+					.unwrap_or_default();
+				return self.lose(Some(Trouble::NotStarted { said }));
+			}
+			Phase::Stopping { until } if now >= until => return self.lose(None),
+			Phase::Working {
+				prompted: false,
+				heard,
+			} if now >= heard + self.quiet() => {
+				self.rest(None);
+				self.dirty = true;
+			}
+			_ => {}
+		}
+		let late = self
+			.expected
+			.iter()
+			.find_map(|(id, expected)| match expected {
+				Expected::Change { until, .. } if now >= *until => Some(*id),
+				_ => None,
+			});
+		if let Some(Expected::Change { change, .. }) = late.and_then(|id| self.expected.remove(&id))
+		{
+			self.not_changed(change, &Trouble::Busy);
+		}
+		if now >= self.ticked + TICK {
+			self.ticked = now;
+			// Something it started can keep its output open after it is gone.
+			if self.ending.is_none() && self.link.as_ref().is_some_and(Link::ended) {
+				self.ending = Some(now + TICK);
+			}
+			if matches!(self.phase, Phase::Working { .. }) && !self.is_asking() {
+				self.story.tick();
+				self.dirty = true;
+			}
+		}
+	}
+
+	fn quiet(&self) -> Duration {
+		if self.is_asking() {
+			Duration::from_secs(24 * 3600)
+		} else if self.story.is_busy() {
+			self.limits.quiet_in_call
+		} else {
+			self.limits.quiet
+		}
+	}
+
+	fn is_asking(&self) -> bool {
+		self.asks.iter().any(|ask| ask.stops)
+	}
+
+	/// When there is something to do even if nothing arrives.
+	fn next(&self) -> Instant {
+		let mut next = self.ticked + TICK;
+		if let Phase::Idle { .. } | Phase::Gone { .. } = self.phase
+			&& self.link.is_none()
+		{
+			next += Duration::from_secs(3600);
+		}
+		let mut sooner = |other: Instant| next = next.min(other);
+		if self.dirty {
+			sooner(self.told.map_or_else(Instant::now, |told| told + PICTURE));
+		}
+		self.ending.into_iter().for_each(&mut sooner);
+		match self.phase {
+			Phase::Starting { until } | Phase::Stopping { until } => sooner(until),
+			Phase::Working {
+				prompted: false,
+				heard,
+			} => sooner(heard + self.quiet()),
+			_ => {}
+		}
+		next
+	}
+
+	fn publish(&mut self) -> bool {
+		if !self.dirty || self.told.is_some_and(|told| told.elapsed() < PICTURE) {
+			return true;
+		}
+		self.dirty = false;
+		self.told = Some(Instant::now());
+		let live = self.live();
+		(self.tell)(live)
+	}
+
+	fn live(&self) -> Live {
+		let now = match &self.phase {
+			Phase::Starting { .. } => Now::Starting,
+			Phase::Idle { trouble } => Now::Idle {
+				trouble: trouble.clone(),
+			},
+			Phase::Working { .. } if self.is_asking() => Now::Asking,
+			Phase::Working { .. } => Now::Working {
+				doing: self.story.doing(),
+				step: self.story.step(),
+			},
+			Phase::Stopping { .. } => Now::Stopping,
+			Phase::Gone { trouble } => Now::Gone {
+				trouble: trouble.clone(),
+			},
+		};
+		let steered = self.expected.values().map(|expected| match expected {
+			Expected::Steer(messages) => messages.len(),
+			_ => 0,
+		});
+		Live {
+			conversation: self.story.conversation().clone(),
+			now,
+			ask: self.asks.front().and_then(|ask| self.drawn(ask)),
+			session: self.start.session.clone().filter(|_| self.spoken),
+			mode: self.start.mode,
+			model: self.start.model.clone(),
+			models: self.models.clone(),
+			unsent: self.queue.len() + steered.sum::<usize>(),
+		}
+	}
+
+	fn drawn(&self, ask: &Asked) -> Option<Ask> {
+		let shown = ask.shown();
+		let kind = match (shown.choices, &ask.what) {
+			(Some(choices), _) if ask.is_plan() => AskKind::Plan { choices },
+			(Some(choices), What::Permission(permission)) => {
+				let wants = self
+					.story
+					.doing_in(&permission.call.tool_call_id.to_string());
+				AskKind::Permission { wants, choices }
+			}
+			(Some(choices), What::Form(_)) => {
+				let wants = super::Doing::Using { what: shown.text };
+				AskKind::Permission { wants, choices }
+			}
+			(None, _) => AskKind::Question,
+		};
+		Some(Ask {
+			question: ask.question?,
+			kind,
+			details: shown.details,
+			several: shown.several,
+		})
+	}
+}
+
+const CANCELLED: i64 = -32800;
+
+/// Without a box, nothing is done without asking.
+fn allowed(mode: Mode, boxed: bool) -> Mode {
+	if mode == Mode::Free && !boxed {
+		Mode::Careful
+	} else {
+		mode
+	}
+}
+
+fn hello() -> Value {
+	json!({
+		"protocolVersion": 1,
+		"clientInfo": { "name": "astreo", "title": "Astreo", "version": env!("CARGO_PKG_VERSION") },
+		"clientCapabilities": {
+			// Without forms, the agents have no way to ask and do not.
+			"elicitation": { "form": {} },
+			"_meta": { "terminal_output": true, "terminal_output_delta": true },
+		},
+	})
+}
+
+fn is_not_found(failure: &Failure) -> bool {
+	let said = failure.message.to_lowercase();
+	failure.code == NOT_FOUND
+		|| said.contains("no conversation found")
+		|| said.contains("no rollout found")
+		|| said.contains("session not found")
+}
+
+fn blocks(messages: &[Message]) -> Vec<ContentBlock> {
+	let mut blocks = Vec::new();
+	for message in messages {
+		if !message.text.trim().is_empty() {
+			blocks.push(ContentBlock::Text(TextContent::new(message.text.clone())));
+		}
+		blocks.extend(message.attachments.iter().map(Attachment::block));
+	}
+	blocks
+}

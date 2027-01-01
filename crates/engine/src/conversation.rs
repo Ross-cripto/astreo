@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +70,10 @@ pub enum Entry {
 		previews: Vec<Preview>,
 	},
 	Question(Question),
+	/// What the person attached to the message that comes before.
+	Files {
+		paths: Vec<PathBuf>,
+	},
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -78,6 +82,27 @@ pub struct Work {
 	/// How many files it changed.
 	pub files: usize,
 	pub steps: Vec<Step>,
+}
+
+impl Work {
+	/// The works of a turn as one. A file changed in two of them counts once.
+	pub fn together<'a>(works: impl IntoIterator<Item = &'a Work>) -> Work {
+		let mut all = Work::default();
+		for work in works {
+			all.seconds += work.seconds;
+			all.steps.extend(work.steps.iter().cloned());
+		}
+		all.files = Self::changed(&all.steps);
+		all
+	}
+
+	pub(crate) fn changed(steps: &[Step]) -> usize {
+		let paths = steps.iter().filter_map(|step| match step {
+			Step::Edit { path, .. } => Some(path),
+			_ => None,
+		});
+		paths.collect::<HashSet<_>>().len()
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,12 +119,30 @@ pub enum Step {
 	},
 	Command {
 		line: String,
+		/// There is none while it runs, nor when nobody told how it ended.
 		outcome: Option<Outcome>,
 		seconds: f32,
 	},
 	/// A limit of the harness stopped it.
 	Stopped {
 		line: String,
+	},
+	/// Files it read and things it searched for, one after another.
+	Look {
+		files: Vec<String>,
+		searches: Vec<String>,
+		seconds: f32,
+	},
+	/// A page or a search in the web.
+	Web {
+		what: String,
+		seconds: f32,
+	},
+	/// Any other tool, with the title the agent gives it.
+	Other {
+		title: String,
+		outcome: Option<Outcome>,
+		seconds: f32,
 	},
 }
 
@@ -109,7 +152,7 @@ pub struct PlanStep {
 	pub done: bool,
 }
 
-/// How a command ended, in two words.
+/// How a command ended, in two words. They can be empty when there is nothing to add to `good`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
 	pub text: String,
@@ -134,6 +177,7 @@ pub struct Question {
 	pub options: Vec<String>,
 	/// The line of code it talks about.
 	pub about: Option<CodeLine>,
+	/// Empty when it was left without an answer and nobody waits for one.
 	pub answer: Option<String>,
 }
 

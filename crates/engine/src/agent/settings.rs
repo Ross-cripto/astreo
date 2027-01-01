@@ -1,0 +1,230 @@
+use std::sync::Arc;
+
+use serde_json::{Map, Value, json};
+
+use super::live::{Mode, Model};
+use crate::Agent;
+
+/// What can be changed in a session, as the agent last told it.
+#[derive(Default)]
+pub(super) struct Settings(Vec<Setting>);
+
+struct Setting {
+	id: String,
+	category: String,
+	now: String,
+	values: Vec<Model>,
+}
+
+/// Something to change. The values go from the best to the last resort: not every computer has all.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Change {
+	pub id: String,
+	pub values: Vec<String>,
+}
+
+const MODE: &str = "mode";
+const MODEL: &str = "model";
+/// Codex keeps apart whether it plans and what it may do.
+const PLANS: &str = "collaboration_mode";
+
+impl Settings {
+	pub fn read(options: &Value) -> Option<Self> {
+		let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+		let value = |option: &Value| Model {
+			id: option["value"].as_str().unwrap_or_default().into(),
+			name: word(&option["name"]),
+			description: word(&option["description"]),
+		};
+		let read = options.as_array()?.iter().map(|setting| {
+			let values = setting["options"].as_array().into_iter().flatten();
+			Setting {
+				id: word(&setting["id"]),
+				category: word(&setting["category"]),
+				now: word(&setting["currentValue"]),
+				values: values
+					.flat_map(|option| match option["options"].as_array() {
+						Some(group) => group.iter().map(value).collect(),
+						None => vec![value(option)],
+					})
+					.collect(),
+			}
+		});
+		Some(Self(read.collect()))
+	}
+
+	fn get(&self, id: &str) -> Option<&Setting> {
+		let by_category = || self.0.iter().find(|setting| setting.category == id);
+		self.0
+			.iter()
+			.find(|setting| setting.id == id)
+			.or_else(by_category)
+	}
+
+	/// The values that are left to try, or nothing when it is already as wanted.
+	pub fn left(&self, change: &Change) -> Option<(String, Vec<String>)> {
+		let setting = self.get(&change.id)?;
+		let there = |value: &&String| setting.values.iter().any(|other| *other.id == ***value);
+		let values: Vec<_> = change.values.iter().filter(there).cloned().collect();
+		(*values.first()? != setting.now).then(|| (setting.id.clone(), values))
+	}
+
+	/// The agent changed its mode by itself.
+	pub fn set_mode(&mut self, mode: &str) {
+		if let Some(setting) = self.0.iter_mut().find(|setting| setting.id == MODE) {
+			setting.now = mode.into();
+		}
+	}
+
+	pub fn models(&self) -> Arc<[Model]> {
+		self.get(MODEL)
+			.map(|setting| setting.values.clone())
+			.unwrap_or_default()
+			.into()
+	}
+
+	/// The model in use and its name.
+	pub fn model(&self) -> Option<(Arc<str>, String)> {
+		let setting = self.get(MODEL)?;
+		let Some(model) = setting
+			.values
+			.iter()
+			.find(|value| *value.id == *setting.now)
+		else {
+			return (!setting.now.is_empty())
+				.then(|| (setting.now.as_str().into(), setting.now.clone()));
+		};
+		// For the one that is chosen by default, the name only says so, and which one is in the
+		// description: "Opus 4.1 · For complex work".
+		let name = if *model.id == *"default" && !model.description.is_empty() {
+			model
+				.description
+				.split([',', '·', '('])
+				.next()
+				.unwrap_or_default()
+				.trim()
+		} else {
+			&model.name
+		};
+		Some((model.id.clone(), name.to_owned()))
+	}
+
+	pub fn mode(&self, agent: Agent, boxed: bool) -> Option<Mode> {
+		let now = |id| {
+			self.0
+				.iter()
+				.find(|setting| setting.id == id)
+				.map(|setting| &*setting.now)
+		};
+		let plans = match agent {
+			Agent::Codex => now(PLANS) == Some("plan"),
+			_ => now(MODE)? == "plan",
+		};
+		Some(match now(MODE)? {
+			_ if plans => Mode::Plan,
+			"bypassPermissions" | "auto" | "acceptEdits" | "agent" | "agent-full-access"
+				if boxed =>
+			{
+				Mode::Free
+			}
+			_ => Mode::Careful,
+		})
+	}
+}
+
+impl Change {
+	pub fn model(id: &str) -> Self {
+		Self::new(MODEL, &[id])
+	}
+
+	pub fn mode(agent: Agent, mode: Mode, boxed: bool) -> Vec<Self> {
+		if agent != Agent::Codex {
+			let values: &[&str] = match mode {
+				Mode::Free => &["bypassPermissions", "auto", "acceptEdits"],
+				Mode::Careful => &["default"],
+				Mode::Plan => &["plan"],
+			};
+			return vec![Self::new(MODE, values)];
+		}
+		let access: &[&str] = match mode {
+			Mode::Free => &["agent-full-access", "agent", "workspace-write"],
+			Mode::Careful => &["workspace-write", "read-only"],
+			// It is told not to change anything. In the box it can look at all there is to do it.
+			Mode::Plan if boxed => &["agent-full-access", "read-only"],
+			Mode::Plan => &["read-only"],
+		};
+		let plans = if mode == Mode::Plan {
+			"plan"
+		} else {
+			"default"
+		};
+		// First what it may do: between one and the other it must not have more than wanted.
+		vec![Self::new(MODE, access), Self::new(PLANS, &[plans])]
+	}
+
+	fn new(id: &str, values: &[&str]) -> Self {
+		Self {
+			id: id.into(),
+			values: values.iter().map(|value| (*value).into()).collect(),
+		}
+	}
+}
+
+/// What only Claude's adapter understands, when it starts a session.
+pub(super) fn claude_meta(boxed: bool) -> Option<Map<String, Value>> {
+	// Its own box cannot be made inside another, and then its commands would not run.
+	let settings = json!({ "sandbox": { "enabled": false } });
+	let meta = json!({ "claudeCode": { "options": { "settings": settings } } });
+	meta.as_object().filter(|_| boxed).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn settings(now: &str, modes: &[&str]) -> Settings {
+		let modes: Vec<_> = modes
+			.iter()
+			.map(|it| json!({ "value": it, "name": it }))
+			.collect();
+		Settings::read(&json!([
+			{ "id": "mode", "category": "mode", "currentValue": now, "options": modes },
+			{ "id": "model", "category": "model", "currentValue": "default", "options": [
+				{ "value": "default", "name": "Default (recommended)", "description": "Opus 4.1 · For complex work" },
+				{ "group": "more", "name": "More", "options": [{ "value": "haiku", "name": "Haiku 4.5" }] },
+			]},
+		]))
+		.unwrap()
+	}
+
+	#[test]
+	fn a_mode_that_is_not_there_gives_way_to_the_next() {
+		let free = &Change::mode(Agent::Claude, Mode::Free, true)[0];
+		let left = settings("default", &["default", "auto", "acceptEdits"]).left(free);
+		assert_eq!(
+			left,
+			Some(("mode".into(), vec!["auto".into(), "acceptEdits".into()]))
+		);
+		assert_eq!(
+			settings("bypassPermissions", &["bypassPermissions"]).left(free),
+			None
+		);
+	}
+
+	#[test]
+	fn without_a_box_it_is_never_free() {
+		let settings = settings("auto", &["auto"]);
+		assert_eq!(settings.mode(Agent::Claude, true), Some(Mode::Free));
+		assert_eq!(settings.mode(Agent::Claude, false), Some(Mode::Careful));
+	}
+
+	#[test]
+	fn the_model_has_the_name_people_know() {
+		let settings = settings("auto", &["auto"]);
+		assert_eq!(
+			settings.model(),
+			Some(("default".into(), "Opus 4.1".into()))
+		);
+		assert_eq!(settings.models().len(), 2);
+	}
+}

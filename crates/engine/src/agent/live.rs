@@ -1,0 +1,144 @@
+use std::{path::PathBuf, sync::Arc};
+
+use crate::{Agent, Conversation, QuestionId};
+
+use super::Trouble;
+
+/// A session as it is now. It is told whole each time something changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Live {
+	pub conversation: Arc<Conversation>,
+	pub now: Now,
+	/// How to draw the open question of the conversation, while the agent waits for its answer. A
+	/// question can also be left open from another day: then there is none, and it can be answered.
+	pub ask: Option<Ask>,
+	/// What to keep to come back to this session another day. There is none until something is said.
+	pub session: Option<Arc<str>>,
+	pub mode: Mode,
+	/// The id of the one in use. Its name is in the conversation.
+	pub model: Option<Arc<str>>,
+	pub models: Arc<[Model]>,
+	/// How many messages the person wrote and the agent has not received.
+	pub unsent: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Now {
+	/// The program is starting. It ends by itself, well or not.
+	Starting,
+	/// It waits for the person. `trouble` says why the last turn did not end well.
+	Idle { trouble: Option<Trouble> },
+	Working {
+		doing: Doing,
+		/// The step of its plan it is in, in its own words.
+		step: Option<String>,
+	},
+	/// It cannot go on without the answer to [`Live::ask`].
+	Asking,
+	/// The person stopped it and it has not finished stopping.
+	Stopping,
+	/// There is no program running. Saying something starts it again, where it was.
+	Gone { trouble: Option<Trouble> },
+}
+
+/// What it is doing in this moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Doing {
+	/// `about` is the last thing it thought, in its own words. It can be empty.
+	Thinking {
+		about: String,
+	},
+	/// The answer, which can be read while it grows.
+	Writing,
+	Editing {
+		path: String,
+	},
+	Running {
+		line: String,
+	},
+	/// Reading or searching.
+	Looking {
+		at: String,
+	},
+	/// Something in the web.
+	Browsing {
+		what: String,
+	},
+	/// Any other tool, with the title the agent gives it.
+	Using {
+		what: String,
+	},
+	/// Making room in what it can keep in mind.
+	Compacting,
+}
+
+/// What a question of the conversation does not say by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+	pub question: QuestionId,
+	pub kind: AskKind,
+	/// What each option means, in the agent's words. Empty when it says nothing of any.
+	pub details: Vec<String>,
+	/// More than one option can be chosen.
+	pub several: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskKind {
+	Question,
+	/// It wants to do something and cannot without a yes. There is a choice for each option.
+	Permission {
+		wants: Doing,
+		choices: Vec<Choice>,
+	},
+	/// It made a plan, which is the message before the question, and waits for a yes to start.
+	Plan {
+		choices: Vec<Choice>,
+	},
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+	Yes,
+	/// Without asking again for the same.
+	YesAlways,
+	No,
+	NoNever,
+}
+
+/// How much it does without asking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+	/// Everything: what it cannot do is what the box does not let it. Without a box it is
+	/// [`Mode::Careful`].
+	#[default]
+	Free,
+	/// It asks before what can do harm.
+	Careful,
+	/// It looks and thinks, changes nothing and ends with a plan.
+	Plan,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+	pub id: Arc<str>,
+	pub name: String,
+	pub description: String,
+}
+
+/// What a session starts with.
+#[derive(Clone, Debug)]
+pub struct Start {
+	pub agent: Agent,
+	/// Where it works.
+	pub folder: PathBuf,
+	/// Whether the command closes the agent in. Only then it works without asking.
+	pub boxed: bool,
+	pub mode: Mode,
+	/// The id of a model, or the one the person uses outside Astreo.
+	pub model: Option<Arc<str>>,
+	/// [`Live::session`] of the last time, to go on with it.
+	pub session: Option<Arc<str>>,
+	/// What was said the last time.
+	pub conversation: Arc<Conversation>,
+}
