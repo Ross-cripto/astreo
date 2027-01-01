@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::SystemTime};
 
-use astreo_engine::{BotTask, Card, ProjectId, Task, TaskId, TaskState, places};
+use astreo_engine::{BotTask, Card, ProjectId, Task, TaskId, TaskState, agent::Now, places};
 use gpui::{App, ListState};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
@@ -123,7 +123,8 @@ pub fn build(state: &AppState, project: Option<ProjectId>, all_closed: bool) -> 
 			task: task.clone(),
 			card: state.board.cards.get(&task.id).cloned().unwrap_or_default(),
 			closed: None,
-			waits: queued.contains(&task.id),
+			// One that was there when the person spoke to it goes on, even if there are too many.
+			waits: queued.contains(&task.id) && matches!(state.desk(task.id).now, Now::Gone { .. }),
 		});
 	}
 	let closed: Vec<Item> = state

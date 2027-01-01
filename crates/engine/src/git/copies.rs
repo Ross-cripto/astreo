@@ -199,7 +199,15 @@ impl Repository {
 		Ok(())
 	}
 
-	/// Brings back what somebody deleted by hand: the folder, with what it had at the last snapshot, or
+	/// Deletes the folder of a copy nobody is using. [`Self::recover`] brings it back as it was, without
+	/// what git ignores.
+	pub fn put_away(&self, copy: &WorkCopy) -> Result<(), GitError> {
+		let tree = self.tree(copy)?;
+		self.snapshot(copy)?;
+		self.delete(&copy.root, Some(&tree.own))
+	}
+
+	/// Brings back what somebody deleted by hand, or was put away: the folder, with what it had at the last snapshot, or
 	/// the branch. Says whether something was missing.
 	pub fn recover(&self, copy: &WorkCopy) -> Result<bool, GitError> {
 		self.check_place(&copy.root)?;

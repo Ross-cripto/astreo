@@ -8,7 +8,8 @@ use std::{
 	process::Command as Program,
 	sync::Arc,
 	task::{Context, Waker},
-	time::{Duration, Instant},
+	thread,
+	time::{Duration, Instant, SystemTime},
 };
 
 use async_channel::Receiver;
@@ -16,13 +17,14 @@ use tempfile::TempDir;
 
 use super::{
 	Desk, Halt, Tools,
-	bring::{Brought, Job, wall},
+	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
 	Agent, Changes, Command, Conversation, Engine, Entry, Need, ProjectId, Question, QuestionId,
-	TaskId, TaskState, Update, World,
+	Settings, TaskId, TaskState, TasksAtOnce, Update, World,
 	agent::{Mode, Now, Trouble},
-	engine::Message,
+	board::BoardCommand,
+	engine::{Message, State},
 	project::{Period, Summary},
 	sandbox::{Enclosure, WallError},
 	terminal::{Exit, Opened, Screen, Session, SessionId, Stage, TerminalCommand},
@@ -342,6 +344,39 @@ fn a_task_goes_on_by_itself_when_the_person_signs_in() {
 }
 
 #[test]
+fn a_task_waits_for_a_place_and_starts_by_itself() {
+	let mut trial = Trial::new(raise_fake);
+	let first = trial.task();
+	trial.send(Command::SetSettings(Settings {
+		tasks_at_once: TasksAtOnce(1),
+		..Settings::default()
+	}));
+	trial.say("RUN true");
+	trial.until("the first works", |seen| {
+		seen.desks
+			.get(&first)
+			.is_some_and(|desk| desk.now == Now::Starting)
+	});
+	let other = |text: &str| Command::StartTask {
+		project: trial.project(),
+		text: text.into(),
+		agent: Agent::Claude,
+	};
+	trial.send(other("second"));
+	trial.until("the second waits", |seen| {
+		seen.desks.values().any(|desk| desk.waits)
+	});
+	trial.until("the second has its answer", |seen| {
+		let mut talks = seen
+			.conversations
+			.iter()
+			.filter(|(task, _)| **task != first);
+		talks.any(|(_, talk)| talk.entries.len() > 1)
+	});
+	assert!(trial.seen.desks.values().all(|desk| !desk.waits));
+}
+
+#[test]
 fn what_an_agent_spends_is_in_its_project() {
 	let mut trial = Trial::new(raise_fake);
 	let (project, period) = (trial.project(), Period::Month);
@@ -412,6 +447,76 @@ fn another_day_it_goes_on_in_the_same_copy_and_session() {
 	assert_eq!(asked.matches("\"session/new\"").count(), 1);
 	let copies = fs::read_dir(trial.data().join("copies/recetario")).unwrap();
 	assert_eq!(copies.count(), 1);
+}
+
+#[test]
+fn a_task_closed_days_ago_leaves_the_disk_and_comes_back() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("uno");
+	trial.until_state(&REVIEW);
+	let (task, project) = (trial.task(), trial.project());
+	let folders = Folders::new(trial.data(), task);
+	let copies = |folders: &Folders| {
+		let projects = fs::read_dir(&folders.copies)
+			.into_iter()
+			.flatten()
+			.flatten();
+		projects
+			.flat_map(|project| fs::read_dir(project.path()).unwrap())
+			.count()
+	};
+	assert_eq!((copies(&folders), folders.private.is_dir()), (1, true));
+
+	trial.send(Command::CloseTask(task));
+	trial.send(Command::StartTask {
+		project,
+		text: "another, so there is one to open with".into(),
+		agent: Agent::Claude,
+	});
+	trial.until("the other ends", |seen| {
+		seen.world
+			.tasks()
+			.any(|other| other.id != task && other.state == REVIEW)
+	});
+	let old = |days: u64| {
+		let closed_at = SystemTime::now() - Duration::from_secs(days * 24 * 3600);
+		let since = closed_at.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+		let store = rusqlite::Connection::open(trial.data().join("astreo.db")).unwrap();
+		let update = "UPDATE tasks SET closed_at = ?1 WHERE closed_at IS NOT NULL";
+		assert_eq!(store.execute(update, [since.as_nanos() as i64]).unwrap(), 1);
+	};
+	let put_away = || Message::Apply(Box::new(|state: &mut State| state.put_old_away()));
+	for (days, left) in [(1, 2), (4, 1)] {
+		old(days);
+		trial
+			.engine
+			.as_ref()
+			.unwrap()
+			.inbox
+			.try_send(put_away())
+			.unwrap();
+		let end = Instant::now() + Duration::from_secs(10);
+		while copies(&folders) != left && Instant::now() < end {
+			thread::sleep(Duration::from_millis(20));
+		}
+		assert_eq!(copies(&folders), left, "{days} days");
+	}
+
+	trial.send(Command::Board(BoardCommand::Reopen(task)));
+	trial.send(Command::OpenTask(task));
+	trial.send(Command::Say {
+		task,
+		text: "dos".into(),
+	});
+	trial.until("the agent goes on", |seen| {
+		let talk = seen.conversations.get(&task);
+		talk.is_some_and(|talk| talk.entries.len() > 3)
+			&& seen
+				.changes
+				.get(&task)
+				.is_some_and(|changes| changes.files.first().is_some_and(|file| file.added == 2))
+	});
+	assert_eq!(copies(&folders), 2);
 }
 
 #[test]

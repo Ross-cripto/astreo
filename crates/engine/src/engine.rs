@@ -346,6 +346,7 @@ impl State {
 			self.read_wanted_pages();
 			self.load_board();
 			self.load_pulls();
+			self.put_old_away();
 		}
 		// It is let go at the end, after the database.
 		let mut _closing = None;
@@ -442,6 +443,7 @@ impl State {
 			Command::SetSettings(settings) => {
 				let photo = self.settings.photo.clone();
 				self.set_settings(Settings { photo, ..settings });
+				self.start_waiting();
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
 			Command::LookAtComputer => self.look_at_computer(),

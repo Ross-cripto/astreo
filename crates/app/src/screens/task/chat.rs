@@ -476,7 +476,6 @@ impl Chat {
 		)
 	}
 
-	/// The end of the work: what there is to read and the step that follows.
 	/// The way to the pull request of the task, and how that one does.
 	fn pull_request(&self, cx: &App) -> Option<Div> {
 		let state = self.state.read(cx);
@@ -486,7 +485,7 @@ impl Chat {
 			branch: task.branch.as_deref().unwrap_or_default(),
 			ready: self.conversation.ready,
 			pull: &state.pull(self.task),
-			at_work: halt::is_at_work(&state.desk(self.task).now),
+			at_work: halt::is_at_work(&state.desk(self.task)),
 		};
 		let row = pull_request::row(&line, &self.state, cx)?;
 		Some(self.column(row).pt(px(14.)))
@@ -531,7 +530,7 @@ impl Chat {
 		let model = self.conversation.model.clone();
 		let field = self.field.clone();
 		// What is written while it works is sent, and with nothing written it can be stopped.
-		let stops = is_at_work(&state.desk(self.task).now) && self.field.read(cx).text().is_empty();
+		let stops = is_at_work(&state.desk(self.task)) && self.field.read(cx).text().is_empty();
 		let writer = composer(self.placeholder(cx))
 			.field(&self.field)
 			.when(context.total > 0, |composer| {
