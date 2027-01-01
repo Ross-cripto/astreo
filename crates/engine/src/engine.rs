@@ -21,6 +21,7 @@ use crate::{
 	desk::Places,
 	harnesses::Harnesses,
 	limits::{Area, GuardrailId, Proposal, Scope},
+	notices::{Inbox, NoticeCommand, Ringer},
 	permissions::Permissions,
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
@@ -192,6 +193,7 @@ pub enum Command {
 		path: PathBuf,
 	},
 	Terminal(TaskId, TerminalCommand),
+	Notice(NoticeCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -233,6 +235,8 @@ pub enum Update {
 	HarnessTalk(ProjectId, Arc<Conversation>),
 	/// A newer version is in place, and runs the next time Astreo starts.
 	Release(Arc<str>),
+	/// What interrupts the person now.
+	Inbox(Arc<Inbox>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -289,6 +293,7 @@ impl Engine {
 			reach: reach::Kept::default(),
 			writers: Writers::default(),
 			pulls: Pulls::default(),
+			ringer: Ringer::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -380,6 +385,7 @@ pub(crate) struct State {
 	pub(crate) reach: reach::Kept,
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
+	pub(crate) ringer: Ringer,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -413,6 +419,8 @@ impl State {
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
+		// What waits already is not news.
+		self.tell_notices();
 		if *self.data.computer != Computer::default() {
 			self.tell_computer();
 		}
@@ -442,6 +450,7 @@ impl State {
 			self.keep_awake();
 			self.read_wanted_pages();
 			self.tell_board();
+			self.tell_notices();
 		}
 		// What is said from now on is for nobody.
 		messages.close();
@@ -577,6 +586,7 @@ impl State {
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
 			Command::Terminal(task, command) => self.terminal_command(task, command),
+			Command::Notice(command) => self.notice_command(command),
 		}
 	}
 
@@ -665,6 +675,11 @@ impl State {
 		let Some(conversation) = self.data.conversations.get_mut(&task) else {
 			return;
 		};
+		// A question is answered once, however many places it was shown in.
+		let answered = |entry: &Arc<Entry>| matches!(&**entry, Entry::Question(asked) if asked.id == question && asked.answer.is_some());
+		if conversation.entries.iter().any(answered) {
+			return;
+		}
 		let conversation = Arc::make_mut(conversation);
 		for entry in &mut conversation.entries {
 			if let Entry::Question(asked) = &**entry

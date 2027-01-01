@@ -70,7 +70,10 @@ pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use harnesses::{Damaged, HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, JobId, LineId, NoteId, ProjectId, QuestionId, TaskId};
-pub use notices::{Channel, Channels, Notice, Notices, Quiet, TimeOfDay};
+pub use notices::{
+	About, Alert, Channel, Channels, Inbox, Missed, Notice, NoticeCommand, Notices, Quiet, Say,
+	Stuck, TimeOfDay,
+};
 pub use permissions::Permissions;
 pub use place::Place;
 pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};

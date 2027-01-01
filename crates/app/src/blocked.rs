@@ -5,7 +5,8 @@ use astreo_ui::{ActiveTheme, ButtonKind, TextExt, button};
 use gpui::{AsyncApp, Context, Render, Role, Window, WindowOptions, div, prelude::*, px};
 
 use crate::{
-	Started, Workspace, backgrounds, chrome::title_bar, open_engine, start, text::failure as text,
+	Started, Workspace, alerts, backgrounds, chrome::title_bar, open_engine, start,
+	text::failure as text,
 };
 
 struct Blocked {
@@ -21,10 +22,13 @@ pub async fn open_window(
 		Ok(engine) => {
 			let state = cx.update(|cx| start(engine, cx));
 			backgrounds::ready(&state, cx).await;
-			cx.open_window(options, |window, cx| {
-				cx.new(|cx| Workspace::new(state, window, cx))
-			})
-			.await?;
+			let shown = state.clone();
+			let window = cx
+				.open_window(options, |window, cx| {
+					cx.new(|cx| Workspace::new(shown, window, cx))
+				})
+				.await?;
+			cx.update(|cx| alerts::watch(&state, window.into(), cx));
 		}
 		Err(error) => {
 			cx.open_window(options, |window, cx| {
@@ -45,7 +49,9 @@ impl Blocked {
 				if let Some(database) = astreo_engine::default_database() {
 					crate::hear_later_starts(&database, cx);
 				}
-				window.replace_root(cx, |window, cx| Workspace::new(state, window, cx));
+				let shown = state.clone();
+				window.replace_root(cx, |window, cx| Workspace::new(shown, window, cx));
+				alerts::watch(&state, window.window_handle(), cx);
 			}
 			Err(error) => {
 				self.error = error;
