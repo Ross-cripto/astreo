@@ -12,8 +12,9 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, BotColor, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName,
-	MONO, Markdown, TextExt, Tone, agent_mark, bot, button, card, chip, code_text, composer,
-	counts, done_ring, file_path, icon, icon_button, inline_code, mention_text, pane, pill, tile,
+	MONO, Markdown, TextExt, Tone, agent_mark, bot, button, can_dictate, card, chip, code_text,
+	composer, counts, done_ring, file_path, icon, icon_button, inline_code, mention_text, pane,
+	pill, tile,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, Entity, FocusHandle, Focusable,
@@ -87,6 +88,7 @@ impl Chat {
 				.rows(1, 10)
 				.enter_sends()
 				.triggers("@/")
+				.plain_caret()
 		});
 		let bring =
 			cx.new(|cx| Bring::new(state.clone(), field.clone(), Beside::Task(task), window, cx));
@@ -633,6 +635,16 @@ impl Chat {
 			})
 			.children(branch.filter(|_| !self.is_framed))
 			.action(bring::button(&self.bring, cx))
+			.when(can_dictate(), |composer| {
+				composer.action(
+					icon_button("dictate", IconName::Microphone, text::dictate(cx))
+						.size(30., 14.)
+						.hint(HintSide::Above, HintAlign::Right)
+						.on_click(cx.listener(|this, _, window, cx| {
+							this.field.update(cx, |field, cx| field.dictate(window, cx));
+						})),
+				)
+			})
 			.action(
 				if stops {
 					icon_button("stop", IconName::Stop, text::stop(cx)).key("esc")
@@ -767,7 +779,8 @@ impl Render for Chat {
 			.flex_shrink_1()
 			.min_h_0()
 			.flex()
-			.flex_col();
+			.flex_col()
+			.when(self.bring.read(cx).is_open(), |menu| menu.pt(px(14.)));
 		bring::takes_files(root, &self.bring)
 			.children(self.frame(cx).filter(|_| self.is_framed))
 			.child(

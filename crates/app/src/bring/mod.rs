@@ -7,6 +7,8 @@
 mod item;
 mod lines;
 pub mod mention;
+#[cfg(test)]
+mod tests;
 
 use std::{
 	collections::{HashSet, VecDeque},
@@ -875,7 +877,7 @@ fn hints(cx: &App) -> Div {
 		.flex()
 		.items_center()
 		.gap(px(16.))
-		.h(px(32.))
+		.h(px(33.))
 		.mt(px(6.))
 		.px(px(10.))
 		.border_t_1()
