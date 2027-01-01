@@ -2,18 +2,19 @@
 //! from outside the wall.
 
 use std::{
-	ffi::OsStr,
 	path::{Path, PathBuf},
 	time::Duration,
 };
 
 use super::{PullStep, Record, Trouble, words};
 use crate::{
-	Conversation, GitError, Need, Repository, TaskId, TaskState, WorkCopy,
+	Conversation, GitError, Need, ProjectId, Repository, StoreError, TaskId, TaskState, WorkCopy,
 	engine::{Back, State},
 	forge::{self, GitHub, NewPullRequest},
 	git,
-	project::cli::{git_command, run},
+	git::run::Git,
+	limits::{Act, Attempt, Harness, Place, secret},
+	project::cli::run,
 };
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -28,6 +29,8 @@ struct Job {
 	conversation: std::sync::Arc<Conversation>,
 	record: Option<Record>,
 	github: GitHub,
+	of: ProjectId,
+	harness: Result<Harness, StoreError>,
 	back: Back,
 }
 
@@ -43,7 +46,12 @@ impl State {
 		let Some(at) = self.resting_copy(task) else {
 			return;
 		};
-		let Some(title) = self.data.world.task(task).map(|task| task.title.clone()) else {
+		let Some((title, of)) = self
+			.data
+			.world
+			.task(task)
+			.map(|task| (task.title.clone(), task.project))
+		else {
 			return;
 		};
 		let job = Job {
@@ -60,6 +68,8 @@ impl State {
 				.unwrap_or_default(),
 			record,
 			github: self.pulls.github.clone(),
+			of,
+			harness: self.harness(of),
 			back: self.back(),
 		};
 		self.change_pull(task, |pull| {
@@ -234,11 +244,16 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 		if git::identity(&job.copy.folder).is_none() {
 			return Err(Trouble::Git(GitError::NoIdentity));
 		}
+		// Before it is in a commit, where it is harder to take away.
+		let text = repository.additions(&job.copy).map_err(Trouble::Git)?;
+		stay_secret(job, text)?;
 		repository
 			.commit_all(&job.copy, &written.title)
 			.map_err(Trouble::Git)?;
 	}
 	let head = repository.state(&job.copy).map_err(Trouble::Git)?.head;
+
+	stay_secret(job, repository.leaving(&job.copy).map_err(Trouble::Git)?)?;
 
 	step(PullStep::Pushing);
 	let github = &job.github;
@@ -296,6 +311,33 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 	))
 }
 
+/// Stops what the limits of the person do not let out.
+fn stay_secret(job: &Job, files: Vec<(String, String)>) -> Result<(), Trouble> {
+	let place = Place {
+		project: job.of,
+		copy: job.copy.root.clone(),
+		folder: job.copy.folder.clone(),
+		home: PathBuf::new(),
+		writable: Vec::new(),
+		branch: Some(job.copy.branch.clone()),
+		protected: Vec::new(),
+	};
+	for (file, text) in files {
+		let goes = match &job.harness {
+			Ok(harness) => !matches!(
+				harness.judge(&place, &Attempt::Say(text)).act(),
+				Some(Act::Stop | Act::Ask)
+			),
+			// Nobody knows what the person said of it.
+			Err(_) => secret::find(&text).is_empty(),
+		};
+		if !goes {
+			return Err(Trouble::Secret { file });
+		}
+	}
+	Ok(())
+}
+
 /// The name of a branch, however it is written.
 fn short_name(reference: &str) -> &str {
 	let reference = reference.strip_prefix("refs/heads/").unwrap_or(reference);
@@ -317,8 +359,7 @@ fn fetch(github: &GitHub, copy: &WorkCopy, base: Option<&str>) {
 }
 
 fn fetch_branch(folder: &Path, remote: &str, branch: &str) {
-	let mut command = git_command(OsStr::new("git"), folder);
-	command.args([
+	let command = Git::going_out(folder).command([
 		"fetch",
 		"--no-tags",
 		"--no-recurse-submodules",
@@ -326,5 +367,7 @@ fn fetch_branch(folder: &Path, remote: &str, branch: &str) {
 		remote,
 		branch,
 	]);
-	run(command, None, FETCH_TIMEOUT).ok();
+	if let Ok(command) = command {
+		run(command, None, FETCH_TIMEOUT).ok();
+	}
 }

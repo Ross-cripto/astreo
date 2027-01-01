@@ -146,7 +146,6 @@ impl State {
 
 	/// What holds in a project, ready to judge. With an error nobody knows what holds there, so
 	/// nothing may be done in it.
-	#[allow(dead_code)]
 	pub(crate) fn harness(&self, project: ProjectId) -> Result<Harness, StoreError> {
 		self.data.harnesses.of(project)
 	}
@@ -339,6 +338,7 @@ impl State {
 	}
 
 	pub(crate) fn tell_harnesses(&self) {
+		self.change_limits();
 		self.tell(Update::Harnesses(Arc::new(self.data.harnesses.clone())));
 	}
 

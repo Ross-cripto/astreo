@@ -70,6 +70,10 @@ pub enum PullStep {
 pub enum Trouble {
 	Forge(forge::Error),
 	Git(GitError),
+	/// A key or a password would go out in `file`. Nothing was sent.
+	Secret {
+		file: String,
+	},
 }
 
 /// What there is in a pull request that somebody has to do something about.

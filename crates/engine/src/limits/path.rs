@@ -4,6 +4,8 @@ use std::path::{Component, Path, PathBuf};
 
 use glob::{MatchOptions, Pattern};
 
+use super::Place;
+
 /// Upper and lower case are the same file on most Macs, so they are the same for a rule.
 const MATCH: MatchOptions = MatchOptions {
 	case_sensitive: false,
@@ -61,6 +63,14 @@ pub(crate) fn real_folder(path: &Path) -> PathBuf {
 		(Some(folder), Some(name)) => real(folder).join(name),
 		_ => path,
 	}
+}
+
+/// The name of a file from the task's copy, if it is in it.
+pub(crate) fn from_copy(file: &str, place: &Place) -> Option<String> {
+	let file = real(&join(Some(&place.folder), file)?);
+	let inside = file.strip_prefix(real(&place.copy)).ok()?;
+	let inside = inside.to_string_lossy();
+	(!inside.is_empty()).then(|| inside.into_owned())
 }
 
 /// A path that a rule names: from the project's folder, from `~/`, from `/`, or `**/` for anywhere.

@@ -15,7 +15,7 @@ pub(crate) mod path;
 pub(crate) mod programs;
 mod proposal;
 mod rule;
-mod secret;
+pub(crate) mod secret;
 pub(crate) mod shell;
 #[cfg(test)]
 pub(crate) mod tests;
