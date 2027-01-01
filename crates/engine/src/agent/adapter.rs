@@ -176,7 +176,8 @@ const NODE: Option<(&str, &str, &str)> = {
 	}
 };
 
-/// Leaves the adapter of an agent ready in the app's folder for data. The first time it downloads
+/// Leaves the adapter of an agent ready in the folder `adapters` of the app's data, which has all
+/// that it runs but the agent: the wall of a task opens it before knowing what it needs. The first time it downloads
 /// it; afterwards it only looks. It can take minutes: never on the engine's thread.
 pub fn prepare(agent: &Installed, data: &Path) -> Result<Adapter, AdapterError> {
 	let kit = match agent.agent {
@@ -191,7 +192,7 @@ pub fn prepare(agent: &Installed, data: &Path) -> Result<Adapter, AdapterError> 
 	}
 	let node = match node_here() {
 		Some(node) => node,
-		None => own_node(data, &download)?,
+		None => own_node(&adapters, &download)?,
 	};
 	Ok(Adapter {
 		agent: agent.clone(),
@@ -209,9 +210,9 @@ fn node_here() -> Option<PathBuf> {
 
 type Download<'a> = &'a dyn Fn(&str, &Path) -> Result<(), AdapterError>;
 
-fn own_node(data: &Path, download: Download) -> Result<PathBuf, AdapterError> {
+fn own_node(adapters: &Path, download: Download) -> Result<PathBuf, AdapterError> {
 	let (name, url, sha256) = NODE.ok_or(AdapterError::NoNode)?;
-	let folder = data.join(name);
+	let folder = adapters.join(name);
 	let node = folder.join("bin/node");
 	if !node.is_file() {
 		install(&folder, |fresh| {

@@ -16,6 +16,7 @@ use crate::{
 	board::BoardState,
 	desk::Places,
 	store::{Ids, Store},
+	terminal::{Session, TerminalCommand},
 };
 
 /// What the window asks for.
@@ -85,6 +86,7 @@ pub enum Command {
 	SetSettings(Settings),
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	Terminal(TaskId, TerminalCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -97,6 +99,8 @@ pub enum Update {
 	Settings(Arc<Settings>),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
+	/// The terminals of a task, in order. What is on their screens comes straight from each one.
+	Terminals(TaskId, Arc<[Session]>),
 	Failed(Failure),
 }
 
@@ -316,6 +320,7 @@ impl State {
 			Command::SetSettings(settings) => self.set_settings(settings),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::Terminal(task, command) => self.terminal_command(task, command),
 		}
 	}
 

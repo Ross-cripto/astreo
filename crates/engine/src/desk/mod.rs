@@ -1,19 +1,24 @@
-//! A task at work: its copy of the project, the wall around it, and the session of its agent inside.
+//! A task at work: its copy of the project, the wall around it, and what runs inside: the session of
+//! its agent and its terminals.
 //!
-//! What the person says starts all of it, in this order, and each step that fails leaves the task
-//! stopped with its [`Halt`]. Nothing of an agent ever runs without the wall.
+//! The first that needs it, a message for the agent or a terminal, brings the copy and puts the wall
+//! up, and each step that fails leaves who waited for it stopped with its [`Halt`]. Nothing of a task
+//! ever runs without its wall, which is only one and stays up until the task or Astreo is closed.
 
 mod bring;
+mod shell;
+mod terminals;
 #[cfg(test)]
 mod tests;
 
 use std::{
 	collections::HashMap,
-	mem,
+	io, mem,
 	path::{Path, PathBuf},
+	process::Command,
 	sync::Arc,
 	thread::{self, JoinHandle},
-	time::SystemTime,
+	time::{Duration, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
@@ -29,7 +34,8 @@ use crate::{
 	sandbox::{Enclosure, WallError},
 };
 
-use bring::{Brought, Folders, Job, bring};
+use bring::{Brought, Folders, Job, bring, raise};
+use terminals::Held;
 
 /// How the agent of a task is right now: what its conversation does not say.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,6 +78,8 @@ pub enum Halt {
 	Adapter(AdapterError),
 	/// The wall did not go up, and without it nothing runs.
 	Wall(WallError),
+	/// The system gave no terminal, or its program did not start.
+	Terminal(io::ErrorKind),
 }
 
 /// What a task has to remember to go on another day.
@@ -95,6 +103,7 @@ pub(crate) struct Places {
 	tools: Option<Tools>,
 	pub(crate) of: HashMap<TaskId, Place>,
 	turns: u64,
+	sessions: u64,
 	/// What is still ending, which goes before the engine does.
 	ending: Vec<JoinHandle<()>>,
 }
@@ -105,6 +114,7 @@ impl Places {
 		Self {
 			tools: Some(Tools {
 				data: data.to_owned(),
+				raise,
 				bring,
 			}),
 			..Self::default()
@@ -112,21 +122,27 @@ impl Places {
 	}
 
 	/// Ending what is behind a wall takes a moment, which nobody has to wait for.
-	fn end(&mut self, what: impl Send + 'static) {
+	fn end(&mut self, ending: impl FnOnce() + Send + 'static) {
 		self.ending.retain(|thread| !thread.is_finished());
-		self.ending.push(thread::spawn(move || drop(what)));
+		self.ending.push(thread::spawn(ending));
 	}
 }
 
 struct Tools {
 	data: PathBuf,
+	raise: fn(&Job) -> Result<Enclosure, Halt>,
 	bring: fn(&Job) -> Result<Brought, Halt>,
 }
 
 pub(crate) struct Place {
-	/// Which start this is: what an older one finds out is for nobody. It is 0 when there is none.
+	/// Which rise of the wall this is: what an older one finds out is for nobody. It is 0 when there is
+	/// none.
+	rise: u64,
+	wall: Barrier,
+	/// The same for the start of the agent.
 	turn: u64,
 	stage: Stage,
+	terminals: Vec<Held>,
 	watch: Watch,
 	desk: Arc<Desk>,
 	pub(crate) kept: Kept,
@@ -137,13 +153,37 @@ pub(crate) struct Place {
 enum Stage {
 	Off,
 	Starting,
-	On(Running),
+	On(Session),
 }
 
-/// They end in this order: the agent is asked to, and then the wall ends all that is left.
-struct Running {
-	session: Session,
-	_wall: Enclosure,
+enum Barrier {
+	Down,
+	Rising,
+	/// Who starts something behind it has it only for that moment, so that the task can end it.
+	Up(Arc<Enclosure>),
+}
+
+impl Place {
+	/// Leaves the place with nothing running. What is given ends it, and waits until it has ended: the
+	/// agent and the terminals are asked to, and then the wall ends all that is left.
+	fn leave(&mut self) -> impl FnOnce() + Send + use<> {
+		self.rise = 0;
+		self.turn = 0;
+		self.watch = Watch::Off;
+		let wall = mem::replace(&mut self.wall, Barrier::Down);
+		let stage = mem::replace(&mut self.stage, Stage::Off);
+		let terminals = mem::take(&mut self.terminals);
+		move || {
+			drop(stage);
+			terminals::end(terminals.into_iter().map(|held| held.shown.stage).collect());
+			if let Barrier::Up(mut wall) = wall {
+				while let Err(held) = Arc::try_unwrap(wall) {
+					wall = held;
+					thread::sleep(Duration::from_millis(2));
+				}
+			}
+		}
+	}
 }
 
 enum Watch {
@@ -172,8 +212,11 @@ impl State {
 				..Desk::default()
 			};
 			let place = Place {
+				rise: 0,
+				wall: Barrier::Down,
 				turn: 0,
 				stage: Stage::Off,
+				terminals: Vec::new(),
 				watch: Watch::Off,
 				desk: Arc::new(desk),
 				saved: kept.clone(),
@@ -192,6 +235,7 @@ impl State {
 		if let Some(place) = self.place(task) {
 			let desk = place.desk.clone();
 			self.tell(Update::Desk(task, desk));
+			self.tell_terminals(task);
 			self.watch(task);
 		}
 	}
@@ -199,10 +243,10 @@ impl State {
 	/// Gives what the person says to the agent, which adds it to the conversation. False if it is not
 	/// at work.
 	pub(crate) fn say_at_work(&self, task: TaskId, text: &str) -> bool {
-		let Some(Stage::On(running)) = self.places.of.get(&task).map(|place| &place.stage) else {
+		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
 			return false;
 		};
-		running.session.say(text.to_owned(), Vec::new());
+		session.say(text.to_owned(), Vec::new());
 		true
 	}
 
@@ -219,10 +263,10 @@ impl State {
 
 	/// Gives an answer to the agent, which writes it in the conversation. False if it is not at work.
 	pub(crate) fn answer_at_work(&self, task: TaskId, question: QuestionId, text: &str) -> bool {
-		let Some(Stage::On(running)) = self.places.of.get(&task).map(|place| &place.stage) else {
+		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
 			return false;
 		};
-		running.session.answer(question, vec![text.to_owned()]);
+		session.answer(question, vec![text.to_owned()]);
 		true
 	}
 
@@ -239,9 +283,12 @@ impl State {
 
 	pub(crate) fn stop_agent(&mut self, task: TaskId) {
 		match self.places.of.get(&task).map(|place| &place.stage) {
-			Some(Stage::On(running)) => running.session.stop(),
+			Some(Stage::On(session)) => session.stop(),
 			Some(Stage::Starting) => {
-				self.leave_place(task);
+				if let Some(place) = self.places.of.get_mut(&task) {
+					place.turn = 0;
+					place.stage = Stage::Off;
+				}
 				self.show_desk(task, |desk| desk.now = Now::Gone { trouble: None });
 				self.set_state(task, TaskState::Paused);
 			}
@@ -251,8 +298,8 @@ impl State {
 
 	/// Goes on after something that was in the way.
 	pub(crate) fn retry_agent(&mut self, task: TaskId) {
-		if let Some(Stage::On(running)) = self.places.of.get(&task).map(|place| &place.stage) {
-			running.session.retry();
+		if let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) {
+			session.retry();
 		} else if self.load_conversation(task) {
 			self.start(task);
 		}
@@ -263,8 +310,8 @@ impl State {
 			return;
 		};
 		place.kept.mode = mode;
-		if let Stage::On(running) = &place.stage {
-			running.session.set_mode(mode);
+		if let Stage::On(session) = &place.stage {
+			session.set_mode(mode);
 		}
 		self.show_desk(task, |desk| desk.mode = mode);
 	}
@@ -274,8 +321,8 @@ impl State {
 			return;
 		};
 		place.kept.model = Some(model.clone());
-		if let Stage::On(running) = &place.stage {
-			running.session.set_model(model.clone());
+		if let Stage::On(session) = &place.stage {
+			session.set_model(model.clone());
 		}
 		self.show_desk(task, |desk| desk.model = Some(model));
 	}
@@ -285,10 +332,11 @@ impl State {
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
-		place.turn = 0;
-		place.watch = Watch::Off;
-		if let Stage::On(running) = mem::replace(&mut place.stage, Stage::Off) {
-			self.places.end(running);
+		let had_terminals = !place.terminals.is_empty();
+		let ending = place.leave();
+		self.places.end(ending);
+		if had_terminals {
+			self.tell_terminals(task);
 		}
 		self.show_desk(task, |desk| {
 			desk.now = Now::Gone { trouble: None };
@@ -307,12 +355,8 @@ impl State {
 
 	/// Waits until nothing of any task runs.
 	pub(crate) fn leave_places(&mut self) {
-		for (_, place) in self.places.of.drain() {
-			if let Stage::On(running) = place.stage {
-				self.places
-					.ending
-					.push(thread::spawn(move || drop(running)));
-			}
+		for (_, mut place) in self.places.of.drain() {
+			self.places.ending.push(thread::spawn(place.leave()));
 		}
 		for thread in self.places.ending.drain(..) {
 			// One that failed has ended too.
@@ -321,15 +365,9 @@ impl State {
 	}
 
 	fn start(&mut self, task: TaskId) {
-		let Some(data) = self.places.tools.as_ref().map(|tools| tools.data.clone()) else {
+		if self.places.tools.is_none() {
 			return;
-		};
-		let Some((project, title)) = self.data.world.task(task).and_then(|task| {
-			let project = self.data.world.project(task.project)?;
-			Some((project.path.clone(), task.title.clone()))
-		}) else {
-			return;
-		};
+		}
 		let turn = self.places.turns + 1;
 		let Some(place) = self.place(task) else {
 			return;
@@ -339,7 +377,6 @@ impl State {
 		}
 		place.stage = Stage::Starting;
 		place.turn = turn;
-		let known = place.kept.copy.clone();
 		self.places.turns = turn;
 		self.show_desk(task, |desk| {
 			desk.now = Now::Starting;
@@ -348,34 +385,62 @@ impl State {
 		});
 		let doing = String::new();
 		self.set_state(task, TaskState::Working { doing });
+		self.raise_wall(task);
+		self.bring_agent(task);
+	}
+
+	/// Brings the copy of the task and puts its wall up, if it is not there nor coming. What waits for
+	/// it starts then.
+	fn raise_wall(&mut self, task: TaskId) {
+		let Some(data) = self.places.tools.as_ref().map(|tools| tools.data.clone()) else {
+			return;
+		};
+		let Some((project, title)) = self.data.world.task(task).and_then(|task| {
+			let project = self.data.world.project(task.project)?;
+			Some((project.path.clone(), task.title.clone()))
+		}) else {
+			return;
+		};
+		let rise = self.places.turns + 1;
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		if !matches!(place.wall, Barrier::Down) {
+			return;
+		}
+		place.wall = Barrier::Rising;
+		place.rise = rise;
+		let known = place.kept.copy.clone();
+		self.places.turns = rise;
 		let folders = Folders::new(data, task);
 		let copies = folders.copies.clone();
 		self.work(
 			"copy",
 			move || bring::copy(&project, &copies, &title, known),
-			move |state, copy| state.copied(task, turn, folders, copy),
+			move |state, copy| state.copied(task, rise, folders, copy),
 		);
 	}
 
 	fn copied(
 		&mut self,
 		task: TaskId,
-		turn: u64,
+		rise: u64,
 		folders: Folders,
 		copy: Result<WorkCopy, GitError>,
 	) {
-		if let (Ok(copy), Some(place)) = (&copy, self.places.of.get_mut(&task))
-			&& place.kept.copy.is_none()
-		{
-			// Stopped or not, the next start goes on with it.
-			place.kept.copy = Some(copy.clone());
-		}
-		let Some(place) = self.at_turn(task, turn) else {
+		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
+		if let (Ok(copy), None) = (&copy, &place.kept.copy) {
+			// Closed or not, the next start goes on with it.
+			place.kept.copy = Some(copy.clone());
+		}
+		if place.rise != rise {
+			return;
+		}
 		let copy = match copy {
 			Ok(copy) => copy,
-			Err(error) => return self.halt(task, Halt::Copy(error)),
+			Err(error) => return self.no_wall(task, Halt::Copy(error)),
 		};
 		place.kept.copy = Some(copy.clone());
 		let Some(known) = self.data.world.task(task) else {
@@ -392,17 +457,86 @@ impl State {
 			copy,
 			folders,
 		};
-		let Some(bring) = self.places.tools.as_ref().map(|tools| tools.bring) else {
+		let Some(raise) = self.places.tools.as_ref().map(|tools| tools.raise) else {
 			return;
 		};
 		self.work(
-			"agent",
-			move || bring(&job),
-			move |state, brought| state.brought(task, turn, agent, brought),
+			"wall",
+			move || raise(&job),
+			move |state, raised| state.raised(task, rise, raised),
 		);
 	}
 
-	fn brought(&mut self, task: TaskId, turn: u64, agent: Agent, brought: Result<Brought, Halt>) {
+	fn raised(&mut self, task: TaskId, rise: u64, raised: Result<Enclosure, Halt>) {
+		let place = self.places.of.get_mut(&task);
+		let Some(place) = place.filter(|place| place.rise == rise) else {
+			self.places.end(move || drop(raised));
+			return;
+		};
+		match raised {
+			Ok(wall) => {
+				place.wall = Barrier::Up(Arc::new(wall));
+				self.bring_agent(task);
+				self.run_terminals(task);
+			}
+			Err(halt) => self.no_wall(task, halt),
+		}
+	}
+
+	fn no_wall(&mut self, task: TaskId, halt: Halt) {
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		place.wall = Barrier::Down;
+		place.rise = 0;
+		let agent_waits = matches!(place.stage, Stage::Starting);
+		self.fail_terminals(task, &halt);
+		if agent_waits {
+			self.halt(task, halt);
+		}
+	}
+
+	/// Starts the agent that waits for the wall. Does nothing while it is not up.
+	fn bring_agent(&mut self, task: TaskId) {
+		let (Some(tools), Some(place)) = (&self.places.tools, self.places.of.get(&task)) else {
+			return;
+		};
+		let (Stage::Starting, Barrier::Up(wall)) = (&place.stage, &place.wall) else {
+			return;
+		};
+		let (Some(copy), Some(known)) = (&place.kept.copy, self.data.world.task(task)) else {
+			return;
+		};
+		let job = Job {
+			agent: known.agent,
+			copy: copy.clone(),
+			folders: Folders::new(tools.data.clone(), task),
+		};
+		let (bring, turn, agent) = (tools.bring, place.turn, known.agent);
+		let wall = Arc::downgrade(wall);
+		self.work(
+			"agent",
+			move || {
+				let brought = bring(&job)?;
+				// It is gone when the task was closed meanwhile.
+				let wall = wall.upgrade();
+				wall.map(|wall| brought(&wall))
+					.transpose()
+					.map_err(Halt::Wall)
+			},
+			move |state, command| match command {
+				Ok(Some(command)) => state.brought(task, turn, agent, command),
+				Ok(None) => {}
+				Err(halt) => {
+					if state.at_turn(task, turn).is_some() {
+						state.halt(task, halt);
+					}
+				}
+			},
+		);
+	}
+
+	fn brought(&mut self, task: TaskId, turn: u64, agent: Agent, command: Command) {
 		let back = self.back();
 		let conversation = self
 			.data
@@ -411,14 +545,7 @@ impl State {
 			.cloned()
 			.unwrap_or_default();
 		let Some(place) = self.at_turn(task, turn) else {
-			if let Ok(Brought { wall, .. }) = brought {
-				self.places.end(wall);
-			}
 			return;
-		};
-		let Brought { command, wall } = match brought {
-			Ok(brought) => brought,
-			Err(halt) => return self.halt(task, halt),
 		};
 		let folder = place
 			.kept
@@ -453,10 +580,7 @@ impl State {
 			},
 			move |live| back.apply(move |state| state.heard(task, turn, live)),
 		);
-		place.stage = Stage::On(Running {
-			session,
-			_wall: wall,
-		});
+		place.stage = Stage::On(session);
 	}
 
 	fn heard(&mut self, task: TaskId, turn: u64, live: Live) {
