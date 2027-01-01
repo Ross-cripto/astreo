@@ -1,4 +1,8 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
+
+use crate::Background;
 
 /// What the person chose for the whole app.
 ///
@@ -8,6 +12,9 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
 	pub appearance: Appearance,
 	pub language: Language,
+	pub background: Background,
+	/// The copy of the last photo put behind the window. Only the engine changes it.
+	pub photo: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

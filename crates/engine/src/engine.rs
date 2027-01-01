@@ -66,6 +66,10 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Put a copy of this photo behind the window.
+	TakePhoto {
+		path: PathBuf,
+	},
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -252,7 +256,11 @@ impl State {
 				agent,
 			} => self.new_task(project, &title, agent),
 			Command::CheckFolders => self.check_folders(),
-			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::SetSettings(settings) => {
+				let photo = self.settings.photo.clone();
+				self.set_settings(Settings { photo, ..settings });
+			}
+			Command::TakePhoto { path } => self.take_photo(path),
 		}
 	}
 

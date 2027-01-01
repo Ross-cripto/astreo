@@ -5,6 +5,7 @@
 //! once they are sent. Nothing here knows about the window, so the same engine can work behind a
 //! window, a phone or a test.
 
+mod background;
 mod changes;
 mod code;
 mod conversation;
@@ -19,6 +20,7 @@ mod store;
 pub mod terminal;
 mod world;
 
+pub use background::{Background, PhotoFailure};
 pub use changes::{Changes, FileChange, LineChange, Row, RowLine};
 pub use code::{CodeText, Span, Token};
 pub use conversation::{

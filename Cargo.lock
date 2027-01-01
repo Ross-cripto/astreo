@@ -329,6 +329,7 @@ dependencies = [
  "alacritty_terminal",
  "async-channel",
  "chrono",
+ "image",
  "libc",
  "polling",
  "rusqlite",

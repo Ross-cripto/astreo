@@ -207,6 +207,7 @@ fn everything_is_the_same_the_next_time() {
 	open.send(Command::SetSettings(Settings {
 		appearance: Appearance::Light,
 		language: Language::Es,
+		..Settings::default()
 	}));
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
 	let before = open.world(|world| world.tasks().count() == 2);
