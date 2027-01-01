@@ -7,6 +7,7 @@ use gpui::{App, Global};
 
 pub mod agents;
 pub mod app;
+pub mod backgrounds;
 pub mod board;
 pub mod code;
 pub mod common;

@@ -138,6 +138,10 @@ pub enum Command {
 	},
 	/// Keep looking for a newer Astreo and put it in place of this one.
 	WatchReleases(crate::release::Releases),
+	/// Put a copy of this photo behind the window.
+	TakePhoto {
+		path: PathBuf,
+	},
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -404,7 +408,11 @@ impl State {
 				self.look_for_merged();
 				self.refresh_page();
 			}
-			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::SetSettings(settings) => {
+				let photo = self.settings.photo.clone();
+				self.set_settings(Settings { photo, ..settings });
+			}
+			Command::TakePhoto { path } => self.take_photo(path),
 			Command::OpenSummary { project, period } => self.open_summary(project, period),
 			Command::OpenTasks(project) => self.open_tasks(project),
 			Command::StartTask {

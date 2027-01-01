@@ -14,7 +14,7 @@ use astreo_engine::{
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
-use crate::known_code::KnownCode;
+use crate::{backgrounds::Behind, known_code::KnownCode};
 
 /// The one place the views read from. A view subscribes to it and redraws only for the
 /// [`Changed`] that touches what it shows.
@@ -49,6 +49,8 @@ pub struct AppState {
 	pub release: Option<Arc<str>>,
 	/// What the times on screen count from. It moves on its own.
 	pub now: SystemTime,
+	/// The picture behind the window.
+	pub behind: Behind,
 }
 
 /// What the main area shows. A new screen is a variant here, a file in `screens` and its arm in
@@ -159,6 +161,8 @@ pub enum Changed {
 	Layout,
 	/// The times on screen are old.
 	Time,
+	/// What is behind the window, or the small gallery to choose it.
+	Background,
 }
 
 impl EventEmitter<Changed> for AppState {}
@@ -204,6 +208,7 @@ impl AppState {
 			closed: None,
 			release: None,
 			now: SystemTime::now(),
+			behind: Behind::default(),
 		}
 	}
 
@@ -246,6 +251,7 @@ impl AppState {
 				cx.emit(Changed::Pull(task));
 			}
 			Update::Settings(settings) => {
+				self.behind.hear_settings(&self.settings, &settings);
 				self.settings = settings;
 				cx.emit(Changed::Settings);
 			}
@@ -274,6 +280,7 @@ impl AppState {
 				cx.emit(Changed::Release);
 			}
 			Update::Failed(failure) => {
+				self.behind.hear_failure();
 				self.failure = Some(failure);
 				cx.emit(Changed::Failure);
 			}
@@ -343,6 +350,10 @@ impl AppState {
 		if let Screen::Task(task) = screen {
 			self.send(Command::OpenTask(task));
 		}
+		if screen == Screen::Backgrounds {
+			self.behind.came_from = self.screen;
+		}
+		self.show_background_menu(false, cx);
 		self.screen = screen;
 		cx.emit(Changed::Screen);
 	}
