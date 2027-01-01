@@ -6,9 +6,13 @@ use std::{
 };
 
 use chrono::{DateTime, Local};
+use serde::{Deserialize, Serialize};
 
-use super::{Day, FileStat};
-use crate::{Agent, TaskId};
+use super::{Day, Error, FileStat};
+use crate::{
+	Agent, TaskId,
+	forge::{self, PullRequest},
+};
 
 /// The day it was, where this computer is.
 pub fn day_of(time: SystemTime) -> Day {
@@ -47,7 +51,7 @@ pub struct CommitLines {
 	pub files: Vec<FileStat>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Period {
 	Week,
 	#[default]
@@ -90,6 +94,10 @@ pub struct Summary {
 	pub files: usize,
 	/// Every task that spent something, the one that spent most first.
 	pub by_task: Vec<TaskTokens>,
+	/// Some task has spent something, in this period or before.
+	pub started: bool,
+	/// Why the lines of code are not known. A folder without git is the usual one.
+	pub no_lines: Option<Error>,
 }
 
 impl Summary {
@@ -97,7 +105,7 @@ impl Summary {
 		self.tokens.iter().map(|agent| agent.tokens).sum()
 	}
 
-	/// Nothing has happened yet, and there is no chart to draw.
+	/// Nothing has happened in the period, and there is no chart to draw.
 	pub fn is_empty(&self) -> bool {
 		self.total_tokens() == 0 && self.finished == 0 && self.added == 0 && self.removed == 0
 	}
@@ -263,6 +271,10 @@ pub fn summarize(
 		removed,
 		files: files.len(),
 		by_task,
+		started: tasks
+			.iter()
+			.any(|task| task.days.iter().any(|used| used.tokens > 0)),
+		no_lines: None,
 	}
 }
 
@@ -271,13 +283,26 @@ pub fn summarize(
 pub struct TasksPage {
 	/// What each open task has changed so far.
 	pub changed: Vec<(TaskId, Lines)>,
-	/// When each finished task whose pull request was merged closes by itself.
-	pub closing: Vec<(TaskId, SystemTime)>,
-	/// The last closed ones, the latest first.
+	/// The pull request of each task that has sent one. A merged one says when its task closes by
+	/// itself: see [`forge::closes_at`].
+	pub pull_requests: Vec<(TaskId, PullRequest)>,
+	/// Why the pull requests could not be read now. Those of before stay.
+	pub no_forge: Option<forge::Error>,
+	/// Every closed one, the latest first.
 	pub closed: Vec<ClosedTask>,
-	/// How many there are in all.
-	pub closed_count: usize,
 	pub missing_keys: Vec<MissingKey>,
+	/// The branch a new task gets its copy of. None when the folder is not on one.
+	pub copies: Option<String>,
+	/// What a new task can start with, what was used last first.
+	pub models: Vec<Model>,
+}
+
+/// An agent, with the model it worked with the last time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+	pub agent: Agent,
+	/// Empty when it has not worked yet.
+	pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -293,10 +318,12 @@ pub struct ClosedTask {
 	pub agent: Agent,
 	pub how: Closing,
 	pub at: SystemTime,
-	pub lines: Lines,
+	/// None when it closed before they were counted.
+	pub lines: Option<Lines>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Closing {
 	/// Days after its pull request was merged.
 	ByItself,

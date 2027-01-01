@@ -186,7 +186,7 @@ pub fn step_button(
 		.kind(kind)
 		.height(40.)
 		.padding(20.)
-		.radius(11.);
+		.corner(11.);
 	if kind == ButtonKind::Main {
 		button.enter()
 	} else {

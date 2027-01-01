@@ -189,6 +189,102 @@ const GH_READS: &[&str] = &[
 	"token", "verify", "view", "watch",
 ];
 
+/// Programs that only read and print, whatever they are told.
+const LOOKS: &[&str] = &[
+	"[",
+	"basename",
+	"cat",
+	"cd",
+	"cmp",
+	"cut",
+	"df",
+	"diff",
+	"dirname",
+	"du",
+	"echo",
+	"egrep",
+	"false",
+	"fgrep",
+	"file",
+	"find",
+	"git",
+	"grep",
+	"head",
+	"ls",
+	"md5sum",
+	"nl",
+	"printf",
+	"pwd",
+	"readlink",
+	"realpath",
+	"rg",
+	"seq",
+	"sha256sum",
+	"shasum",
+	"sleep",
+	"stat",
+	"tac",
+	"tail",
+	"test",
+	"tr",
+	"true",
+	"type",
+	"uname",
+	"wc",
+	"which",
+	"whoami",
+];
+
+const GIT_LOOKS: &[&str] = &[
+	"blame",
+	"cat-file",
+	"describe",
+	"diff",
+	"grep",
+	"log",
+	"ls-files",
+	"ls-tree",
+	"merge-base",
+	"rev-list",
+	"rev-parse",
+	"shortlog",
+	"show",
+	"status",
+];
+
+pub(crate) fn only_look(line: &Line) -> bool {
+	line.clear
+		&& !line.sets
+		&& !line.calls.is_empty()
+		&& line.calls.iter().all(|call| {
+			let args = call.args();
+			let all_known = args.iter().all(|arg| arg.whole && !arg.glob);
+			let has = |starts: &[&str]| {
+				args.iter()
+					.any(|arg| starts.iter().any(|start| arg.text.starts_with(start)))
+			};
+			// One with a folder can be any program with that name.
+			let named = call
+				.words
+				.first()
+				.is_some_and(|word| !word.text.contains('/'));
+			let looks = named
+				&& match call.program() {
+					"find" => all_known && !has(&["-delete", "-exec", "-ok", "-fprint", "-fls"]),
+					"rg" => all_known && !has(&["--pre", "--hostname-bin"]),
+					"file" => !has(&["-C", "--compile"]),
+					"git" => {
+						let does = args.first().map(|arg| arg.text.as_str());
+						all_known
+							&& does.is_some_and(|does| GIT_LOOKS.contains(&does))
+							&& !has(&["--output", "--ext-diff", "--textconv", "-O", "--open-files"])
+					}
+					program => LOOKS.contains(&program),
+				};
+			looks && call.writes.iter().all(|file| file.is("/dev/null"))
+		})
+}
+
 struct Tracer {
 	/// Where the copy can be by now: one, or several after a change that may have failed.
 	branches: Vec<Option<String>>,

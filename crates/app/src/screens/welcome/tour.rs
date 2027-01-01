@@ -409,7 +409,7 @@ impl Tour {
 					.kind(ButtonKind::Main)
 					.height(32.)
 					.padding(14.)
-					.radius(9.)
+					.corner(9.)
 					.on_click(cx.listener(|this, _, _, cx| this.next(cx))),
 			)
 		} else {
@@ -421,7 +421,7 @@ impl Tour {
 						.kind(ButtonKind::Bare)
 						.height(32.)
 						.padding(9.)
-						.radius(9.)
+						.corner(9.)
 						.on_click(cx.listener(|this, _, _, cx| this.skip(cx))),
 				)
 				.child(

@@ -71,6 +71,18 @@ fn find_program(name: &str) -> Option<PathBuf> {
 }
 
 impl GitHub {
+	#[cfg(test)]
+	pub(crate) fn running(program: &[&Path]) -> Self {
+		Self {
+			gh: Some(program.iter().map(|part| part.into()).collect()),
+		}
+	}
+
+	/// There is a `gh` to ask. One that is installed later needs another look for it.
+	pub(crate) fn is_there(&self) -> bool {
+		self.gh.is_some()
+	}
+
 	/// The account that is signed in, or why there is none to use.
 	pub fn account(&self) -> Result<String, Error> {
 		text(&self.get("user")?, "login")

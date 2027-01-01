@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::PDF;
 use crate::{Data, Entry, TaskState};
 
 const WORDS: [(&str, &str); 34] = [
@@ -68,7 +69,7 @@ pub fn in_english(mut data: Data) -> Data {
 	data
 }
 
-/// What people read of the example without opening anything.
+/// What people read of the example without opening anything: of the conversations, the one in front.
 fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 	for project in &mut data.world.projects {
 		let project = Arc::make_mut(project);
@@ -87,7 +88,7 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 		change(&mut bot.purpose);
 		change(&mut bot.last);
 	}
-	for conversation in data.conversations.values_mut() {
+	if let Some(conversation) = data.conversations.get_mut(&PDF) {
 		for entry in &mut Arc::make_mut(conversation).entries {
 			match Arc::make_mut(entry) {
 				Entry::Person { text } | Entry::Agent { text } => change(text),
