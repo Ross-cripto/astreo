@@ -401,6 +401,17 @@ impl Profile {
 			));
 		}
 
+		// The rest of the project isn't there, as on Linux. Codex looks in it for the hooks of a worktree,
+		// and doesn't start when it's told that it may not.
+		if let Repository::Worktree(worktree) = &places.repository
+			&& worktree.common.ends_with(".git")
+			&& let Some(project) = worktree.common.parent()
+		{
+			let project = profile.parameter(project);
+			profile.add(&format!(
+				"(deny file-read* (with errno ENOENT) (subpath {project}))"
+			));
+		}
 		let xcode = xcode();
 		for place in places
 			.readable
@@ -438,6 +449,10 @@ impl Profile {
 			profile.add(&format!(
 				"(deny file-write-create file-write-unlink (literal {root}))"
 			));
+		}
+		for place in &places.sealed {
+			let place = profile.parameter(place);
+			profile.add(&format!("(deny file-write* file-link (subpath {place}))"));
 		}
 
 		match &places.repository {

@@ -43,6 +43,8 @@ fn fake_agent() {
 		log,
 		life,
 		script: script.clone(),
+		access: "agent".into(),
+		plans: "default".into(),
 	};
 	match script.as_str() {
 		"work" => play_work(&mut fake),
@@ -57,6 +59,8 @@ fn fake_agent() {
 		"quota" => play_quota(&mut fake),
 		"offline" => play_offline(&mut fake),
 		"alone" => play_alone(&mut fake),
+		"codex patch" => play_patch(&mut fake),
+		"codex compacts" => play_compacting(&mut fake),
 		"mute" => loop {
 			thread::sleep(Duration::from_secs(1));
 		},
@@ -72,6 +76,9 @@ struct Fake {
 	log: PathBuf,
 	life: usize,
 	script: String,
+	/// The two modes of Codex.
+	access: String,
+	plans: String,
 }
 
 impl Fake {
@@ -145,7 +152,7 @@ impl Fake {
 					);
 				}
 				"session/new" => {
-					let mut session = settings("default");
+					let mut session = self.settings("default");
 					session["sessionId"] = "s1".into();
 					self.reply(&message, session);
 				}
@@ -157,18 +164,48 @@ impl Fake {
 				}
 				"session/load" => {
 					play_history(self);
-					self.reply(&message, settings("default"));
+					self.reply(&message, self.settings("default"));
 				}
-				"session/resume" => self.reply(&message, settings("default")),
+				"session/resume" => self.reply(&message, self.settings("default")),
+				"_session/steering" => {
+					self.reply(&message, json!({ "outcome": "promptRequired" }));
+				}
 				"session/set_config_option" => {
-					self.reply(
-						&message,
-						settings(message["params"]["value"].as_str().unwrap()),
-					);
+					let value = message["params"]["value"].as_str().unwrap();
+					match message["params"]["configId"].as_str() {
+						Some("collaboration_mode") => self.plans = value.into(),
+						_ => self.access = value.into(),
+					}
+					self.reply(&message, self.settings(value));
 				}
 				_ => {}
 			}
 		}
+	}
+
+	fn settings(&self, mode: &str) -> Value {
+		if !self.script.starts_with("codex") {
+			let mut settings = settings(mode);
+			if self.script == "loose" {
+				let mode = &mut settings["configOptions"][0];
+				mode["currentValue"] = "bypassPermissions".into();
+				mode["options"].as_array_mut().unwrap().remove(0);
+			}
+			return settings;
+		}
+		let option = |id: &str, now: &str, values: &[&str]| {
+			let values = values.iter().map(|it| json!({ "value": it, "name": it }));
+			let values: Vec<_> = values.collect();
+			json!({ "id": id, "type": "select", "currentValue": now, "options": values })
+		};
+		let access: &[_] = match &*self.script {
+			"codex loose" => &["agent", "agent-full-access"],
+			_ => &["agent", "agent-full-access", "external-sandbox"],
+		};
+		json!({ "configOptions": [
+			option("mode", &self.access, access),
+			option("collaboration_mode", &self.plans, &["default", "plan"]),
+		]})
 	}
 }
 
@@ -405,6 +442,73 @@ fn play_alone(fake: &mut Fake) {
 	fake.says("m1", "The server is up.");
 }
 
+/// It makes room before it reads what was said, and its account ends there.
+fn play_compacting(fake: &mut Fake) {
+	let prompt = fake.wait("session/prompt");
+	fake.tell(json!({
+		"sessionUpdate": "tool_call", "toolCallId": "c1", "kind": "think",
+		"title": "Compact conversation", "status": "in_progress",
+	}));
+	fake.fail(
+		&prompt,
+		json!({ "code": -32000, "message": "Authentication required" }),
+	);
+}
+
+/// A patch with two files, one of which it deletes. A no ends the turn, and then it tries another.
+fn play_patch(fake: &mut Fake) {
+	let config = env::var("CODEX_CONFIG").unwrap();
+	let mut folder = PathBuf::new();
+	let option = |id: &str, kind: &str| json!({ "optionId": id, "name": id, "kind": kind });
+	for (call, files) in [("f1", ["a.rs", "key"]), ("f2", ["a.rs", "b.rs"])] {
+		let prompt = fake.wait("session/prompt");
+		if call == "f1" {
+			folder = prompt["params"]["prompt"][0]["text"]
+				.as_str()
+				.unwrap()
+				.into();
+		}
+		fake.says(call, &config);
+		let places = files.map(|file| json!({ "path": folder.join(file) }));
+		let diff = |file: &str, kind: &str, old: Value, new: &str| {
+			json!({
+				"type": "diff", "path": folder.join(file), "oldText": old, "newText": new,
+				"_meta": { "kind": kind },
+			})
+		};
+		fake.tell(json!({
+			"sessionUpdate": "tool_call", "toolCallId": call, "title": "Editing files",
+			"kind": "edit", "status": "in_progress", "locations": places,
+			"content": [
+				diff(files[0], "add", Value::Null, "one\n"),
+				diff(files[1], "delete", "two\n".into(), ""),
+			],
+		}));
+		fake.ask(
+			"session/request_permission",
+			json!({
+				"sessionId": "s1",
+				"toolCall": { "toolCallId": call, "title": "Edit files", "kind": "edit", "locations": places },
+				"options": [
+					option("allow_once", "allow_once"), option("allow_for_session", "allow_always"),
+					option("cancel", "reject_once"),
+				],
+			}),
+		);
+		let answer = fake.wait("");
+		let yes = answer["result"]["outcome"]["optionId"] == "allow_once";
+		let (status, reason) = if yes {
+			("completed", "end_turn")
+		} else {
+			("failed", "cancelled")
+		};
+		fake.tell(
+			json!({ "sessionUpdate": "tool_call_update", "toolCallId": call, "status": status }),
+		);
+		fake.reply(&prompt, json!({ "stopReason": reason }));
+	}
+}
+
 fn play_history(fake: &Fake) {
 	let text = |text: &str| json!({ "type": "text", "text": text });
 	fake.tell(
@@ -468,6 +572,7 @@ fn open_with(script: &str, change: impl FnOnce(&mut Start), limits: Limits) -> T
 			"--ignored",
 			"--nocapture",
 		])
+		.env("PATH", "/usr/bin:/bin")
 		.env(SCRIPT, script)
 		.env(LOG, folder.path().join("log"));
 	let (tell, pictures) = channel();
@@ -684,6 +789,100 @@ fn a_judge_answers_before_the_person() {
 	assert!(steered[0].to_string().contains("not rm -rf build"));
 	let asked = &trial.received("session/new")[0]["params"]["_meta"]["claudeCode"]["options"];
 	assert_eq!(asked["settings"]["permissions"]["ask"][0], "Bash");
+	// Nothing that the project says for Claude runs something else in its place.
+	let variables = &asked["settings"]["env"];
+	assert_eq!(variables["CLAUDE_CODE_SHELL_PREFIX"], "");
+	assert_eq!(variables["PATH"], "/usr/bin:/bin");
+	assert_eq!(asked["managedSettings"]["allowManagedHooksOnly"], true);
+	assert_eq!(asked["strictMcpConfig"], true);
+}
+
+/// Lets anything through but what touches a file with that name.
+fn not_the_key(start: &mut Start) {
+	start.agent = Agent::Codex;
+	start.judge = Some(Judge::new(|action, _| match action {
+		Action::Try(Attempt::Delete(file)) if file.ends_with("/key") => Ruling::Stop {
+			why: "not the key".into(),
+		},
+		Action::Try(Attempt::Write(_) | Attempt::Delete(_)) => Ruling::Go,
+		Action::Search(_) => Ruling::Ask,
+		other => panic!("{other:?}"),
+	}));
+}
+
+#[test]
+fn a_patch_of_codex_is_judged_whole_and_it_goes_on_after_a_no() {
+	let trial = open_with("codex patch", not_the_key, limits());
+	trial.say(trial.folder.path().to_str().unwrap());
+	// The turn ended with the no, so why it was goes at the start of another.
+	let live = trial.until(|live| live.now == WELL && steps(live).len() == 3);
+	let prompts = trial.received("session/prompt");
+	assert_eq!(prompts.len(), 2);
+	assert!(prompts[1].to_string().contains("not the key"));
+	assert_eq!(live.mode, Mode::Free);
+	let steps = steps(&live);
+	assert!(matches!(&steps[0], Step::Stopped { .. }));
+	assert!(
+		matches!(&steps[1..], [Step::Edit { path: one, .. }, Step::Edit { path: two, .. }] if one == "a.rs" && two == "b.rs")
+	);
+	let people = entries(&live)
+		.into_iter()
+		.filter(|entry| matches!(entry, Entry::Person { .. }));
+	assert_eq!(people.count(), 1);
+
+	let Entry::Agent { text } = &entries(&live)[1] else {
+		panic!("{live:#?}");
+	};
+	let config: Value = serde_json::from_str(text).unwrap();
+	assert_eq!(config["sandbox_mode"], "read-only");
+	assert_eq!(config["web_search"], "disabled");
+	let changes: Vec<_> = trial
+		.received("session/set_config_option")
+		.iter()
+		.map(|change| change["params"]["value"].clone())
+		.collect();
+	assert_eq!(changes, ["external-sandbox"]);
+}
+
+#[test]
+fn codex_plans_without_leaving_the_judge() {
+	let trial = open_with("codex", not_the_key, limits());
+	trial.until(|live| live.now == WELL);
+	for (turn, mode) in [Mode::Plan, Mode::Careful].into_iter().enumerate() {
+		trial.session.set_mode(mode);
+		trial.say("Look at it");
+		let prompts = || trial.received("session/prompt").len();
+		let live = trial.until(|live| live.now == WELL && live.unsent == 0 && prompts() > turn);
+		assert_eq!(live.mode, mode);
+	}
+	let values: Vec<_> = trial
+		.received("session/set_config_option")
+		.iter()
+		.map(|change| change["params"]["value"].clone())
+		.collect();
+	assert_eq!(values, ["external-sandbox", "plan", "default"]);
+}
+
+#[test]
+fn nobody_does_anything_when_it_would_not_ask() {
+	for (script, agent) in [("codex loose", Agent::Codex), ("loose", Agent::Claude)] {
+		let start = |start: &mut Start| {
+			not_the_key(start);
+			start.agent = agent;
+			start.boxed = true;
+		};
+		let trial = open_with(script, start, limits());
+		trial.say("Change it");
+		let live = trial.until(|live| matches!(live.now, Now::Gone { .. }));
+		assert!(matches!(
+			live.now,
+			Now::Gone {
+				trouble: Some(Trouble::NotStarted { .. })
+			}
+		));
+		assert_eq!(live.unsent, 1);
+		assert!(trial.received("session/prompt").is_empty());
+	}
 }
 
 #[test]
@@ -715,6 +914,18 @@ fn a_permission_waits_for_the_person() {
 		}
 	);
 	assert_eq!(live.conversation.open_question(), None);
+}
+
+#[test]
+fn with_a_judge_a_yes_is_for_one_time() {
+	let asks = |start: &mut Start| start.judge = Some(Judge::new(|_, _| Ruling::Ask));
+	let trial = open_with("permission", asks, limits());
+	trial.say("Install");
+	let ask = trial.until(|live| live.now == Now::Asking).ask.unwrap();
+	assert!(matches!(
+		ask.kind,
+		AskKind::Permission { choices, .. } if choices == [Choice::Yes, Choice::No]
+	));
 }
 
 #[test]
@@ -939,6 +1150,15 @@ fn a_question_of_another_day_can_be_answered() {
 		trial.received("session/prompt")[0]["params"]["prompt"][0]["text"],
 		"Which one?\n\nB"
 	);
+}
+
+#[test]
+fn what_was_said_is_not_lost_while_it_makes_room() {
+	let trial = open_with("codex compacts", not_the_key, limits());
+	trial.say("Hi");
+	let live = trial.until(|live| matches!(live.now, Now::Gone { .. }));
+	let trouble = Some(Trouble::SignedOut);
+	assert_eq!((live.now, live.unsent), (Now::Gone { trouble }, 1));
 }
 
 #[test]

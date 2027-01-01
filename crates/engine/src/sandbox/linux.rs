@@ -431,6 +431,9 @@ impl View {
 		{
 			view.show("--bind", place);
 		}
+		for place in &places.sealed {
+			view.show("--ro-bind", place);
+		}
 		match &places.repository {
 			// There is no way to say that something can't appear.
 			Repository::None => {}

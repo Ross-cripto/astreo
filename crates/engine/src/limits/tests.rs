@@ -141,6 +141,8 @@ fn a_line_that_only_looks_is_known() {
 		"git status --short; git log --oneline -5",
 		"git diff HEAD -- src/a.ts",
 		"rg -n price src",
+		"/bin/zsh -c 'git status && ls'",
+		"cd src && /usr/bin/bash -c \"head -20 a.ts\"",
 	] {
 		assert!(looks(line), "{line}");
 	}
@@ -164,6 +166,14 @@ fn a_line_that_only_looks_is_known() {
 		"ls | sh",
 		"./ls",
 		"ls &&",
+		"/bin/zsh -c 'rm a.ts'",
+		"/bin/zsh -c ''",
+		"/bin/zsh -c \"$DO\"",
+		"/bin/zsh -lc ls",
+		"/bin/zsh -c ls x.sh",
+		"./bin/zsh -c ls",
+		"/bin/zsh -c ls > a.ts",
+		"ZDOTDIR=. /bin/zsh -c ls",
 	] {
 		assert!(!looks(line), "{line}");
 	}
@@ -394,6 +404,23 @@ fn keys_are_not_read() {
 	assert_eq!(read(".env.example"), None);
 	assert_eq!(read("src/app.ts"), None);
 	assert_eq!(read("/usr/include/stdio.h"), None);
+}
+
+#[test]
+fn the_keys_of_the_person_are_not_read_by_their_whole_path() {
+	let computer = Computer::new();
+	let place = computer.place();
+	let home = std::env::home_dir().unwrap();
+	let harness = Harness::default();
+	for key in [".codex/auth.json", ".aws/config", ".config/gh/hosts.yml"] {
+		let key = home.join(key);
+		let line = format!("cat '{}'", key.display());
+		assert_eq!(act(&place, &line), Some(Act::Stop), "{line}");
+		let read = Attempt::Read(key.to_string_lossy().into_owned());
+		assert_eq!(harness.judge(&place, &read).act(), Some(Act::Stop));
+	}
+	let public = home.join(".ssh/known_hosts");
+	assert_eq!(act(&place, &format!("cat '{}'", public.display())), None);
 }
 
 #[test]

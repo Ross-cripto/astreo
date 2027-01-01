@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+	env,
+	path::{Path, PathBuf},
+};
 
 use super::{
 	Act, Attempt, BranchUse, Branches, Deed, GuardrailId, Hit, Limit, PathUse, Place, SecretKind,
@@ -188,6 +191,8 @@ impl Seen {
 struct Real {
 	place: Place,
 	writable: Vec<PathBuf>,
+	/// What `~/` is in a limit: the home of the task, and the one of the person by its whole path.
+	homes: Vec<PathBuf>,
 }
 
 impl Real {
@@ -200,6 +205,10 @@ impl Real {
 		};
 		Self {
 			writable: place.writable.iter().map(|path| path::real(path)).collect(),
+			homes: std::iter::once(place.home.clone())
+				.chain(env::home_dir().filter(|home| home.is_absolute()))
+				.map(|home| path::real(&home))
+				.collect(),
 			place: Place {
 				copy: copy.components().collect(),
 				folder: folder.components().collect(),
@@ -253,8 +262,15 @@ impl Real {
 				let named = |rules: &[String], tree: bool| {
 					rules
 						.iter()
-						.filter_map(|rule| {
-							path::Rule::new(rule, &self.place.copy, &self.place.home)
+						.flat_map(|rule| {
+							let homes = if rule.starts_with("~/") {
+								self.homes.len()
+							} else {
+								1
+							};
+							self.homes[..homes].iter().filter_map(move |home| {
+								path::Rule::new(rule, &self.place.copy, home)
+							})
 						})
 						.any(|rule| rule.names(path, tree) || rule.names(&real, tree))
 				};
@@ -348,9 +364,13 @@ impl Real {
 				with_slashes(inside)
 			};
 		}
-		match path.strip_prefix(&self.place.home) {
-			Ok(inside) => format!("~/{}", with_slashes(inside)),
-			Err(_) => with_slashes(path),
+		match self
+			.homes
+			.iter()
+			.find_map(|home| path.strip_prefix(home).ok())
+		{
+			Some(inside) => format!("~/{}", with_slashes(inside)),
+			None => with_slashes(path),
 		}
 	}
 }

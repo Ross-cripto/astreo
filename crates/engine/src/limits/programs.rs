@@ -252,11 +252,34 @@ const GIT_LOOKS: &[&str] = &[
 	"status",
 ];
 
+/// Where the shells of the system are, which no task can write.
+const SHELLS: &[&str] = &[
+	"/bin/",
+	"/usr/bin/",
+	"/usr/local/bin/",
+	"/opt/homebrew/bin/",
+	"/run/current-system/sw/bin/",
+];
+
+/// `/bin/zsh -c "…"`, as Codex runs everything. What it runs is beside it in the line.
+fn wraps(call: &Call) -> bool {
+	let [shell, command, _] = call.words.as_slice() else {
+		return false;
+	};
+	let name = SHELLS
+		.iter()
+		.find_map(|folder| shell.text.strip_prefix(folder));
+	name.is_some_and(|name| ["bash", "sh", "zsh"].contains(&name))
+		&& command.is("-c")
+		&& call.writes.is_empty()
+}
+
 pub(crate) fn only_look(line: &Line) -> bool {
+	let does: Vec<_> = line.calls.iter().filter(|call| !wraps(call)).collect();
 	line.clear
 		&& !line.sets
-		&& !line.calls.is_empty()
-		&& line.calls.iter().all(|call| {
+		&& !does.is_empty()
+		&& does.into_iter().all(|call| {
 			let args = call.args();
 			let all_known = args.iter().all(|arg| arg.whole && !arg.glob);
 			let has = |starts: &[&str]| {

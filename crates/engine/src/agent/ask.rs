@@ -238,6 +238,15 @@ impl Asked {
 		matches!(&self.what, What::Permission(permission) if permission.plan.is_some())
 	}
 
+	/// Leaves out the answers that hold for the next times: each of those is judged too.
+	pub fn only_once(&mut self) {
+		if let What::Permission(permission) = &mut self.what {
+			permission
+				.options
+				.retain(|(_, choice)| matches!(choice, Choice::Yes | Choice::No));
+		}
+	}
+
 	pub fn is_permission(&self) -> bool {
 		matches!(&self.what, What::Permission(_))
 	}

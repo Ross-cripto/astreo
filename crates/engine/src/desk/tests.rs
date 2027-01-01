@@ -42,6 +42,7 @@ const AGENT: &str = r#"
 id() { printf '%s' "$1" | sed 's/.*"id":\([0-9]*\).*/\1/'; }
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$(id "$1")" "$2"; }
 update() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":%s}}\n' "$1"; }
+session='{"sessionId":"s1","configOptions":[{"id":"mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"default"}]}]}'
 while IFS= read -r line; do
 	printf '%s\n' "$line" >> "$ACCOUNT/asked"
 	case "$line" in
@@ -49,8 +50,9 @@ while IFS= read -r line; do
 		*'"method":"session/new"'*) if [ -e "$ACCOUNT/out" ]; then
 			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$(id "$line")"
 		else
-			reply "$line" '{"sessionId":"s1"}'
+			reply "$line" "$session"
 		fi ;;
+		*'"method":"session/resume"'*) reply "$line" "$session" ;;
 		*'"method":"session/prompt"'*'RUN '*)
 			run=$(printf '%s' "$line" | sed 's/.*RUN \([^"]*\)".*/\1/')
 			printf '{"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"run","kind":"execute","rawInput":{"command":"%s"}},"options":[{"optionId":"yes","name":"yes","kind":"allow_once"},{"optionId":"no","name":"no","kind":"reject_once"}]}}\n' "$run"
