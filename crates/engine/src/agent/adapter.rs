@@ -60,7 +60,10 @@ impl Adapter {
 			_ => command
 				.env("CLAUDE_CODE_EXECUTABLE", &self.agent.program)
 				// Without it the thoughts come empty, and there is nothing to say while it thinks.
-				.env("CLAUDE_CODE_THINKING_DISPLAY", "summarized"),
+				.env("CLAUDE_CODE_THINKING_DISPLAY", "summarized")
+				// Otherwise a `cd` holds for the next commands, and who judges them would look for
+				// their files in another folder.
+				.env("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1"),
 		};
 		// Astreo can be opened from a terminal of Claude Code, which refuses to start inside itself.
 		for inherited in [

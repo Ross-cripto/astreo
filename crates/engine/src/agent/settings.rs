@@ -119,8 +119,16 @@ impl Settings {
 			.any(|setting| setting.id == MODE && setting.now == codex::ASKS)
 	}
 
+	/// Claude has no way of working in which it does without asking what it was not told to ask.
+	pub fn claude_asks(&self) -> bool {
+		let asks = |setting: &Setting| ["default", "plan"].contains(&&*setting.now);
+		self.0
+			.iter()
+			.any(|setting| setting.id == MODE && asks(setting))
+	}
+
 	/// `before` is the one that was wanted, for when the agent has only one way for several.
-	pub fn mode(&self, agent: Agent, boxed: bool, before: Mode) -> Option<Mode> {
+	pub fn mode(&self, agent: Agent, boxed: bool, judged: bool, before: Mode) -> Option<Mode> {
 		let now = |id| {
 			self.0
 				.iter()
@@ -133,7 +141,7 @@ impl Settings {
 		};
 		Some(match now(MODE)? {
 			_ if plans => Mode::Plan,
-			codex::ASKS if before == Mode::Free && boxed => Mode::Free,
+			codex::ASKS | "default" if judged && boxed && before == Mode::Free => Mode::Free,
 			"bypassPermissions" | "auto" | "acceptEdits" | "agent" | "agent-full-access"
 				if boxed =>
 			{
@@ -152,9 +160,11 @@ impl Change {
 	pub fn mode(agent: Agent, mode: Mode, boxed: bool, judged: bool) -> Vec<Self> {
 		if agent != Agent::Codex {
 			let values: &[&str] = match mode {
+				Mode::Plan => &["plan"],
+				// It asks for everything, and who judges it knows the mode too.
+				_ if judged => &["default"],
 				Mode::Free => &["bypassPermissions", "auto", "acceptEdits"],
 				Mode::Careful => &["default"],
-				Mode::Plan => &["plan"],
 			};
 			return vec![Self::new(MODE, values)];
 		}
@@ -192,20 +202,92 @@ pub(super) fn claude_meta(boxed: bool, judged: bool) -> Option<Map<String, Value
 		settings.insert("sandbox".into(), json!({ "enabled": false }));
 	}
 	if judged {
-		// A rule to ask is above every mode, also the one that skips all permissions.
-		settings.insert("permissions".into(), json!({ "ask": JUDGED }));
+		settings.extend(claude_asks());
 	}
 	if settings.is_empty() {
 		return None;
 	}
-	let meta = json!({ "claudeCode": { "options": { "settings": settings } } });
+	let mut options = json!({ "settings": settings });
+	if judged {
+		// What the project or the agent itself writes in its settings is under this.
+		options["managedSettings"] = json!({
+			"allowManagedHooksOnly": true,
+			"allowManagedPermissionRulesOnly": true,
+			"disableSkillShellExecution": true,
+			"permissions": permissions(),
+			"strictKnownMarketplaces": [],
+		});
+		options["strictMcpConfig"] = true.into();
+		options["disallowedTools"] = json!(UNJUDGED);
+	}
+	let meta = json!({ "claudeCode": { "options": options } });
 	meta.as_object().cloned()
 }
+
+/// A rule to ask is above every other rule and every mode.
+fn permissions() -> Value {
+	json!({
+		"ask": JUDGED,
+		"disableAutoMode": "disable",
+		"disableBypassPermissionsMode": "disable",
+	})
+}
+
+/// Also said here, because a company with settings of its own for Claude Code leaves out the others.
+fn claude_asks() -> Map<String, Value> {
+	let mut settings = Map::new();
+	settings.insert("permissions".into(), permissions());
+	settings.insert("disableSkillShellExecution".into(), true.into());
+	settings.insert("disableClaudeAiConnectors".into(), true.into());
+	// It would be in the folder that all the tasks share.
+	settings.insert("autoMemoryEnabled".into(), false.into());
+	// Programs that the settings of a project can name, and that nobody would hear of.
+	for helper in HELPERS {
+		settings.insert((*helper).into(), "".into());
+	}
+	let env = VARIABLES.iter().map(|name| ((*name).into(), "".into()));
+	settings.insert("env".into(), Value::Object(env.collect()));
+	settings
+}
+
+const HELPERS: &[&str] = &[
+	"apiKeyHelper",
+	"awsAuthRefresh",
+	"awsCredentialExport",
+	"customHeadersHelper",
+	"gcpAuthRefresh",
+	"otelHeadersHelper",
+	"proxyAuthHelper",
+];
+
+/// With these in the settings of a project, a command is not the one that was judged.
+const VARIABLES: &[&str] = &[
+	"BASH_ENV",
+	"CLAUDE_CODE_SHELL",
+	"CLAUDE_CODE_SHELL_PREFIX",
+	"CLAUDE_ENV_FILE",
+	"DYLD_INSERT_LIBRARIES",
+	"ENV",
+	"LD_PRELOAD",
+];
+
+/// Tools of Claude that take it out of the copy, or make it work when nobody asked it to.
+const UNJUDGED: &[&str] = &[
+	"CronCreate",
+	"EnterWorktree",
+	"ExitWorktree",
+	"PushNotification",
+	"RemoteTrigger",
+	"ScheduleWakeup",
+];
 
 /// Claude's tools that do something a [`Judge`](super::Judge) has to hear of first.
 pub(super) const JUDGED: &[&str] = &[
 	"Bash",
 	"Edit",
+	"Glob",
+	"Grep",
+	"Monitor",
 	"NotebookEdit",
 	"Read",
 	"WebFetch",
@@ -234,7 +316,7 @@ mod tests {
 
 	#[test]
 	fn a_mode_that_is_not_there_gives_way_to_the_next() {
-		let free = &Change::mode(Agent::Claude, Mode::Free, true, true)[0];
+		let free = &Change::mode(Agent::Claude, Mode::Free, true, false)[0];
 		let left = settings("default", &["default", "auto", "acceptEdits"]).left(free);
 		assert_eq!(
 			left,
@@ -250,11 +332,11 @@ mod tests {
 	fn without_a_box_it_is_never_free() {
 		let settings = settings("auto", &["auto"]);
 		assert_eq!(
-			settings.mode(Agent::Claude, true, Mode::Plan),
+			settings.mode(Agent::Claude, true, false, Mode::Plan),
 			Some(Mode::Free)
 		);
 		assert_eq!(
-			settings.mode(Agent::Claude, false, Mode::Free),
+			settings.mode(Agent::Claude, false, true, Mode::Free),
 			Some(Mode::Careful)
 		);
 	}
@@ -271,7 +353,7 @@ mod tests {
 			} else {
 				Mode::Careful
 			};
-			assert_eq!(settings.mode(Agent::Codex, true, mode), Some(same));
+			assert_eq!(settings.mode(Agent::Codex, true, true, mode), Some(same));
 		}
 		assert!(!settings("agent-full-access", &[codex::ASKS]).codex_asks());
 	}

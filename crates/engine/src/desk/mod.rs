@@ -31,8 +31,8 @@ use crate::{
 	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, StoreError,
 	Task, TaskId, TaskState, Ticks, Update, Watching, WorkCopy,
 	agent::{
-		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
-		Spent, Start, Trouble,
+		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
+		Session, Spent, Start, Trouble,
 	},
 	engine::State,
 	sandbox::{Enclosure, WallError},
@@ -639,7 +639,8 @@ impl State {
 			return;
 		};
 		let private = Folders::new(at.data.clone(), task).private;
-		let mut scene = Scene::new(project, &at.copy, &private);
+		let plans = Account::of(agent, &at.data).plans();
+		let mut scene = Scene::new(project, &at.copy, &private).plans_in(plans);
 		scene.place.writable.push(wall.temporary().to_owned());
 		place.guard.change(|rules| rules.harness = harness);
 		let adds = move || {

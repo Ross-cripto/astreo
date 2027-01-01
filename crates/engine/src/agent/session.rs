@@ -773,7 +773,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let Some(link) = &self.link else { return };
 		let asked = match method {
 			"session/request_permission" => {
-				let free = self.start.boxed;
+				let free = self.start.boxed && self.start.judge.is_none();
 				Asked::permission(id.clone(), params, free)
 			}
 			"elicitation/create" => Asked::form(id.clone(), &params),
@@ -791,6 +791,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				agent: self.start.agent,
 				folder: &self.start.folder,
 				call: &permission.call,
+				tool: self.story.tool(&permission.call.tool_call_id.0),
 				erases: self.story.erases(&permission.call.tool_call_id.0),
 			};
 			let ruling = self
@@ -907,9 +908,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	/// It would do things without asking, and nobody would judge them.
 	fn is_loose(&self) -> bool {
-		self.start.agent == Agent::Codex
-			&& self.start.judge.is_some()
-			&& !self.settings.codex_asks()
+		let asks = match self.start.agent {
+			Agent::Codex => self.settings.codex_asks(),
+			_ => self.settings.claude_asks(),
+		};
+		self.start.judge.is_some() && !asks
 	}
 
 	fn is_changing(&self) -> bool {
@@ -967,7 +970,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let Start {
 			agent, mode, boxed, ..
 		} = self.start;
-		if let Some(mode) = self.settings.mode(agent, boxed, mode) {
+		let judged = self.start.judge.is_some();
+		if let Some(mode) = self.settings.mode(agent, boxed, judged, mode) {
 			self.start.mode = mode;
 		}
 	}

@@ -71,15 +71,21 @@ pub(super) struct Wanted<'a> {
 	/// Where the agent works.
 	pub folder: &'a Path,
 	pub call: &'a ToolCallUpdate,
+	/// How the agent names the tool, when it has told.
+	pub tool: &'a str,
 	/// The files that it would delete.
 	pub erases: &'a [PathBuf],
 }
+
+/// Tools of Claude that do nothing by themselves: what they start asks for each thing it does.
+const STARTS: &[&str] = &["Agent", "EnterPlanMode", "Skill", "Workflow"];
 
 impl Wanted<'_> {
 	/// All that it would do, and whether there is nothing else.
 	fn read(&self) -> (Vec<Action>, bool) {
 		match self.agent {
 			Agent::Codex => self.read_codex(),
+			_ if STARTS.contains(&self.tool) => (Vec::new(), true),
 			_ => match self.read_claude() {
 				Some(action) => (vec![action], true),
 				None => (Vec::new(), false),
@@ -90,9 +96,7 @@ impl Wanted<'_> {
 	fn read_claude(&self) -> Option<Action> {
 		let fields = &self.call.fields;
 		// A tool of others can have an input with the same words and do anything with it.
-		let meta = self.call.meta.as_ref();
-		let tool = meta.and_then(|meta| meta.get("claudeCode")?.get("toolName")?.as_str());
-		if tool.is_some_and(|tool| !JUDGED.contains(&tool)) {
+		if !self.tool.is_empty() && !JUDGED.contains(&self.tool) {
 			return None;
 		}
 		let input = fields.raw_input.as_ref()?;
@@ -109,6 +113,10 @@ impl Wanted<'_> {
 			} else {
 				Attempt::Read(file)
 			}));
+		}
+		if ["Glob", "Grep"].contains(&self.tool) {
+			let place = word("path").unwrap_or_else(|| ".".into());
+			return Some(Action::Try(Attempt::Read(place)));
 		}
 		if let Some(url) = word("url") {
 			return Some(Action::Try(Attempt::Reach { url, sends: false }));
@@ -183,7 +191,8 @@ mod tests {
 		Wanted {
 			agent,
 			folder: Path::new("/work/copy"),
-			call: &serde_json::from_value(call).unwrap(),
+			tool: call["name"].as_str().unwrap_or_default(),
+			call: &serde_json::from_value(call.clone()).unwrap(),
 			erases: &erases,
 		}
 		.read()
@@ -247,13 +256,23 @@ mod tests {
 
 	#[test]
 	fn a_tool_of_others_does_not_pass_for_one_of_claude() {
-		let ask = |tool: &str| {
-			let meta = json!({ "claudeCode": { "toolName": tool } });
-			let call = json!({ "rawInput": { "command": "ls" }, "_meta": meta });
-			read(Agent::Claude, call, &[])
+		let ask = |tool: &str, input: Value| {
+			read(
+				Agent::Claude,
+				json!({ "name": tool, "rawInput": input }),
+				&[],
+			)
 		};
-		assert_eq!(ask("Bash"), (vec![run("ls")], true));
-		assert_eq!(ask("mcp__other__run"), (Vec::new(), false));
+		let line = json!({ "command": "ls" });
+		assert_eq!(ask("Bash", line.clone()), (vec![run("ls")], true));
+		assert_eq!(ask("Monitor", line.clone()), (vec![run("ls")], true));
+		assert_eq!(ask("mcp__other__run", line), (Vec::new(), false));
+		assert_eq!(
+			ask("Skill", json!({ "skill": "tests" })),
+			(Vec::new(), true)
+		);
+		let all = Action::Try(Attempt::Read(".".into()));
+		assert_eq!(ask("Grep", json!({ "pattern": "key" })), (vec![all], true));
 	}
 
 	#[test]
@@ -271,6 +290,7 @@ mod tests {
 				agent: Agent::Codex,
 				folder: Path::new("/work"),
 				call: &serde_json::from_value(call).unwrap(),
+				tool: "",
 				erases: &[],
 			};
 			judge.rule(&wanted, Mode::Free)

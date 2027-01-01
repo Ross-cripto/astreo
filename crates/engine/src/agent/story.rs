@@ -294,6 +294,11 @@ impl Story {
 		}
 	}
 
+	/// How the agent names the tool of a call, if it does.
+	pub fn tool(&self, call: &str) -> &str {
+		self.calls.get(call).map_or("", |call| &call.name)
+	}
+
 	/// The files that a call deletes, or will.
 	pub fn erases(&self, call: &str) -> &[PathBuf] {
 		self.calls.get(call).map_or(&[], |call| &call.erases)

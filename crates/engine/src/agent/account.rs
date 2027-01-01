@@ -57,6 +57,11 @@ impl Account {
 		(name, &self.folder)
 	}
 
+	/// Where it writes the plan that it shows to the person, when that is a file.
+	pub fn plans(&self) -> Option<PathBuf> {
+		(self.agent == Agent::Claude).then(|| self.folder.join("plans"))
+	}
+
 	/// Leaves the agent without settings of its own there, only the ones of Astreo, and gives what
 	/// nobody inside a wall can be let change. An agent that writes its own settings has no limits,
 	/// and what it writes there would also hold for the other tasks and for the sign-in, which runs
