@@ -6,6 +6,8 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
+mod home;
+
 use astreo_engine::sample;
 use astreo_ui::{Appearance, ShownHint};
 use gpui::{App, AppContext, Entity, Global, Window};
@@ -30,7 +32,7 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task()].into_iter().flatten().collect()
+	[task(), home::boards()].into_iter().flatten().collect()
 }
 
 fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App)) -> Board {
