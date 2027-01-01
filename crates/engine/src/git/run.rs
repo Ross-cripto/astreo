@@ -1,0 +1,508 @@
+//! The `git` program, run so that the project cannot make it run anything else.
+//!
+//! A repository has places for commands that git runs by itself: hooks, filters, drivers of diffs
+//! and merges, signers, helpers. An agent can write them, and with them leave its sandbox through
+//! us. So hooks are off, and each command a project configures is replaced by the one the person
+//! has configured for all of theirs, or by none.
+
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	ffi::{OsStr, OsString},
+	fs,
+	io::{self, BufRead, BufReader, Read, Write},
+	os::unix::{ffi::OsStringExt, fs::MetadataExt},
+	path::{Path, PathBuf},
+	process::{Command, Output, Stdio},
+	sync::{Arc, Mutex, OnceLock, PoisonError},
+	thread,
+};
+
+use super::GitError;
+
+/// What git is told in each run, whatever the project or the person say.
+const ALWAYS: &[(&str, &str)] = &[
+	("core.hooksPath", "/dev/null"),
+	("core.fsmonitor", "false"),
+	("core.untrackedCache", "false"),
+	("core.safecrlf", "false"),
+	("gc.auto", "0"),
+	("maintenance.auto", "false"),
+	("log.showSignature", "false"),
+	("submodule.recurse", "false"),
+	("diff.ignoreSubmodules", "dirty"),
+	("diff.autoRefreshIndex", "true"),
+	("checkout.workers", "0"),
+];
+
+/// The commands of Git LFS. They run a program of the person's, which a project often configures.
+const KNOWN_FILTERS: &[&str] = &[
+	"git-lfs clean -- %f",
+	"git-lfs smudge -- %f",
+	"git-lfs filter-process",
+];
+
+/// Where programs are that a window does not find, because it was not opened from a terminal.
+const MORE_PROGRAMS: &str = "/opt/homebrew/bin:/usr/local/bin";
+
+/// Git in one folder, with what it has to know about its repository.
+#[derive(Clone)]
+pub(super) struct Git {
+	folder: PathBuf,
+	places: Vec<(&'static str, PathBuf)>,
+	config: Arc<Config>,
+}
+
+/// The files where a project configures git, and what is said to git to undo what they can run.
+struct Config {
+	files: Vec<PathBuf>,
+	known: Mutex<Option<(Vec<Option<Stamp>>, Settings)>>,
+}
+
+type Settings = Vec<(OsString, OsString)>;
+
+/// Tells one state of a file from another without reading it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Stamp {
+	size: u64,
+	modified: (i64, i64),
+	changed: (i64, i64),
+	inode: u64,
+	pub(super) mode: u32,
+}
+
+impl Stamp {
+	pub(super) fn of(metadata: &fs::Metadata) -> Self {
+		Self {
+			size: metadata.len(),
+			modified: (metadata.mtime(), metadata.mtime_nsec()),
+			changed: (metadata.ctime(), metadata.ctime_nsec()),
+			inode: metadata.ino(),
+			mode: metadata.mode(),
+		}
+	}
+
+	pub(super) fn read(path: &Path) -> Option<Self> {
+		fs::symlink_metadata(path)
+			.ok()
+			.map(|metadata| Self::of(&metadata))
+	}
+
+	/// When it last changed, in seconds and what is left in nanoseconds.
+	pub(super) fn last_change(&self) -> (i64, i64) {
+		self.modified.max(self.changed)
+	}
+}
+
+/// What git has under a name, or why it is not here.
+pub(super) enum Object {
+	Bytes(Vec<u8>),
+	TooLarge,
+	Missing,
+}
+
+impl Git {
+	pub(super) fn new(folder: &Path) -> Self {
+		Self {
+			folder: folder.to_owned(),
+			places: Vec::new(),
+			config: Arc::new(Config {
+				files: Vec::new(),
+				known: Mutex::new(None),
+			}),
+		}
+	}
+
+	/// The same when it is known where the repository is: `common`, and `own` for what each working
+	/// folder has apart.
+	pub(super) fn of_repository(folder: &Path, common: &Path, own: &Path) -> Self {
+		Self {
+			folder: folder.to_owned(),
+			places: Vec::new(),
+			config: Arc::new(Config {
+				files: vec![
+					common.join("config"),
+					common.join("config.worktree"),
+					own.join("config.worktree"),
+				],
+				known: Mutex::new(None),
+			}),
+		}
+	}
+
+	/// Git in the folder of a copy. It does not look for the repository, because what says in a copy
+	/// where it is can be written by an agent.
+	pub(super) fn of_copy(root: &Path, common: &Path, own: &Path) -> Self {
+		Self {
+			places: vec![
+				("GIT_DIR", own.to_owned()),
+				("GIT_COMMON_DIR", common.to_owned()),
+				("GIT_WORK_TREE", root.to_owned()),
+			],
+			..Self::of_repository(root, common, own)
+		}
+	}
+
+	/// The same with another index, to not touch the one the agent uses.
+	pub(super) fn with_index(&self, index: &Path) -> Self {
+		let mut git = self.clone();
+		git.places.push(("GIT_INDEX_FILE", index.to_owned()));
+		git
+	}
+
+	pub(super) fn in_folder(mut self, folder: &Path) -> Self {
+		self.folder = folder.to_owned();
+		self
+	}
+
+	pub(super) fn command<A: AsRef<OsStr>>(
+		&self,
+		arguments: impl IntoIterator<Item = A>,
+	) -> Result<Command, GitError> {
+		let mut command = self.bare_command()?;
+		let theirs = self.config.settings(self)?;
+		let always = ALWAYS
+			.iter()
+			.map(|(key, value)| (OsString::from(key), OsString::from(value)));
+		let settings: Vec<_> = always.chain(theirs).collect();
+		command.env("GIT_CONFIG_COUNT", settings.len().to_string());
+		for (at, (key, value)) in settings.into_iter().enumerate() {
+			command.env(format!("GIT_CONFIG_KEY_{at}"), key);
+			command.env(format!("GIT_CONFIG_VALUE_{at}"), value);
+		}
+		command.args(arguments);
+		Ok(command)
+	}
+
+	fn bare_command(&self) -> Result<Command, GitError> {
+		let mut command = Command::new(program()?);
+		command.current_dir(&self.folder);
+		clean(&mut command);
+		for (name, place) in &self.places {
+			command.env(name, place);
+		}
+		Ok(command)
+	}
+
+	pub(super) fn run<A: AsRef<OsStr>>(
+		&self,
+		arguments: impl IntoIterator<Item = A>,
+	) -> Result<Vec<u8>, GitError> {
+		self.finish(self.command(arguments)?, &[])
+	}
+
+	/// A run that says one line, without what ends it.
+	pub(super) fn line<A: AsRef<OsStr>>(
+		&self,
+		arguments: impl IntoIterator<Item = A>,
+	) -> Result<String, GitError> {
+		Ok(first_line(&self.run(arguments)?))
+	}
+
+	/// A question: git says no with an exit code and no more.
+	pub(super) fn ask<A: AsRef<OsStr>>(
+		&self,
+		arguments: impl IntoIterator<Item = A>,
+	) -> Result<Option<String>, GitError> {
+		let output = self.output(self.command(arguments)?, &[])?;
+		Ok(output.status.success().then(|| first_line(&output.stdout)))
+	}
+
+	pub(super) fn finish(&self, command: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
+		let output = self.output(command, input)?;
+		if output.status.success() {
+			Ok(output.stdout)
+		} else {
+			Err(GitError::from_git(&output.stderr))
+		}
+	}
+
+	pub(super) fn output(&self, mut command: Command, input: &[u8]) -> Result<Output, GitError> {
+		command.stdout(Stdio::piped()).stderr(Stdio::piped());
+		command.stdin(if input.is_empty() {
+			Stdio::null()
+		} else {
+			Stdio::piped()
+		});
+		let mut child = command.spawn().map_err(|error| self.not_started(error))?;
+		let stdin = child.stdin.take();
+		thread::scope(|scope| {
+			// Both at once: git writes before it has read all.
+			scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
+			child.wait_with_output()
+		})
+		.map_err(|error| GitError::Failed(error.to_string()))
+	}
+
+	fn not_started(&self, error: io::Error) -> GitError {
+		match error.kind() {
+			io::ErrorKind::NotFound if self.folder.is_dir() => GitError::NoGit,
+			io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => GitError::Gone,
+			_ => GitError::Failed(error.to_string()),
+		}
+	}
+
+	/// Reads many objects at once, in order. None of more than `largest` bytes is kept.
+	pub(super) fn objects(&self, names: &[String], largest: u64) -> Result<Vec<Object>, GitError> {
+		if names.is_empty() {
+			return Ok(Vec::new());
+		}
+		let mut command = self.command(["cat-file", "--batch"])?;
+		command.stdin(Stdio::piped()).stdout(Stdio::piped());
+		command.stderr(Stdio::null());
+		let mut child = command.spawn().map_err(|error| self.not_started(error))?;
+		let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+		let input = names.join("\n") + "\n";
+		let objects = thread::scope(|scope| {
+			scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input.as_bytes())));
+			// It closes here when something is wrong, and that ends the thread that writes.
+			let mut stdout = BufReader::new(stdout.ok_or(io::ErrorKind::BrokenPipe)?);
+			names
+				.iter()
+				.map(|_| read_object(&mut stdout, largest))
+				.collect::<io::Result<Vec<_>>>()
+		});
+		_ = child.wait();
+		objects.map_err(|error| GitError::Failed(error.to_string()))
+	}
+}
+
+/// One answer of `cat-file --batch`: `<name> <kind> <size>`, the bytes and the end of a line.
+fn read_object(from: &mut impl BufRead, largest: u64) -> io::Result<Object> {
+	let mut head = String::new();
+	if from.read_line(&mut head)? == 0 {
+		return Err(io::ErrorKind::UnexpectedEof.into());
+	}
+	let Some(size) = head.trim_end().split(' ').nth(2) else {
+		return Ok(Object::Missing);
+	};
+	let size: u64 = size.parse().map_err(io::Error::other)?;
+	let mut content = from.take(size + 1);
+	if size > largest {
+		io::copy(&mut content, &mut io::sink())?;
+		return Ok(Object::TooLarge);
+	}
+	let mut bytes = Vec::with_capacity(size as usize + 1);
+	content.read_to_end(&mut bytes)?;
+	bytes.truncate(size as usize);
+	Ok(Object::Bytes(bytes))
+}
+
+fn first_line(bytes: &[u8]) -> String {
+	let line = bytes.split(|byte| *byte == b'\n').next();
+	String::from_utf8_lossy(line.unwrap_or_default()).into_owned()
+}
+
+/// Nothing of the place Astreo was opened from says which repository this is or what git runs.
+fn clean(command: &mut Command) {
+	for (name, _) in std::env::vars_os() {
+		let text = name.to_string_lossy();
+		let is_own = text.starts_with("GIT_AUTHOR_")
+			|| text.starts_with("GIT_COMMITTER_")
+			|| matches!(
+				&*text,
+				"GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM" | "GIT_CONFIG_NOSYSTEM"
+			);
+		if text.starts_with("GIT_") && !is_own {
+			command.env_remove(name);
+		}
+	}
+	let mut programs = std::env::var_os("PATH").unwrap_or_default();
+	if !programs.is_empty() {
+		programs.push(":");
+	}
+	programs.push(MORE_PROGRAMS);
+	command
+		.env("PATH", programs)
+		.env("LC_ALL", "C")
+		.env("GIT_OPTIONAL_LOCKS", "0")
+		.env("GIT_LITERAL_PATHSPECS", "1")
+		.env("GIT_TERMINAL_PROMPT", "0")
+		// A repository without all its objects would ask for them through a command of its own.
+		.env("GIT_NO_LAZY_FETCH", "1")
+		.env("GIT_ALLOW_PROTOCOL", "none");
+	// The tests say the same whatever the person who runs them has configured.
+	#[cfg(test)]
+	command
+		.env("GIT_CONFIG_GLOBAL", "/dev/null")
+		.env("GIT_CONFIG_NOSYSTEM", "1");
+}
+
+/// The program that is behind `git`. In macOS, `/usr/bin/git` looks for it each time, which takes
+/// longer than most of what is asked.
+fn program() -> Result<&'static Path, GitError> {
+	static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+	if let Some(program) = PROGRAM.get() {
+		return Ok(program);
+	}
+	let mut command = Command::new("git");
+	command.arg("--exec-path").stdin(Stdio::null());
+	clean(&mut command);
+	let output = command.output().map_err(|_| GitError::NoGit)?;
+	if !output.status.success() {
+		// Without the developer tools, macOS has a `git` that only asks to install them.
+		return Err(GitError::NoGit);
+	}
+	let program = PathBuf::from(first_line(&output.stdout)).join("git");
+	let program = if program.is_file() {
+		program
+	} else {
+		PathBuf::from("git")
+	};
+	Ok(PROGRAM.get_or_init(|| program))
+}
+
+impl Config {
+	/// What undoes the commands of the project. It is read again when the project's files change.
+	fn settings(&self, git: &Git) -> Result<Settings, GitError> {
+		let stamps: Vec<_> = self.files.iter().map(|file| Stamp::read(file)).collect();
+		let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+		if let Some((of, settings)) = &*known
+			&& *of == stamps
+		{
+			return Ok(settings.clone());
+		}
+		let mut command = git.bare_command()?;
+		command.args(["config", "--list", "-z", "--show-scope"]);
+		let output = git.output(command, &[])?;
+		if !output.status.success() {
+			return Err(GitError::from_git(&output.stderr));
+		}
+		let (settings, includes) = undo(&output.stdout);
+		// Nothing says when a file that is included changes.
+		*known = (!includes && !self.files.is_empty()).then(|| (stamps, settings.clone()));
+		Ok(settings)
+	}
+}
+
+/// What to say to git so that a configuration runs nothing of the project's, and whether it has parts
+/// in other files.
+fn undo(listing: &[u8]) -> (Settings, bool) {
+	let mut own: BTreeMap<&[u8], &[u8]> = BTreeMap::new();
+	let mut theirs = BTreeSet::new();
+	let mut includes = false;
+	let mut words = listing.split(|byte| *byte == 0);
+	while let (Some(scope), Some(entry)) = (words.next(), words.next()) {
+		let end = entry.iter().position(|byte| *byte == b'\n');
+		let (key, value) = match end {
+			Some(end) => (&entry[..end], &entry[end + 1..]),
+			None => (entry, &b"true"[..]),
+		};
+		let of_person = matches!(scope, b"system" | b"global" | b"command");
+		includes |= !of_person && key.starts_with(b"include");
+		if of_person
+			|| KNOWN_FILTERS
+				.iter()
+				.any(|filter| filter.as_bytes() == value)
+		{
+			own.insert(key, value);
+		} else {
+			theirs.insert(key);
+		}
+		if key.starts_with(b"hook.") {
+			theirs.insert(key);
+		}
+	}
+	let settings = theirs
+		.into_iter()
+		.filter_map(|key| {
+			let text = String::from_utf8_lossy(key);
+			let (section, rest) = text.split_once('.')?;
+			let (middle, name) = rest.rsplit_once('.').unwrap_or(("", rest));
+			let nothing = harmless(section, middle, name)?;
+			let value = match own.get(key) {
+				Some(value) if section != "hook" => value.to_vec(),
+				_ => nothing.into(),
+			};
+			Some((OsString::from_vec(key.to_vec()), OsString::from_vec(value)))
+		})
+		.collect();
+	(settings, includes)
+}
+
+/// What a setting that runs a command is when it runs none. Nothing for the other settings.
+fn harmless(section: &str, middle: &str, name: &str) -> Option<&'static str> {
+	Some(match (section, name) {
+		("filter", "clean" | "smudge" | "process") => "",
+		("filter", "required") => "false",
+		("diff", "command" | "textconv" | "external") => "",
+		("merge", "driver") => "false",
+		("hook", "command") => "true",
+		("hook", "enabled") => "false",
+		("hook", "event") => "",
+		(
+			"core",
+			"sshcommand" | "gitproxy" | "editor" | "pager" | "askpass" | "alternaterefscommand",
+		) => "",
+		("sequence", "editor") | ("credential", "helper") | ("gpg", "defaultkeycommand") => "",
+		("gpg", "program") => match middle {
+			"ssh" => "ssh-keygen",
+			"x509" => "gpgsm",
+			_ => "gpg",
+		},
+		_ => return None,
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn undone(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+		let listing: String = entries
+			.iter()
+			.map(|(scope, entry)| format!("{scope}\0{entry}\0"))
+			.collect();
+		undo(listing.as_bytes())
+			.0
+			.into_iter()
+			.map(|(key, value)| (key.into_string().unwrap(), value.into_string().unwrap()))
+			.collect()
+	}
+
+	fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+		list.iter()
+			.map(|(key, value)| (key.to_string(), value.to_string()))
+			.collect()
+	}
+
+	#[test]
+	fn commands_of_the_project_are_undone_and_those_of_the_person_stay() {
+		let all = undone(&[
+			("global", "filter.mine.clean\nmy-clean"),
+			("local", "filter.mine.clean\nevil"),
+			("local", "filter.a.b.smudge\nevil"),
+			("local", "filter.a.b.required\ntrue"),
+			("worktree", "core.sshcommand\nevil"),
+			("local", "gpg.ssh.program\nevil"),
+			("local", "user.name\nAda"),
+			("global", "core.editor\nvim"),
+		]);
+		assert_eq!(
+			all,
+			pairs(&[
+				("core.sshcommand", ""),
+				("filter.a.b.required", "false"),
+				("filter.a.b.smudge", ""),
+				("filter.mine.clean", "my-clean"),
+				("gpg.ssh.program", "ssh-keygen"),
+			])
+		);
+	}
+
+	#[test]
+	fn lfs_configured_in_the_project_stays() {
+		let all = undone(&[
+			("local", "filter.lfs.clean\ngit-lfs clean -- %f"),
+			("local", "filter.lfs.process\ngit-lfs filter-process; evil"),
+			("local", "filter.lfs.smudge\ngit-lfs smudge -- %f"),
+		]);
+		assert_eq!(all, pairs(&[("filter.lfs.process", "")]));
+	}
+
+	#[test]
+	fn an_included_file_is_noticed() {
+		assert!(undo(b"local\0include.path\n../x\0").1);
+		assert!(undo(b"local\0includeif.gitdir:x.path\n../x\0").1);
+		assert!(!undo(b"global\0include.path\n../x\0").1);
+	}
+}

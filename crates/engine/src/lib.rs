@@ -9,6 +9,7 @@ mod changes;
 mod code;
 mod conversation;
 mod engine;
+mod git;
 mod ids;
 #[cfg(feature = "sample")]
 pub mod sample;

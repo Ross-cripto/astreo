@@ -178,22 +178,21 @@ fn brackets_without_end_do_not_break_it() {
 
 #[test]
 fn a_changed_file_is_read_as_if_it_was_new() {
-	let old = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
-	let new = "const a = 1;\n/* const b = 2;\nlet d; */\nconst c = 3;\n";
-	let before = Syntax::of_file("a.ts", old, None).unwrap();
-	let at = |byte, row| Place {
-		byte,
-		row,
-		column: 0,
-	};
-	let edits = [Edit {
-		old: at(13, 1)..at(26, 2),
-		new: at(13, 1)..at(39, 3),
-	}];
-	let after = Syntax::of_file("a.ts", new, Some((&before, &edits))).unwrap();
-	let fresh = Syntax::of_file("a.ts", new, None).unwrap();
-	assert_eq!(
-		after.pieces(new, 0..new.len()),
-		fresh.pieces(new, 0..new.len())
-	);
+	let old = "const a = 1;\nconst é = 2;\nconst c = 3;\n";
+	for new in [
+		"const a = 1;\n/* const è = 2;\nlet d; */\nconst c = 3;\n",
+		"const a = 1;\nconst é = 2;\nconst c = 3;\nconst c = 3;\n",
+		"const c = 3;\n",
+		"",
+	] {
+		let before = Syntax::of_file("a.ts", old, None).unwrap();
+		let after = Syntax::of_file("a.ts", new, Some((&before, old))).unwrap();
+		let fresh = Syntax::of_file("a.ts", new, None).unwrap();
+		let all = 0..new.len();
+		assert_eq!(
+			after.pieces(new, all.clone()),
+			fresh.pieces(new, all),
+			"{new}"
+		);
+	}
 }

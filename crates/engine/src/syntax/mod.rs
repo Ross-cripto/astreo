@@ -35,21 +35,6 @@ pub(crate) struct Syntax {
 	tree: Tree,
 }
 
-/// Some lines of a text that were replaced by others.
-pub(crate) struct Edit {
-	pub(crate) old: Range<Place>,
-	pub(crate) new: Range<Place>,
-}
-
-/// A place in a text. All but the byte only matter to the grammars that look at the indentation.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Place {
-	pub(crate) byte: usize,
-	pub(crate) row: usize,
-	/// Zero but at the end of a text whose last line does not end.
-	pub(crate) column: usize,
-}
-
 /// A piece of a text, in bytes, and what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Piece {
@@ -91,6 +76,11 @@ impl<'a> Pieces<'a> {
 		Self { rest: pieces }
 	}
 
+	/// How many pieces no line has gone past.
+	pub(crate) fn left(&self) -> usize {
+		self.rest.len()
+	}
+
 	pub(crate) fn line(&mut self, text: &str, line: Range<usize>) -> CodeText {
 		let past = self.rest.partition_point(|piece| piece.end <= line.start);
 		self.rest = &self.rest[past..];
@@ -112,28 +102,22 @@ impl<'a> Pieces<'a> {
 }
 
 impl Syntax {
-	/// Reads the text of a file. `before` is how it was and what changed, which makes it faster.
-	pub(crate) fn of_file(
-		path: &str,
-		text: &str,
-		before: Option<(&Self, &[Edit])>,
-	) -> Option<Self> {
+	/// Reads the text of a file. `before` is a text much like it, already read, which makes it
+	/// faster.
+	pub(crate) fn of_file(path: &str, text: &str, before: Option<(&Self, &str)>) -> Option<Self> {
 		if text.len() > LARGEST || text.split('\n').any(|line| line.len() > LONGEST_LINE) {
 			return None;
 		}
 		Self::new(Id::of_file(path, text)?, text, before)
 	}
 
-	fn new(id: Id, text: &str, before: Option<(&Self, &[Edit])>) -> Option<Self> {
+	fn new(id: Id, text: &str, before: Option<(&Self, &str)>) -> Option<Self> {
 		let language = id.language();
 		let old = before
 			.filter(|(syntax, _)| std::ptr::eq(syntax.language, language))
-			.map(|(syntax, edits)| {
+			.map(|(syntax, before)| {
 				let mut tree = syntax.tree.clone();
-				// From the last one, so that none moves those that are still to be done.
-				for edit in edits.iter().rev() {
-					tree.edit(&input_edit(edit));
-				}
+				tree.edit(&edit(before, text));
 				tree
 			});
 		let mut parser = Parser::new();
@@ -198,17 +182,35 @@ fn out_of_time(end: Instant) -> ControlFlow<()> {
 	}
 }
 
-fn input_edit(edit: &Edit) -> InputEdit {
-	let point = |place: Place| Point::new(place.row, place.column);
-	let (start, added) = (edit.old.start, edit.new.end.row - edit.new.start.row);
-	InputEdit {
-		start_byte: start.byte,
-		old_end_byte: edit.old.end.byte,
-		new_end_byte: start.byte + edit.new.end.byte - edit.new.start.byte,
-		start_position: point(start),
-		old_end_position: point(edit.old.end),
-		new_end_position: Point::new(start.row + added, edit.new.end.column),
+/// What makes one text the other, as one piece: all from the first to the last difference.
+fn edit(old: &str, new: &str) -> InputEdit {
+	let same = |(a, b): &(u8, u8)| a == b;
+	let mut start = old.bytes().zip(new.bytes()).take_while(same).count();
+	while !(old.is_char_boundary(start) && new.is_char_boundary(start)) {
+		start -= 1;
 	}
+	let (old_rest, new_rest) = (&old[start..], &new[start..]);
+	let ends = old_rest.bytes().rev().zip(new_rest.bytes().rev());
+	let mut end = ends.take_while(same).count();
+	while !old.is_char_boundary(old.len() - end) || !new.is_char_boundary(new.len() - end) {
+		end -= 1;
+	}
+	let (old_end, new_end) = (old.len() - end, new.len() - end);
+	InputEdit {
+		start_byte: start,
+		old_end_byte: old_end,
+		new_end_byte: new_end,
+		start_position: point(old, start),
+		old_end_position: point(old, old_end),
+		new_end_position: point(new, new_end),
+	}
+}
+
+fn point(text: &str, at: usize) -> Point {
+	let before = &text.as_bytes()[..at];
+	let row = before.iter().filter(|byte| **byte == b'\n').count();
+	let line = before.iter().rposition(|byte| *byte == b'\n');
+	Point::new(row, at - line.map_or(0, |at| at + 1))
 }
 
 /// The words that say what a block is. The others before its name, such as `async`, do not.
