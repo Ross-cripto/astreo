@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use astreo_engine::{
-	Fate, FileChange, LineChange, Note, Question, Row, RowLine, Standing, Unshown,
+	Fate, FileChange, LineChange, Note, Question, ReviewCommand, Row, RowLine, Standing, Unshown,
 };
 use astreo_ui::{
 	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, agent_mark, button, code_line,
@@ -323,11 +323,12 @@ impl ChangesView {
 				.cursor_pointer()
 				.hover(|style| style.bg(theme.fill_2).text_color(theme.text_2))
 				.focus_visible(|style| style.bg(theme.fill_2).text_color(theme.text_2))
-				.on_click(cx.listener(move |this, _, _, cx| {
+				.on_click(cx.listener(move |this, _, window, cx| {
 					let change = &this.changes.files[file];
 					if let Some(line) = this.numbers[file][row].new {
 						let path = change.path.clone();
-						this.send(astreo_engine::ReviewCommand::OpenFold { path, line }, cx);
+						let open = ReviewCommand::OpenFold { path, line };
+						this.send_from_here(open, window, cx);
 					}
 				}))
 		}))
@@ -434,8 +435,8 @@ impl ChangesView {
 						)
 						.child(
 							small("remove-note", IconName::Close, review::remove(cx)).on_click(
-								cx.listener(move |this, _, _, cx| {
-									this.send(astreo_engine::ReviewCommand::RemoveNote(id), cx);
+								cx.listener(move |this, _, window, cx| {
+									this.send_from_here(ReviewCommand::RemoveNote(id), window, cx);
 								}),
 							),
 						),
@@ -498,7 +499,7 @@ impl ChangesView {
 						.kind(ButtonKind::Main)
 						.height(28.)
 						.key(key_name("⏎"))
-						.on_click(cx.listener(|this, _, _, cx| this.send_notes(cx))),
+						.on_click(cx.listener(|this, _, window, cx| this.send_notes(window, cx))),
 				)
 		})
 	}
@@ -580,7 +581,9 @@ impl Render for ChangesView {
 			.on_action(cx.listener(|this, _: &SearchChanges, window, cx| {
 				this.open_search(window, cx);
 			}))
-			.on_action(cx.listener(|this, _: &SendNotes, _, cx| this.send_notes(cx)))
+			.on_action(cx.listener(|this, _: &SendNotes, window, cx| {
+				this.send_notes(window, cx);
+			}))
 			.on_action(cx.listener(|this, _: &LeaveChanges, window, cx| {
 				if !this.leave(window, cx) {
 					cx.propagate();

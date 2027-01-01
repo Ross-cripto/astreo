@@ -496,10 +496,16 @@ impl ChangesView {
 		self.review.notes.iter().filter(|note| !note.sent).count()
 	}
 
-	fn send_notes(&mut self, cx: &mut Context<Self>) {
+	fn send_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.to_send() > 0 {
-			self.send(ReviewCommand::SendNotes, cx);
+			self.send_from_here(ReviewCommand::SendNotes, window, cx);
 		}
+	}
+
+	/// What was pressed goes away with this, so the keys go back to the page.
+	fn send_from_here(&self, command: ReviewCommand, window: &mut Window, cx: &mut Context<Self>) {
+		self.focus.focus(window, cx);
+		self.send(command, cx);
 	}
 
 	/// What Escape leaves, from the nearest to the farthest. False when there is nothing.
