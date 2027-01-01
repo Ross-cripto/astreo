@@ -9,6 +9,7 @@ pub mod agent;
 mod agents;
 pub mod audit;
 mod board;
+pub mod browser;
 mod changes;
 mod code;
 mod conversation;
@@ -27,6 +28,7 @@ pub mod sandbox;
 mod store;
 mod syntax;
 pub mod terminal;
+pub mod web;
 mod world;
 
 pub use agents::{

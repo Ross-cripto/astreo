@@ -352,6 +352,7 @@ dependencies = [
  "imara-diff",
  "libc",
  "notify",
+ "png",
  "polling",
  "rusqlite",
  "rustix",
@@ -384,6 +385,7 @@ dependencies = [
  "tree-sitter-typescript",
  "tree-sitter-yaml",
  "unicode-normalization",
+ "zune-jpeg",
 ]
 
 [[package]]

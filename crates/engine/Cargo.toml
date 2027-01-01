@@ -54,6 +54,8 @@ brush-parser = "0.5.0"
 glob = "0.3.4"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 httparse = "1"
+png = "0.18"
+zune-jpeg = "0.5"
 
 [dev-dependencies]
 tempfile = "3"

@@ -75,6 +75,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		content TEXT NOT NULL
 	);",
 	"CREATE TABLE side_by_side (id INTEGER PRIMARY KEY CHECK (id = 0), value TEXT NOT NULL);",
+	// How the web of each project starts, when it was chosen.
+	"CREATE TABLE webs (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		run TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

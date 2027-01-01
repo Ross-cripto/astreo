@@ -16,6 +16,7 @@ use crate::{
 	board::BoardState,
 	desk::Places,
 	store::{Ids, Store},
+	web::{Web, WebCommand, Webs},
 };
 
 /// What the window asks for.
@@ -85,6 +86,7 @@ pub enum Command {
 	SetSettings(Settings),
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	Web(TaskId, WebCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -97,6 +99,7 @@ pub enum Update {
 	Settings(Arc<Settings>),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
+	Web(TaskId, Arc<Web>),
 	Failed(Failure),
 }
 
@@ -117,7 +120,8 @@ pub(crate) enum Message {
 impl Engine {
 	pub fn start(data: Data) -> (Self, Receiver<Update>) {
 		let (settings, ids) = (Settings::default(), Ids::default());
-		Self::spawn(data, None, settings, ids, Places::default())
+		let webs = Webs::default();
+		Self::spawn(data, None, settings, ids, Places::default(), webs)
 	}
 
 	/// Starts with what is kept in the database at `path`, made if it is not there, and keeps it
@@ -125,7 +129,8 @@ impl Engine {
 	pub fn open(path: &Path) -> Result<(Self, Receiver<Update>), StoreError> {
 		let (store, data, settings, ids) = Store::open(path)?;
 		let places = path.parent().map(Places::new).unwrap_or_default();
-		Ok(Self::spawn(data, Some(store), settings, ids, places))
+		let webs = path.parent().map(Webs::new).unwrap_or_default();
+		Ok(Self::spawn(data, Some(store), settings, ids, places, webs))
 	}
 
 	fn spawn(
@@ -134,6 +139,7 @@ impl Engine {
 		settings: Settings,
 		ids: Ids,
 		places: Places,
+		webs: Webs,
 	) -> (Self, Receiver<Update>) {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
@@ -147,6 +153,7 @@ impl Engine {
 			inbox: inbox.downgrade(),
 			closed: None,
 			board: BoardState::default(),
+			webs,
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -195,6 +202,7 @@ pub(crate) struct State {
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
 	pub(crate) board: BoardState,
+	pub(crate) webs: Webs,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -244,6 +252,7 @@ impl State {
 		}
 		// What is said from now on is for nobody.
 		messages.close();
+		self.leave_webs();
 		self.leave_places();
 		drop(self);
 	}
@@ -316,10 +325,12 @@ impl State {
 			Command::SetSettings(settings) => self.set_settings(settings),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::Web(task, command) => self.web_command(task, command),
 		}
 	}
 
 	fn close(&mut self, id: TaskId) {
+		self.forget_web(id);
 		self.leave_place(id);
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
