@@ -96,6 +96,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		content TEXT
 	);
 	CREATE INDEX guardrails_of_project ON guardrails (project);",
+	// Who already works here does not get the welcome of the first time.
+	"INSERT OR IGNORE INTO settings (key, value)
+		SELECT 'welcome', '\"done\"' WHERE EXISTS (SELECT 1 FROM projects);",
 	// The ticks were made over what was shown of a file, and now over all that it has.
 	"DELETE FROM read_files;
 	CREATE TABLE notes (

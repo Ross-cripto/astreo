@@ -514,7 +514,6 @@ impl ChangesView {
 
 impl Render for ChangesView {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let empty = self.items.is_empty() && self.changes.files.is_empty();
 		self.leave_room_below();
 		let width = self.list.viewport_bounds().size.width;
 		// The same for the two columns, as they move together.
@@ -557,18 +556,6 @@ impl Render for ChangesView {
 							cx.notify();
 						}
 					}))
-					.when(empty, |page| {
-						page.child(
-							div()
-								.absolute()
-								.inset_0()
-								.flex()
-								.items_center()
-								.justify_center()
-								.text_color(cx.theme().text_3)
-								.child(review::no_changes(cx)),
-						)
-					})
 					.children(self.search_bar(cx)),
 			)
 			.children(self.pending(cx));
@@ -612,7 +599,7 @@ impl Render for ChangesView {
 					cx.propagate();
 				}
 			}))
-			.when(self.wide && !empty, |view| view.child(self.files(cx)))
+			.when(self.wide, |view| view.child(self.files(cx)))
 			.child(page)
 	}
 }

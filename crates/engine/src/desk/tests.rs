@@ -25,6 +25,7 @@ use crate::{
 	engine::Message,
 	project::{Period, Summary},
 	sandbox::{Enclosure, WallError},
+	terminal::{Exit, Opened, Screen, Session, SessionId, Stage, TerminalCommand},
 };
 
 /// It is seen from inside, so that it can't be written is for the wall and not for the folder not
@@ -60,20 +61,16 @@ while IFS= read -r line; do
 done
 "#;
 
-fn bring_fake(job: &Job) -> Result<Brought, Halt> {
+fn raise_fake(job: &Job) -> Result<Enclosure, Halt> {
 	let data = job.folders.data();
 	let account = data.join("account");
 	let mut wall = wall(job, &account)?;
-	wall.readable = vec![data.join("bin")];
+	wall.readable.push(data.join("bin"));
 	wall.environment.extend([
 		("ACCOUNT".into(), account.into()),
 		("OUTSIDE".into(), data.join(OUTSIDE).into()),
 	]);
-	let wall = Enclosure::raise(wall).map_err(Halt::Wall)?;
-	let command = wall
-		.command("/bin/sh", [data.join("bin/agent")])
-		.map_err(Halt::Wall)?;
-	Ok(Brought { command, wall })
+	Enclosure::raise(wall).map_err(Halt::Wall)
 }
 
 /// Forty lines that start with this one.
@@ -82,8 +79,13 @@ fn readme(first: &str) -> String {
 	format!("{first}\n{}", rest.collect::<String>())
 }
 
-fn bring_nothing(_: &Job) -> Result<Brought, Halt> {
+fn raise_nothing(_: &Job) -> Result<Enclosure, Halt> {
 	Err(Halt::Wall(WallError::Leaks))
+}
+
+fn bring_fake(job: &Job) -> Result<Brought, Halt> {
+	let agent = job.folders.data().join("bin/agent");
+	Ok(Box::new(move |wall| wall.command("/bin/sh", [agent])))
 }
 
 /// What the window would know.
@@ -95,6 +97,7 @@ struct Seen {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	reviews: HashMap<TaskId, Arc<Review>>,
 	summary: Option<Arc<Summary>>,
+	terminals: HashMap<TaskId, Arc<[Session]>>,
 }
 
 struct Trial {
@@ -105,7 +108,7 @@ struct Trial {
 }
 
 impl Trial {
-	fn new(bring: fn(&Job) -> Result<Brought, Halt>) -> Self {
+	fn new(raise: fn(&Job) -> Result<Enclosure, Halt>) -> Self {
 		let folder = tempfile::tempdir().unwrap();
 		let bin = folder.path().join("data/bin");
 		fs::create_dir_all(&bin).unwrap();
@@ -128,7 +131,7 @@ impl Trial {
 				.status();
 			assert!(done.unwrap().success());
 		}
-		let (engine, updates) = open(folder.path(), bring);
+		let (engine, updates) = open(folder.path(), raise);
 		let mut trial = Self {
 			folder,
 			engine: Some(engine),
@@ -189,6 +192,9 @@ impl Trial {
 					self.seen.reviews.insert(task, it);
 				}
 				Ok(Update::Summary(_, it)) => self.seen.summary = Some(it),
+				Ok(Update::Terminals(task, it)) => {
+					self.seen.terminals.insert(task, it);
+				}
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {
@@ -214,9 +220,9 @@ impl Trial {
 	}
 
 	/// Closes Astreo and opens it again.
-	fn another_day(&mut self, bring: fn(&Job) -> Result<Brought, Halt>) {
+	fn another_day(&mut self, raise: fn(&Job) -> Result<Enclosure, Halt>) {
 		wait_for(self.engine.take().unwrap().close());
-		let (engine, updates) = open(self.folder.path(), bring);
+		let (engine, updates) = open(self.folder.path(), raise);
 		self.engine = Some(engine);
 		self.updates = updates;
 		self.seen = Seen::default();
@@ -246,11 +252,15 @@ fn wait_for(what: impl Future<Output = ()>) {
 	}
 }
 
-fn open(folder: &Path, bring: fn(&Job) -> Result<Brought, Halt>) -> (Engine, Receiver<Update>) {
+fn open(folder: &Path, raise: fn(&Job) -> Result<Enclosure, Halt>) -> (Engine, Receiver<Update>) {
 	let data = folder.join("data");
 	let (engine, updates) = Engine::open(&data.join("astreo.db")).unwrap();
 	let change = Message::Apply(Box::new(move |state| {
-		state.places.tools = Some(Tools { data, bring });
+		state.places.tools = Some(Tools {
+			data,
+			raise,
+			bring: bring_fake,
+		});
 	}));
 	engine.inbox.try_send(change).ok().unwrap();
 	(engine, updates)
@@ -260,7 +270,7 @@ const REVIEW: TaskState = TaskState::Waiting(Need::Review { question: false });
 
 #[test]
 fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
-	let mut trial = Trial::new(bring_fake);
+	let mut trial = Trial::new(raise_fake);
 	trial.say("imprime las recetas");
 	trial.until_state(&REVIEW);
 	let task = trial.task();
@@ -282,7 +292,7 @@ fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
 
 #[test]
 fn the_limits_of_the_project_hold_before_the_agent_acts() {
-	let mut trial = Trial::new(bring_fake);
+	let mut trial = Trial::new(raise_fake);
 	let task = trial.task();
 	let mut runs = |line: &str| {
 		let before = trial
@@ -312,7 +322,7 @@ fn the_limits_of_the_project_hold_before_the_agent_acts() {
 
 #[test]
 fn what_an_agent_spends_is_in_its_project() {
-	let mut trial = Trial::new(bring_fake);
+	let mut trial = Trial::new(raise_fake);
 	let (project, period) = (trial.project(), Period::Month);
 	trial.send(Command::CloseTask(trial.task()));
 	trial.send(Command::OpenSummary { project, period });
@@ -332,14 +342,14 @@ fn what_an_agent_spends_is_in_its_project() {
 
 	trial.say("por orden alfabético");
 	trial.until("the second turn", spent(2_400));
-	trial.another_day(bring_fake);
+	trial.another_day(raise_fake);
 	trial.send(Command::OpenSummary { project, period });
 	trial.until("what it spent another day", spent(2_400));
 }
 
 #[test]
 fn what_is_said_while_it_starts_waits_its_turn() {
-	let mut trial = Trial::new(bring_fake);
+	let mut trial = Trial::new(raise_fake);
 	trial.say("uno");
 	trial.say("dos");
 	let task = trial.task();
@@ -356,7 +366,7 @@ fn what_is_said_while_it_starts_waits_its_turn() {
 
 #[test]
 fn another_day_it_goes_on_in_the_same_copy_and_session() {
-	let mut trial = Trial::new(bring_fake);
+	let mut trial = Trial::new(raise_fake);
 	trial.say("uno");
 	trial.until_state(&REVIEW);
 	let task = trial.task();
@@ -366,7 +376,7 @@ fn another_day_it_goes_on_in_the_same_copy_and_session() {
 	});
 	trial.until("the mode", |seen| seen.desks[&task].mode == Mode::Careful);
 
-	trial.another_day(bring_fake);
+	trial.another_day(raise_fake);
 	trial.send(Command::OpenTask(task));
 	trial.until("its changes", |seen| seen.changes.contains_key(&task));
 	assert_eq!(trial.seen.desks[&task].mode, Mode::Careful);
@@ -385,7 +395,7 @@ fn another_day_it_goes_on_in_the_same_copy_and_session() {
 
 #[test]
 fn without_a_wall_nothing_runs() {
-	let mut trial = Trial::new(bring_nothing);
+	let mut trial = Trial::new(raise_nothing);
 	trial.say("uno");
 	let task = trial.task();
 	trial.until("why not", |seen| {
@@ -401,7 +411,7 @@ fn without_a_wall_nothing_runs() {
 	assert_eq!(trial.said(), ["> uno"]);
 
 	// What was said is not lost: it goes when there is a wall.
-	trial.another_day(bring_fake);
+	trial.another_day(raise_fake);
 	assert_eq!(
 		trial.seen.world.task(task).unwrap().state,
 		TaskState::Paused
@@ -414,7 +424,7 @@ fn without_a_wall_nothing_runs() {
 
 #[test]
 fn a_project_without_git_says_so() {
-	let mut trial = Trial::new(bring_fake);
+	let mut trial = Trial::new(raise_fake);
 	fs::remove_dir_all(trial.folder.path().join("recetario/.git")).unwrap();
 	trial.say("uno");
 	let task = trial.task();
@@ -431,7 +441,7 @@ fn a_project_without_git_says_so() {
 
 #[test]
 fn removing_the_project_ends_its_agents() {
-	let mut trial = Trial::new(bring_fake);
+	let mut trial = Trial::new(raise_fake);
 	trial.say("uno");
 	trial.until_state(&REVIEW);
 	let agent = trial.data().join("bin/agent");
@@ -450,7 +460,7 @@ fn removing_the_project_ends_its_agents() {
 
 #[test]
 fn an_answer_to_a_question_of_another_day_reaches_the_agent() {
-	let mut trial = Trial::new(bring_nothing);
+	let mut trial = Trial::new(raise_nothing);
 	let task = trial.task();
 	let question = Question {
 		id: QuestionId(7),
@@ -487,7 +497,7 @@ fn an_answer_to_a_question_of_another_day_reaches_the_agent() {
 	});
 	assert_eq!(trial.seen.conversations[&task].open_question(), None);
 
-	trial.another_day(bring_fake);
+	trial.another_day(raise_fake);
 	trial.send(Command::OpenTask(task));
 	trial.send(Command::Retry(task));
 	trial.until_state(&REVIEW);
@@ -497,7 +507,7 @@ fn an_answer_to_a_question_of_another_day_reaches_the_agent() {
 
 #[test]
 fn what_it_changed_is_read_and_commented_on_while_it_goes_on() {
-	let mut trial = Trial::new(bring_fake);
+	let mut trial = Trial::new(raise_fake);
 	trial.say("imprime las recetas");
 	trial.until_state(&REVIEW);
 	let task = trial.task();
@@ -557,5 +567,201 @@ fn what_it_changed_is_read_and_commented_on_while_it_goes_on() {
 			_ => false,
 		});
 		said && matches!(&**conversation.entries.last().unwrap(), Entry::Agent { .. })
+	});
+}
+
+impl Trial {
+	fn terminal(&self, command: TerminalCommand) {
+		self.send(Command::Terminal(self.task(), command));
+	}
+
+	/// Opens one that runs that, as the sign-in of an agent does.
+	fn run(&self, name: &str, line: &[&str]) {
+		let task = self.task();
+		let name = name.to_owned();
+		let line = line.iter().map(|word| word.into()).collect();
+		let open = Message::Apply(Box::new(move |state| {
+			state.open_terminal(task, Some(&name), line);
+		}));
+		let engine = self.engine.as_ref().unwrap();
+		engine.inbox.try_send(open).ok().unwrap();
+	}
+
+	fn sessions(&self) -> &[Session] {
+		let sessions = self.seen.terminals.get(&self.task());
+		sessions.map(|it| &**it).unwrap_or_default()
+	}
+
+	/// Waits until the last one is open.
+	fn until_open(&mut self, count: usize) -> (SessionId, Opened) {
+		let task = self.task();
+		self.until("the terminal", |seen| {
+			let sessions = seen.terminals.get(&task);
+			sessions.is_some_and(|it| {
+				it.len() == count && !matches!(it[count - 1].stage, Stage::Opening)
+			})
+		});
+		let last = self.sessions()[count - 1].clone();
+		match last.stage {
+			Stage::Open(opened) => (last.id, opened),
+			other => panic!("{other:?}"),
+		}
+	}
+}
+
+/// The first screen that has that.
+fn until_shown(opened: &Opened, what: impl Fn(&Screen, &str) -> bool) -> Arc<Screen> {
+	let start = Instant::now();
+	let mut last = String::new();
+	loop {
+		if let Ok(screen) = opened.screens.try_recv() {
+			last = text(&screen);
+			if what(&screen, &last) {
+				return screen;
+			}
+		}
+		assert!(start.elapsed() < Duration::from_secs(20), "{last}");
+		std::thread::sleep(Duration::from_millis(2));
+	}
+}
+
+fn text(screen: &Screen) -> String {
+	let lines = screen.lines.iter().map(|line| line.text.trim_end());
+	lines.collect::<Vec<_>>().join("\n")
+}
+
+fn is_running(what: &str) -> bool {
+	let found = Program::new("pgrep").arg("-f").arg(what).output();
+	!found.unwrap().stdout.is_empty()
+}
+
+#[test]
+fn a_terminal_needs_no_agent_and_is_behind_the_wall() {
+	let mut trial = Trial::new(raise_fake);
+	trial.terminal(TerminalCommand::Open);
+	let (_, opened) = trial.until_open(1);
+	let task = trial.task();
+	until_shown(&opened, |_, text| text.contains("imprimir $"));
+	opened
+		.terminal
+		.text("echo x > \"$OUTSIDE\" || echo clo\"\"sed; echo mio > hecho.txt\n");
+	until_shown(&opened, |_, text| text.contains("closed"));
+	assert!(!trial.data().join("outside").exists());
+	// The person works in the same copy as the agent would, and it shows.
+	trial.until("the changes", |seen| {
+		let changes = seen.changes.get(&task);
+		changes.is_some_and(|it| it.files.iter().any(|file| file.path == "hecho.txt"))
+	});
+	assert_eq!(trial.seen.desks.get(&task), None);
+}
+
+#[test]
+fn the_agent_and_the_terminals_share_one_wall() {
+	let mut trial = Trial::new(raise_fake);
+	trial.run("uno", &["/bin/sh", "-c", "echo $TMPDIR; cat"]);
+	let (_, opened) = trial.until_open(1);
+	trial.say("imprime");
+	trial.until_state(&REVIEW);
+	trial.run("dos", &["/bin/sh", "-c", "echo $TMPDIR; cat"]);
+	let (_, other) = trial.until_open(2);
+	let folder = |opened| text(&until_shown(opened, |_, text| text.contains("astreo-")));
+	assert_eq!(folder(&opened), folder(&other));
+	let names: Vec<_> = trial
+		.sessions()
+		.iter()
+		.map(|it| it.name.as_deref())
+		.collect();
+	assert_eq!(names, [Some("uno"), Some("dos")]);
+}
+
+#[test]
+fn a_terminal_that_ends_says_how_and_starts_again() {
+	let mut trial = Trial::new(raise_fake);
+	trial.run("entrar", &["/bin/sh", "-c", "echo hola; exit 3"]);
+	let (id, opened) = trial.until_open(1);
+	let screen = until_shown(&opened, |screen, _| screen.exit.is_some());
+	assert_eq!(screen.exit, Some(Exit::Code(3)));
+	assert_eq!(text(&screen).trim_end(), "hola");
+
+	let first = opened.terminal;
+	trial.terminal(TerminalCommand::Again(id));
+	let task = trial.task();
+	trial.until("another", |seen| {
+		let Stage::Open(opened) = &seen.terminals[&task][0].stage else {
+			return false;
+		};
+		!Arc::ptr_eq(&opened.terminal, &first)
+	});
+	let (same, opened) = trial.until_open(1);
+	assert_eq!(same, id);
+	until_shown(&opened, |screen, _| screen.exit == Some(Exit::Code(3)));
+}
+
+#[test]
+fn terminals_have_names_and_numbers() {
+	let mut trial = Trial::new(raise_fake);
+	for count in 1..=3 {
+		trial.run("", &["/bin/cat"]);
+		trial.until_open(count);
+	}
+	let ids: Vec<_> = trial.sessions().iter().map(|it| it.id).collect();
+	trial.terminal(TerminalCommand::Rename(ids[0], "  servidor ".into()));
+	trial.terminal(TerminalCommand::Close(ids[1]));
+	let task = trial.task();
+	trial.until("two", |seen| seen.terminals[&task].len() == 2);
+	trial.terminal(TerminalCommand::Open);
+	trial.until_open(3);
+	let known: Vec<_> = trial
+		.sessions()
+		.iter()
+		.map(|it| (it.number, it.name.as_deref().unwrap_or_default()))
+		.collect();
+	assert_eq!(known, [(1, "servidor"), (3, ""), (2, "")]);
+}
+
+#[test]
+fn nothing_of_a_terminal_goes_on_after_its_task() {
+	let mut trial = Trial::new(raise_fake);
+	let mark = trial.data().join("made-to-stay").display().to_string();
+	// It doesn't hear that the terminal is gone, and it leaves another one behind.
+	let script = format!(
+		"trap '' HUP TERM; (trap '' HUP TERM; : {mark}; sleep 500) & : {mark}; echo on; cat; sleep 500"
+	);
+	trial.run("servidor", &["/bin/sh", "-c", &script]);
+	let (_, opened) = trial.until_open(1);
+	until_shown(&opened, |_, text| text.contains("on"));
+	assert!(is_running(&mark));
+	let task = trial.task();
+	trial.send(Command::CloseTask(task));
+	trial.until("no terminals", |seen| seen.terminals[&task].is_empty());
+	trial.engine = None;
+	while trial.updates.recv_blocking().is_ok() {}
+	assert!(!is_running(&mark));
+	assert!(opened.screens.is_closed());
+}
+
+#[test]
+fn a_terminal_without_a_wall_does_not_run() {
+	let mut trial = Trial::new(raise_nothing);
+	trial.terminal(TerminalCommand::Open);
+	let task = trial.task();
+	trial.until("why not", |seen| {
+		let sessions = seen.terminals.get(&task);
+		sessions
+			.is_some_and(|it| matches!(it[0].stage, Stage::Failed(Halt::Wall(WallError::Leaks))))
+	});
+	// The agent was not asked for, so it has nothing to say.
+	assert!(!trial.seen.desks.contains_key(&task));
+}
+
+#[test]
+fn a_program_that_is_not_there_says_so() {
+	let mut trial = Trial::new(raise_fake);
+	trial.run("entrar", &["astreo-has-no-such-program"]);
+	let task = trial.task();
+	trial.until("why not", |seen| {
+		let sessions = seen.terminals.get(&task);
+		let missing = Halt::Terminal(std::io::ErrorKind::NotFound);
+		sessions.is_some_and(|it| matches!(&it[0].stage, Stage::Failed(halt) if *halt == missing))
 	});
 }

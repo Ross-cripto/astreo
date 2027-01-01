@@ -74,6 +74,7 @@ IconName, ICONS, {
 	Key => "icons/key.svg",
 	Laptop => "icons/laptop.svg",
 	Lines => "icons/lines.svg",
+	Mac => "icons/mac.svg",
 	Lock => "icons/lock.svg",
 	Market => "icons/market.svg",
 	Mention => "icons/mention.svg",

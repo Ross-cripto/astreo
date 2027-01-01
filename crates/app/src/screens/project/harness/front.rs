@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
 	AppState, Screen, look,
+	marks::{self, Mark},
 	state::Side,
 	text::{common, harness as text},
 };
@@ -55,7 +56,19 @@ impl HarnessScreen {
 			.track_scroll(&self.front_scroll)
 			.child(steps(harness.rounds, width, cx))
 			.when(count > 0, |page| {
-				page.child(section(text::guardrails(cx), all, guardrails, cx))
+				let mark = marks::mark(Mark::Guardrails, 0, cx);
+				// Without the room that the section leaves around.
+				let mark = mark.map(|mark| {
+					div()
+						.absolute()
+						.top_0()
+						.left(px(20.))
+						.right(px(20.))
+						.bottom(px(26.))
+						.child(mark)
+				});
+				let section = section(text::guardrails(cx), all, guardrails, cx);
+				page.child(section.relative().children(mark))
 			})
 			.children(agents)
 	}

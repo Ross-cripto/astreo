@@ -11,7 +11,7 @@ use async_channel::{Receiver, Sender, WeakSender};
 use crate::{
 	Agent, AgentRequest, Agents, Board, BoardCommand, BoardData, BotId, Changes, Conversation,
 	Desk, Entry, Failure, Need, ProjectId, QuestionId, Review, ReviewCommand, ReviewData, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	StoreError, Task, TaskId, TaskState, World, Writer,
 	agent::Mode,
 	board::BoardState,
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
@@ -21,6 +21,8 @@ use crate::{
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
 	store::{Ids, Store},
+	terminal::{Session, TerminalCommand},
+	welcome::Writers,
 };
 
 /// What the window asks for.
@@ -105,6 +107,11 @@ pub enum Command {
 	},
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	/// Look for the agents that write code, and whether the person is signed in to them.
+	FindWriters,
+	/// Open an agent's own page to sign in, because the person asked for it.
+	SignIn(Agent),
+	StopSigningIn(Agent),
 	/// Look at the code of a project or of a task.
 	Code(CodeOf, CodeCommand),
 	Pull(PullCommand),
@@ -138,6 +145,7 @@ pub enum Command {
 	TakePhoto {
 		path: PathBuf,
 	},
+	Terminal(TaskId, TerminalCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -151,8 +159,11 @@ pub enum Update {
 	Settings(Arc<Settings>),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
+	Writers(Arc<Vec<Writer>>),
 	Code(CodeOf, CodeUpdate),
 	Pull(TaskId, Arc<crate::Pull>),
+	/// The terminals of a task, in order. What is on their screens comes straight from each one.
+	Terminals(TaskId, Arc<[Session]>),
 	Failed(Failure),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
@@ -212,6 +223,7 @@ impl Engine {
 			closed: None,
 			pages: Pages::default(),
 			board: BoardState::default(),
+			writers: Writers::default(),
 			pulls: Pulls::default(),
 		};
 		thread::Builder::new()
@@ -272,6 +284,7 @@ pub(crate) struct State {
 	closed: Option<Closed>,
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
+	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
 }
 
@@ -419,6 +432,9 @@ impl State {
 			} => self.start_task(project, text, agent),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::FindWriters => self.find_writers(),
+			Command::SignIn(agent) => self.sign_in(agent),
+			Command::StopSigningIn(agent) => self.stop_signing_in(agent),
 			Command::Code(of, command) => self.browse(of, command),
 			Command::Pull(command) => self.pull_command(command),
 			Command::KeepGuardrail {
@@ -439,6 +455,7 @@ impl State {
 			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
+			Command::Terminal(task, command) => self.terminal_command(task, command),
 		}
 	}
 

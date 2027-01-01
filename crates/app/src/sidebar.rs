@@ -19,6 +19,7 @@ use crate::{
 	actions::{NewTask, OpenSettings, Search},
 	chrome::{key_name, title_bar, window_buttons},
 	look,
+	marks::{self, Mark},
 	state::{ProjectPage, Side},
 	text::{app, common, failure, sidebar as text},
 	updates,
@@ -265,7 +266,14 @@ impl Sidebar {
 				this.state
 					.update(cx, |state, cx| state.open(Screen::Bot(id), cx));
 			}))
-			.child(look::bot(bot, 24., open))
+			.children(marks::mark(Mark::Bot, id.0, cx))
+			.child(
+				div()
+					.flex_none()
+					.when(marks::is_away(id, cx), |face| face.invisible())
+					.child(look::bot(bot, 24., open))
+					.children(marks::mark(Mark::BotFace, id.0, cx)),
+			)
 			.child(
 				div()
 					.flex_1()
@@ -411,6 +419,7 @@ impl Sidebar {
 				.flex_col()
 				.gap(px(1.))
 				.child(head)
+				.children(marks::mark(Mark::Tasks, id.0, cx).filter(|_| !folded))
 				.children(rows.into_iter().flatten())
 				.into_any_element(),
 		)

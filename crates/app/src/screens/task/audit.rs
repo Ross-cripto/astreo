@@ -20,7 +20,7 @@ use gpui::{
 	div, prelude::*, px,
 };
 
-use super::chat::preview;
+use super::{chat::preview, empty};
 use crate::{
 	AppState, Changed, look,
 	text::{common, review as text},
@@ -642,13 +642,7 @@ impl Render for AuditView {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let review: Arc<Review> = self.state.read(cx).review(self.task);
 		let Some(audit) = &review.audit else {
-			return div()
-				.size_full()
-				.flex()
-				.items_center()
-				.justify_center()
-				.text_color(cx.theme().text_3)
-				.child(text::nothing_to_audit(cx));
+			return empty::audit(cx);
 		};
 		let changed = &audit.changed;
 		let has_changes = !changed.notes.is_empty() || !changed.others.is_empty();

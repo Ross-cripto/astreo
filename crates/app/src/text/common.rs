@@ -79,13 +79,14 @@ pub fn lasted(seconds: u64, cx: &App) -> String {
 	}
 }
 
-/// Seconds with one decimal under ten: «2,1 s».
+/// Seconds with one decimal under ten, if it says something: «2,1 s», «2 s».
 pub fn seconds(value: f32, cx: &App) -> String {
 	if value >= 60. {
 		return lasted(value as u64, cx);
 	}
 	let digits = usize::from(value < 10.);
 	let number = format!("{value:.digits$}");
+	let number = number.strip_suffix(".0").unwrap_or(&number);
 	match language(cx) {
 		Language::English => format!("{number} s"),
 		Language::Spanish => format!("{} s", number.replace('.', ",")),

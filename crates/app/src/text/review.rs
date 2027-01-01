@@ -8,7 +8,6 @@ use super::{common, texts};
 use crate::look;
 
 texts! {
-	nothing_to_audit = "Nothing has been done yet" / "Todavía no hay nada hecho";
 	after_work(time: &str, worked: &str) = "{time}, after {worked} of work" / "{time}, tras {worked} de trabajo";
 	kept_changing = "It kept changing after telling it" / "Siguió cambiando después de contarlo";
 
@@ -82,7 +81,6 @@ texts! {
 	one_column = "See in one column" / "Ver en una columna";
 	two_columns = "See in two columns" / "Ver en dos columnas";
 	show_same[count] = "Show 1 unchanged line" | "Show {count} unchanged lines" / "Enseñar 1 línea igual" | "Enseñar {count} líneas iguales";
-	no_changes = "No changes yet" / "Todavía no hay cambios";
 	binary = "It is not text" / "No es texto";
 	too_large = "Too large to show here" / "Demasiado grande para verlo aquí";
 	too_many = "There are too many new files to show them all" / "Hay demasiados archivos nuevos para enseñarlos todos";
