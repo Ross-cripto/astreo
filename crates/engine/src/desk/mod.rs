@@ -23,7 +23,8 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use bring::{Brought, Folders, Job, bring, raise};
+pub(crate) use bring::{Brought, libraries, own_hosts, private_folder};
+use bring::{Folders, Job, bring, raise};
 use facts::HandedIn;
 use guard::{Guard, Scene};
 use serde::{Deserialize, Serialize};

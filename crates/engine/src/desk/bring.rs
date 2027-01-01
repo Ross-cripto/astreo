@@ -162,7 +162,7 @@ pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 	Ok(wall)
 }
 
-pub(super) fn private_folder(folder: &Path) -> io::Result<()> {
+pub(crate) fn private_folder(folder: &Path) -> io::Result<()> {
 	fs::DirBuilder::new()
 		.recursive(true)
 		.mode(0o700)
@@ -171,11 +171,21 @@ pub(super) fn private_folder(folder: &Path) -> io::Result<()> {
 
 /// What an agent has to reach to work, and where the libraries of each language come from.
 fn hosts(agent: Agent) -> Vec<HostRule> {
-	let own: &[&str] = match agent {
+	let mut hosts = own_hosts(agent);
+	hosts.extend(libraries());
+	hosts
+}
+
+/// What an agent has to reach to think.
+pub(crate) fn own_hosts(agent: Agent) -> Vec<HostRule> {
+	rules(match agent {
 		Agent::Codex => &["chatgpt.com", "api.openai.com", "auth.openai.com"],
 		_ => &["api.anthropic.com", "platform.claude.com"],
-	};
-	const LIBRARIES: &[&str] = &[
+	})
+}
+
+pub(crate) fn libraries() -> Vec<HostRule> {
+	rules(&[
 		"registry.npmjs.org",
 		"registry.yarnpkg.com",
 		"repo.yarnpkg.com",
@@ -192,9 +202,12 @@ fn hosts(agent: Agent) -> Vec<HostRule> {
 		"repo.maven.apache.org",
 		"repo1.maven.org",
 		"plugins.gradle.org",
-	];
-	own.iter()
-		.chain(LIBRARIES)
+	])
+}
+
+fn rules(hosts: &[&str]) -> Vec<HostRule> {
+	hosts
+		.iter()
 		.map(|host| host.parse().expect("they are names of hosts"))
 		.collect()
 }
