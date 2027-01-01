@@ -37,6 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 		// The person who runs this says that the folder can be written.
 		boxed: env::var_os("TALK_FREE").is_some(),
 		mode: Mode::Free,
+		instructions: None,
 		judge: env::var("TALK_STOP").ok().map(|word| {
 			Judge::new(move |action, _| {
 				println!("{:.1?} judged {action:?}", began.elapsed());

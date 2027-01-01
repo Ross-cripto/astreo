@@ -72,11 +72,11 @@ pub(super) fn remove_note(db: &Connection, task: TaskId, note: NoteId) -> Result
 }
 
 /// Adds a fact in the place of those that it makes old.
-pub(super) fn save_fact(
+pub(super) fn save_facts(
 	db: &Connection,
 	task: TaskId,
 	old: &[Fact],
-	new: &Fact,
+	new: &[Fact],
 ) -> Result<(), StoreError> {
 	let transaction = db.unchecked_transaction()?;
 	for old in old {
@@ -85,10 +85,12 @@ pub(super) fn save_fact(
 			params![task.0, to_json(old)],
 		)?;
 	}
-	transaction.execute(
-		"INSERT INTO facts (task, content) VALUES (?1, ?2)",
-		params![task.0, to_json(new)],
-	)?;
+	for new in new {
+		transaction.execute(
+			"INSERT INTO facts (task, content) VALUES (?1, ?2)",
+			params![task.0, to_json(new)],
+		)?;
+	}
 	transaction.commit()?;
 	Ok(())
 }

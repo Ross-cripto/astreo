@@ -97,16 +97,23 @@ impl Role {
 }
 
 impl Facts {
-	pub fn add(&mut self, at: SystemTime, what: What) {
+	/// Gives the facts that it takes the place of.
+	pub fn add(&mut self, at: SystemTime, what: What) -> Vec<Fact> {
 		// Only the last time matters of what is done over and over, or a long task would keep a hundred
 		// outputs of the same tests.
-		self.log.retain(|fact| match (&fact.what, &what) {
-			(What::Ran(old), What::Ran(new)) => old.line != new.line || old.folder != new.folder,
-			(What::Edited { path: old }, What::Edited { path: new }) => old != new,
-			(What::Opened(old), What::Opened(new)) => old.name != new.name,
-			_ => true,
-		});
+		let old = self
+			.log
+			.extract_if(.., |fact| match (&fact.what, &what) {
+				(What::Ran(old), What::Ran(new)) => {
+					old.line == new.line && old.folder == new.folder
+				}
+				(What::Edited { path: old }, What::Edited { path: new }) => old == new,
+				(What::Opened(old), What::Opened(new)) => old.name == new.name,
+				_ => false,
+			})
+			.collect();
 		self.log.push(Fact { at, what });
+		old
 	}
 
 	/// What the person said to the last time that this limit asked.

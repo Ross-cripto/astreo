@@ -431,6 +431,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		folder: folder.into(),
 		boxed: true,
 		mode: Mode::Free,
+		instructions: None,
 		judge: None,
 		model: None,
 		effort: None,
