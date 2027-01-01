@@ -4,7 +4,7 @@ use core_foundation::{
     },
     base::{CFRelease, TCFType, kCFAllocatorDefault},
     dictionary::{
-        CFDictionaryCreate, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks,
+        CFDictionary, CFDictionaryCreate, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks,
     },
     number::CFNumber,
     string::CFString,
@@ -15,7 +15,9 @@ use core_text::font_descriptor::{
     kCTFontTraitsAttribute, kCTFontWeightTrait,
 };
 use core_text::{
-    font::{CTFont, cascade_list_for_languages},
+    font::{
+        CTFont, cascade_list_for_languages, kCTFontSystemFontType, new_ui_font_for_language,
+    },
     font_descriptor::{
         CTFontDescriptor, CTFontDescriptorCreateWithAttributes, kCTFontCascadeListAttribute,
         kCTFontFeatureSettingsAttribute,
@@ -148,6 +150,12 @@ fn generate_fallback_array(fallbacks: &FontFallbacks, font: &mut FontKitFont) ->
             let fallback_desc = CTFontDescriptorCreateWithAttributes(attrs);
             CFRelease(attrs as _);
 
+            // By its name, CoreText only finds the system's font for the first weight that asks.
+            if user_fallback == ".SystemUIFont"
+                && let Some(system) = system_font(all_traits.normalized_weight())
+            {
+                CFArrayAppendValue(fallback_array, system.as_concrete_TypeRef() as _);
+            }
             CFArrayAppendValue(fallback_array, fallback_desc as _);
             CFRelease(fallback_desc as _);
         }
@@ -155,6 +163,17 @@ fn generate_fallback_array(fallbacks: &FontFallbacks, font: &mut FontKitFont) ->
         append_system_fallbacks(fallback_array, &font.native_font());
         fallback_array
     }
+}
+
+fn system_font(weight: f64) -> Option<CTFontDescriptor> {
+    let key = |key| unsafe { CFString::wrap_under_get_rule(key) };
+    let weight = (key(unsafe { kCTFontWeightTrait }), CFNumber::from(weight).as_CFType());
+    let traits = CFDictionary::from_CFType_pairs(&[weight]).as_CFType();
+    let traits = CFDictionary::from_CFType_pairs(&[(key(unsafe { kCTFontTraitsAttribute }), traits)]);
+    new_ui_font_for_language(kCTFontSystemFontType, 0., None)
+        .copy_descriptor()
+        .create_copy_with_attributes(traits.to_untyped())
+        .ok()
 }
 
 fn append_system_fallbacks(fallback_array: CFMutableArrayRef, font: &CTFont) {
