@@ -21,7 +21,7 @@ use super::{
 use crate::{
 	Agent, Changes, Command, Conversation, Engine, Entry, Need, ProjectId, Question, QuestionId,
 	Start, TaskId, TaskState, Update, World,
-	agent::{Mode, Now},
+	agent::{Mode, Now, Trouble},
 	engine::{Message, State},
 	project::{Period, Summary},
 	sandbox::{Enclosure, WallError},
@@ -42,7 +42,11 @@ while IFS= read -r line; do
 	printf '%s\n' "$line" >> "$ACCOUNT/asked"
 	case "$line" in
 		*'"method":"initialize"'*) reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
-		*'"method":"session/new"'*) reply "$line" '{"sessionId":"s1"}' ;;
+		*'"method":"session/new"'*) if [ -e "$ACCOUNT/out" ]; then
+			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$(id "$line")"
+		else
+			reply "$line" '{"sessionId":"s1"}'
+		fi ;;
 		*'"method":"session/prompt"'*'RUN '*)
 			run=$(printf '%s' "$line" | sed 's/.*RUN \([^"]*\)".*/\1/')
 			printf '{"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"run","kind":"execute","rawInput":{"command":"%s"}},"options":[{"optionId":"yes","name":"yes","kind":"allow_once"},{"optionId":"no","name":"no","kind":"reject_once"}]}}\n' "$run"
@@ -336,23 +340,50 @@ fn the_limits_of_the_project_hold_before_the_agent_acts() {
 			.get(&task)
 			.map_or(0, |it| it.entries.len());
 		trial.say(&format!("RUN {line}"));
+		let said = |seen: &Seen, word: &str| {
+			let wrote = |entry: &Arc<Entry>| matches!(&**entry, Entry::Agent { text, .. } if text.contains(word));
+			let talk = seen.conversations.get(&task);
+			talk.is_some_and(|talk| talk.entries[before..].iter().any(wrote))
+		};
+		// The next one waits until this one has ended.
 		trial.until(line, |seen| {
 			let rests = seen
 				.desks
 				.get(&task)
 				.is_some_and(|desk| matches!(desk.now, Now::Idle { .. }) && desk.unsent == 0);
-			rests && seen.conversations[&task].entries.len() > before + 1
+			rests && (said(seen, "ran") || said(seen, "refused"))
 		});
-		let said = |word: &str| {
-			let entries = &trial.seen.conversations[&task].entries[before..];
-			let wrote = |entry: &Arc<Entry>| matches!(&**entry, Entry::Agent { text, .. } if text.contains(word));
-			entries.iter().any(wrote)
-		};
-		assert!(said("ran") || said("refused"));
-		said("ran")
+		said(&trial.seen, "ran")
 	};
 	assert!(runs("git status"));
 	assert!(!runs("git push origin main"));
+}
+
+#[test]
+fn a_task_goes_on_by_itself_when_the_person_signs_in() {
+	let mut trial = Trial::new(raise_fake);
+	let out = trial.data().join("account/out");
+	fs::create_dir_all(out.parent().unwrap()).unwrap();
+	fs::write(&out, "").unwrap();
+	trial.say("hello");
+	let task = trial.task();
+	trial.until("nobody is signed in", |seen| {
+		seen.desks.get(&task).is_some_and(|desk| {
+			desk.now
+				== Now::Gone {
+					trouble: Some(Trouble::SignedOut),
+				}
+		})
+	});
+	let signs_in = |agent| Message::Apply(Box::new(move |state| state.start_signed_out(agent)));
+	fs::remove_file(out).unwrap();
+	let inbox = &trial.engine.as_ref().unwrap().inbox;
+	inbox.try_send(signs_in(Agent::Codex)).unwrap();
+	inbox.try_send(signs_in(Agent::Claude)).unwrap();
+	trial.until("the agent answers", |seen| {
+		seen.conversations[&task].entries.len() > 1
+	});
+	assert_eq!(trial.said(), ["> hello", "closed"]);
 }
 
 #[test]

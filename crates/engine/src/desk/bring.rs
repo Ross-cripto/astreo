@@ -9,7 +9,8 @@ use std::{
 
 use super::{Halt, shell};
 use crate::{
-	Agent, GitError, Repository, Start, TaskId, WorkCopy, agent,
+	Agent, GitError, Repository, Start, TaskId, WorkCopy,
+	agent::{self, Account},
 	sandbox::{Enclosure, HostRule, Wall, WallError},
 };
 
@@ -20,10 +21,7 @@ pub(crate) struct Folders {
 	pub copies: PathBuf,
 	/// Only of this task: its home inside the wall.
 	pub private: PathBuf,
-	/// Where each agent keeps its sign-in and its sessions. They are not the ones it has outside,
-	/// which nothing behind a wall can read.
-	accounts: PathBuf,
-	/// The folder of Astreo, where the adapters go.
+	/// The folder of Astreo, where the adapters and the accounts of the agents go.
 	data: PathBuf,
 	/// How the shells of the terminals begin.
 	pub shells: PathBuf,
@@ -34,7 +32,6 @@ impl Folders {
 		Self {
 			copies: data.join("copies"),
 			private: data.join("tasks").join(task.0.to_string()),
-			accounts: data.join("accounts"),
 			shells: data.join("shells"),
 			data,
 		}
@@ -79,19 +76,16 @@ pub(super) fn copy(
 
 /// Puts the wall up around the copy, with the place of its agent ready inside.
 pub(crate) fn raise(job: &Job) -> Result<Enclosure, Halt> {
-	let (name, variable) = match job.agent {
-		Agent::Codex => ("codex", "CODEX_HOME"),
-		_ => ("claude", "CLAUDE_CONFIG_DIR"),
-	};
-	let account = job.folders.accounts.join(name);
+	let account = Account::of(job.agent, &job.folders.data);
 	let adapters = job.folders.data.join("adapters");
 	private_folder(&adapters).map_err(|error| Halt::Wall(error.into()))?;
-	let mut wall = wall(job, &account)?;
+	let mut wall = wall(job, &account.folder)?;
 	#[cfg(target_os = "macos")]
 	give_tools(&job.folders);
 	wall.hosts = hosts(job.agent);
 	wall.readable.push(adapters);
-	wall.environment.push((variable.into(), account.into()));
+	let (name, folder) = account.variable();
+	wall.environment.push((name.into(), folder.into()));
 	Enclosure::raise(wall).map_err(Halt::Wall)
 }
 
