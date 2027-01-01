@@ -16,16 +16,24 @@ mod permissions;
 mod secrets;
 mod usage;
 
+use std::{cell::Cell, rc::Rc};
+
 use astreo_engine::{Agent, Command, Settings};
 use astreo_ui::{ActiveTheme, Field, FieldEvent, IconName, TextExt, field_area, icon, icon_button};
 use gpui::{
-	AnyElement, AnyView, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Render, Role,
-	ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+	AnyElement, AnyView, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke,
+	Modifiers, Render, Role, ScrollHandle, SharedString, Subscription, Window, canvas, div,
+	prelude::*, px,
 };
 use smallvec::SmallVec;
 
 use crate::{
-	AppState, Changed, chrome, look::agent_name, state::SettingsPage, text::settings as words,
+	AppState, Changed,
+	backgrounds::{reveal, walk},
+	chrome,
+	look::agent_name,
+	state::SettingsPage,
+	text::settings as words,
 };
 
 const WIDTH: f32 = 1040.;
@@ -42,6 +50,8 @@ pub struct SettingsView {
 	/// Which of what was found opens with enter.
 	found: usize,
 	focus: FocusHandle,
+	/// The keyboard moved to something that may be out of sight.
+	moved: Rc<Cell<bool>>,
 	_subscriptions: [Subscription; 2],
 }
 
@@ -88,6 +98,7 @@ impl SettingsView {
 			find,
 			found: 0,
 			focus: cx.focus_handle(),
+			moved: Rc::default(),
 			_subscriptions: subscriptions,
 		}
 	}
@@ -128,6 +139,36 @@ impl SettingsView {
 		};
 		cx.stop_propagation();
 		cx.notify();
+	}
+
+	/// Tab goes around what the dialog has, and never out of it.
+	fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+		let Keystroke { key, modifiers, .. } = &event.keystroke;
+		if key == "tab" && (!modifiers.modified() || *modifiers == Modifiers::shift()) {
+			walk(&self.focus, event, window, cx);
+			self.moved.set(true);
+			cx.notify();
+		}
+	}
+
+	/// Goes after the page, when it is known where everything in it is.
+	fn reveal_moved(&self) -> impl IntoElement + use<> {
+		let (moved, scroll) = (self.moved.clone(), self.scroll.clone());
+		canvas(
+			move |_, window, _| {
+				let moved = moved.take();
+				let Some(focused) = window.focused_bounds().filter(|_| moved) else {
+					return;
+				};
+				// The menu is beside what scrolls.
+				if focused.left() >= scroll.bounds().left() {
+					reveal(focused, &scroll, window);
+				}
+			},
+			|_, (), _, _| {},
+		)
+		.absolute()
+		.size_0()
 	}
 
 	/// Every page, or what has the words of the query.
@@ -358,7 +399,7 @@ fn open(
 	let state = state.clone();
 	match page {
 		SettingsPage::General => cx.new(|cx| general::GeneralPage::new(state, cx)).into(),
-		SettingsPage::Look => cx.new(|cx| look::LookPage::new(state, cx)).into(),
+		SettingsPage::Look => cx.new(|cx| look::LookPage::new(state, window, cx)).into(),
 		SettingsPage::Notices => cx
 			.new(|cx| notices::NoticesPage::new(state, window, cx))
 			.into(),
@@ -409,6 +450,7 @@ impl Render for SettingsView {
 			.role(Role::Dialog)
 			.aria_label(words::settings(cx))
 			.track_focus(&self.focus)
+			.on_key_down(cx.listener(Self::key_down))
 			.relative()
 			.flex()
 			.w(fit(WIDTH, room.width))
@@ -434,6 +476,7 @@ impl Render for SettingsView {
 							.pt(px(28.))
 							.child(self.view.clone()),
 					)
+					.child(self.reveal_moved())
 					.child(
 						div().absolute().top(px(10.)).right(px(10.)).child(
 							icon_button("close-settings", IconName::Close, words::close(cx))

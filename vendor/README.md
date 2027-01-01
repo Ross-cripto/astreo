@@ -22,6 +22,7 @@ the same design.
 | `Window::with_sheen`: a band of light that crosses text, which the window can move without rendering a view again (`MovingSheen`) | `gpui/src/scene.rs`, `gpui/src/window.rs`, both renderers |
 | Rounded clipping: `overflow_hidden` follows the corners of its box (`ContentMask::rounded`) | `gpui/src/window.rs`, `gpui/src/style.rs`, both renderers |
 | `Window::paint_image_unsnapped`: an image at a fraction of a pixel, as browsers do with one that covers its box | `gpui/src/window.rs` |
+| `Window::focused_bounds`: where what has the keyboard is, to scroll to it | `gpui/src/window.rs`, `gpui/src/elements/div.rs` |
 | `letter_spacing` | `gpui/src/text_system*`, the text system of each platform |
 | `text_balance` and `text_pretty`: line breaks for headings and paragraphs | `gpui/src/text_system/line_layout.rs` |
 
