@@ -13,6 +13,7 @@ mod hint;
 mod icon;
 mod shape;
 mod sheen;
+mod terminal;
 mod text;
 mod theme;
 
@@ -28,6 +29,10 @@ pub use hint::{Hint, HintAlign, HintSide, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
+pub use terminal::{
+	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,
+	TermSelection, TerminalInput, TerminalPicture, TerminalView,
+};
 pub use text::{MONO, SANS, TextExt, rich};
 pub use theme::{ActiveTheme, Appearance, Theme, set_appearance, system_appearance_changed};
 
