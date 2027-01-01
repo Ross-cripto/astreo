@@ -60,6 +60,7 @@ fn fake_agent() {
 		"offline" => play_offline(&mut fake),
 		"alone" => play_alone(&mut fake),
 		"codex patch" => play_patch(&mut fake),
+		"codex compacts" => play_compacting(&mut fake),
 		"mute" => loop {
 			thread::sleep(Duration::from_secs(1));
 		},
@@ -433,6 +434,19 @@ fn play_alone(fake: &mut Fake) {
 	fake.end(&prompt);
 	thread::sleep(Duration::from_millis(100));
 	fake.says("m1", "The server is up.");
+}
+
+/// It makes room before it reads what was said, and its account ends there.
+fn play_compacting(fake: &mut Fake) {
+	let prompt = fake.wait("session/prompt");
+	fake.tell(json!({
+		"sessionUpdate": "tool_call", "toolCallId": "c1", "kind": "think",
+		"title": "Compact conversation", "status": "in_progress",
+	}));
+	fake.fail(
+		&prompt,
+		json!({ "code": -32000, "message": "Authentication required" }),
+	);
 }
 
 /// A patch with two files, one of which it deletes. A no ends the turn, and then it tries another.
@@ -881,6 +895,18 @@ fn a_permission_waits_for_the_person() {
 }
 
 #[test]
+fn with_a_judge_a_yes_is_for_one_time() {
+	let asks = |start: &mut Start| start.judge = Some(Judge::new(|_, _| Ruling::Ask));
+	let trial = open_with("permission", asks, limits());
+	trial.say("Install");
+	let ask = trial.until(|live| live.now == Now::Asking).ask.unwrap();
+	assert!(matches!(
+		ask.kind,
+		AskKind::Permission { choices, .. } if choices == [Choice::Yes, Choice::No]
+	));
+}
+
+#[test]
 fn a_question_is_answered_by_writing() {
 	let trial = open("question");
 	fs::create_dir(trial.folder.path().join("src")).unwrap();
@@ -1102,6 +1128,15 @@ fn a_question_of_another_day_can_be_answered() {
 		trial.received("session/prompt")[0]["params"]["prompt"][0]["text"],
 		"Which one?\n\nB"
 	);
+}
+
+#[test]
+fn what_was_said_is_not_lost_while_it_makes_room() {
+	let trial = open_with("codex compacts", not_the_key, limits());
+	trial.say("Hi");
+	let live = trial.until(|live| matches!(live.now, Now::Gone { .. }));
+	let trouble = Some(Trouble::SignedOut);
+	assert_eq!((live.now, live.unsent), (Now::Gone { trouble }, 1));
 }
 
 #[test]

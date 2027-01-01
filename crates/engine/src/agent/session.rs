@@ -747,7 +747,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			return;
 		}
 		let works = self.story.hear(update);
-		self.progress |= works;
+		// What is said is not read until it has made room for it.
+		self.progress |= works && self.story.doing() != super::Doing::Compacting;
 		match &mut self.phase {
 			Phase::Working { heard, .. } => *heard = Instant::now(),
 			Phase::Idle { .. } if works => {
@@ -779,9 +780,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			"elicitation/create" => Asked::form(id.clone(), &params),
 			_ => return link.refuse(&id, -32601, "Method not found"),
 		};
-		let Some(asked) = asked else {
+		let Some(mut asked) = asked else {
 			return link.refuse(&id, -32602, "Invalid params");
 		};
+		if self.start.judge.is_some() {
+			asked.only_once();
+		}
 		if matches!(self.phase, Phase::Stopping { .. } | Phase::Gone { .. }) {
 			return link.reply(&id, &asked.nobody());
 		}
