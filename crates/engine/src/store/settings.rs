@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
 	pub appearance: Appearance,
 	pub language: Language,
+	pub tasks_at_once: crate::TasksAtOnce,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

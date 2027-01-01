@@ -210,6 +210,7 @@ impl State {
 		for task in &project.tasks {
 			self.data.conversations.remove(&task.id);
 			self.data.changes.remove(&task.id);
+			self.forget_place(task.id);
 		}
 		self.forget_closed(id);
 		self.forget_harness(id);

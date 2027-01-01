@@ -196,9 +196,11 @@ impl Talk {
 				self.spoken(made(*area, name, *tried, cx), cx)
 			}
 			// What it does to make them shows where the whole of its conversation is.
-			Entry::Files { .. } | Entry::Work(_) | Entry::Result { .. } | Entry::Question(_) => {
-				div()
-			}
+			Entry::Files { .. }
+			| Entry::Work(_)
+			| Entry::Result { .. }
+			| Entry::Question(_)
+			| Entry::Proposal(_) => div(),
 		}
 	}
 

@@ -70,6 +70,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	CREATE TABLE agent_sources (
 		tool TEXT PRIMARY KEY
 	) WITHOUT ROWID;",
+	"CREATE TABLE places (
+		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
+	"CREATE TABLE side_by_side (id INTEGER PRIMARY KEY CHECK (id = 0), value TEXT NOT NULL);",
 	// Without a project it holds in all of them. Without content it was taken out: its row stays so
 	// that its id is never given to another.
 	"CREATE TABLE guardrails (
