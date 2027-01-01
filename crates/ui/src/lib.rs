@@ -34,7 +34,7 @@ pub use field::{
 	field_area,
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
-pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
+pub use icon::{Arrow, Icon, Tile, TileLook, agent_mark, arrow, done_ring, icon, tile};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use search_field::{SearchField, Searched};
