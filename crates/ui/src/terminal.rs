@@ -16,7 +16,7 @@ use gpui::{
 	fill, font, outline, point, prelude::*, px, rgb, size,
 };
 
-use crate::{ActiveTheme, MONO, Theme};
+use crate::{ActiveTheme, MONO, Theme, field::actions as field_actions};
 
 const FONT_SIZE: Pixels = px(12.5);
 const LINE: f32 = 19.;
@@ -630,6 +630,15 @@ impl<P: TerminalPicture> Render for TerminalView<P> {
 			.track_focus(&self.focus)
 			.key_context("Terminal")
 			.on_key_down(cx.listener(Self::key_down))
+			// The menu of the system asks with the actions of a field.
+			.on_action(cx.listener(|_, _: &field_actions::Copy, _, cx| {
+				cx.emit(TerminalInput::Copy);
+			}))
+			.on_action(cx.listener(|_, _: &field_actions::Paste, _, cx| {
+				if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+					cx.emit(TerminalInput::Paste(text));
+				}
+			}))
 			.on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, _, cx| {
 				view.hover(event.modifiers, cx);
 			}))

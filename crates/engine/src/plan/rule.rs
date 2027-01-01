@@ -65,7 +65,9 @@ impl PlanRule {
 	) -> Option<Halt> {
 		let (next, migrates) = match attempt {
 			Attempt::Run(line) => (limits::writes(line, place), migrates(line, place)),
-			Attempt::Write(file) | Attempt::Delete(file) => (inside(file, place), false),
+			Attempt::Write(file) | Attempt::Delete(file) => {
+				(path::from_copy(file, place).into_iter().collect(), false)
+			}
 			_ => return None,
 		};
 		if next.is_empty() && !migrates {
@@ -143,18 +145,6 @@ impl Halt {
 			),
 		}
 	}
-}
-
-fn inside(file: &str, place: &Place) -> Vec<String> {
-	path::join(Some(&place.folder), file)
-		.and_then(|file| {
-			let file = path::real(&file);
-			let inside = file.strip_prefix(path::real(&place.copy)).ok()?;
-			Some(inside.to_string_lossy().into_owned())
-		})
-		.filter(|file| !file.is_empty())
-		.into_iter()
-		.collect()
 }
 
 /// Commands that change what a database holds, by the words that they have in common.

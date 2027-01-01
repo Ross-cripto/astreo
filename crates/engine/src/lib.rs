@@ -8,6 +8,7 @@
 pub mod agent;
 mod agents;
 pub mod audit;
+mod background;
 mod board;
 pub mod browse;
 pub mod browser;
@@ -19,10 +20,13 @@ mod engine;
 mod failure;
 pub mod forge;
 mod git;
+mod harnesses;
 mod ids;
 pub mod limits;
 pub mod plan;
 pub mod project;
+mod pulls;
+pub mod release;
 #[cfg(feature = "sample")]
 pub mod sample;
 pub mod sandbox;
@@ -37,6 +41,7 @@ pub use agents::{
 	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
 	Trial, TrialRow, compare,
 };
+pub use background::{Background, PhotoFailure};
 pub use board::{
 	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, Places, SideBySide,
 	TasksAtOnce, places,
@@ -51,7 +56,9 @@ pub use desk::{Desk, Halt};
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
+pub use harnesses::{HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;
 pub use world::{

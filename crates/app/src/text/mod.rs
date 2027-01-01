@@ -6,17 +6,20 @@
 use gpui::{App, Global};
 
 pub mod agents;
+pub mod app;
+pub mod backgrounds;
 pub mod board;
 pub mod browser;
 pub mod code;
 pub mod common;
 pub mod failure;
 pub mod halt;
+pub mod harness;
 pub mod preview;
 pub mod project;
+pub mod pull_request;
 pub mod sidebar;
 pub mod task;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
 	#[default]

@@ -10,6 +10,7 @@ mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
+pub mod pulls;
 #[cfg(test)]
 mod tests;
 mod web;
@@ -17,7 +18,7 @@ mod web;
 pub use audit::{audit, facts};
 pub use board::empty_board;
 pub use browse::DrawnCode;
-pub use harness::harness;
+pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
@@ -59,6 +60,8 @@ pub fn data(now: SystemTime) -> Data {
 			.into(),
 		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
 		agents: agents::sample(now),
+		harnesses: harnesses(now),
+		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness_talk()))]),
 		board: Default::default(),
 		code: browse::code(now),
 		webs: HashMap::new(),

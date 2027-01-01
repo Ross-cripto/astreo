@@ -4,6 +4,7 @@
 //! stopped with its [`Halt`]. Nothing of an agent ever runs without the wall.
 
 mod bring;
+mod guard;
 #[cfg(test)]
 mod tests;
 
@@ -16,6 +17,8 @@ use std::{
 	time::SystemTime,
 };
 
+use bring::{Brought, Folders, Job, bring};
+use guard::{Guard, Scene};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -28,8 +31,6 @@ use crate::{
 	engine::State,
 	sandbox::{Enclosure, WallError},
 };
-
-use bring::{Brought, Folders, Job, bring};
 
 /// How the agent of a task is right now: what its conversation does not say.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +119,13 @@ impl Places {
 	}
 }
 
+pub(crate) struct CopyAt {
+	pub project: PathBuf,
+	/// The folder of Astreo.
+	pub data: PathBuf,
+	pub copy: WorkCopy,
+}
+
 struct Tools {
 	data: PathBuf,
 	bring: fn(&Job) -> Result<Brought, Halt>,
@@ -128,6 +136,7 @@ pub(crate) struct Place {
 	turn: u64,
 	stage: Stage,
 	watch: Watch,
+	guard: Guard,
 	desk: Arc<Desk>,
 	pub(crate) kept: Kept,
 	/// What of it is in the database.
@@ -177,6 +186,7 @@ impl State {
 				turn: 0,
 				stage: Stage::Off,
 				watch: Watch::Off,
+				guard: Guard::default(),
 				desk: Arc::new(desk),
 				saved: kept.clone(),
 				kept,
@@ -184,6 +194,33 @@ impl State {
 			self.places.of.insert(task, place);
 		}
 		self.places.of.get_mut(&task)
+	}
+
+	/// Where the copy of a task is, if it has one.
+	pub(crate) fn copy_at(&mut self, task: TaskId) -> Option<CopyAt> {
+		let data = self.places.tools.as_ref()?.data.clone();
+		let project = self.data.world.task(task)?.project;
+		let project = self.data.world.project(project)?.path.clone();
+		let copy = self.place(task)?.kept.copy.clone()?;
+		Some(CopyAt {
+			project,
+			data,
+			copy,
+		})
+	}
+
+	#[cfg(test)]
+	pub(crate) fn put_copy(&mut self, task: TaskId, copy: WorkCopy) {
+		if let Some(place) = self.place(task) {
+			place.kept.copy = Some(copy);
+		}
+	}
+
+	/// The same, but not while the agent is writing in it.
+	pub(crate) fn resting_copy(&mut self, task: TaskId) -> Option<CopyAt> {
+		let at = self.copy_at(task)?;
+		let now = &self.places.of.get(&task)?.desk.now;
+		matches!(now, Now::Idle { .. } | Now::Gone { .. }).then_some(at)
 	}
 
 	/// The task is on screen: what it changed is looked at from now on.
@@ -313,6 +350,7 @@ impl State {
 	pub(crate) fn forget_place(&mut self, task: TaskId) {
 		self.leave_place(task);
 		self.places.of.remove(&task);
+		self.forget_pull(task);
 	}
 
 	/// Waits until nothing of any task runs.
@@ -391,12 +429,13 @@ impl State {
 		let Some(known) = self.data.world.task(task) else {
 			return;
 		};
-		let agent = known.agent;
+		let (agent, project) = (known.agent, known.project);
 		if known.branch.as_ref() != Some(&copy.branch) {
 			let branch = copy.branch.clone();
 			self.change_task(task, |task| task.branch = Some(branch));
 		}
 		self.watch(task);
+		let scene = Scene::new(project, &copy, &folders.private);
 		let job = Job {
 			agent,
 			copy,
@@ -408,12 +447,21 @@ impl State {
 		self.work(
 			"agent",
 			move || bring(&job),
-			move |state, brought| state.brought(task, turn, agent, brought),
+			move |state, brought| state.brought(task, turn, agent, scene, brought),
 		);
 	}
 
-	fn brought(&mut self, task: TaskId, turn: u64, agent: Agent, brought: Result<Brought, Halt>) {
+	fn brought(
+		&mut self,
+		task: TaskId,
+		turn: u64,
+		agent: Agent,
+		mut scene: Scene,
+		brought: Result<Brought, Halt>,
+	) {
 		let back = self.back();
+		let harness = self.harness(scene.place.project).ok();
+		let copy = self.copy_at(task);
 		let conversation = self
 			.data
 			.conversations
@@ -430,6 +478,15 @@ impl State {
 			Ok(brought) => brought,
 			Err(halt) => return self.halt(task, halt),
 		};
+		scene.place.writable.push(wall.temporary().to_owned());
+		place.guard.change(|rules| rules.harness = harness);
+		let adds = move || {
+			let at = copy.as_ref().ok_or(GitError::Gone)?;
+			let repository = Repository::open(&at.project, &at.data.join("copies"))?;
+			let files = repository.additions(&at.copy)?;
+			Ok(files.into_iter().map(|(_, text)| text).collect())
+		};
+		let judge = place.guard.judge(scene, adds, |_| {});
 		let folder = place
 			.kept
 			.copy
@@ -454,7 +511,7 @@ impl State {
 				agent,
 				folder: folder.clone(),
 				boxed: true,
-				judge: None,
+				judge: Some(judge),
 				mode: place.kept.mode,
 				model: place.kept.model.clone(),
 				session: place.kept.session.clone(),
@@ -469,6 +526,15 @@ impl State {
 			noted: Spent::default(),
 			_wall: wall,
 		});
+	}
+
+	/// The person changed what holds in the projects: for the agents at work, from now on.
+	pub(crate) fn change_limits(&self) {
+		for (task, place) in &self.places.of {
+			let project = self.data.world.task(*task).map(|task| task.project);
+			let harness = project.and_then(|project| self.harness(project).ok());
+			place.guard.change(|rules| rules.harness = harness);
+		}
 	}
 
 	fn heard(&mut self, task: TaskId, turn: u64, live: Live) {
@@ -525,6 +591,12 @@ impl State {
 			if rests {
 				self.refresh_page();
 			}
+		}
+		if matches!(
+			self.places.of.get(&task).map(|place| &place.desk.now),
+			Some(Now::Idle { .. } | Now::Gone { .. })
+		) {
+			self.look_for_unsent(task);
 		}
 	}
 
@@ -586,6 +658,7 @@ impl State {
 				if self.set_ready(task) {
 					self.tell_conversation(task);
 				}
+				self.look_for_unsent(task);
 				if let Some(Stage::On(_)) = self.places.of.get(&task).map(|place| &place.stage) {
 					self.follow_agent(task);
 				}
@@ -603,6 +676,14 @@ impl State {
 			return false;
 		};
 		let rests = matches!(place.desk.now, Now::Idle { .. } | Now::Gone { .. });
+		place.guard.change(|rules| {
+			if let (Some(changes), Some(copy)) = (self.data.changes.get(&task), &place.kept.copy) {
+				rules.see(changes, copy);
+			}
+			if rests {
+				rules.rest();
+			}
+		});
 		let ready = self
 			.data
 			.changes
@@ -625,6 +706,7 @@ impl State {
 
 	/// Puts the task in the state its agent is in.
 	fn follow_agent(&mut self, task: TaskId) {
+		let pull = self.pull_says(task);
 		let Some(place) = self.places.of.get(&task) else {
 			return;
 		};
@@ -642,11 +724,13 @@ impl State {
 			}),
 			Now::Idle { trouble: Some(_) } | Now::Gone { trouble: Some(_) } => TaskState::Paused,
 			Now::Idle { trouble: None } | Now::Gone { trouble: None } if desk.unsent == 0 => {
-				TaskState::Waiting(if has_changes {
-					Need::Review { question: asks }
-				} else {
-					Need::Answer
-				})
+				// With a pull request, what is left to do is there.
+				pull.filter(|_| !asks)
+					.unwrap_or(TaskState::Waiting(if has_changes {
+						Need::Review { question: asks }
+					} else {
+						Need::Answer
+					}))
 			}
 			Now::Starting | Now::Stopping | Now::Idle { .. } | Now::Gone { .. } => return,
 		};
@@ -685,7 +769,7 @@ impl State {
 		}
 	}
 
-	fn set_state(&mut self, task: TaskId, state: TaskState) {
+	pub(crate) fn set_state(&mut self, task: TaskId, state: TaskState) {
 		let Some(known) = self.data.world.task(task) else {
 			return;
 		};

@@ -7,15 +7,15 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
-	Settings, Task, TaskId, Update, World,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, Harnesses,
+	ProjectId, Pull, Settings, Task, TaskId, Update, World,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 	web::Web,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
-use crate::known_code::KnownCode;
+use crate::{backgrounds::Behind, known_code::KnownCode};
 
 /// The one place the views read from. A view subscribes to it and redraws only for the
 /// [`Changed`] that touches what it shows.
@@ -29,10 +29,13 @@ pub struct AppState {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	code: HashMap<CodeOf, KnownCode>,
 	webs: HashMap<TaskId, Arc<Web>>,
+	pulls: HashMap<TaskId, Arc<Pull>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
 	pub board: Arc<Board>,
+	pub harnesses: Arc<Harnesses>,
+	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -42,8 +45,12 @@ pub struct AppState {
 	pub failure: Option<Failure>,
 	/// The task just closed, while it can be brought back.
 	pub closed: Option<Arc<Task>>,
+	/// A newer version that runs the next time Astreo starts.
+	pub release: Option<Arc<str>>,
 	/// What the times on screen count from. It moves on its own.
 	pub now: SystemTime,
+	/// The picture behind the window.
+	pub behind: Behind,
 }
 
 /// What the main area shows. A new screen is a variant here, a file in `screens` and its arm in
@@ -91,6 +98,9 @@ pub enum MarketPage {
 pub enum Layer {
 	Search,
 	Settings(SettingsPage),
+	About,
+	/// The licenses of everything Astreo is built with.
+	Notices,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -133,9 +143,15 @@ pub enum Changed {
 	Code(CodeOf),
 	/// The web of a task goes on or off, or its page is another.
 	Web(TaskId),
+	/// Its pull request is not as it was.
+	Pull(TaskId),
 	Settings,
 	Agents,
 	Board,
+	/// The guardrails of some project, or the conversation where they are made.
+	Harness,
+	/// A newer version is in place.
+	Release,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -146,6 +162,8 @@ pub enum Changed {
 	Layout,
 	/// The times on screen are old.
 	Time,
+	/// What is behind the window, or the small gallery to choose it.
+	Background,
 }
 
 impl EventEmitter<Changed> for AppState {}
@@ -177,16 +195,21 @@ impl AppState {
 			desks: HashMap::new(),
 			code: HashMap::new(),
 			webs: HashMap::new(),
+			pulls: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
+			harnesses: Arc::default(),
+			harness_talks: HashMap::new(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
 			side: Side::default(),
 			failure: None,
 			closed: None,
+			release: None,
 			now: SystemTime::now(),
+			behind: Behind::default(),
 		}
 	}
 
@@ -228,7 +251,12 @@ impl AppState {
 				self.webs.insert(task, web);
 				cx.emit(Changed::Web(task));
 			}
+			Update::Pull(task, pull) => {
+				self.pulls.insert(task, pull);
+				cx.emit(Changed::Pull(task));
+			}
 			Update::Settings(settings) => {
+				self.behind.hear_settings(&self.settings, &settings);
 				self.settings = settings;
 				cx.emit(Changed::Settings);
 			}
@@ -240,7 +268,20 @@ impl AppState {
 				self.board = board;
 				cx.emit(Changed::Board);
 			}
+			Update::Harnesses(harnesses) => {
+				self.harnesses = harnesses;
+				cx.emit(Changed::Harness);
+			}
+			Update::HarnessTalk(project, talk) => {
+				self.harness_talks.insert(project, talk);
+				cx.emit(Changed::Harness);
+			}
+			Update::Release(version) => {
+				self.release = Some(version);
+				cx.emit(Changed::Release);
+			}
 			Update::Failed(failure) => {
+				self.behind.hear_failure();
 				self.failure = Some(failure);
 				cx.emit(Changed::Failure);
 			}
@@ -267,6 +308,10 @@ impl AppState {
 
 	pub fn desk(&self, task: TaskId) -> Arc<Desk> {
 		self.desks.get(&task).cloned().unwrap_or_default()
+	}
+
+	pub fn pull(&self, task: TaskId) -> Arc<Pull> {
+		self.pulls.get(&task).cloned().unwrap_or_default()
 	}
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
@@ -297,6 +342,11 @@ impl AppState {
 		self.send(Command::Code(of, CodeCommand::Close));
 	}
 
+	/// Where the harness of a project is made by talking, once Ayudante has that conversation.
+	pub fn harness_talk(&self, project: ProjectId) -> Option<Arc<Conversation>> {
+		self.harness_talks.get(&project).cloned()
+	}
+
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
 		if self.screen == screen {
 			return;
@@ -304,6 +354,10 @@ impl AppState {
 		if let Screen::Task(task) = screen {
 			self.send(Command::OpenTask(task));
 		}
+		if screen == Screen::Backgrounds {
+			self.behind.came_from = self.screen;
+		}
+		self.show_background_menu(false, cx);
 		self.screen = screen;
 		cx.emit(Changed::Screen);
 	}
