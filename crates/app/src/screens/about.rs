@@ -102,6 +102,7 @@ impl Render for About {
 	}
 }
 
+const LINE: f32 = 16.;
 /// How many lines a page moves.
 const PAGE: usize = 30;
 
@@ -110,7 +111,6 @@ pub struct Notices {
 	focus: FocusHandle,
 	lines: Vec<SharedString>,
 	scroll: UniformListScrollHandle,
-	at: usize,
 }
 
 impl Notices {
@@ -120,12 +120,13 @@ impl Notices {
 			focus: cx.focus_handle(),
 			lines: NOTICES.lines().map(SharedString::from).collect(),
 			scroll: UniformListScrollHandle::new(),
-			at: 0,
 		}
 	}
 
 	fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-		let top = self.scroll.logical_scroll_top_index();
+		// Where the wheel left it, in lines.
+		let scrolled = -self.scroll.0.borrow().base_handle.offset().y;
+		let top = (scrolled / px(LINE)).max(0.) as usize;
 		let at = match event.keystroke.key.as_str() {
 			"up" => top.saturating_sub(1),
 			"down" => top + 1,
@@ -135,9 +136,10 @@ impl Notices {
 			"end" => self.lines.len(),
 			_ => return,
 		};
-		self.at = at.min(self.lines.len().saturating_sub(1));
-		self.scroll
-			.scroll_to_item_strict(self.at, ScrollStrategy::Top);
+		self.scroll.scroll_to_item_strict(
+			at.min(self.lines.len().saturating_sub(1)),
+			ScrollStrategy::Top,
+		);
 		cx.stop_propagation();
 		cx.notify();
 	}
@@ -193,7 +195,7 @@ impl Render for Notices {
 						range
 							.map(|line| {
 								div()
-									.h(px(16.))
+									.h(px(LINE))
 									.whitespace_nowrap()
 									.child(this.lines[line].clone())
 							})
