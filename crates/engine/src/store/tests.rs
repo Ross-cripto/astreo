@@ -419,11 +419,7 @@ fn a_tick_lasts_while_the_file_stays_as_it_was_read() {
 				removed: 0,
 				read: false,
 				rows: Vec::new(),
-<<<<<<< HEAD
-				fate: Fate::default(),
-=======
 				fate: Fate::Modified,
->>>>>>> main
 				unshown: None,
 				version: 0,
 			};

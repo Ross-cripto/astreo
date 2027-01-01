@@ -7,12 +7,9 @@ mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
-<<<<<<< HEAD
 mod settings;
-=======
 #[cfg(test)]
 mod tests;
->>>>>>> main
 
 pub use audit::{audit, facts};
 pub use harness::harness;
