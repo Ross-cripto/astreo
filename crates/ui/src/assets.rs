@@ -86,6 +86,7 @@ IconName, ICONS, {
 	PullRequest => "icons/pull-request.svg",
 	Question => "icons/question.svg",
 	Reload => "icons/reload.svg",
+	Popout => "icons/popout.svg",
 	Rows => "icons/rows.svg",
 	Search => "icons/search.svg",
 	Settings => "icons/settings.svg",
