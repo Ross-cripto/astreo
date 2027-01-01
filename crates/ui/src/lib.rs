@@ -34,7 +34,10 @@ pub use backdrop::{Backdrop, Faint, set_backdrop};
 pub use bar_chart::{BarChart, ChartBar, bar_chart, chart_step};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot, bot_picture};
 pub use button::{Button, ButtonKind, IconButton, button, focus, icon_button};
-pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
+pub use code::{
+	CodeLine, LineChange, Token, code_columns, code_height, code_letter, code_line, code_text,
+	inline_code, note,
+};
 pub use code_look::{code_family, set_code_look};
 pub use code_view::{BarKind, CODE, CodeRow, CodeShape, CodeView, CodeViewEvent, code_keys};
 pub use composer::{Composer, composer, pill};

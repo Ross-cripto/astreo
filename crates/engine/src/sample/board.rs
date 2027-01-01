@@ -8,9 +8,9 @@ use std::{
 
 use crate::{
 	Agent, Asked, Board, BotId, BotState, BotTask, Card, Changed, Changes, ClosedTask, CodeText,
-	Context, Conversation, Data, Entry, Fate, FileChange, PlanStep, ProjectId, Proposal,
-	ProposedStep, Question, QuestionId, SideBySide, Span, Step, Task, TaskId, TaskState, Token,
-	Work, World,
+	Context, Conversation, Data, Entry, Fate, FileChange, PlanStep, ProjectId, Question,
+	QuestionId, SideBySide, Span, Step, Task, TaskId, TaskState, Token, Work, World,
+	plan::{Delicate, Reason},
 };
 
 const HOUR: u64 = 60 * 60;
@@ -46,7 +46,7 @@ pub(super) fn add(data: &mut Data, now: SystemTime) {
 		(
 			BIZUM,
 			Card {
-				plan: Some(Some("Toca pagos".into())),
+				plan: Some(vec![Reason::Touches(Delicate::Payments)]),
 				..Card::default()
 			},
 		),
@@ -438,30 +438,9 @@ fn search() -> Conversation {
 }
 
 fn bizum() -> Conversation {
-	let step = |text: &str, detail: &str| ProposedStep {
-		text: text.into(),
-		detail: detail.into(),
-	};
 	conversation(vec![
 		person("Que se pueda pagar con Bizum además de con tarjeta"),
 		agent("Toca pagos, así que no empiezo hasta que lo apruebes."),
-		Entry::Proposal(Proposal {
-			files: 8,
-			reason: Some("Toca pagos".into()),
-			steps: vec![
-				step(
-					"Bizum junto a la tarjeta",
-					"Misma página de pago, con tu banco de ahora",
-				),
-				step(
-					"Apuntar el pago solo cuando el banco lo confirme",
-					"Si tarda, el pedido queda en espera",
-				),
-				step("Devolver desde el pedido", "Igual que una tarjeta"),
-			],
-			untouched: Some("pagos con tarjeta ni pedidos ya hechos".into()),
-			approved: None,
-		}),
 	])
 }
 

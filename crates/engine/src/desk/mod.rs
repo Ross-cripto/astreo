@@ -14,7 +14,7 @@ mod tests;
 
 use std::{
 	collections::HashMap,
-	fs, io, mem,
+	io, mem,
 	path::{Path, PathBuf},
 	process::Command,
 	sync::Arc,
@@ -29,7 +29,7 @@ use terminals::Held;
 
 use crate::{
 	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, StoreError,
-	Task, TaskId, TaskState, Ticks, Update, Watching, WorkCopy, Written,
+	Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
 		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
 		Spent, Start, Told, Trouble,
@@ -102,9 +102,6 @@ pub(crate) struct Kept {
 	/// What was answered with no agent at work, until one has it.
 	answers: Vec<(QuestionId, String)>,
 }
-
-/// How long the folder of a closed task stays, for who wants it back soon.
-const KEPT_CLOSED: Duration = Duration::from_secs(3 * 24 * 3600);
 
 /// The places of the tasks that were opened, or had something said to them.
 #[derive(Default)]
@@ -217,7 +214,7 @@ enum Watch {
 	Off,
 	Starting,
 	/// It looks for as long as this is here.
-	On(#[expect(dead_code)] Watching),
+	On(Watching),
 }
 
 impl State {
@@ -294,6 +291,19 @@ impl State {
 			self.tell_terminals(task);
 			self.watch(task);
 		}
+	}
+
+	/// Who looks at the copy of a task, while someone does.
+	pub(crate) fn watching(&self, task: TaskId) -> Option<&Watching> {
+		match &self.places.of.get(&task)?.watch {
+			Watch::On(watching) => Some(watching),
+			Watch::Off | Watch::Starting => None,
+		}
+	}
+
+	pub(crate) fn copy_folder(&self, task: TaskId) -> Option<&Path> {
+		let copy = self.places.of.get(&task)?.kept.copy.as_ref()?;
+		Some(&copy.folder)
 	}
 
 	/// Gives what the person says to the agent, which adds it to the conversation. False if it is not
@@ -875,6 +885,7 @@ impl State {
 			return;
 		};
 		let back = self.back();
+		let ticks = self.ticks(task);
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
@@ -886,7 +897,7 @@ impl State {
 			"watch",
 			move || {
 				let tell = move |told| back.apply(move |state| state.changed(task, told));
-				Repository::open(&project, &copies)?.watch(&copy, Ticks::default(), tell)
+				Repository::open(&project, &copies)?.watch(&copy, ticks, tell)
 			},
 			move |state, watching| {
 				if let Some(place) = state.places.of.get_mut(&task)
@@ -894,6 +905,7 @@ impl State {
 					&& matches!(place.watch, Watch::Starting)
 				{
 					place.watch = watching.map_or(Watch::Off, Watch::On);
+					state.tell_review(task);
 				}
 			},
 		);
@@ -906,10 +918,7 @@ impl State {
 		match told {
 			_ if matches!(place.watch, Watch::Off) => {}
 			Ok(changes) => {
-				let known = self.data.changes.insert(task, changes.clone());
-				if known.is_none_or(|known| known != changes) {
-					self.tell_changes(task);
-				}
+				self.set_changes(task, changes);
 				if self.set_ready(task) {
 					self.tell_conversation(task);
 				}
@@ -919,7 +928,10 @@ impl State {
 				}
 			}
 			// There is nothing to look at. The next start brings the copy back.
-			Err(GitError::Gone) => place.watch = Watch::Off,
+			Err(GitError::Gone) => {
+				place.watch = Watch::Off;
+				self.tell_review(task);
+			}
 			// It is tried again with the next change.
 			Err(_) => {}
 		}
@@ -931,6 +943,7 @@ impl State {
 			return false;
 		};
 		let rests = matches!(place.desk.now, Now::Idle { .. } | Now::Gone { .. });
+		let unchecked = self.unchecked(task);
 		place.guard.change(|rules| {
 			if let (Some(changes), Some(copy)) = (self.data.changes.get(&task), &place.kept.copy) {
 				rules.see(changes, copy);
@@ -948,7 +961,7 @@ impl State {
 				files: changes.files.len(),
 				added: changes.files.iter().map(|file| file.added).sum(),
 				removed: changes.files.iter().map(|file| file.removed).sum(),
-				unchecked: 0,
+				unchecked,
 			});
 		match self.data.conversations.get_mut(&task) {
 			Some(conversation) if conversation.ready != ready => {
@@ -1042,34 +1055,6 @@ impl State {
 		if !is_same_kind {
 			self.start_waiting();
 		}
-	}
-
-	/// Deletes the folders of the tasks that were closed days ago, which can be large. What they had
-	/// comes back if the task does.
-	pub(crate) fn put_old_away(&self) {
-		let (Some(store), Some(tools)) = (&self.store, &self.places.tools) else {
-			return;
-		};
-		let closed = match store.closed_places(SystemTime::now() - KEPT_CLOSED) {
-			Ok(closed) => closed,
-			Err(error) => return self.tell(Update::Failed(error.into())),
-		};
-		let data = tools.data.clone();
-		let put_away = move || {
-			for (task, project, kept) in closed {
-				let folders = Folders::new(data.clone(), task);
-				let away = match kept.copy.filter(|copy| copy.root.is_dir()) {
-					Some(copy) => Repository::open(&project, &folders.copies)
-						.and_then(|repository| repository.put_away(&copy)),
-					None => Ok(()),
-				};
-				// What can't be put away stays as it is, for another day.
-				if away.is_ok() {
-					_ = fs::remove_dir_all(&folders.private);
-				}
-			}
-		};
-		self.work("old copies", put_away, |_, ()| {});
 	}
 
 	/// Nothing runs when Astreo opens, whatever it was doing when it closed.

@@ -10,16 +10,19 @@ mod home;
 mod search;
 mod terminals;
 
-use std::{cell::Cell, sync::Arc, time::SystemTime};
+use std::{cell::Cell, path::Path, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	AgentRequest, BotState, Command, Data, Desk, ProjectId, Pull, Update, Welcome,
+	AgentRequest, BotState, Command, Data, Desk, ProjectId, Pull, Review, Update, Welcome,
 	agent::{Doing, Now, Trouble},
 	limits::{Area, GuardrailId},
 	sample,
 };
-use astreo_ui::{ActiveTheme, Appearance, ShownHint};
-use gpui::{App, AppContext, Context, Entity, Focusable, Global, Window};
+use astreo_ui::{ActiveTheme, Appearance, ShownHint, TextExt};
+use gpui::{
+	AnyView, App, AppContext, Context, Entity, Focusable, Global, Render, Window, div, prelude::*,
+	px,
+};
 use jiff::civil::{Date, date};
 
 use crate::{
@@ -30,6 +33,7 @@ use crate::{
 			code::{CodeScreen, FileView},
 			harness::{HarnessScreen, Page},
 		},
+		task::panel::{Panel, PanelView},
 		welcome::WelcomeScreen,
 	},
 	state::{MarketPage, ProjectPage, Side},
@@ -67,6 +71,7 @@ pub fn all() -> Vec<Board> {
 		code(),
 		harness(),
 		backgrounds(),
+		review(),
 		settings(),
 		search::boards(),
 		terminals::boards(),
@@ -408,6 +413,104 @@ fn welcome_at(
 fn open(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
 	let state = workspace.read(cx).state().clone();
 	cx.update_entity(&state, |state, cx| state.open(screen, cx));
+}
+
+fn review() -> Vec<Board> {
+	vec![
+		board("Cambios", |workspace, window, cx| {
+			let state = workspace.read(cx).state().clone();
+			let changes = state.read(cx).changes(sample::PDF);
+			let steps = changes.files.iter().find(|file| file.path == STEPS);
+			let review = Review {
+				notes: steps
+					.and_then(|file| sample::note(file))
+					.map(Arc::new)
+					.into_iter()
+					.collect(),
+				..review_at_hand(workspace, cx)
+			};
+			say_review(workspace, review, cx);
+			state.update(cx, |state, cx| {
+				if state.sidebar_open {
+					state.toggle_sidebar(cx);
+				}
+			});
+			let Some(screen) = workspace.read(cx).task(sample::PDF) else {
+				return;
+			};
+			let panel = screen.read(cx).panel().clone();
+			panel.update(cx, |panel, cx| panel.set_expanded(true, cx));
+			let view = panel.read(cx).changes().clone();
+			view.update(cx, |view, cx| {
+				view.show(STEPS, cx);
+				view.point_at(STEPS, 13, cx);
+			});
+			view.focus_handle(cx).focus(window, cx);
+		}),
+		board("Auditoria", |workspace, _, cx| {
+			show_audit(workspace, cx);
+			cx.set_global(ShownHint(
+				("panel-view", PanelView::Preview as usize).into(),
+			));
+		}),
+		Board {
+			size: (664., 960.),
+			..board("AuditoriaAbierta", |workspace, window, cx| {
+				let review = review_at_hand(workspace, cx);
+				say_review(workspace, review, cx);
+				let Some(panel) = show_audit(workspace, cx) else {
+					return;
+				};
+				let view = panel.read(cx).audit().clone();
+				view.update(cx, |view, cx| view.open_all(cx));
+				window.replace_root(cx, |_, _| Alone(panel.into()));
+			})
+		},
+	]
+}
+
+/// The file that has a note in the drawings.
+const STEPS: &str = "src/receta/Pasos.tsx";
+
+fn show_audit(workspace: &Entity<Workspace>, cx: &mut App) -> Option<Entity<Panel>> {
+	let screen = workspace.read(cx).task(sample::PDF)?;
+	let panel = screen.read(cx).panel().clone();
+	panel.update(cx, |panel, cx| panel.look_at(PanelView::Audit, cx));
+	Some(panel)
+}
+
+/// What the engine says of a task while its copy is at hand.
+fn review_at_hand(workspace: &Entity<Workspace>, cx: &mut App) -> Review {
+	let state = workspace.read(cx).state().clone();
+	let review = state.read(cx).review(sample::PDF);
+	Review {
+		copy: Some(Path::new("/").into()),
+		..(*review).clone()
+	}
+}
+
+fn say_review(workspace: &Entity<Workspace>, review: Review, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.apply(Update::Review(sample::PDF, Arc::new(review)), cx);
+	});
+}
+
+/// A piece of a screen with room around it.
+struct Alone(AnyView);
+
+impl Render for Alone {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let theme = cx.theme();
+		div()
+			.size_full()
+			.p(px(20.))
+			.bg(theme.page)
+			.text_color(theme.text_1)
+			.sans()
+			.line_height(px(18.))
+			.child(self.0.clone())
+	}
 }
 
 /// As when the person asks for a change in some lines.

@@ -28,7 +28,7 @@ fn ask(cx: &mut App) {
 /// The desktops that follow GNOME keep it in its settings; the rest say nothing, and things move.
 #[cfg(not(target_os = "macos"))]
 fn ask(cx: &mut App) {
-	let asked = cx.background_spawn(async {
+	let asked = cx.background_executor().spawn(async {
 		std::process::Command::new("gsettings")
 			.args(["get", "org.gnome.desktop.interface", "enable-animations"])
 			.stdin(std::process::Stdio::null())

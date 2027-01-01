@@ -10,6 +10,7 @@ use astreo_ui::{
 };
 use gpui::{App, Div, Entity, Hsla, Role, SharedString, Stateful, div, prelude::*, px};
 
+use super::chat::{Chat, ChatEvent};
 use crate::{
 	AppState,
 	text::{
@@ -30,7 +31,7 @@ pub struct Line<'a> {
 }
 
 /// None when there is nothing to send and no pull request.
-pub fn row(line: &Line, state: &Entity<AppState>, cx: &App) -> Option<Div> {
+pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App) -> Option<Div> {
 	let Line {
 		task,
 		branch,
@@ -89,13 +90,15 @@ pub fn row(line: &Line, state: &Entity<AppState>, cx: &App) -> Option<Div> {
 		.overflow_hidden()
 		.children(pull.opened.as_ref().map(|opened| number(opened, cx)))
 		.children(changes.map(|ready| {
-			fact("ready-files", cx)
-				.child(icon(IconName::Diff).color(cx.theme().text_3))
-				.child(task::files(ready.files, cx))
-				.child(counts(ready.added, ready.removed, cx))
+			leads(fact("ready-files", cx), chat, || {
+				ChatEvent::ReadChanges(None)
+			})
+			.child(icon(IconName::Diff).color(cx.theme().text_3))
+			.child(task::files(ready.files, cx))
+			.child(counts(ready.added, ready.removed, cx))
 		}))
 		.children(changes.filter(|ready| ready.unchecked > 0).map(|ready| {
-			fact("ready-unchecked", cx)
+			leads(fact("ready-unchecked", cx), chat, || ChatEvent::ReadAudit)
 				.child(icon(IconName::Warning).color(cx.theme().warn_ink))
 				.child(task::unchecked(ready.unchecked, cx))
 		}))
@@ -176,6 +179,14 @@ fn fact(id: &'static str, cx: &App) -> Stateful<Div> {
 		.rounded(px(7.))
 		.whitespace_nowrap()
 		.hover(move |style| style.bg(hover))
+}
+
+/// What is known goes to where it is read.
+fn leads(fact: Stateful<Div>, chat: &Entity<Chat>, to: fn() -> ChatEvent) -> Stateful<Div> {
+	let chat = chat.clone();
+	fact.role(Role::Button)
+		.tab_index(0)
+		.on_click(move |_, _, cx| chat.update(cx, |_, cx| cx.emit(to())))
 }
 
 fn visit(url: &str) -> impl Fn(&mut App) + use<> {

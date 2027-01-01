@@ -145,6 +145,15 @@ impl Written {
 		&self.0
 	}
 
+	/// What it says, when nothing was brought into it.
+	pub fn as_text(&self) -> Option<&str> {
+		match &self.0[..] {
+			[] => Some(""),
+			[Part::Text(text)] => Some(text),
+			_ => None,
+		}
+	}
+
 	/// The same without the space around it.
 	pub fn trimmed(mut self) -> Self {
 		if let Some(Part::Text(first)) = self.0.first_mut() {

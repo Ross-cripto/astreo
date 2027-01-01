@@ -43,7 +43,10 @@ const TESTS: &str = " ✓ pruebas/Receta.test.tsx (12 tests) 214ms
 
 /// What happened in the task of [`PDF`](super::PDF).
 pub fn facts() -> Facts {
-	let now = SystemTime::now();
+	facts_at(SystemTime::now())
+}
+
+pub(super) fn facts_at(now: SystemTime) -> Facts {
 	let ago = |minutes| now - Duration::from_secs(minutes * MINUTE);
 	let place = Place {
 		project: ProjectId(1),

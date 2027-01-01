@@ -9,8 +9,8 @@ use std::{
 
 use astreo_engine::{
 	Agents, Available, Bases, Board, BotId, Changes, Command, Computer, Conversation, Desk, Engine,
-	Failure, GitError, Harnesses, Place, Project, ProjectId, Pull, Settings, Task, TaskId, Update,
-	Welcome, World, Writer,
+	Failure, GitError, Harnesses, Place, Project, ProjectId, Pull, Review, Settings, Task, TaskId,
+	Update, Welcome, World, Writer,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 	terminal::Session,
@@ -34,6 +34,7 @@ pub struct AppState {
 	summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
+	reviews: HashMap<TaskId, Arc<Review>>,
 	code: HashMap<CodeOf, KnownCode>,
 	pulls: HashMap<TaskId, Arc<Pull>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
@@ -168,6 +169,7 @@ pub enum Changed {
 	TasksPage(ProjectId),
 	/// Its agent is not as it was.
 	Desk(TaskId),
+	Review(TaskId),
 	/// Some code that someone looks at, or its history.
 	Code(CodeOf),
 	/// Its pull request is not as it was.
@@ -250,6 +252,7 @@ impl AppState {
 			summaries: HashMap::new(),
 			tasks_pages: HashMap::new(),
 			desks: HashMap::new(),
+			reviews: HashMap::new(),
 			code: HashMap::new(),
 			pulls: HashMap::new(),
 			terminals: HashMap::new(),
@@ -309,7 +312,10 @@ impl AppState {
 				self.desks.insert(task, desk);
 				cx.emit(Changed::Desk(task));
 			}
-
+			Update::Review(task, review) => {
+				self.reviews.insert(task, review);
+				cx.emit(Changed::Review(task));
+			}
 			Update::Code(of, update) => {
 				self.code.entry(of).or_default().apply(update);
 				cx.emit(Changed::Code(of));
@@ -492,6 +498,10 @@ impl AppState {
 
 	pub fn tasks_page(&self, project: ProjectId) -> Arc<TasksPage> {
 		self.tasks_pages.get(&project).cloned().unwrap_or_default()
+	}
+
+	pub fn review(&self, task: TaskId) -> Arc<Review> {
+		self.reviews.get(&task).cloned().unwrap_or_default()
 	}
 
 	/// The last that was told of some code, if anything was.

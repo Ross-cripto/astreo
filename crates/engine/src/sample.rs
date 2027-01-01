@@ -14,6 +14,7 @@ mod project_summary;
 mod project_tasks;
 pub mod pulls;
 mod reach;
+mod review;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,7 @@ pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
 pub use reach::{calling, looking_for};
+pub use review::{BIZUM, note, review};
 pub use settings::{computer, settings};
 pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 
@@ -70,6 +72,7 @@ pub fn data(now: SystemTime) -> Data {
 			.map(|period| ((RECETARIO, period), Arc::new(summary_of(period))))
 			.into(),
 		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
+		reviews: review::reviews(now),
 		agents: agents::sample(now),
 		harnesses: harnesses(now),
 		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness_talk()))]),

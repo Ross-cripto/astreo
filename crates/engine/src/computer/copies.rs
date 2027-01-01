@@ -1,5 +1,6 @@
 use std::{
 	collections::HashSet,
+	ffi::OsString,
 	fs,
 	os::unix::fs::MetadataExt,
 	path::{Path, PathBuf},
@@ -8,10 +9,13 @@ use std::{
 use super::{ComputerFailure, Copies};
 use crate::{GitError, Repository, Update, WorkCopy, engine::State};
 
-/// A project and the branches its tasks are in.
+/// What is of the tasks in the list.
 struct Kept {
-	project: PathBuf,
-	branches: HashSet<String>,
+	/// Each project, and the branches its tasks are in.
+	projects: Vec<(PathBuf, HashSet<String>)>,
+	/// The folders where the tasks have their homes, and which of them stay.
+	homes: PathBuf,
+	tasks: HashSet<OsString>,
 }
 
 impl State {
@@ -24,7 +28,7 @@ impl State {
 		let Some(folder) = self.copies_folder() else {
 			return;
 		};
-		let kept = self.kept();
+		let kept = self.kept(&folder);
 		self.work(
 			"copies",
 			move || measure(&folder, &kept),
@@ -32,8 +36,8 @@ impl State {
 		);
 	}
 
-	/// Deletes the copies of the tasks that are not in the list, but those with work that is nowhere
-	/// else.
+	/// Deletes the copies and the homes of the tasks that are not in the list. The work of each one
+	/// stays in its project, and its copy comes back with it if the person brings the task back.
 	pub(crate) fn delete_closed_copies(&mut self) {
 		let Some(folder) = self.copies_folder() else {
 			self.change_computer(|computer| {
@@ -43,7 +47,7 @@ impl State {
 			});
 			return;
 		};
-		let kept = self.kept();
+		let kept = self.kept(&folder);
 		self.change_computer(|computer| {
 			if let Some(copies) = &mut computer.copies {
 				copies.deleting = true;
@@ -65,71 +69,84 @@ impl State {
 		);
 	}
 
-	fn kept(&self) -> Vec<Kept> {
-		let closing = self.closing_task();
-		let projects = self.data.world.projects.iter();
-		projects
-			.filter(|project| project.git && !project.missing)
-			.map(|project| Kept {
-				project: project.path.clone(),
-				branches: project
-					.tasks
-					.iter()
-					.map(|task| &**task)
-					// The one that was just closed can still come back.
-					.chain(closing.filter(|task| task.project == project.id))
-					.filter_map(|task| task.branch.clone())
-					.collect(),
-			})
+	fn kept(&self, copies: &Path) -> Kept {
+		let world = &self.data.world;
+		let projects = world.projects.iter();
+		Kept {
+			projects: projects
+				.filter(|project| project.git && !project.missing)
+				.map(|project| {
+					let branches = project.tasks.iter().filter_map(|task| task.branch.clone());
+					(project.path.clone(), branches.collect())
+				})
+				.collect(),
+			homes: copies.with_file_name("tasks"),
+			tasks: world
+				.tasks()
+				.map(|task| task.id.0.to_string().into())
+				.collect(),
+		}
+	}
+}
+
+impl Kept {
+	/// The copies of each project, and whether each is of a task in the list.
+	fn copies(&self, folder: &Path) -> Vec<(Repository, Vec<(WorkCopy, bool)>)> {
+		let copies = |(project, branches): &(PathBuf, HashSet<String>)| {
+			let repository = Repository::open(project, folder).ok()?;
+			let copies = repository.copies().ok()?.into_iter();
+			let copies = copies.map(|copy| {
+				let open = branches.contains(&copy.branch);
+				(copy, open)
+			});
+			let copies = copies.collect();
+			Some((repository, copies))
+		};
+		self.projects.iter().filter_map(copies).collect()
+	}
+
+	/// The home of each task, and whether it is in the list.
+	fn homes(&self) -> Vec<(PathBuf, bool)> {
+		let homes = fs::read_dir(&self.homes).into_iter().flatten().flatten();
+		homes
+			.map(|home| (home.path(), self.tasks.contains(&home.file_name())))
 			.collect()
 	}
 }
 
-/// The copies of a project, and whether each is of a task in the list.
-fn copies(folder: &Path, kept: &Kept) -> Option<(Repository, Vec<(WorkCopy, bool)>)> {
-	let repository = Repository::open(&kept.project, folder).ok()?;
-	let copies = repository.copies().ok()?;
-	let copies = copies
-		.into_iter()
-		.map(|copy| {
-			let open = kept.branches.contains(&copy.branch);
-			(copy, open)
-		})
-		.collect();
-	Some((repository, copies))
-}
-
 /// There is none while there are no copies.
-fn measure(folder: &Path, kept: &[Kept]) -> Option<Copies> {
+fn measure(folder: &Path, kept: &Kept) -> Option<Copies> {
+	let copies = kept
+		.copies(folder)
+		.into_iter()
+		.flat_map(|(_, copies)| copies);
+	let copies = copies.map(|(copy, open)| (copy.root, open));
 	let mut found = None;
-	for project in kept {
-		let (_, copies) = copies(folder, project).unzip();
-		for (copy, open) in copies.into_iter().flatten() {
-			let found = found.get_or_insert_with(Copies::default);
-			let size = size(&copy.root);
-			if open {
-				found.open += size;
-			} else {
-				found.closed += size;
-			}
+	for (folder, open) in copies.chain(kept.homes()) {
+		let found = found.get_or_insert_with(Copies::default);
+		let size = size(&folder);
+		if open {
+			found.open += size;
+		} else {
+			found.closed += size;
 		}
 	}
 	found
 }
 
 /// Says how many could not be deleted.
-fn delete(folder: &Path, kept: &[Kept]) -> usize {
+fn delete(folder: &Path, kept: &Kept) -> usize {
 	let mut left = 0;
-	for project in kept {
-		let Some((repository, copies)) = copies(folder, project) else {
-			continue;
-		};
+	for (repository, copies) in kept.copies(folder) {
 		for (copy, _) in copies.iter().filter(|(_, open)| !open) {
-			match repository.remove(copy, false) {
+			match repository.put_away(copy) {
 				Ok(()) | Err(GitError::Gone) => {}
 				Err(_) => left += 1,
 			}
 		}
+	}
+	for (home, _) in kept.homes().iter().filter(|(_, open)| !open) {
+		left += usize::from(fs::remove_dir_all(home).is_err());
 	}
 	left
 }
@@ -175,7 +192,7 @@ mod tests {
 	}
 
 	#[test]
-	fn deletes_the_copies_of_closed_tasks_and_keeps_work_that_is_only_there() {
+	fn deletes_what_closed_tasks_take_and_keeps_their_work() {
 		let place = tempfile::tempdir().unwrap();
 		let (project, folder) = (place.path().join("recetario"), place.path().join("copies"));
 		fs::create_dir(&project).unwrap();
@@ -188,25 +205,38 @@ mod tests {
 		let [open, closed, unsaved] = ["open", "closed", "unsaved"]
 			.map(|title| repository.create(title, Start::CheckedOut).unwrap());
 		fs::write(unsaved.root.join("two.txt"), "only here\n").unwrap();
-		let kept = [Kept {
-			project,
-			branches: HashSet::from([open.branch.clone()]),
-		}];
+		let homes = place.path().join("tasks");
+		for task in ["1", "2"] {
+			fs::create_dir_all(homes.join(task)).unwrap();
+			fs::write(homes.join(task).join("cache"), "x").unwrap();
+		}
+		let kept = Kept {
+			projects: vec![(project, HashSet::from([open.branch.clone()]))],
+			homes: homes.clone(),
+			tasks: HashSet::from(["1".into()]),
+		};
 
 		let before = measure(&folder, &kept).unwrap();
 		assert!(before.open > 0 && before.closed > before.open);
-		assert_eq!(delete(&folder, &kept), 1);
-		assert!(open.root.exists() && unsaved.root.exists() && !closed.root.exists());
-		assert!(measure(&folder, &kept).unwrap().closed < before.closed);
+		assert_eq!(delete(&folder, &kept), 0);
+		assert!(open.root.exists() && !unsaved.root.exists() && !closed.root.exists());
+		assert!(homes.join("1").exists() && !homes.join("2").exists());
+		let after = measure(&folder, &kept).unwrap();
+		assert_eq!((after.open, after.closed), (before.open, 0));
+
+		assert!(repository.recover(&unsaved).unwrap());
+		let saved = fs::read_to_string(unsaved.root.join("two.txt")).unwrap();
+		assert_eq!(saved, "only here\n");
 	}
 
 	#[test]
 	fn without_copies_there_is_nothing_to_say() {
 		let place = tempfile::tempdir().unwrap();
-		let kept = [Kept {
-			project: place.path().into(),
-			branches: HashSet::new(),
-		}];
+		let kept = Kept {
+			projects: vec![(place.path().into(), HashSet::new())],
+			homes: place.path().join("tasks"),
+			tasks: HashSet::new(),
+		};
 		assert_eq!(measure(&place.path().join("copies"), &kept), None);
 	}
 }

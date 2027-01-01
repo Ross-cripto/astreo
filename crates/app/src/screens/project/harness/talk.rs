@@ -202,8 +202,7 @@ impl Talk {
 			| Entry::Files { .. }
 			| Entry::Work(_)
 			| Entry::Result { .. }
-			| Entry::Question(_)
-			| Entry::Proposal(_) => div(),
+			| Entry::Question(_) => div(),
 		}
 	}
 

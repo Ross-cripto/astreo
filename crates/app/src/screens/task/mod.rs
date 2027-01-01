@@ -1,5 +1,6 @@
 //! A task: the conversation with its agent and, beside it, a panel with what came of it.
 
+mod audit;
 mod changes;
 pub(crate) mod chat;
 mod empty;
@@ -7,14 +8,16 @@ mod files;
 mod halt;
 mod live;
 pub(crate) mod panel;
+mod plan;
 mod pull_request;
 mod terminal;
+mod write;
 
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, TextExt, agent_mark, icon, icon_button, tile,
 };
-use chat::Chat;
+use chat::{Chat, ChatEvent};
 use gpui::{
 	App, Context, Div, Entity, FocusHandle, Focusable, Render, StyleRefinement, Subscription,
 	Window, div, prelude::*, px,
@@ -40,7 +43,7 @@ pub struct TaskScreen {
 	chat: Entity<Chat>,
 	panel: Entity<Panel>,
 	panel_open: bool,
-	_subscriptions: [Subscription; 2],
+	_subscriptions: [Subscription; 3],
 }
 
 impl Focusable for TaskScreen {
@@ -72,6 +75,15 @@ impl TaskScreen {
 					cx.notify();
 				}
 				PanelEvent::Left => this.chat.focus_handle(cx).focus(window, cx),
+			}),
+			cx.subscribe_in(&chat, window, |this, _, event, window, cx| {
+				this.set_panel_open(true, cx);
+				match event {
+					ChatEvent::ReadChanges(path) => this.panel.update(cx, |panel, cx| {
+						panel.read(path.as_deref(), cx);
+					}),
+					ChatEvent::ReadAudit => this.show(PanelView::Audit, window, cx),
+				}
 			}),
 		];
 		let mut this = Self {
@@ -108,13 +120,16 @@ impl TaskScreen {
 	/// write at once; the same again, from there, opens another one.
 	pub fn show(&mut self, view: PanelView, window: &mut Window, cx: &mut Context<Self>) {
 		let had_terminal = self.panel_open && self.panel.read(cx).has_terminal(window, cx);
+		let was_expanded = self.panel_open && self.panel.read(cx).is_expanded(cx);
 		self.set_panel_open(true, cx);
 		if had_terminal && view == PanelView::Terminal {
 			return self.panel.update(cx, |panel, cx| panel.open_terminal(cx));
 		}
 		self.panel
 			.update(cx, |panel, cx| panel.show(view, window, cx));
-		if had_terminal && view != PanelView::Terminal {
+		// These two don't take it, and the changes that had it are gone.
+		let only_read = matches!(view, PanelView::Audit | PanelView::Preview);
+		if had_terminal && view != PanelView::Terminal || was_expanded && only_read {
 			self.chat.focus_handle(cx).focus(window, cx);
 		}
 	}
@@ -147,43 +162,54 @@ impl TaskScreen {
 		} else {
 			(text::show_panel(cx), IconName::Panel)
 		};
+		let open = self.panel_open;
+		let bar = top_bar(&self.state)
+			.child(
+				div()
+					.flex_none()
+					.flex()
+					.items_center()
+					.gap(px(7.))
+					.text_color(theme.text_2)
+					.child(tile(look::tile(project.look), 18.))
+					.child(project.name.clone()),
+			)
+			.child(div().text_color(theme.text_3).child("/"))
+			.child(agent_mark(look::mark(task.agent), 15., false, cx))
+			.child(
+				div()
+					.min_w_0()
+					.truncate()
+					.weight(600.)
+					.child(task.title.clone()),
+			)
+			.children(
+				task.branch
+					.clone()
+					.map(|branch| branch_name(branch, cx).ml(px(6.))),
+			);
+		if open && self.panel.read(cx).is_expanded(cx) {
+			let smaller = icon_button("smaller", IconName::Collapse, text::smaller(cx))
+				.size(28., 15.)
+				.key("esc")
+				.hint(HintSide::Below, HintAlign::Right)
+				.on_click(cx.listener(|this, _, _, cx| {
+					this.panel.update(cx, |panel, cx| panel.make_smaller(cx));
+				}));
+			return Some(bar.action(smaller));
+		}
 		Some(
-			top_bar(&self.state)
-				.child(
-					div()
-						.flex_none()
-						.flex()
-						.items_center()
-						.gap(px(7.))
-						.text_color(theme.text_2)
-						.child(tile(look::tile(project.look), 18.))
-						.child(project.name.clone()),
-				)
-				.child(div().text_color(theme.text_3).child("/"))
-				.child(agent_mark(look::mark(task.agent), 15., false, cx))
-				.child(
-					div()
-						.min_w_0()
-						.truncate()
-						.weight(600.)
-						.child(task.title.clone()),
-				)
-				.children(
-					task.branch
-						.clone()
-						.map(|branch| branch_name(branch, cx).ml(px(6.))),
-				)
-				.action(
-					icon_button("toggle-panel", glyph, name)
-						.size(28., 15.)
-						.over(theme.fill_2)
-						.hint(HintSide::Below, HintAlign::Right)
-						.on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
-				)
-				.action(
-					icon_button("more", IconName::More, text::more(cx))
-						.hint(HintSide::Below, HintAlign::Right),
-				),
+			bar.action(
+				icon_button("toggle-panel", glyph, name)
+					.size(28., 15.)
+					.over(theme.fill_2)
+					.hint(HintSide::Below, HintAlign::Right)
+					.on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+			)
+			.action(
+				icon_button("more", IconName::More, text::more(cx))
+					.hint(HintSide::Below, HintAlign::Right),
+			),
 		)
 	}
 }
@@ -191,7 +217,8 @@ impl TaskScreen {
 impl Render for TaskScreen {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let fill = StyleRefinement::default().size_full();
-		let expanded = self.panel_open && self.panel.read(cx).is_expanded();
+		let expanded = self.panel_open && self.panel.read(cx).is_expanded(cx);
+		let alone = !self.state.read(cx).sidebar_open;
 		let side = |grow: f32| {
 			let mut side = div().min_w_0().h_full().flex_basis(px(0.)).flex_shrink_1();
 			side.style().flex_grow = Some(grow);
@@ -226,6 +253,7 @@ impl Render for TaskScreen {
 			.children(self.bar(cx))
 			.child(
 				panes()
+					.when(alone, |row| row.pl(px(6.)))
 					.when(!expanded, |row| {
 						row.child(side(1.).child(self.chat.clone().cached(fill.clone())))
 					})

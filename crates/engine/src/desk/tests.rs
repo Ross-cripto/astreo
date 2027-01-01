@@ -9,7 +9,7 @@ use std::{
 	sync::Arc,
 	task::{Context, Waker},
 	thread,
-	time::{Duration, Instant, SystemTime},
+	time::{Duration, Instant},
 };
 
 use async_channel::Receiver;
@@ -20,8 +20,9 @@ use super::{
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, Changes, Command, Conversation, Engine, Entry, Need, ProjectId, Question, QuestionId,
-	Settings, Start, TaskId, TaskState, TasksAtOnce, Update, World, Written,
+	Agent, Changes, Command, Conversation, Engine, Entry, Need, Note, ProjectId, Question,
+	QuestionId, Review, ReviewCommand, Row, Sent, Settings, Start, TaskId, TaskState, TasksAtOnce,
+	Update, World, Written,
 	agent::{Mode, Now, Trouble},
 	board::BoardCommand,
 	engine::{Message, State},
@@ -80,6 +81,12 @@ fn raise_fake(job: &Job) -> Result<Enclosure, Halt> {
 	Enclosure::raise(wall).map_err(Halt::Wall)
 }
 
+/// Forty lines that start with this one.
+fn readme(first: &str) -> String {
+	let rest = (2..=40).map(|number| format!("{number}\n"));
+	format!("{first}\n{}", rest.collect::<String>())
+}
+
 fn raise_nothing(_: &Job) -> Result<Enclosure, Halt> {
 	Err(Halt::Wall(WallError::Leaks))
 }
@@ -96,6 +103,7 @@ struct Seen {
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
+	reviews: HashMap<TaskId, Arc<Review>>,
 	summary: Option<Arc<Summary>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
 	terminal_at_hand: bool,
@@ -117,7 +125,7 @@ impl Trial {
 		fs::set_permissions(bin.join("agent"), fs::Permissions::from_mode(0o755)).unwrap();
 		let project = folder.path().join("recetario");
 		fs::create_dir(&project).unwrap();
-		fs::write(project.join("leeme.txt"), "hola\n").unwrap();
+		fs::write(project.join("leeme.txt"), readme("hola")).unwrap();
 		for arguments in [
 			&["init", "-q", "-b", "main"][..],
 			&["config", "user.name", "Ada"],
@@ -187,6 +195,9 @@ impl Trial {
 				}
 				Ok(Update::Desk(task, it)) => {
 					self.seen.desks.insert(task, it);
+				}
+				Ok(Update::Review(task, it)) => {
+					self.seen.reviews.insert(task, it);
 				}
 				Ok(Update::Summary(_, it)) => self.seen.summary = Some(it),
 				Ok(Update::Terminals(task, it)) => {
@@ -527,14 +538,15 @@ fn what_is_brought_into_a_message_reaches_the_agent_as_it_is_then() {
 		}
 	);
 	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
-	assert!(
-		asked.contains(r#"mira `leeme.txt`\n\n<brought file=\"leeme.txt\">\nhola\n</brought>"#)
-	);
+	let readme = readme("hola").replace('\n', "\\n");
+	assert!(asked.contains(&format!(
+		r#"mira `leeme.txt`\n\n<brought file=\"leeme.txt\">\n{readme}</brought>"#
+	)));
 	assert!(asked.contains(r#"mira `made.txt`\n\n<brought file=\"made.txt\">\ndone\n</brought>"#));
 }
 
 #[test]
-fn a_task_closed_days_ago_leaves_the_disk_and_comes_back() {
+fn a_closed_task_leaves_the_disk_and_comes_back() {
 	let mut trial = Trial::new(raise_fake);
 	trial.say("uno");
 	trial.until_state(&REVIEW);
@@ -564,29 +576,12 @@ fn a_task_closed_days_ago_leaves_the_disk_and_comes_back() {
 			.tasks()
 			.any(|other| other.id != task && other.state == REVIEW)
 	});
-	let old = |days: u64| {
-		let closed_at = SystemTime::now() - Duration::from_secs(days * 24 * 3600);
-		let since = closed_at.duration_since(SystemTime::UNIX_EPOCH).unwrap();
-		let store = rusqlite::Connection::open(trial.data().join("astreo.db")).unwrap();
-		let update = "UPDATE tasks SET closed_at = ?1 WHERE closed_at IS NOT NULL";
-		assert_eq!(store.execute(update, [since.as_nanos() as i64]).unwrap(), 1);
-	};
-	let put_away = || Message::Apply(Box::new(|state: &mut State| state.put_old_away()));
-	for (days, left) in [(1, 2), (4, 1)] {
-		old(days);
-		trial
-			.engine
-			.as_ref()
-			.unwrap()
-			.inbox
-			.try_send(put_away())
-			.unwrap();
-		let end = Instant::now() + Duration::from_secs(10);
-		while copies(&folders) != left && Instant::now() < end {
-			thread::sleep(Duration::from_millis(20));
-		}
-		assert_eq!(copies(&folders), left, "{days} days");
+	trial.send(Command::DeleteClosedCopies);
+	let end = Instant::now() + Duration::from_secs(10);
+	while folders.private.exists() && Instant::now() < end {
+		thread::sleep(Duration::from_millis(20));
 	}
+	assert_eq!((copies(&folders), folders.private.exists()), (1, false));
 
 	trial.send(Command::Board(BoardCommand::Reopen(task)));
 	trial.send(Command::OpenTask(task));
@@ -715,6 +710,74 @@ fn an_answer_to_a_question_of_another_day_reaches_the_agent() {
 	trial.until_state(&REVIEW);
 	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
 	assert!(asked.contains(r#""text":"¿En papel?\n\nSí""#));
+}
+
+#[test]
+fn what_it_changed_is_read_and_commented_on_while_it_goes_on() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("imprime las recetas");
+	trial.until_state(&REVIEW);
+	let task = trial.task();
+	trial.until("where the copy is", |seen| {
+		seen.reviews
+			.get(&task)
+			.is_some_and(|review| review.copy.is_some())
+	});
+	let path = "leeme.txt";
+	let readme_in = |seen: &Seen| {
+		let changes = seen.changes.get(&task)?;
+		changes.files.iter().find(|file| file.path == path).cloned()
+	};
+	let copy = trial.seen.reviews[&task].copy.clone().unwrap();
+	fs::write(copy.join(path), readme("buenas")).unwrap();
+	trial.until("the change", |seen| readme_in(seen).is_some());
+
+	let file = readme_in(&trial.seen).unwrap();
+	let is_fold = |row: &Row| matches!(row, Row::Fold { .. });
+	let fold = file.rows.iter().position(is_fold).unwrap();
+	let line = file.numbers()[fold].new.unwrap();
+	let path = path.to_owned();
+	trial.send(Command::Review(
+		task,
+		ReviewCommand::OpenFold { path, line },
+	));
+	trial.until("the hidden lines", |seen| {
+		readme_in(seen).is_some_and(|file| !file.rows.iter().any(is_fold))
+	});
+
+	let read = |path: &str| Command::MarkRead {
+		task,
+		path: path.into(),
+		read: true,
+	};
+	trial.send(read("leeme.txt"));
+	trial.until("the tick", |seen| {
+		readme_in(seen).is_some_and(|file| file.read)
+	});
+	fs::write(copy.join("leeme.txt"), readme("buenos días")).unwrap();
+	trial.until("no tick, because it is another version", |seen| {
+		readme_in(seen).is_some_and(|file| !file.read)
+	});
+
+	let file = readme_in(&trial.seen).unwrap();
+	let added = |row: &Row| matches!(row, Row::Line(line) if &*line.code.text == "buenos días");
+	let row = file.rows.iter().position(added).unwrap();
+	let note = Note::new(&file, [row], "¿Y por la tarde?".into()).unwrap();
+	trial.send(Command::Review(task, ReviewCommand::AddNote(note)));
+	trial.send(Command::Review(task, ReviewCommand::SendNotes));
+	trial.until("the agent has the note", |seen| {
+		let conversation = &seen.conversations[&task];
+		let said = conversation.entries.iter().any(|entry| match &**entry {
+			Entry::Person { text } => {
+				let sent = text
+					.as_text()
+					.and_then(|text| seen.reviews[&task].sent.get(text));
+				matches!(sent, Some(Sent::Notes(_)))
+			}
+			_ => false,
+		});
+		said && matches!(&**conversation.entries.last().unwrap(), Entry::Agent { .. })
+	});
 }
 
 impl Trial {
