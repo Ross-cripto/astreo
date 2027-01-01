@@ -145,6 +145,7 @@ impl ChangesView {
 					space()
 				}
 			}
+			Item::End => div().h(self.room_below),
 			Item::Head { file } => {
 				let bar = self.file_bar(&changes.files[file], cx).border_t_1();
 				if self.wide {
@@ -506,6 +507,7 @@ impl ChangesView {
 impl Render for ChangesView {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let empty = self.items.is_empty() && self.changes.files.is_empty();
+		self.leave_room_below();
 		let page = div()
 			.relative()
 			.flex_1()

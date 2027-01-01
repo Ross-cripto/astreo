@@ -14,6 +14,8 @@ pub enum Item {
 	Space {
 		height: u8,
 	},
+	/// The room under the last file, so that it can also be the one on top.
+	End,
 	/// What there is to say of a file besides its lines.
 	Told {
 		file: usize,
@@ -52,7 +54,7 @@ impl Item {
 			| Self::Pair { file, .. }
 			| Self::Question { file } => Some(file),
 			Self::Note { file, .. } | Self::Draft { file, .. } => file,
-			Self::Space { .. } => None,
+			Self::Space { .. } | Self::End => None,
 		}
 	}
 
@@ -105,6 +107,9 @@ impl Page<'_> {
 				file: None,
 				before: false,
 			});
+		}
+		if self.order.len() > 1 {
+			items.push(Item::End);
 		}
 		items
 	}

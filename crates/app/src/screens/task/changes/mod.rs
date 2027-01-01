@@ -18,7 +18,7 @@ use astreo_engine::{
 use astreo_ui::{Field, FieldEvent, button};
 use gpui::{
 	App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
-	ListState, Subscription, Window, div, prelude::*, px,
+	ListState, Pixels, Subscription, Window, div, prelude::*, px,
 };
 
 use super::write;
@@ -47,6 +47,7 @@ pub struct ChangesView {
 	order: Vec<usize>,
 	items: Vec<Item>,
 	list: ListState,
+	room_below: Pixels,
 	wide: bool,
 	/// On the whole screen, what was there before goes beside what is there now.
 	split: bool,
@@ -116,6 +117,7 @@ impl ChangesView {
 			order: Vec::new(),
 			items: Vec::new(),
 			list,
+			room_below: px(0.),
 			wide: false,
 			split: true,
 			closed_folders: HashSet::new(),
@@ -219,6 +221,22 @@ impl ChangesView {
 			.next()
 			.or_else(|| self.order.first().copied())
 			.unwrap_or(0)
+	}
+
+	/// Under the last file there is what it lacks to be as high as the page.
+	fn leave_room_below(&mut self) {
+		let Some(Item::End) = self.items.last() else {
+			return;
+		};
+		let is_head = |item: &Item| matches!(item, Item::Head { .. });
+		let lines = self.items.iter().rev().take_while(|item| !is_head(item));
+		let height = px(20. * (lines.count() - 1) as f32);
+		let room = (self.list.viewport_bounds().size.height - height).max(px(0.));
+		if self.room_below != room {
+			self.room_below = room;
+			let end = self.items.len() - 1;
+			self.list.splice(end..end + 1, 1);
+		}
 	}
 
 	fn go_to(&mut self, file: usize, cx: &mut Context<Self>) {
