@@ -1,0 +1,406 @@
+//! The window of the notices: one under another, as drawn.
+
+use std::collections::HashMap;
+
+use astreo_engine::{About, Alert, Command, NoticeCommand};
+use astreo_ui::{ActiveTheme, ButtonKind, TextExt, button, focus, tile};
+use gpui::{
+	AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent, MouseButton,
+	Role, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
+};
+
+use super::{
+	Alerts,
+	card::{Button, Card, card, in_sight, name},
+	platform,
+};
+use crate::{
+	Changed, look,
+	state::{AppState, Screen},
+	text,
+};
+
+/// The width of the window, with the room around the notices for their shadow.
+pub const WIDTH: f32 = 392.;
+const AROUND: f32 = 24.;
+/// A shadow falls downwards, and a window cuts what leaves it.
+const BELOW: f32 = 44.;
+
+pub struct Stack {
+	state: Entity<AppState>,
+	/// Who opened the window. Nobody, on a board.
+	alerts: WeakEntity<Alerts>,
+	/// What is behind the notices. Nothing on a screen, where the desktop is.
+	backdrop: Option<Hsla>,
+	focus: FocusHandle,
+	/// One for each notice, by its serial, so a new one does not take the focus of another.
+	cards: HashMap<u64, FocusHandle>,
+	_subscriptions: [Subscription; 2],
+}
+
+impl Focusable for Stack {
+	fn focus_handle(&self, _: &App) -> FocusHandle {
+		self.focus.clone()
+	}
+}
+
+impl Stack {
+	pub fn new(
+		state: Entity<AppState>,
+		alerts: WeakEntity<Alerts>,
+		backdrop: Option<Hsla>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let subscriptions = [
+			cx.subscribe_in(
+				&state,
+				window,
+				|this, state, event, window, cx| match event {
+					Changed::Inbox | Changed::Time | Changed::World => cx.notify(),
+					Changed::Settings => {
+						this.follow(state.read(cx).settings.text_size, window);
+						cx.notify();
+					}
+					_ => {}
+				},
+			),
+			cx.observe_window_appearance(window, |_, window, cx| {
+				astreo_ui::system_appearance_changed(window, cx);
+			}),
+		];
+		let size = state.read(cx).settings.text_size;
+		let mut this = Self {
+			state,
+			alerts,
+			backdrop,
+			focus: cx.focus_handle(),
+			cards: HashMap::new(),
+			_subscriptions: subscriptions,
+		};
+		this.follow(size, window);
+		this
+	}
+
+	fn follow(&mut self, text_size: f32, window: &mut Window) {
+		astreo_ui::set_text_size(text_size, window);
+	}
+
+	fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+		let keystroke = &event.keystroke;
+		if keystroke.key != "tab" {
+			return;
+		}
+		if keystroke.modifiers.shift {
+			window.focus_prev(cx);
+		} else {
+			window.focus_next(cx);
+		}
+	}
+
+	fn hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+		self.alerts
+			.update(cx, |alerts, _| alerts.hovered = hovered)
+			.ok();
+	}
+
+	fn notice(&mut self, alert: &Alert, cx: &mut Context<Self>) -> AnyElement {
+		let (card, about, serial) = {
+			let state = self.state.read(cx);
+			(card(alert, state, cx), alert.about, alert.serial)
+		};
+		let picture = {
+			let state = self.state.read(cx);
+			match about {
+				About::Task(task) => (state.world.task(task))
+					.and_then(|task| state.world.project(task.project))
+					.map(|project| tile(look::tile(project.look), 32.).into_any_element()),
+				About::Bot(bot) => {
+					(state.world.bot(bot)).map(|bot| look::bot(bot, 32., false).into_any_element())
+				}
+			}
+		};
+		let question = match &alert.say {
+			astreo_engine::Say::Question { question, .. } => Some(*question),
+			_ => None,
+		};
+		let buttons: Vec<AnyElement> = (card.buttons.iter().enumerate())
+			.map(|(index, kind)| {
+				let label: SharedString = match kind {
+					Button::Plan => text::alerts::see_plan(cx).into(),
+					Button::Answer => text::alerts::answer(cx).into(),
+					Button::Option(option) => option.clone().into(),
+				};
+				let chosen = match kind {
+					Button::Option(option) => Some(option.clone()),
+					Button::Plan | Button::Answer => None,
+				};
+				button(("choice", serial * 8 + index as u64), label)
+					// No answer of a question is put before another.
+					.kind(match kind {
+						Button::Plan | Button::Answer => ButtonKind::Main,
+						Button::Option(_) => ButtonKind::Flat,
+					})
+					.on_click(cx.listener(move |this, _, _, cx| {
+						cx.stop_propagation();
+						match (&chosen, question, about) {
+							(Some(text), Some(question), About::Task(task)) => {
+								let state = this.state.read(cx);
+								state.send(Command::Answer {
+									task,
+									question,
+									text: text.clone(),
+								});
+								state.send(Command::Notice(NoticeCommand::Dismiss(serial)));
+							}
+							_ => this.open(about, serial, cx),
+						}
+					}))
+					.into_any_element()
+			})
+			.collect();
+		let handle = self.handle(serial, cx);
+		self.frame(serial, handle, card.spoken(), cx)
+			.on_click(cx.listener(move |this, _, _, cx| this.open(about, serial, cx)))
+			.children(picture)
+			.child(body(&card, buttons, cx))
+			.into_any_element()
+	}
+
+	fn handle(&mut self, serial: u64, cx: &mut Context<Self>) -> FocusHandle {
+		(self.cards.entry(serial))
+			.or_insert_with(|| cx.focus_handle().tab_stop(true))
+			.clone()
+	}
+
+	/// The card of a notice, without what is in it.
+	fn frame(
+		&self,
+		serial: u64,
+		handle: FocusHandle,
+		spoken: String,
+		cx: &mut Context<Self>,
+	) -> gpui::Stateful<gpui::Div> {
+		let theme = cx.theme();
+		let accent = theme.accent;
+		div()
+			.id(("notice", serial))
+			.role(Role::Alert)
+			.aria_label(spoken)
+			.track_focus(&handle)
+			.flex()
+			.flex_none()
+			.gap(px(12.))
+			.w(px(WIDTH - 2. * AROUND))
+			.px(px(14.))
+			.py(px(13.))
+			.rounded(px(18.))
+			.bg(theme.float)
+			.shadow(theme.shadow.to_vec())
+			.cursor_pointer()
+			.focus_visible(move |style| style.shadow(focus(accent)))
+			.on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+				if event.keystroke.key == "escape" {
+					cx.stop_propagation();
+					this.state
+						.read(cx)
+						.send(Command::Notice(NoticeCommand::Dismiss(serial)));
+				}
+			}))
+			// The middle button takes a notice away without opening anything.
+			.on_mouse_down(
+				MouseButton::Middle,
+				cx.listener(move |this, _, _, cx| {
+					this.state
+						.read(cx)
+						.send(Command::Notice(NoticeCommand::Dismiss(serial)));
+				}),
+			)
+	}
+
+	/// What waits behind the notices in sight, or what the quiet hours held back.
+	fn several(
+		&mut self,
+		serial: u64,
+		title: String,
+		about: &[About],
+		cx: &mut Context<Self>,
+	) -> AnyElement {
+		let names: Vec<String> = {
+			let state = self.state.read(cx);
+			about.iter().map(|&about| name(about, state)).collect()
+		};
+		let names = names.join(", ");
+		let handle = self.handle(serial, cx);
+		let spoken = format!("{title}. {names}");
+		let see = button(("see", serial), text::alerts::see(cx))
+			.kind(ButtonKind::Flat)
+			.on_click(cx.listener(move |this, _, _, cx| {
+				cx.stop_propagation();
+				this.open_all(serial, cx);
+			}));
+		let theme = cx.theme();
+		let text = div()
+			.flex()
+			.flex_col()
+			.flex_1()
+			.min_w_0()
+			.child(div().weight(600.).child(title))
+			.child(
+				div()
+					.line_clamp(2)
+					.text_ellipsis()
+					.mt(px(3.))
+					.mb(px(10.))
+					.line_height(px(19.))
+					.child(names),
+			)
+			.child(div().flex().child(see))
+			.text_color(theme.text_1);
+		self.frame(serial, handle, spoken, cx)
+			.on_click(cx.listener(move |this, _, _, cx| this.open_all(serial, cx)))
+			.child(text)
+			.into_any_element()
+	}
+
+	fn open(&mut self, about: About, serial: u64, cx: &mut Context<Self>) {
+		let screen = match about {
+			About::Task(task) => Screen::Task(task),
+			About::Bot(bot) => Screen::Bot(bot),
+		};
+		self.go(screen, serial, cx);
+	}
+
+	fn open_all(&mut self, serial: u64, cx: &mut Context<Self>) {
+		self.go(Screen::Board, serial, cx);
+	}
+
+	fn go(&mut self, screen: Screen, serial: u64, cx: &mut Context<Self>) {
+		// The card of what is behind has no serial of its own, and goes once the others do.
+		if serial != 0 {
+			self.state
+				.read(cx)
+				.send(Command::Notice(NoticeCommand::Dismiss(serial)));
+		}
+		self.alerts
+			.update(cx, |alerts, cx| alerts.open(screen, cx))
+			.ok();
+	}
+}
+
+fn body(card: &Card, buttons: Vec<AnyElement>, cx: &App) -> impl IntoElement + use<> {
+	let theme = cx.theme();
+	div()
+		.flex()
+		.flex_col()
+		.flex_1()
+		.min_w_0()
+		.child(
+			div()
+				.flex()
+				.items_baseline()
+				// Two sizes on one baseline stand half a pixel taller than either.
+				.min_h(px(16.5))
+				.gap(px(8.))
+				.child(
+					div()
+						.min_w_0()
+						.truncate()
+						.weight(600.)
+						.child(card.title.clone()),
+				)
+				.child(
+					div()
+						.ml_auto()
+						.flex_none()
+						.small()
+						.text_color(if card.late { theme.warn } else { theme.text_3 })
+						.child(card.age.clone()),
+				),
+		)
+		.children(card.project.clone().map(|project| {
+			div()
+				.truncate()
+				.small()
+				.line_height(px(18.))
+				.text_color(theme.text_3)
+				.child(project)
+		}))
+		.child(
+			div()
+				.line_clamp(2)
+				.text_ellipsis()
+				.mt(px(3.))
+				.line_height(px(19.))
+				.when(!buttons.is_empty(), |said| said.mb(px(10.)))
+				.child(card.said.clone()),
+		)
+		.when(!buttons.is_empty(), |body| {
+			body.child(div().flex().flex_wrap().gap(px(6.)).children(buttons))
+		})
+}
+
+impl Render for Stack {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let inbox = self.state.read(cx).inbox.clone();
+		let (shown, behind) = in_sight(&inbox);
+		let mut notices = Vec::new();
+		if let Some(missed) = &inbox.missed {
+			let mut about = missed.about.clone();
+			about.extend(&behind);
+			let title = text::alerts::waiting(about.len(), cx);
+			notices.push(self.several(missed.serial, title, &about, cx));
+		} else if !behind.is_empty() {
+			let title = text::alerts::more(behind.len(), cx);
+			notices.push(self.several(0, title, &behind, cx));
+		}
+		for alert in shown {
+			notices.push(self.notice(alert, cx));
+		}
+		self.cards.retain(|serial, _| {
+			*serial == 0
+				|| inbox.alerts.iter().any(|alert| alert.serial == *serial)
+				|| inbox.missed.as_ref().is_some_and(|it| it.serial == *serial)
+		});
+		let on_screen = self.backdrop.is_none();
+		let below = if self.backdrop.is_none() {
+			BELOW
+		} else {
+			AROUND
+		};
+		let theme = cx.theme();
+		div()
+			.size_full()
+			.sans()
+			.text_color(theme.text_1)
+			.when_some(self.backdrop, |page, backdrop| page.bg(backdrop))
+			.track_focus(&self.focus)
+			.on_key_down(cx.listener(Self::key_down))
+			.child(
+				div()
+					.flex()
+					.flex_col()
+					.items_center()
+					.gap(px(10.))
+					.px(px(AROUND))
+					.pt(px(AROUND))
+					.pb(px(below))
+					// The window is as tall as what is in it.
+					.on_children_prepainted(move |bounds, window, cx| {
+						let Some(last) = bounds.last().filter(|_| on_screen) else {
+							return;
+						};
+						let height = f32::from(last.bottom()) + below;
+						// A window can't be resized while it is being drawn.
+						window.defer(cx, move |window, cx| {
+							platform::fit(window, WIDTH, height, cx);
+						});
+					})
+					.children(notices)
+					.id("notices")
+					.on_hover(
+						cx.listener(|this, hovered: &bool, _, cx| this.hovered(*hovered, cx)),
+					),
+			)
+	}
+}
