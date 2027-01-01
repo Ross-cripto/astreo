@@ -236,6 +236,10 @@ fn play_work(fake: &mut Fake) {
 		{ "content": "Try it", "priority": "medium", "status": "completed" },
 	]}));
 	fake.tell(json!({ "sessionUpdate": "usage_update", "used": 50, "size": 200 }));
+	for tokens in [1_000, 250] {
+		let usage = json!({ "totalTokens": tokens, "outputTokens": 50 });
+		fake.tell(json!({ "sessionUpdate": "token_usage", "model": "opus", "usage": usage }));
+	}
 	fake.tell(json!({ "sessionUpdate": "something_of_the_future", "x": 1 }));
 	fake.says("m2", "Done.");
 	fake.end(&prompt);
@@ -603,6 +607,8 @@ fn what_it_does_becomes_the_conversation() {
 	);
 	assert_eq!(live.conversation.model, "Opus");
 	assert_eq!(live.session.as_deref(), Some("s1"));
+	assert_eq!(live.spent.tokens, 1_250);
+	assert!(live.spent.worked >= Duration::from_millis(1_500));
 }
 
 #[test]

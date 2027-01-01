@@ -17,7 +17,7 @@ use super::{
 	Attachment, Trouble,
 	ask::{Asked, What},
 	link::{Failure, Heard, Link},
-	live::{Ask, AskKind, Live, Mode, Model, Now, Start},
+	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start},
 	settings::{Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
@@ -213,6 +213,7 @@ struct Worker<T> {
 	changes: VecDeque<Change>,
 	models: Arc<[Model]>,
 	story: Story,
+	tokens: u64,
 	asks: VecDeque<Asked>,
 	queue: VecDeque<Message>,
 	/// The queue waits until the person says something else.
@@ -254,6 +255,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			changes: VecDeque::new(),
 			models: Arc::default(),
 			story,
+			tokens: 0,
 			asks: VecDeque::new(),
 			queue: VecDeque::new(),
 			held: false,
@@ -702,6 +704,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 					.set_mode(update["currentModeId"].as_str().unwrap_or_default());
 				return self.learn_settings();
 			}
+			// One for each call to the model, also those of its helpers and of a turn that was stopped.
+			Some("token_usage") => {
+				let tokens = update["usage"]["totalTokens"].as_u64().unwrap_or_default();
+				self.tokens = self.tokens.saturating_add(tokens);
+				return;
+			}
 			_ => {}
 		}
 		let Ok(update) = serde_json::from_value::<SessionUpdate>(update) else {
@@ -1138,6 +1146,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			model: self.start.model.clone(),
 			models: self.models.clone(),
 			unsent: self.queue.len() + steered.sum::<usize>(),
+			spent: Spent {
+				tokens: self.tokens,
+				worked: self.story.worked(),
+			},
 		}
 	}
 
@@ -1184,6 +1196,7 @@ fn hello() -> Value {
 		"clientCapabilities": {
 			// Without forms, the agents have no way to ask and do not.
 			"elicitation": { "form": {} },
+			"session": { "tokenUsage": {} },
 			"_meta": { "terminal_output": true, "terminal_output_delta": true },
 		},
 	})

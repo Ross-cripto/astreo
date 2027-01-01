@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,16 @@ pub struct Live {
 	pub models: Arc<[Model]>,
 	/// How many messages the person wrote and the agent has not received.
 	pub unsent: usize,
+	pub spent: Spent,
+}
+
+/// What a session has spent since it was opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+	/// All that went in and out of the model, also what it had already read.
+	pub tokens: u64,
+	/// Without the time it waited for the person.
+	pub worked: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
