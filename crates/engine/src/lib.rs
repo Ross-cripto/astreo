@@ -6,6 +6,7 @@
 //! window, a phone or a test.
 
 pub mod agent;
+pub mod audit;
 mod changes;
 mod code;
 mod computer;
@@ -15,8 +16,13 @@ mod failure;
 pub mod forge;
 mod git;
 mod ids;
+<<<<<<< HEAD
 mod notices;
 mod place;
+=======
+pub mod limits;
+pub mod plan;
+>>>>>>> main
 pub mod project;
 mod roles;
 #[cfg(feature = "sample")]
@@ -24,7 +30,10 @@ pub mod sample;
 mod store;
 mod syntax;
 pub mod terminal;
+<<<<<<< HEAD
 mod tidy;
+=======
+>>>>>>> main
 mod world;
 
 pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
@@ -40,12 +49,16 @@ pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+<<<<<<< HEAD
 pub use notices::{Channel, Channels, Notice, Notices, Quiet, TimeOfDay};
 pub use place::Place;
 pub use roles::{Effort, Role, Roles};
 pub use store::{
 	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,
 };
+=======
+pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
+>>>>>>> main
 pub use syntax::color;
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,

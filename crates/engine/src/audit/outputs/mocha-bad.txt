@@ -1,0 +1,29 @@
+
+
+  foto
+    1) the photo
+
+  pasos
+    [32m✔[39m one sheet
+    [32m✔[39m two sheets
+    - later
+
+
+  2 passing (3ms)
+  1 pending
+  1 failing
+
+  1) foto
+       the photo:
+
+      AssertionError [ERR_ASSERTION]: 'hueco' == 'foto'
+      + expected - actual
+
+      -hueco
+      +foto
+      
+      at Context.<anonymous> (mocha/falla.js:2:48)
+      at process.processImmediate (node:internal/timers:574:21)
+
+
+

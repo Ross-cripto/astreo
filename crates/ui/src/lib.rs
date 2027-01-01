@@ -13,6 +13,7 @@ mod field;
 mod form;
 mod hint;
 mod icon;
+mod markdown;
 mod menu;
 mod shape;
 mod sheen;
@@ -38,6 +39,7 @@ pub use form::{
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, service_mark, tile};
+pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
