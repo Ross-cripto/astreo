@@ -85,6 +85,7 @@ pub struct Markdown {
 	focus: FocusHandle,
 	copy_name: SharedString,
 	files: bool,
+	strong_links: bool,
 	/// The last two widths measured, as layout may ask for more than one in a frame.
 	arrangements: Vec<Arrangement>,
 	/// Which arrangement is painted, where, and from what height on it is in sight.
@@ -120,6 +121,7 @@ impl Markdown {
 			focus: cx.focus_handle().tab_stop(true),
 			copy_name: copy_name.into(),
 			files: false,
+			strong_links: false,
 			arrangements: Vec::new(),
 			shown: 0,
 			origin: Point::default(),
@@ -133,6 +135,12 @@ impl Markdown {
 			copied: None,
 			tokens: HashMap::new(),
 		}
+	}
+
+	/// Links are a bit heavier than the words around them.
+	pub fn strong_links(mut self) -> Self {
+		self.strong_links = true;
+		self
 	}
 
 	/// Paths of the project are links too, and [`MarkdownEvent::OpenFile`] is emitted for them.

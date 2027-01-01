@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-	AnyElement, App, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, RenderOnce, Role,
-	SharedString, Window, anchored, deferred, div, prelude::*, px,
+	AnyElement, App, Context, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent,
+	RenderOnce, Role, ScrollHandle, SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 
 use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, float, icon};
@@ -22,6 +22,7 @@ pub struct Menu {
 	side: HintSide,
 	align: HintAlign,
 	width: f32,
+	handle: Option<MenuHandle>,
 }
 
 pub fn menu(
@@ -37,6 +38,7 @@ pub fn menu(
 		side: HintSide::Below,
 		align: HintAlign::Left,
 		width: 180.,
+		handle: None,
 	}
 }
 
@@ -110,6 +112,33 @@ impl Menu {
 		self.width = width;
 		self
 	}
+
+	/// Lets others open it too.
+	pub fn handle(mut self, handle: &MenuHandle) -> Self {
+		self.handle = Some(handle.clone());
+		self
+	}
+}
+
+/// Opens a menu from somewhere else than its trigger, such as a right click or a key.
+#[derive(Clone)]
+pub struct MenuHandle(Entity<Open>);
+
+impl MenuHandle {
+	/// For a menu of this view.
+	pub fn new<V: 'static>(cx: &mut Context<V>) -> Self {
+		let open = cx.new(|cx| Open::new(cx));
+		cx.observe(&open, |_, _, cx| cx.notify()).detach();
+		Self(open)
+	}
+
+	pub fn open(&self, window: &mut Window, cx: &mut App) {
+		Open::open(&self.0, 0, window, cx);
+	}
+
+	pub fn is_open(&self, cx: &App) -> bool {
+		self.0.read(cx).at.is_some()
+	}
 }
 
 struct Open {
@@ -117,13 +146,24 @@ struct Open {
 	at: Option<usize>,
 	focus: FocusHandle,
 	before: Option<FocusHandle>,
+	scroll: ScrollHandle,
 }
 
 impl Open {
+	fn new(cx: &mut App) -> Self {
+		Self {
+			at: None,
+			focus: cx.focus_handle(),
+			before: None,
+			scroll: ScrollHandle::new(),
+		}
+	}
+
 	fn open(this: &Entity<Self>, at: usize, window: &mut Window, cx: &mut App) {
 		let before = window.focused(cx);
 		let focus = this.update(cx, |this, cx| {
 			(this.at, this.before) = (Some(at), before);
+			this.scroll.scroll_to_item(at);
 			cx.notify();
 			this.focus.clone()
 		});
@@ -145,14 +185,13 @@ impl Open {
 impl RenderOnce for Menu {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
-		let open = window.use_keyed_state(self.id.clone(), cx, |_, cx| Open {
-			at: None,
-			focus: cx.focus_handle(),
-			before: None,
-		});
-		let (at, focus) = {
+		let open = match self.handle {
+			Some(handle) => handle.0,
+			None => window.use_keyed_state(self.id.clone(), cx, |_, cx| Open::new(cx)),
+		};
+		let (at, focus, scroll) = {
 			let open = open.read(cx);
-			(open.at, open.focus.clone())
+			(open.at, open.focus.clone(), open.scroll.clone())
 		};
 		let chosen = self.items.iter().position(|item| item.chosen).unwrap_or(0);
 		let list = at.map(|at| {
@@ -230,6 +269,7 @@ impl RenderOnce for Menu {
 				.min_w(px(self.width))
 				.max_h(px(420.))
 				.overflow_y_scroll()
+				.track_scroll(&scroll)
 				.p(px(5.))
 				.rounded(px(10.))
 				.sans()
@@ -260,6 +300,7 @@ impl RenderOnce for Menu {
 					cx.stop_propagation();
 					keys.update(cx, |open, cx| {
 						open.at = Some(to);
+						open.scroll.scroll_to_item(to);
 						cx.notify();
 					});
 				});

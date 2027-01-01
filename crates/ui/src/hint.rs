@@ -38,6 +38,7 @@ pub struct Hint {
 	id: ElementId,
 	name: SharedString,
 	key: Option<SharedString>,
+	note: Option<SharedString>,
 	side: HintSide,
 	align: HintAlign,
 	children: SmallVec<[AnyElement; 1]>,
@@ -48,6 +49,7 @@ pub fn hint(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Hint {
 		id: id.into(),
 		name: name.into(),
 		key: None,
+		note: None,
 		side: HintSide::default(),
 		align: HintAlign::default(),
 		children: SmallVec::new(),
@@ -57,6 +59,12 @@ pub fn hint(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Hint {
 impl Hint {
 	pub fn key(mut self, key: impl Into<SharedString>) -> Self {
 		self.key = Some(key.into());
+		self
+	}
+
+	/// A few quiet words after the name.
+	pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+		self.note = Some(note.into());
 		self
 	}
 
@@ -95,6 +103,13 @@ impl RenderOnce for Hint {
 				.whitespace_nowrap()
 				.text_color(theme.text_1)
 				.child(self.name)
+				.children(self.note.map(|note| {
+					div()
+						.ml(px(7.))
+						.weight(400.)
+						.text_color(theme.text_2)
+						.child(note)
+				}))
 				.children(self.key.map(|key| {
 					div()
 						.ml(px(7.))

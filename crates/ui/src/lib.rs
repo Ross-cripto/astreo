@@ -22,7 +22,7 @@ mod theme;
 
 pub use assets::{AgentMark, Assets, IconName, TileName};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
-pub use button::{Button, ButtonKind, IconButton, button, icon_button};
+pub use button::{Button, ButtonKind, IconButton, button, focus, icon_button};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
 pub use composer::{Composer, composer, pill};
 pub use controls::{
@@ -35,7 +35,7 @@ pub use field::{
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
-pub use menu::{Menu, MenuItem, menu, menu_item};
+pub use menu::{Menu, MenuHandle, MenuItem, menu, menu_item};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{
