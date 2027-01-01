@@ -1,11 +1,16 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
-	AnyElement, App, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, RenderOnce, Role,
-	SharedString, Window, anchored, deferred, div, prelude::*, px,
+	Animation, AnimationExt, AnyElement, App, ElementId, Entity, FocusHandle, IntoElement,
+	KeyDownEvent, MouseButton, RenderOnce, Role, SharedString, Window, anchored, deferred, div,
+	prelude::*, px,
 };
 
-use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, float, icon};
+use crate::{
+	ActiveTheme, HintAlign, HintSide, IconName, TextExt, button::focus as focus_ring, float, icon,
+};
+
+const OPENS: Duration = Duration::from_millis(120);
 
 type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -22,6 +27,9 @@ pub struct Menu {
 	side: HintSide,
 	align: HintAlign,
 	width: f32,
+	open_trigger: Option<AnyElement>,
+	roomy: bool,
+	shift: (f32, f32),
 }
 
 pub fn menu(
@@ -37,6 +45,9 @@ pub fn menu(
 		side: HintSide::Below,
 		align: HintAlign::Left,
 		width: 180.,
+		open_trigger: None,
+		roomy: false,
+		shift: (0., 0.),
 	}
 }
 
@@ -46,6 +57,7 @@ pub struct MenuItem {
 	note: Option<SharedString>,
 	chosen: bool,
 	danger: bool,
+	apart: bool,
 	on_click: OnClick,
 }
 
@@ -59,6 +71,7 @@ pub fn menu_item(
 		note: None,
 		chosen: false,
 		danger: false,
+		apart: false,
 		on_click: Rc::new(on_click),
 	}
 }
@@ -86,6 +99,12 @@ impl MenuItem {
 		self.danger = true;
 		self
 	}
+
+	/// A line goes over it.
+	pub fn apart(mut self) -> Self {
+		self.apart = true;
+		self
+	}
 }
 
 impl Menu {
@@ -110,6 +129,24 @@ impl Menu {
 		self.width = width;
 		self
 	}
+
+	/// What is in sight while the list is open, in the place of the trigger.
+	pub fn trigger_when_open(mut self, trigger: impl IntoElement) -> Self {
+		self.open_trigger = Some(trigger.into_any_element());
+		self
+	}
+
+	/// For the choices of a form: taller rows, and a trigger the keyboard gets to.
+	pub fn roomy(mut self) -> Self {
+		self.roomy = true;
+		self
+	}
+
+	/// Moves the list from its place, right and down.
+	pub fn shift(mut self, right: f32, down: f32) -> Self {
+		self.shift = (right, down);
+		self
+	}
 }
 
 struct Open {
@@ -117,6 +154,8 @@ struct Open {
 	at: Option<usize>,
 	focus: FocusHandle,
 	before: Option<FocusHandle>,
+	/// The press that closed it is not over, so if it ends on the trigger it does not open it again.
+	pressed_out: bool,
 }
 
 impl Open {
@@ -145,10 +184,12 @@ impl Open {
 impl RenderOnce for Menu {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
+		let roomy = self.roomy;
 		let open = window.use_keyed_state(self.id.clone(), cx, |_, cx| Open {
 			at: None,
 			focus: cx.focus_handle(),
 			before: None,
+			pressed_out: false,
 		});
 		let (at, focus) = {
 			let open = open.read(cx);
@@ -170,17 +211,23 @@ impl RenderOnce for Menu {
 				} else {
 					theme.text_1
 				};
-				div()
+				let line = item
+					.apart
+					.then(|| div().h(px(1.)).mx(px(4.)).my(px(5.)).bg(theme.line_1));
+				let row = div()
 					.id(ix)
 					.role(Role::MenuItem)
 					.aria_label(item.label.clone())
 					.flex()
 					.items_center()
 					.gap(px(9.))
-					.h(px(28.))
-					.pl(px(8.))
-					.pr(px(9.))
-					.rounded(px(6.))
+					.map(|row| {
+						if roomy {
+							row.h(px(32.)).px(px(9.)).rounded(px(7.))
+						} else {
+							row.h(px(28.)).pl(px(8.)).pr(px(9.)).rounded(px(6.))
+						}
+					})
 					.text_color(ink)
 					.when(ix == at, |row| row.bg(theme.fill_2))
 					.on_mouse_move(move |_, _, cx| {
@@ -212,10 +259,16 @@ impl RenderOnce for Menu {
 							.child(note)
 					}))
 					.when(marked, |row| {
-						row.child(div().flex_none().w(px(12.)).when(item.chosen, |mark| {
-							mark.child(icon(IconName::Check).size(12.).color(theme.accent_ink))
+						let (size, color) = if roomy {
+							(13., theme.text_1)
+						} else {
+							(12., theme.accent_ink)
+						};
+						row.child(div().flex_none().w(px(size)).when(item.chosen, |mark| {
+							mark.child(icon(IconName::Check).size(size).color(color))
 						}))
-					})
+					});
+				div().children(line).child(row)
 			});
 			let (keys, out) = (open.clone(), open.clone());
 			let list = float(cx)
@@ -226,18 +279,21 @@ impl RenderOnce for Menu {
 				.occlude()
 				.flex()
 				.flex_col()
-				.gap(px(1.))
+				.when(!roomy, |list| list.gap(px(1.)))
 				.min_w(px(self.width))
 				.max_h(px(420.))
 				.overflow_y_scroll()
 				.p(px(5.))
-				.rounded(px(10.))
+				.rounded(px(if roomy { 11. } else { 10. }))
 				.sans()
 				.type_size(13., 16.)
 				.weight(400.)
 				.text_color(theme.text_1)
 				.children(rows)
-				.on_mouse_down_out(move |_, window, cx| Open::close(&out, window, cx))
+				.on_mouse_down_out(move |_, window, cx| {
+					out.update(cx, |open, _| open.pressed_out = true);
+					Open::close(&out, window, cx);
+				})
 				.on_key_down(move |event: &KeyDownEvent, window, cx| {
 					let to = match event.keystroke.key.as_str() {
 						"down" => (at + 1) % count,
@@ -273,15 +329,24 @@ impl RenderOnce for Menu {
 				(false, HintAlign::Right) => gpui::Anchor::BottomRight,
 			};
 			let place = div().absolute().size_0();
+			let (right, down) = self.shift;
 			let place = if below {
-				place.top_full().mt(px(5.))
+				place.top_full().mt(px(5. + down))
 			} else {
-				place.top_0().mt(px(-5.))
+				place.top_0().mt(px(-5. + down))
 			};
 			let place = match corner {
-				HintAlign::Left => place.left_0(),
-				HintAlign::Center => place.left_1_2(),
-				HintAlign::Right => place.right_0(),
+				HintAlign::Left => place.left(px(right)),
+				HintAlign::Center => place.left_1_2().ml(px(right)),
+				HintAlign::Right => place.right(px(-right)),
+			};
+			let list = if roomy && !cx.reduce_motion() {
+				list.with_animation("opens", Animation::new(OPENS), |list, at| {
+					list.opacity(at).mt(px(4. * (at - 1.)))
+				})
+				.into_any_element()
+			} else {
+				list.into_any_element()
 			};
 			place.child(
 				deferred(
@@ -294,6 +359,7 @@ impl RenderOnce for Menu {
 			)
 		});
 		let has_items = at.is_some();
+		let released = open.clone();
 		div()
 			.id(self.id)
 			.relative()
@@ -301,11 +367,24 @@ impl RenderOnce for Menu {
 			.role(Role::Button)
 			.aria_label(self.name)
 			.aria_expanded(has_items)
-			.child(self.trigger)
+			.when(roomy, |trigger| {
+				trigger
+					.tab_index(0)
+					.rounded(px(7.))
+					.focus_visible(|style| style.shadow(focus_ring(theme.accent)))
+			})
+			.child(match self.open_trigger {
+				Some(trigger) if has_items => trigger,
+				_ => self.trigger,
+			})
 			.children(list)
+			.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+				released.update(cx, |open, _| open.pressed_out = false);
+			})
 			.on_click(move |_, window, cx| {
 				cx.stop_propagation();
-				if open.read(cx).at.is_none() {
+				let closed = open.update(cx, |open, _| std::mem::take(&mut open.pressed_out));
+				if !closed && open.read(cx).at.is_none() {
 					Open::open(&open, chosen, window, cx);
 				}
 			})

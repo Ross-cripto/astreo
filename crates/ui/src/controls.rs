@@ -145,6 +145,19 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 	on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
 	cx: &App,
 ) -> Stateful<Div> {
+	choices_in_sight(id, name, choices, chosen, on_choose, 8., cx)
+}
+
+/// The same with the room each choice has at its sides.
+pub(crate) fn choices_in_sight<T: Copy + PartialEq + 'static>(
+	id: impl Into<ElementId>,
+	name: impl Into<SharedString>,
+	choices: impl IntoIterator<Item = (T, SharedString, Option<(usize, Hsla)>)>,
+	chosen: T,
+	on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
+	room: f32,
+	cx: &App,
+) -> Stateful<Div> {
 	let theme = cx.theme();
 	let on_choose = Rc::new(on_choose);
 	div()
@@ -174,7 +187,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 						.justify_center()
 						.gap(px(5.))
 						.h(px(24.))
-						.px(px(8.))
+						.px(px(room))
 						.rounded(px(6.))
 						.text_size(px(12.))
 						.weight(500.)

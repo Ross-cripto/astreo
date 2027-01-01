@@ -3,7 +3,7 @@ use gpui::{
 	linear_color_stop, linear_gradient, prelude::*, px, svg, white,
 };
 
-use crate::{ActiveTheme, AgentMark, IconName, TileName, assets::ShapeName};
+use crate::{ActiveTheme, AgentMark, IconName, ServiceMark, TileName, assets::ShapeName};
 
 /// An icon with the colour of the text around it, unless it is given one.
 #[derive(IntoElement)]
@@ -63,6 +63,15 @@ pub fn agent_mark(agent: AgentMark, size: f32, dim: bool, cx: &App) -> impl Into
 		.flex_none()
 		.size(px(size))
 		.text_color(if dim { color.opacity(0.5) } else { color })
+}
+
+/// The mark of a service, in the colour of the text.
+pub fn service_mark(service: ServiceMark, size: f32, cx: &App) -> impl IntoElement {
+	svg()
+		.path(service.path())
+		.flex_none()
+		.size(px(size))
+		.text_color(cx.theme().text_1)
 }
 
 /// How a project looks: a drawing over two colours.

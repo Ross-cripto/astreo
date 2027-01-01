@@ -10,6 +10,7 @@ mod code;
 mod composer;
 mod controls;
 mod field;
+mod form;
 mod hint;
 mod icon;
 mod menu;
@@ -19,7 +20,7 @@ mod terminal;
 mod text;
 mod theme;
 
-pub use assets::{AgentMark, Assets, IconName, TileName};
+pub use assets::{AgentMark, Assets, IconName, ServiceMark, TileName};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
@@ -31,8 +32,12 @@ pub use field::{
 	Field, FieldEvent, Mention, MenuKey, Piece as FieldPiece, Query, actions as field_actions,
 	field_area,
 };
+pub use form::{
+	FormBox, LevelBars, Section, Stepper, Switch, checkbox, choice, form_box, form_row,
+	form_row_with, keycap, level_bars, meter, section, select, select_face, stepper, switch,
+};
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
-pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
+pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, service_mark, tile};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
