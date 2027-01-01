@@ -30,3 +30,7 @@ image.workspace = true
 [[example]]
 name = "capture"
 required-features = ["sample"]
+
+[[example]]
+name = "bot_page"
+required-features = ["sample"]

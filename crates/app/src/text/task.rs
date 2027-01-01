@@ -35,6 +35,7 @@ texts! {
 	audit = "Audit" / "Auditoría";
 	project_files = "Files" / "Archivos";
 	preview = "Preview" / "Vista previa";
+	two_things = "See two things at once" / "Ver dos cosas a la vez";
 	full_screen = "Read in full screen" / "Leer a pantalla completa";
 	smaller = "Back to the conversation" / "Volver a la conversación";
 	mark_read = "Mark as read" / "Marcar como leído";

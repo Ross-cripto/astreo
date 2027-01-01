@@ -6,6 +6,7 @@ mod files;
 mod halt;
 mod live;
 mod panel;
+mod preview;
 
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{
@@ -25,7 +26,9 @@ use crate::{
 };
 
 use chat::Chat;
-use panel::{Panel, PanelEvent};
+use panel::Panel;
+use panel::PanelEvent;
+pub use preview::Preview;
 
 pub struct TaskScreen {
 	task: TaskId,

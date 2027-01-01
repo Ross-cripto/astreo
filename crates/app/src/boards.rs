@@ -12,6 +12,7 @@ use astreo_engine::{
 	AgentRequest, Command, Data, Desk, ProjectId, Update,
 	agent::{Doing, Now, Trouble},
 	sample,
+	web::{Run, Web, WebStage, WebTrouble},
 };
 use astreo_ui::{Appearance, ShownHint};
 use gpui::{App, AppContext, Entity, Focusable, Global, Window};
@@ -22,6 +23,7 @@ use crate::{
 	screens::{
 		bots::market::MarketScreen,
 		project::code::{CodeScreen, FileView},
+		task::Preview,
 	},
 	state::{MarketPage, ProjectPage, Side},
 };
@@ -48,10 +50,17 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task(), agents(), board_screens(), project(), code()]
-		.into_iter()
-		.flatten()
-		.collect()
+	[
+		task(),
+		agents(),
+		board_screens(),
+		project(),
+		code(),
+		browser(),
+	]
+	.into_iter()
+	.flatten()
+	.collect()
 }
 
 fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App)) -> Board {
@@ -114,6 +123,84 @@ fn task() -> Vec<Board> {
 				cx,
 			);
 			cx.set_global(ShownHint("stop".into()));
+		}),
+	]
+}
+
+fn browser() -> Vec<Board> {
+	fn with(now: SystemTime, web: Web) -> Data {
+		let mut data = sample::data(now);
+		data.webs.insert(sample::PDF, web);
+		data
+	}
+	fn show(
+		workspace: &Entity<Workspace>,
+		window: &mut Window,
+		cx: &mut App,
+	) -> Option<Entity<Preview>> {
+		let screen = workspace.read(cx).task(sample::PDF)?;
+		let panel = screen.read(cx).panel().clone();
+		Some(panel.update(cx, |panel, cx| panel.show_preview(window, cx)))
+	}
+	fn point(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
+		let Some(preview) = show(workspace, window, cx) else {
+			return;
+		};
+		// Its page comes from the engine.
+		let done = Cell::new(false);
+		window
+			.observe(&preview, cx, move |preview, window, cx| {
+				let Some(page) = preview.read(cx).page().cloned() else {
+					return;
+				};
+				if !done.replace(true) {
+					page.update(cx, |page, cx| {
+						let text = "Bájalo al final de la receta, después de los pasos.";
+						page.show_pointed(sample::pointed(), text, window, cx);
+					});
+				}
+			})
+			.detach();
+	}
+	let web = |name, data| Board {
+		data,
+		..board(name, |workspace, window, cx| {
+			show(workspace, window, cx);
+		})
+	};
+	let pointing = |name, appearance| Board {
+		data: |now| with(now, sample::web()),
+		appearance,
+		..board(name, point)
+	};
+	vec![
+		pointing("Probar", Appearance::Dark),
+		// These have no drawing.
+		pointing("ProbarClaro", Appearance::Light),
+		web("WebApagada", |now| with(now, sample::web_at(WebStage::Off))),
+		web("WebEnciende", |now| {
+			let run = Run::read("npm run dev").unwrap_or_default();
+			let said = "vite v8.1.0 building client environment for production…".into();
+			with(now, sample::web_at(WebStage::Starting { run, said }))
+		}),
+		web("WebRota", |now| {
+			let said = [
+				"> recetario@1.4.0 dev",
+				"> vite",
+				"",
+				"error when starting dev server:",
+				"Error: Cannot find module './plugins/pdf'",
+				"Require stack:",
+				"- vite.config.ts",
+			];
+			let said = said.map(String::from).to_vec();
+			with(
+				now,
+				sample::web_at(WebStage::Failed(WebTrouble::Ended { said })),
+			)
+		}),
+		web("WebSinNavegador", |now| {
+			with(now, sample::web_at(WebStage::Failed(WebTrouble::NoBrowser)))
 		}),
 	]
 }

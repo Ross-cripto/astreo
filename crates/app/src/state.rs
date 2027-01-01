@@ -11,6 +11,7 @@ use astreo_engine::{
 	Settings, Task, TaskId, Update, World,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
+	web::Web,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -27,6 +28,7 @@ pub struct AppState {
 	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
 	code: HashMap<CodeOf, KnownCode>,
+	webs: HashMap<TaskId, Arc<Web>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
@@ -129,6 +131,8 @@ pub enum Changed {
 	Desk(TaskId),
 	/// Some code that someone looks at, or its history.
 	Code(CodeOf),
+	/// The web of a task goes on or off, or its page is another.
+	Web(TaskId),
 	Settings,
 	Agents,
 	Board,
@@ -172,6 +176,7 @@ impl AppState {
 			tasks_pages: HashMap::new(),
 			desks: HashMap::new(),
 			code: HashMap::new(),
+			webs: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
@@ -218,6 +223,10 @@ impl AppState {
 			Update::Code(of, update) => {
 				self.code.entry(of).or_default().apply(update);
 				cx.emit(Changed::Code(of));
+			}
+			Update::Web(task, web) => {
+				self.webs.insert(task, web);
+				cx.emit(Changed::Web(task));
 			}
 			Update::Settings(settings) => {
 				self.settings = settings;
@@ -276,6 +285,10 @@ impl AppState {
 	/// The last that was told of some code, if anything was.
 	pub fn code(&self, of: CodeOf) -> Option<&KnownCode> {
 		self.code.get(&of)
+	}
+
+	pub fn web(&self, task: TaskId) -> Arc<Web> {
+		self.webs.get(&task).cloned().unwrap_or_default()
 	}
 
 	/// Nobody looks at some code any more.
