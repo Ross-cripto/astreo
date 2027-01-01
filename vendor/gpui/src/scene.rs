@@ -98,7 +98,9 @@ impl Scene {
         mut animation: SpriteAnimation,
     ) {
         sprite.animation = SpriteAnimationId(self.animations.len() as u32);
-        animation.base_color = sprite.color;
+        if let SpriteMotion::Pose { base_color, .. } = &mut animation.motion {
+            *base_color = sprite.color;
+        }
         if self.try_insert_primitive(sprite.into()) {
             self.animations.push(animation);
         }
@@ -111,10 +113,13 @@ impl Scene {
         self.animations
             .iter()
             .map(|animation| {
-                animation
-                    .transformation
-                    .min_frame_interval()
-                    .unwrap_or_default()
+                match animation.motion {
+                    SpriteMotion::Pose { transformation, .. } => {
+                        transformation.min_frame_interval()
+                    }
+                    SpriteMotion::Sheen(sheen) => sheen.min_frame_interval,
+                }
+                .unwrap_or_default()
             })
             .min()
     }
@@ -126,9 +131,19 @@ impl Scene {
             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                 continue;
             };
-            let pose = animation.transformation.at(elapsed);
-            sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
-            sprite.color = animation.base_color.opacity(pose.alpha_factor());
+            match animation.motion {
+                SpriteMotion::Pose {
+                    transformation,
+                    center,
+                    scale_factor,
+                    base_color,
+                } => {
+                    let pose = transformation.at(elapsed);
+                    sprite.transformation = pose.into_matrix(center, scale_factor);
+                    sprite.color = base_color.opacity(pose.alpha_factor());
+                }
+                SpriteMotion::Sheen(sheen) => sprite.sheen.offset = sheen.offset_at(elapsed),
+            }
         }
     }
 
@@ -227,10 +242,15 @@ impl Scene {
     }
 
     /// Returns whether the primitive was kept, rather than clipped away.
-    fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
+    fn try_insert_primitive(&mut self, mut primitive: Primitive) -> bool {
         let clipped_bounds = primitive.clipped_bounds();
         if clipped_bounds.is_empty() {
             return false;
+        }
+        // Most primitives are away from the corners, and the renderers paint those faster.
+        if !primitive.content_mask().corners_touch(&clipped_bounds) {
+            let mask = primitive.content_mask_mut();
+            *mask = ContentMask::new(mask.bounds);
         }
 
         let kind = primitive.kind();
@@ -558,6 +578,21 @@ impl Primitive {
         self.transformation()
             .transform_bounds(*self.bounds())
             .intersect(&self.content_mask().bounds)
+    }
+
+    fn content_mask_mut(&mut self) -> &mut ContentMask<ScaledPixels> {
+        match self {
+            Primitive::Shadow(shadow) => &mut shadow.content_mask,
+            Primitive::Quad(quad) => &mut quad.content_mask,
+            Primitive::Path(path) => &mut path.paint.content_mask,
+            Primitive::Underline(underline) => &mut underline.content_mask,
+            Primitive::MonochromeSprite(sprite) => &mut sprite.content_mask,
+            Primitive::SubpixelSprite(sprite) => &mut sprite.content_mask,
+            Primitive::PolychromeSprite(sprite) => &mut sprite.content_mask,
+            Primitive::Surface(surface) => &mut surface.content_mask,
+            Primitive::NativeView(native_view) => &mut native_view.content_mask,
+            Primitive::Glass(glass) => &mut glass.content_mask,
+        }
     }
 
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
@@ -1133,15 +1168,23 @@ impl Default for SpriteAnimationId {
     }
 }
 
-/// A [`TimedTransformation`] the window applies to a sprite right before
-/// every present, so the scene can be presented again without being redrawn.
+/// A motion the window applies to a sprite right before every present, so the
+/// scene can be presented again without being redrawn.
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct SpriteAnimation {
-    transformation: TimedTransformation,
-    center: Point<Pixels>,
-    scale_factor: f32,
-    base_color: Hsla,
+    motion: SpriteMotion,
     sprite_index: usize,
+}
+
+#[derive(Copy, Clone, Debug)]
+enum SpriteMotion {
+    Pose {
+        transformation: TimedTransformation,
+        center: Point<Pixels>,
+        scale_factor: f32,
+        base_color: Hsla,
+    },
+    Sheen(MovingSheen),
 }
 
 impl SpriteAnimation {
@@ -1151,10 +1194,19 @@ impl SpriteAnimation {
         scale_factor: f32,
     ) -> Self {
         Self {
-            transformation,
-            center,
-            scale_factor,
-            base_color: Hsla::default(),
+            motion: SpriteMotion::Pose {
+                transformation,
+                center,
+                scale_factor,
+                base_color: Hsla::default(),
+            },
+            sprite_index: usize::MAX,
+        }
+    }
+
+    pub(crate) fn sheen(sheen: MovingSheen) -> Self {
+        Self {
+            motion: SpriteMotion::Sheen(sheen),
             sprite_index: usize::MAX,
         }
     }
@@ -1202,6 +1254,59 @@ impl Sheen {
             color: self.color.opacity(opacity),
             direction: self.direction.map(|d| d / factor),
             ..self
+        }
+    }
+}
+
+/// A [`Sheen`] that crosses its text once every period. The window moves it before
+/// each present, so no view is rendered again to advance it.
+#[derive(Copy, Clone, Debug)]
+pub struct MovingSheen {
+    pub(crate) sheen: Sheen,
+    travel: f32,
+    period: Duration,
+    min_frame_interval: Option<Duration>,
+}
+
+impl MovingSheen {
+    /// Moves `sheen` until its middle crosses `center`, once every `period`.
+    pub fn new(sheen: Sheen, center: Point<Pixels>, period: Duration) -> Self {
+        let [x, y] = sheen.direction;
+        let end = -(f32::from(center.x) * x + f32::from(center.y) * y);
+        Self {
+            travel: end - sheen.offset,
+            sheen,
+            period,
+            min_frame_interval: None,
+        }
+    }
+
+    /// Present at most `max_fps` frames per second while only animations need them.
+    pub fn with_max_fps(mut self, max_fps: f32) -> Self {
+        if max_fps.is_finite() && max_fps > 0.0 {
+            self.min_frame_interval = Some(Duration::from_secs_f32(1.0 / max_fps));
+        }
+        self
+    }
+
+    pub(crate) fn is_moving(&self) -> bool {
+        !self.period.is_zero() && self.travel != 0.
+    }
+
+    fn offset_at(&self, elapsed: Duration) -> f32 {
+        let period = self.period.as_secs_f64();
+        let delta = elapsed.as_secs_f64().rem_euclid(period) / period;
+        self.sheen.offset + self.travel * delta as f32
+    }
+}
+
+impl From<Sheen> for MovingSheen {
+    fn from(sheen: Sheen) -> Self {
+        Self {
+            sheen,
+            travel: 0.,
+            period: Duration::ZERO,
+            min_frame_interval: None,
         }
     }
 }
@@ -1482,7 +1587,7 @@ mod tests {
     fn quad(x: f32) -> Quad {
         Quad {
             bounds: square(x),
-            content_mask: ContentMask { bounds: square(x) },
+            content_mask: ContentMask::new(square(x)),
             ..Default::default()
         }
     }
@@ -1492,7 +1597,7 @@ mod tests {
             order: 0,
             pad: 0,
             bounds: square(x),
-            content_mask: ContentMask { bounds: square(x) },
+            content_mask: ContentMask::new(square(x)),
             color: Hsla::default(),
             thickness: ScaledPixels(1.),
             wavy: false.into(),
@@ -1514,7 +1619,7 @@ mod tests {
             id: NativeViewId::for_test(1),
             hitbox_id: HitboxId::placeholder(),
             bounds: square(0.),
-            content_mask: ContentMask { bounds: square(0.) },
+            content_mask: ContentMask::new(square(0.)),
             background: Hsla::default(),
         });
         scene.insert_primitive(quad(0.));
@@ -1534,7 +1639,7 @@ mod tests {
             id: NativeViewId::for_test(1),
             hitbox_id,
             bounds: square(x),
-            content_mask: ContentMask { bounds: square(x) },
+            content_mask: ContentMask::new(square(x)),
             background: Hsla::default(),
         };
         let first_hitbox = HitboxId::placeholder();

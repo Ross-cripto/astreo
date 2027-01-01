@@ -667,6 +667,7 @@ impl Style {
                 y: Overflow::Visible,
             } => None,
             _ => {
+                let outer_size = bounds.size;
                 let mut min = bounds.origin;
                 let mut max = bounds.bottom_right();
 
@@ -700,7 +701,29 @@ impl Style {
                     (false, false) => Bounds::from_corners(min, max),
                 };
 
-                Some(ContentMask { bounds })
+                let has_border = self
+                    .border_color
+                    .is_some_and(|color| !color.is_transparent());
+                let clips_both = self.overflow.x != Overflow::Visible
+                    && self.overflow.y != Overflow::Visible;
+                if !clips_both {
+                    return Some(ContentMask::new(bounds));
+                }
+                let mut radii = self
+                    .corner_radii
+                    .to_pixels(rem_size)
+                    .clamp_radii_for_quad_size(outer_size);
+                if has_border {
+                    let widths = self.border_widths.to_pixels(rem_size);
+                    let inner = |radius: Pixels, a: Pixels, b: Pixels| (radius - a.max(b)).max(px(0.));
+                    radii = Corners {
+                        top_left: inner(radii.top_left, widths.top, widths.left),
+                        top_right: inner(radii.top_right, widths.top, widths.right),
+                        bottom_right: inner(radii.bottom_right, widths.bottom, widths.right),
+                        bottom_left: inner(radii.bottom_left, widths.bottom, widths.left),
+                    };
+                }
+                Some(ContentMask::rounded(bounds, radii))
             }
         }
     }

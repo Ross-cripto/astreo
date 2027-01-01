@@ -19,7 +19,8 @@ the same design.
 |---|---|
 | `Window::paint_glass`: blurs and saturates what is behind, with rounded corners, a rounded hole and a gradient mask | `gpui/src/scene.rs`, `gpui/src/window.rs`, both renderers |
 | Gradients of up to four colours, with the angle and the blending of CSS (`linear_gradient_stops`) | `gpui/src/color.rs`, both renderers |
-| `Window::with_sheen`: a band of light that crosses text | `gpui/src/scene.rs`, `gpui/src/window.rs`, both renderers |
+| `Window::with_sheen`: a band of light that crosses text, which the window can move without rendering a view again (`MovingSheen`) | `gpui/src/scene.rs`, `gpui/src/window.rs`, both renderers |
+| Rounded clipping: `overflow_hidden` follows the corners of its box (`ContentMask::rounded`) | `gpui/src/window.rs`, `gpui/src/style.rs`, both renderers |
 | `letter_spacing` | `gpui/src/text_system*`, the text system of each platform |
 | `text_balance` and `text_pretty`: line breaks for headings and paragraphs | `gpui/src/text_system/line_layout.rs` |
 
