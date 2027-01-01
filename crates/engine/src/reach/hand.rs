@@ -177,7 +177,7 @@ pub struct Source {
 	pub agents: HashMap<SpecialistId, String>,
 	/// A picture of the preview, for the part that takes them.
 	pub preview: Option<PathBuf>,
-	/// The last that came out of the terminal of the task, for the part that runs it.
+	/// The last that came out of the terminals of the task, when it was brought.
 	pub terminal: Option<String>,
 }
 

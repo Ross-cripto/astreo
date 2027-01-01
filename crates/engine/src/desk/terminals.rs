@@ -167,6 +167,17 @@ impl State {
 		);
 	}
 
+	/// Those where something runs, or ran.
+	pub(crate) fn terminals_of(&self, task: TaskId) -> Vec<Arc<Terminal>> {
+		let place = self.places.of.get(&task);
+		let held = place.into_iter().flat_map(|place| &place.terminals);
+		held.filter_map(|held| match &held.shown.stage {
+			Stage::Open(opened) => Some(opened.terminal.clone()),
+			Stage::Opening | Stage::Failed(_) => None,
+		})
+		.collect()
+	}
+
 	fn close_terminal(&mut self, task: TaskId, id: SessionId) {
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;

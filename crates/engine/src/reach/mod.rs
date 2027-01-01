@@ -24,6 +24,7 @@ use crate::{
 	engine::State,
 	project::{Content, read_file},
 	syntax,
+	terminal::Terminal,
 };
 
 /// Where a message is being written, which says what files are beside it.
@@ -98,6 +99,9 @@ pub(crate) struct Kept {
 
 /// Changed files past these say nothing of their functions.
 const MOST_READ_FOR_NAMES: usize = 200;
+
+/// How much of a terminal is brought.
+const LINES_OF_TERMINAL: usize = 400;
 
 impl State {
 	pub(crate) fn reach(&mut self, asked: Reach) {
@@ -272,6 +276,7 @@ impl State {
 			.take(MOST_READ_FOR_NAMES)
 			.map(|file| file.path.clone())
 			.collect();
+		let terminals = self.terminals_of(task);
 		let back = self.back();
 		self.work(
 			"gather",
@@ -282,20 +287,18 @@ impl State {
 					Ok(Content::Text { text, .. }) => syntax::names(path, &text),
 					_ => Vec::new(),
 				};
-				Some(changed.iter().flat_map(|path| names(path)).collect())
+				Some(AtHand {
+					names: changed.iter().flat_map(|path| names(path)).collect(),
+					// Nothing takes pictures of a preview yet.
+					preview: false,
+					terminal: last_said(&terminals).is_some(),
+				})
 			},
-			move |state, names| {
+			move |state, at_hand| {
 				// Without its folder, what was known is the best there is.
-				let Some(names) = names else {
+				let Some(at_hand) = at_hand.map(Arc::new) else {
 					return;
 				};
-				let (preview, terminal) = state.shown_in(task);
-				let at_hand = AtHand {
-					names,
-					preview: preview.is_some(),
-					terminal: terminal.is_some(),
-				};
-				let at_hand = Arc::new(at_hand);
 				state.data.at_hand.insert(task, at_hand.clone());
 				state.tell_reached(Reached::AtHand(task, at_hand));
 			},
@@ -318,12 +321,6 @@ impl State {
 		let world = &self.data.world;
 		let project = world.project(world.task(task)?.project)?;
 		Some(project.path.clone())
-	}
-
-	/// A picture of the preview of a task and the last that came out of its terminal. Nothing opens
-	/// those in the engine yet: the part that does answers here, and the rest of this is ready.
-	fn shown_in(&self, _task: TaskId) -> (Option<PathBuf>, Option<String>) {
-		(None, None)
 	}
 
 	/// Where what is pasted is kept: next to the database.
@@ -365,17 +362,31 @@ impl State {
 				_ => {}
 			}
 		}
-		let (preview, terminal) = self.shown_in(task);
+		let brings_terminal = written
+			.parts()
+			.iter()
+			.any(|part| matches!(part, Part::Brought(Brought::Terminal)));
 		Source {
 			folder: self.folder_of(task).unwrap_or_default(),
 			copies: self.copies(),
 			changes: self.data.changes.get(&task).cloned(),
 			tasks,
 			agents,
-			preview,
-			terminal,
+			preview: None,
+			terminal: brings_terminal
+				.then(|| last_said(&self.terminals_of(task)))
+				.flatten(),
 		}
 	}
+}
+
+/// The last that came out of the terminal that said something last.
+fn last_said(terminals: &[Arc<Terminal>]) -> Option<String> {
+	terminals
+		.iter()
+		.filter_map(|terminal| terminal.last_text(LINES_OF_TERMINAL))
+		.max_by_key(|(at, _)| *at)
+		.map(|(_, text)| text)
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ use crate::{
 	agent::{Mode, Now},
 	engine::Message,
 	project::{Period, Summary},
-	reach::{Brought as Thing, Found, Part, hand},
+	reach::{Brought as Thing, Found, Part, Reach, Reached, hand},
 	sandbox::{Enclosure, WallError},
 	terminal::{Exit, Opened, Screen, Session, SessionId, Stage, TerminalCommand},
 };
@@ -92,6 +92,7 @@ struct Seen {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	summary: Option<Arc<Summary>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
+	terminal_at_hand: bool,
 }
 
 struct Trial {
@@ -185,6 +186,9 @@ impl Trial {
 				Ok(Update::Summary(_, it)) => self.seen.summary = Some(it),
 				Ok(Update::Terminals(task, it)) => {
 					self.seen.terminals.insert(task, it);
+				}
+				Ok(Update::Reached(Reached::AtHand(_, it))) => {
+					self.seen.terminal_at_hand = it.terminal;
 				}
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
@@ -628,6 +632,29 @@ fn the_agent_and_the_terminals_share_one_wall() {
 		.map(|it| it.name.as_deref())
 		.collect();
 	assert_eq!(names, [Some("uno"), Some("dos")]);
+}
+
+#[test]
+fn what_came_out_of_a_terminal_is_brought_to_the_agent() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.run("uno", &["/bin/sh", "-c", "echo primero; cat"]);
+	let (_, first) = trial.until_open(1);
+	until_shown(&first, |_, text| text.contains("primero"));
+	trial.run("dos", &["/bin/sh", "-c", "echo tres errores; cat"]);
+	let (_, second) = trial.until_open(2);
+	until_shown(&second, |_, text| text.contains("tres errores"));
+	trial.send(Command::Reach(Reach::FromTask(task)));
+	trial.until("the terminal at hand", |seen| seen.terminal_at_hand);
+
+	trial.say(Written::new([
+		Part::Text("arregla ".into()),
+		Part::Brought(Thing::Terminal),
+	]));
+	trial.until_state(&REVIEW);
+	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
+	assert!(asked.contains("tres errores"), "{asked}");
+	assert!(!asked.contains("primero"), "{asked}");
 }
 
 #[test]

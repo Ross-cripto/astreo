@@ -20,7 +20,7 @@ use std::{
 	io,
 	process::Command,
 	sync::{Arc, mpsc},
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 pub use input::{Key, Mouse, MouseAction, MouseButton, Wheel};
@@ -134,6 +134,14 @@ impl Terminal {
 	pub fn selected_text(&self) -> Option<String> {
 		let (reply, answer) = mpsc::channel();
 		self.send(worker::Message::SelectedText(reply));
+		answer.recv_timeout(Duration::from_secs(1)).ok().flatten()
+	}
+
+	/// So many lines up to the cursor and what is under it, and when its program last wrote. Nothing
+	/// when it is empty. It waits as [`Self::selected_text`] does.
+	pub fn last_text(&self, lines: usize) -> Option<(Instant, String)> {
+		let (reply, answer) = mpsc::channel();
+		self.send(worker::Message::LastText(lines, reply));
 		answer.recv_timeout(Duration::from_secs(1)).ok().flatten()
 	}
 
