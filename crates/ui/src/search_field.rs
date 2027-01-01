@@ -67,7 +67,7 @@ impl Line {
 		self.text[..at].encode_utf16().count()
 	}
 
-	fn from_utf16(&self, at: usize) -> usize {
+	fn at_utf16(&self, at: usize) -> usize {
 		let mut units = 0;
 		for (byte, c) in self.text.char_indices() {
 			if units >= at {
@@ -215,7 +215,7 @@ impl SearchField {
 
 	fn range(&self, range: Option<Range<usize>>) -> Range<usize> {
 		range
-			.map(|range| self.line.from_utf16(range.start)..self.line.from_utf16(range.end))
+			.map(|range| self.line.at_utf16(range.start)..self.line.at_utf16(range.end))
 			.or_else(|| self.marked.clone())
 			.unwrap_or_else(|| self.line.selected())
 	}
@@ -229,7 +229,7 @@ impl EntityInputHandler for SearchField {
 		_: &mut Window,
 		_: &mut Context<Self>,
 	) -> Option<String> {
-		let range = self.line.from_utf16(range.start)..self.line.from_utf16(range.end);
+		let range = self.line.at_utf16(range.start)..self.line.at_utf16(range.end);
 		*adjusted = Some(self.line.to_utf16(range.start)..self.line.to_utf16(range.end));
 		Some(self.line.text[range].to_owned())
 	}
@@ -289,7 +289,7 @@ impl EntityInputHandler for SearchField {
 		_: &mut Context<Self>,
 	) -> Option<Bounds<Pixels>> {
 		let (shaped, origin) = self.painted.as_ref()?;
-		let x = origin.x + shaped.x_for_index(self.line.from_utf16(range.start));
+		let x = origin.x + shaped.x_for_index(self.line.at_utf16(range.start));
 		Some(Bounds::new(
 			point(x, bounds.origin.y),
 			size(px(1.), bounds.size.height),
@@ -419,8 +419,8 @@ mod tests {
 		let end = line.text.len();
 		assert_eq!(line.before(end), end - '🙂'.len_utf8());
 		assert_eq!(line.to_utf16(end), 5);
-		assert_eq!(line.from_utf16(5), end);
-		assert_eq!(line.from_utf16(99), end);
+		assert_eq!(line.at_utf16(5), end);
+		assert_eq!(line.at_utf16(99), end);
 		line.replace(line.before(end)..end, "");
 		assert_eq!(line.text, "a é");
 	}
