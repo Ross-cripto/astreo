@@ -410,6 +410,8 @@ impl State {
 			.get(&task)
 			.cloned()
 			.unwrap_or_default();
+		let writes = &self.settings.roles.writes;
+		let writes = (writes.agent == agent).then(|| writes.clone());
 		let Some(place) = self.at_turn(task, turn) else {
 			if let Ok(Brought { wall, .. }) = brought {
 				self.places.end(wall);
@@ -445,7 +447,9 @@ impl State {
 				folder: folder.clone(),
 				boxed: true,
 				mode: place.kept.mode,
-				model: place.kept.model.clone(),
+				model: (place.kept.model.clone())
+					.or_else(|| writes.as_ref()?.model.as_deref().map(Into::into)),
+				effort: writes.map(|writes| writes.effort),
 				session: place.kept.session.clone(),
 				conversation,
 				answered: place.kept.answers.clone(),

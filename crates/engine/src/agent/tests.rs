@@ -427,6 +427,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		boxed: true,
 		mode: Mode::Free,
 		model: None,
+		effort: None,
 		session: session.map(Arc::from),
 		conversation: Arc::default(),
 		answered: Vec::new(),

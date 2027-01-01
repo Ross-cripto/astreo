@@ -413,6 +413,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		if let Some(model) = &self.start.model {
 			self.changes.push_back(Change::model(model));
 		}
+		// After the model, because each one has its own.
+		self.changes.extend(self.start.effort.map(Change::effort));
 		self.change_mode();
 		self.learn_settings();
 	}
