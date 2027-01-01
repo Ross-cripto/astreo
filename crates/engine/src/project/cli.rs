@@ -102,36 +102,6 @@ fn read_apart(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8
 	result
 }
 
-/// A `git` that reads `folder` without running what its settings may name, and never asks.
-pub(crate) fn git_command(program: &OsStr, folder: &Path) -> Command {
-	let mut command = Command::new(program);
-	command.current_dir(folder);
-	for setting in [
-		"core.fsmonitor=false",
-		"core.hooksPath=/dev/null",
-		"core.quotePath=false",
-		"log.showSignature=false",
-		"color.ui=false",
-	] {
-		command.args(["-c", setting]);
-	}
-	// Any of these would point git somewhere other than `folder`.
-	for name in [
-		"GIT_DIR",
-		"GIT_WORK_TREE",
-		"GIT_INDEX_FILE",
-		"GIT_NAMESPACE",
-		"GIT_COMMON_DIR",
-	] {
-		command.env_remove(name);
-	}
-	command
-		.env("GIT_TERMINAL_PROMPT", "0")
-		.env("GIT_OPTIONAL_LOCKS", "0")
-		.env("LC_ALL", "C");
-	command
-}
-
 /// What `git` says in `folder`. Nothing that a repository or a person configured is run: what is
 /// asked here only reads, and the folder can be anyone's.
 pub(crate) fn git<S: AsRef<OsStr>>(folder: &Path, args: &[S]) -> Result<Vec<u8>, Error> {

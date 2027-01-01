@@ -4,6 +4,7 @@
 //! stopped with its [`Halt`]. Nothing of an agent ever runs without the wall.
 
 mod bring;
+mod guard;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +18,7 @@ use std::{
 };
 
 use bring::{Brought, Folders, Job, bring};
+use guard::{Guard, Scene};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -134,6 +136,7 @@ pub(crate) struct Place {
 	turn: u64,
 	stage: Stage,
 	watch: Watch,
+	guard: Guard,
 	desk: Arc<Desk>,
 	pub(crate) kept: Kept,
 	/// What of it is in the database.
@@ -183,6 +186,7 @@ impl State {
 				turn: 0,
 				stage: Stage::Off,
 				watch: Watch::Off,
+				guard: Guard::default(),
 				desk: Arc::new(desk),
 				saved: kept.clone(),
 				kept,
@@ -425,12 +429,13 @@ impl State {
 		let Some(known) = self.data.world.task(task) else {
 			return;
 		};
-		let agent = known.agent;
+		let (agent, project) = (known.agent, known.project);
 		if known.branch.as_ref() != Some(&copy.branch) {
 			let branch = copy.branch.clone();
 			self.change_task(task, |task| task.branch = Some(branch));
 		}
 		self.watch(task);
+		let scene = Scene::new(project, &copy, &folders.private);
 		let job = Job {
 			agent,
 			copy,
@@ -442,12 +447,21 @@ impl State {
 		self.work(
 			"agent",
 			move || bring(&job),
-			move |state, brought| state.brought(task, turn, agent, brought),
+			move |state, brought| state.brought(task, turn, agent, scene, brought),
 		);
 	}
 
-	fn brought(&mut self, task: TaskId, turn: u64, agent: Agent, brought: Result<Brought, Halt>) {
+	fn brought(
+		&mut self,
+		task: TaskId,
+		turn: u64,
+		agent: Agent,
+		mut scene: Scene,
+		brought: Result<Brought, Halt>,
+	) {
 		let back = self.back();
+		let harness = self.harness(scene.place.project).ok();
+		let copy = self.copy_at(task);
 		let conversation = self
 			.data
 			.conversations
@@ -464,6 +478,15 @@ impl State {
 			Ok(brought) => brought,
 			Err(halt) => return self.halt(task, halt),
 		};
+		scene.place.writable.push(wall.temporary().to_owned());
+		place.guard.change(|rules| rules.harness = harness);
+		let adds = move || {
+			let at = copy.as_ref().ok_or(GitError::Gone)?;
+			let repository = Repository::open(&at.project, &at.data.join("copies"))?;
+			let files = repository.additions(&at.copy)?;
+			Ok(files.into_iter().map(|(_, text)| text).collect())
+		};
+		let judge = place.guard.judge(scene, adds, |_| {});
 		let folder = place
 			.kept
 			.copy
@@ -488,7 +511,7 @@ impl State {
 				agent,
 				folder: folder.clone(),
 				boxed: true,
-				judge: None,
+				judge: Some(judge),
 				mode: place.kept.mode,
 				model: place.kept.model.clone(),
 				session: place.kept.session.clone(),
@@ -503,6 +526,15 @@ impl State {
 			noted: Spent::default(),
 			_wall: wall,
 		});
+	}
+
+	/// The person changed what holds in the projects: for the agents at work, from now on.
+	pub(crate) fn change_limits(&self) {
+		for (task, place) in &self.places.of {
+			let project = self.data.world.task(*task).map(|task| task.project);
+			let harness = project.and_then(|project| self.harness(project).ok());
+			place.guard.change(|rules| rules.harness = harness);
+		}
 	}
 
 	fn heard(&mut self, task: TaskId, turn: u64, live: Live) {
@@ -644,6 +676,14 @@ impl State {
 			return false;
 		};
 		let rests = matches!(place.desk.now, Now::Idle { .. } | Now::Gone { .. });
+		place.guard.change(|rules| {
+			if let (Some(changes), Some(copy)) = (self.data.changes.get(&task), &place.kept.copy) {
+				rules.see(changes, copy);
+			}
+			if rests {
+				rules.rest();
+			}
+		});
 		let ready = self
 			.data
 			.changes
