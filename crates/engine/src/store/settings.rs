@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, Welcome};
+use crate::Welcome;
 
 /// What the person chose for the whole app.
 ///
@@ -10,9 +10,8 @@ use crate::{Agent, Welcome};
 pub struct Settings {
 	pub appearance: Appearance,
 	pub language: Language,
+	pub tasks_at_once: crate::TasksAtOnce,
 	pub welcome: Welcome,
-	/// The agents whose own specialists may be read.
-	pub own_agents: Vec<Agent>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

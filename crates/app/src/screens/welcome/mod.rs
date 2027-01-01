@@ -54,7 +54,7 @@ impl WelcomeScreen {
 	pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let subscriptions = [
 			cx.subscribe_in(&state, window, |this, _, event, window, cx| {
-				if *event == Changed::Writers {
+				if matches!(event, Changed::Writers | Changed::Agents) {
 					this.skip_what_is_not_there(window, cx);
 					cx.notify();
 				}

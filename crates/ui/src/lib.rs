@@ -15,6 +15,7 @@ mod icon;
 mod live_bot;
 mod markdown;
 mod menu;
+mod search_field;
 mod shape;
 mod sheen;
 mod terminal;
@@ -38,6 +39,7 @@ pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use live_bot::{BotMotion, BotPlace, FULL, HALF, LITTLE, LiveBot, launch, swell};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
+pub use search_field::{SearchField, Searched};
 pub use shape::{card, edge, float, pane};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{

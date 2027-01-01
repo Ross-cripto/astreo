@@ -70,6 +70,8 @@ struct Face {
 	shape: BotShape,
 	color: BotColor,
 	mood: BotMood,
+	/// How far the eyes are turned from where the shape has them, in tenths of the 32.
+	gaze: (i8, i8),
 }
 
 pub fn bot(id: impl Into<ElementId>, shape: BotShape, color: BotColor, size: f32) -> Bot {
@@ -79,6 +81,7 @@ pub fn bot(id: impl Into<ElementId>, shape: BotShape, color: BotColor, size: f32
 			shape,
 			color,
 			mood: BotMood::default(),
+			gaze: (0, 0),
 		},
 		size,
 	}
@@ -87,6 +90,12 @@ pub fn bot(id: impl Into<ElementId>, shape: BotShape, color: BotColor, size: f32
 impl Bot {
 	pub fn mood(mut self, mood: BotMood) -> Self {
 		self.face.mood = mood;
+		self
+	}
+
+	/// Turns its eyes towards something, in units of the square of 32 its shape is drawn in.
+	pub fn looking(mut self, x: f32, y: f32) -> Self {
+		self.face.gaze = ((x * 10.).round() as i8, (y * 10.).round() as i8);
 		self
 	}
 }
@@ -498,7 +507,10 @@ fn draw(
 			continue;
 		};
 		let turned = base
-			.pre_translate(look_x, look_y)
+			.pre_translate(
+				look_x + f32::from(face.gaze.0) / 10.,
+				look_y + f32::from(face.gaze.1) / 10.,
+			)
 			.pre_concat(Transform::from_rotate_at(9., x + side, y));
 		fill(&pupil, &solid(blend(color, color, 1.)), turned);
 	}

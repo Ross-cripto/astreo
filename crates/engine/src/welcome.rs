@@ -4,7 +4,6 @@
 use std::{
 	collections::HashMap,
 	env, fs,
-	io::Read,
 	path::{Path, PathBuf},
 	sync::{
 		Arc,
@@ -40,7 +39,8 @@ pub enum Welcome {
 pub struct Writer {
 	pub agent: Agent,
 	pub state: WriterState,
-	pub own_agents: OwnAgents,
+	/// The person made specialists for it, which are not read until they say so.
+	pub has_specialists: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,16 +64,6 @@ pub enum WriterState {
 	},
 }
 
-/// The specialists the person made for an agent, in its folder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OwnAgents {
-	/// There are none.
-	None,
-	/// There is a folder with some, and the person has not said that it may be read.
-	Unread,
-	Read(usize),
-}
-
 #[derive(Default)]
 pub(crate) struct Writers {
 	list: Vec<Writer>,
@@ -91,14 +81,12 @@ impl State {
 		if std::mem::replace(&mut self.writers.looking, true) {
 			return;
 		}
-		let readable = self.settings.own_agents.clone();
 		self.work(
 			"find agents",
-			move || {
-				let readable = &readable;
+			|| {
 				thread::scope(|scope| {
 					WRITERS
-						.map(|agent| scope.spawn(move || look(agent, readable)))
+						.map(|agent| scope.spawn(move || look(agent)))
 						.map(|looking| looking.join().ok())
 				})
 			},
@@ -123,12 +111,11 @@ impl State {
 		let stop = Arc::new(AtomicBool::new(false));
 		self.writers.signing_in.insert(agent, stop.clone());
 		self.set_writer(agent, WriterState::SigningIn);
-		let readable = self.settings.own_agents.clone();
 		self.work(
 			"sign in",
 			move || {
 				_ = sign_in(agent, &program, &stop);
-				(look(agent, &readable), stop)
+				(look(agent), stop)
 			},
 			move |state, ((mut writer, program), stop)| {
 				let signing_in = &mut state.writers.signing_in;
@@ -154,31 +141,6 @@ impl State {
 			stop.store(true, Ordering::Relaxed);
 			self.set_writer(agent, WriterState::SignedOut { tried: false });
 		}
-	}
-
-	/// Reads the specialists the person made for these agents, and for no others. What they said is
-	/// kept in the settings.
-	pub(crate) fn read_own_agents(&mut self, readable: Vec<Agent>) {
-		let mut settings = self.settings.clone();
-		settings.own_agents.clone_from(&readable);
-		self.set_settings(settings);
-		let Some(home) = env::home_dir() else {
-			return;
-		};
-		self.work(
-			"read agents",
-			move || WRITERS.map(|agent| own_agents(&home, agent, &readable)),
-			|state, found| {
-				for (agent, own_agents) in WRITERS.into_iter().zip(found) {
-					for writer in &mut state.writers.list {
-						if writer.agent == agent {
-							writer.own_agents = own_agents;
-						}
-					}
-				}
-				state.tell_writers();
-			},
-		);
 	}
 
 	fn put_writer(&mut self, mut writer: Writer, program: Option<PathBuf>) {
@@ -224,7 +186,7 @@ impl State {
 	}
 }
 
-fn look(agent: Agent, readable: &[Agent]) -> (Writer, Option<PathBuf>) {
+fn look(agent: Agent) -> (Writer, Option<PathBuf>) {
 	let (state, program) = match find(agent) {
 		Ok(found) => {
 			let state = match found.sign_in {
@@ -239,85 +201,51 @@ fn look(agent: Agent, readable: &[Agent]) -> (Writer, Option<PathBuf>) {
 		Err(FindError::Broken { .. }) => (WriterState::Broken, None),
 		Err(FindError::Missing | FindError::Unsupported) => (WriterState::Missing, None),
 	};
-	let own_agents = match env::home_dir() {
-		Some(home) => own_agents(&home, agent, readable),
-		None => OwnAgents::None,
-	};
 	let writer = Writer {
 		agent,
 		state,
-		own_agents,
+		has_specialists: env::home_dir().is_some_and(|home| has_specialists(&home, agent)),
 	};
 	(writer, program)
 }
 
 /// What bounds a look at a folder that can have anything in it.
-const MOST_FILES: usize = 2000;
+const MOST_ENTRIES: usize = 2000;
 const DEEPEST: usize = 4;
-/// The name of an agent is at the beginning of its file.
-const BEGINNING: u64 = 64 * 1024;
 
-fn own_agents(home: &Path, agent: Agent, readable: &[Agent]) -> OwnAgents {
+/// Whether the folder of an agent has files of specialists. None is read: nobody has said yes.
+fn has_specialists(home: &Path, agent: Agent) -> bool {
 	let (folder, extension) = match agent {
 		Agent::Claude => (".claude/agents", "md"),
 		Agent::Codex => (".codex/agents", "toml"),
-		Agent::Cursor => return OwnAgents::None,
+		Agent::Cursor => return false,
 	};
-	let mut files = Vec::new();
-	collect(&home.join(folder), extension, 0, &mut files);
-	if files.is_empty() {
-		OwnAgents::None
-	} else if readable.contains(&agent) {
-		OwnAgents::Read(files.iter().filter(|file| has_name(file, agent)).count())
-	} else {
-		OwnAgents::Unread
-	}
+	has_file(&home.join(folder), extension, 0, &mut 0)
 }
 
-fn collect(folder: &Path, extension: &str, depth: usize, files: &mut Vec<PathBuf>) {
+fn has_file(folder: &Path, extension: &str, depth: usize, seen: &mut usize) -> bool {
 	let Ok(entries) = fs::read_dir(folder) else {
-		return;
+		return false;
 	};
 	for entry in entries.flatten() {
-		if files.len() >= MOST_FILES {
-			return;
+		*seen += 1;
+		if *seen > MOST_ENTRIES {
+			return false;
 		}
 		let path = entry.path();
-		// A link is passed over: it may lead out of the folder the person said yes to.
-		let Ok(kind) = entry.file_type() else {
-			continue;
-		};
-		if kind.is_dir() && depth < DEEPEST {
-			collect(&path, extension, depth + 1, files);
-		} else if kind.is_file() && path.extension().is_some_and(|found| found == extension) {
-			files.push(path);
+		// A link is passed over: it may lead out of the folder.
+		let found = entry.file_type().is_ok_and(|kind| {
+			if kind.is_dir() {
+				depth < DEEPEST && has_file(&path, extension, depth + 1, seen)
+			} else {
+				kind.is_file() && path.extension().is_some_and(|found| found == extension)
+			}
+		});
+		if found {
+			return true;
 		}
 	}
-}
-
-/// Without a name it is a document that lives beside the agents.
-fn has_name(file: &Path, agent: Agent) -> bool {
-	let mut beginning = Vec::new();
-	let read = fs::File::open(file)
-		.and_then(|file| file.take(BEGINNING).read_to_end(&mut beginning))
-		.is_ok();
-	let text = String::from_utf8_lossy(&beginning);
-	let mut lines = text.lines();
-	read && match agent {
-		Agent::Codex => lines.take_while(|line| !line.starts_with('[')).any(|line| {
-			line.split_once('=')
-				.is_some_and(|(key, _)| key.trim() == "name")
-		}),
-		_ => {
-			lines.next().is_some_and(|line| line.trim_end() == "---")
-				&& lines
-					.take_while(|line| line.trim_end() != "---")
-					.any(|line| {
-						line.strip_prefix("name:")
-							.is_some_and(|name| !name.trim().is_empty())
-					})
-		}
-	}
+	false
 }
 
 #[cfg(test)]
@@ -325,41 +253,27 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn own_agents_are_counted_only_with_permission() {
+	fn only_files_of_specialists_count() {
 		let home = tempfile::tempdir().unwrap();
-		let write = |path: &str, text: &str| {
+		let write = |path: &str| {
 			let path = home.path().join(path);
 			fs::create_dir_all(path.parent().unwrap()).unwrap();
-			fs::write(path, text).unwrap();
+			fs::write(path, "").unwrap();
 		};
-		let count = |agent, readable: &[Agent]| own_agents(home.path(), agent, readable);
-		assert_eq!(count(Agent::Claude, &[Agent::Claude]), OwnAgents::None);
-
-		write(
-			".claude/agents/reviewer.md",
-			"---\nname: reviewer\n---\nReview.",
-		);
-		write(".claude/agents/team/tests.md", "---\nname: tests\n---\n");
-		write(".claude/agents/README.md", "# How these work\nname: none\n");
-		write(".codex/agents/security.toml", "name = \"security\"\n");
-		write(".codex/agents/notes.toml", "[other]\nname = \"no\"\n");
-		assert_eq!(count(Agent::Claude, &[]), OwnAgents::Unread);
-		assert_eq!(count(Agent::Claude, &[Agent::Codex]), OwnAgents::Unread);
-		assert_eq!(count(Agent::Claude, &[Agent::Claude]), OwnAgents::Read(2));
-		assert_eq!(count(Agent::Codex, &[Agent::Codex]), OwnAgents::Read(1));
-	}
-
-	#[test]
-	fn a_link_out_of_the_folder_is_not_followed() {
-		let home = tempfile::tempdir().unwrap();
-		let agents = home.path().join(".claude/agents");
-		fs::create_dir_all(&agents).unwrap();
-		let secret = home.path().join("secret.md");
-		fs::write(&secret, "---\nname: secret\n---\n").unwrap();
-		std::os::unix::fs::symlink(&secret, agents.join("link.md")).unwrap();
-		assert_eq!(
-			own_agents(home.path(), Agent::Claude, &[Agent::Claude]),
-			OwnAgents::None
-		);
+		let has = |agent| has_specialists(home.path(), agent);
+		assert!(!has(Agent::Claude));
+		write("secret.md");
+		write(".claude/agents/notes.txt");
+		std::os::unix::fs::symlink(
+			home.path().join("secret.md"),
+			home.path().join(".claude/agents/link.md"),
+		)
+		.unwrap();
+		assert!(!has(Agent::Claude));
+		write(".claude/agents/team/tests.md");
+		assert!(has(Agent::Claude));
+		assert!(!has(Agent::Codex));
+		write(".codex/agents/security.toml");
+		assert!(has(Agent::Codex));
 	}
 }

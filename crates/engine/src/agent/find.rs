@@ -106,6 +106,15 @@ pub(super) fn places(name: &str) -> Vec<PathBuf> {
 	found
 }
 
+/// The `PATH` the person would have in a terminal, near enough: an app opened from the desktop has
+/// none of their tools in its own.
+pub(crate) fn person_path() -> OsString {
+	let folders = folders();
+	// A name with a colon can't be in a `PATH`.
+	let fits = |folder: &&PathBuf| env::join_paths([folder]).is_ok();
+	env::join_paths(folders.iter().filter(fits)).unwrap_or_default()
+}
+
 fn folders() -> Vec<PathBuf> {
 	let mut folders = Vec::new();
 	let home = env::home_dir();

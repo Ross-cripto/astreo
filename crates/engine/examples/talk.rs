@@ -39,6 +39,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 		model: env::var("TALK_MODEL").ok().map(Into::into),
 		session: env::var("TALK_SESSION").ok().map(Into::into),
 		conversation: Default::default(),
+		answered: Vec::new(),
+		said: Vec::new(),
 	};
 	let session = Session::open(adapter.command(), start, move |live| {
 		tell.send(live).is_ok()

@@ -2,7 +2,7 @@
 
 use std::{rc::Rc, time::Duration};
 
-use astreo_engine::{Agent, Command, OwnAgents, Writer, WriterState};
+use astreo_engine::{Agent, Command, Writer, WriterState};
 use astreo_ui::{
 	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, button, edge, hint, icon, piece,
 };
@@ -37,7 +37,7 @@ pub fn is_ready(writer: &Writer) -> bool {
 
 /// Whether there are specialists to bring of it.
 pub fn has_own(writer: &Writer) -> bool {
-	writer.own_agents != OwnAgents::None && writer.state != WriterState::Missing
+	writer.has_specialists && writer.state != WriterState::Missing
 }
 
 /// Someone who has never used Claude Code still has to know that it is what they need. Of the

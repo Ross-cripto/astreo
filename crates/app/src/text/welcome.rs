@@ -30,6 +30,7 @@ texts! {
 	bring_those_of(name: &str) = "Bring those of {name}" / "Traer los de {name}";
 	one_agent = "You have 1 agent" / "Tienes 1 agente";
 	agents(count: usize) = "You have {count} agents" / "Tienes {count} agentes";
+	see_them = "See them" / "Verlos";
 	no_agents = "I haven’t brought any" / "No he traído ninguno";
 
 	tour = "A walk through Astreo" / "Un paseo por Astreo";

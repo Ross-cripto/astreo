@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Settings, Task, TaskId,
-	Update, Welcome, World, Writer,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
+	Settings, Task, TaskId, Update, Welcome, World, Writer,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -19,7 +19,11 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	desks: HashMap<TaskId, Arc<Desk>>,
 	pub settings: Arc<Settings>,
+	pub agents: Arc<Agents>,
+	/// Empty until a screen asks for it.
+	pub board: Arc<Board>,
 	/// Who can write the code. Empty until someone asks.
 	pub writers: Arc<Vec<Writer>>,
 	pub screen: Screen,
@@ -112,7 +116,11 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	/// Its agent is not as it was.
+	Desk(TaskId),
 	Settings,
+	Agents,
+	Board,
 	Writers,
 	/// The person went somewhere else.
 	Screen,
@@ -143,12 +151,17 @@ impl AppState {
 			}
 		})
 		.detach();
+		// Nothing that runs in a task is left behind.
+		cx.on_app_quit(|state, _| state.engine.close()).detach();
 		Self {
 			engine,
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			desks: HashMap::new(),
 			settings: Arc::default(),
+			agents: Arc::default(),
+			board: Arc::default(),
 			writers: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
@@ -177,9 +190,21 @@ impl AppState {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
 			}
+			Update::Desk(task, desk) => {
+				self.desks.insert(task, desk);
+				cx.emit(Changed::Desk(task));
+			}
 			Update::Settings(settings) => {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
+			}
+			Update::Agents(agents) => {
+				self.agents = agents;
+				cx.emit(Changed::Agents);
+			}
+			Update::Board(board) => {
+				self.board = board;
+				cx.emit(Changed::Board);
 			}
 			Update::Writers(writers) => {
 				self.writers = writers;
@@ -209,6 +234,10 @@ impl AppState {
 
 	pub fn conversation(&self, task: TaskId) -> Arc<Conversation> {
 		self.conversations.get(&task).cloned().unwrap_or_default()
+	}
+
+	pub fn desk(&self, task: TaskId) -> Arc<Desk> {
+		self.desks.get(&task).cloned().unwrap_or_default()
 	}
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {

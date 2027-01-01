@@ -24,9 +24,10 @@ pub struct Button {
 	label: SharedString,
 	kind: ButtonKind,
 	height: f32,
+	padding: Option<f32>,
+	roomy: bool,
 	key: Option<SharedString>,
 	icon: Option<IconName>,
-	padding: Option<f32>,
 	radius: Option<f32>,
 	enter: bool,
 	disabled: bool,
@@ -39,9 +40,10 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		label: label.into(),
 		kind: ButtonKind::default(),
 		height: 26.,
+		padding: None,
+		roomy: false,
 		key: None,
 		icon: None,
-		padding: None,
 		radius: None,
 		enter: false,
 		disabled: false,
@@ -61,6 +63,18 @@ impl Button {
 		self
 	}
 
+	/// The room at each side of the words, where the usual one is short.
+	pub fn padding(mut self, padding: f32) -> Self {
+		self.padding = Some(padding);
+		self
+	}
+
+	/// For what stands alone in the middle of a screen: wider, with the words of a phone.
+	pub fn roomy(mut self) -> Self {
+		self.roomy = true;
+		self
+	}
+
 	/// The key that does the same, written after the words.
 	pub fn key(mut self, key: impl Into<SharedString>) -> Self {
 		self.key = Some(key.into());
@@ -69,12 +83,6 @@ impl Button {
 
 	pub fn icon(mut self, icon: IconName) -> Self {
 		self.icon = Some(icon);
-		self
-	}
-
-	/// The space at each side of the words, when it is not the one that goes with its height.
-	pub fn padding(mut self, padding: f32) -> Self {
-		self.padding = Some(padding);
 		self
 	}
 
@@ -129,11 +137,19 @@ impl RenderOnce for Button {
 			.justify_center()
 			.gap(px(if self.enter { 10. } else { 6. }))
 			.h(px(self.height))
-			.px(px(self.padding.unwrap_or(if big { 16. } else { 10. })))
-			.rounded(px(self.radius.unwrap_or(if big { 12. } else { 7. })))
+			.px(px(self.padding.unwrap_or(match (self.roomy, big) {
+				(true, _) => 20.,
+				(false, true) => 16.,
+				(false, false) => 10.,
+			})))
+			.rounded(px(self.radius.unwrap_or(match (self.roomy, big) {
+				(true, _) => 10.,
+				(false, true) => 12.,
+				(false, false) => 7.,
+			})))
 			.bg(background)
 			.text_color(color)
-			.type_size(if big { 15. } else { 13. }, 16.)
+			.type_size(if big || self.roomy { 15. } else { 13. }, 16.)
 			.weight(500.)
 			.whitespace_nowrap()
 			.hover(move |style| style.bg(over))

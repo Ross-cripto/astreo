@@ -1,6 +1,6 @@
 //! Whether to bring the specialists the person had already made for their agents.
 
-use astreo_engine::{Agent, Command, OwnAgents, Writer};
+use astreo_engine::{Agent, AgentRequest, Agents, Command, Welcome, Writer};
 use astreo_ui::{ButtonKind, TextExt};
 use gpui::{AnyElement, App, Context, div, prelude::*};
 
@@ -9,7 +9,12 @@ use super::{
 	steps::{self, Place, arrives, row, rows, step, step_button, switch},
 	writers::{has_own, named},
 };
-use crate::{look::mark, text::welcome as text};
+use crate::{
+	Screen,
+	look::mark,
+	state::{MarketPage, Side},
+	text::welcome as text,
+};
 
 /// What the person has said about them.
 #[derive(Default)]
@@ -34,23 +39,31 @@ fn folder(agent: Agent) -> &'static str {
 }
 
 impl Permission {
-	fn allows(&self, writer: &Writer) -> bool {
-		!self.refused.contains(&writer.agent)
+	fn allows(&self, agent: Agent) -> bool {
+		!self.refused.contains(&agent)
 	}
 
-	fn stage(&self, writers: &[Writer]) -> Stage {
+	fn stage(&self, sources: &[Writer], agents: &Agents) -> Stage {
 		if !self.given {
 			return Stage::Asks;
 		}
-		let mut count = 0;
-		for writer in writers.iter().filter(|writer| self.allows(writer)) {
-			match writer.own_agents {
-				OwnAgents::Unread => return Stage::Reads,
-				OwnAgents::Read(found) => count += found,
-				OwnAgents::None => {}
-			}
+		let allowed =
+			|agent| self.allows(agent) && sources.iter().any(|writer| writer.agent == agent);
+		let installed = &agents.installed;
+		let heard = installed.iter().all(|it| it.allowed || !allowed(it.tool));
+		if !agents.ready || agents.looking || !heard {
+			return Stage::Reads;
 		}
-		Stage::Read(count)
+		let tools = sources.iter().map(|writer| writer.agent);
+		Stage::Read(tools.map(|agent| self.count(agent, agents)).sum())
+	}
+
+	/// How many of its specialists were brought. The ones of a project are not the person's.
+	fn count(&self, agent: Agent, agents: &Agents) -> usize {
+		let found = agents.found.iter();
+		found
+			.filter(|found| found.tool == agent && found.project.is_none() && self.allows(agent))
+			.count()
 	}
 }
 
@@ -69,7 +82,8 @@ impl WelcomeScreen {
 		cx: &mut Context<Self>,
 	) -> AnyElement {
 		let sources = self.sources(cx);
-		let stage = permission.stage(&sources);
+		let agents = self.state.read(cx).agents.clone();
+		let stage = permission.stage(&sources, &agents);
 		let reads = matches!(stage, Stage::Reads);
 		let mut list = rows(cx);
 		for (at, writer) in sources.iter().enumerate() {
@@ -77,19 +91,15 @@ impl WelcomeScreen {
 			let (name, _) = named(agent);
 			let end = match stage {
 				Stage::Read(_) => {
-					let count = match writer.own_agents {
-						OwnAgents::Read(count) if permission.allows(writer) => count,
-						_ => 0,
-					};
 					let count = div()
 						.type_size(15., 20.)
 						.weight(600.)
 						.tabular()
-						.child(count.to_string());
+						.child(permission.count(agent, &agents).to_string());
 					arrives(("count", at), count)
 				}
 				_ => {
-					let on = permission.allows(writer);
+					let on = permission.allows(agent);
 					let screen = cx.entity();
 					let change = move |on, _: &mut gpui::Window, cx: &mut App| {
 						screen.update(cx, |this, cx| this.allow(agent, on, cx));
@@ -127,7 +137,11 @@ impl WelcomeScreen {
 				let go_on = step_button("go-on", text::go_on(cx), ButtonKind::Main)
 					.on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)));
 				let question = arrives("found", steps::question(title, None, cx));
-				(question, steps::buttons().child(go_on))
+				let see = (count > 0).then(|| {
+					step_button("see", text::see_them(cx), ButtonKind::Bare)
+						.on_click(cx.listener(|this, _, _, cx| this.see_agents(cx)))
+				});
+				(question, steps::buttons().children(see).child(go_on))
 			}
 		};
 		step(None, question, list, steps::foot(place, buttons, cx), cx).into_any_element()
@@ -158,14 +172,26 @@ impl WelcomeScreen {
 		}
 		let allowed = sources
 			.iter()
-			.filter(|writer| permission.allows(writer))
 			.map(|writer| writer.agent)
+			.filter(|&agent| permission.allows(agent))
 			.collect();
-		self.state.read(cx).send(Command::ReadOwnAgents(allowed));
+		self.state
+			.read(cx)
+			.send(Command::Agents(AgentRequest::Allow(allowed)));
 		cx.notify();
 	}
 
 	pub(super) fn has_brought(&self, permission: &Permission, cx: &App) -> bool {
-		matches!(permission.stage(&self.sources(cx)), Stage::Read(_))
+		let stage = permission.stage(&self.sources(cx), &self.state.read(cx).agents);
+		matches!(stage, Stage::Read(_))
+	}
+
+	/// They are in another screen. What is left of the welcome waits for the next time.
+	fn see_agents(&mut self, cx: &mut Context<Self>) {
+		self.state.update(cx, |state, cx| {
+			state.change_settings(|settings| settings.welcome = Welcome::Tour);
+			state.show_side(Side::Bots, cx);
+			state.open(Screen::Market(MarketPage::Yours), cx);
+		});
 	}
 }

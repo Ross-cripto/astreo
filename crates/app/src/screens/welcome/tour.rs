@@ -511,6 +511,7 @@ fn example(
 		world,
 		conversations,
 		changes,
+		..
 	} = match language(cx) {
 		Language::English => sample::in_english(data),
 		Language::Spanish => data,

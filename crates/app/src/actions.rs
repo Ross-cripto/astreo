@@ -12,6 +12,7 @@ actions!(
 		CloseLayer,
 		ToggleSidebar,
 		TogglePanel,
+		StopAgent,
 		NextFile,
 		PreviousFile,
 		MarkRead,
@@ -26,6 +27,8 @@ actions!(
 
 /// Where the keys of the changed files work, so they don't get in the way of writing.
 pub const CHANGES: &str = "Changes";
+/// A task, where Escape stops its agent if nothing nearer wants it.
+pub const TASK: &str = "Task";
 /// The first time.
 pub const WELCOME: &str = "Welcome";
 /// The walk at the end of it.
@@ -41,6 +44,7 @@ pub fn init(cx: &mut App) {
 		key("escape", CloseLayer, Some(LAYER), cx),
 		key("secondary-b", ToggleSidebar, None, cx),
 		key("secondary-alt-b", TogglePanel, None, cx),
+		key("escape", StopAgent, Some(TASK), cx),
 		key("secondary-q", Quit, None, cx),
 		key("j", NextFile, Some(CHANGES), cx),
 		key("k", PreviousFile, Some(CHANGES), cx),

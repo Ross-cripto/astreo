@@ -15,6 +15,8 @@ mod run;
 mod snapshots;
 mod words;
 
+use std::path::Path;
+
 pub use commit::BranchState;
 pub use copies::{Repository, Start, WorkCopy};
 pub use live::Watching;
@@ -66,6 +68,13 @@ impl GitError {
 			Self::Failed(said.trim().chars().take(2000).collect())
 		}
 	}
+}
+
+/// Who signs the commits of a project: the name and the address.
+pub(crate) fn identity(folder: &Path) -> Option<(String, String)> {
+	let git = run::Git::new(folder);
+	let value = |key| git.ask(["config", key]).ok().flatten();
+	Some((value("user.name")?, value("user.email")?))
 }
 
 #[cfg(test)]

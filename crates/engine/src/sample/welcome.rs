@@ -1,4 +1,4 @@
-use crate::{Agent, OwnAgents, Writer, WriterState};
+use crate::{Agent, Writer, WriterState};
 
 /// What to type in a Mac to add it, and the code that says to whom it belongs.
 pub const MAC_LINE: &str = "curl -fsSL astreo.example/mac | sh -s ";
@@ -44,7 +44,7 @@ pub fn writers() -> Vec<Writer> {
 		.map(|agent| Writer {
 			agent,
 			state: WriterState::SignedOut { tried: false },
-			own_agents: OwnAgents::Unread,
+			has_specialists: true,
 		})
 		.to_vec()
 }

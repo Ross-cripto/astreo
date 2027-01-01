@@ -1,0 +1,17 @@
+//! Agents for one job: a specialist in one thing, such as reviewing, that is called when wanted.
+//!
+//! Some come with the app. Others are the ones the person already has in Claude Code, Codex or
+//! Cursor, read only after they say yes. Using one copies it into Astreo's own database and folder;
+//! the original is never written. What those files say is data of others: it is kept and shown as
+//! it is, and the tools it names are only what it asks for.
+
+pub(crate) mod catalog;
+mod compare;
+mod parse;
+mod read;
+mod shelf;
+mod types;
+
+pub use compare::{Side, compare};
+pub use shelf::AgentRequest;
+pub use types::*;
