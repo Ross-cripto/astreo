@@ -429,6 +429,8 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		model: None,
 		session: session.map(Arc::from),
 		conversation: Arc::default(),
+		answered: Vec::new(),
+		said: Vec::new(),
 	}
 }
 
@@ -490,11 +492,13 @@ impl Trial {
 		}
 	}
 
-	/// The turn of something that was just said, at its end.
+	/// The end of the turn of the first thing that was said. It can be over before it is seen to work.
 	#[track_caller]
 	fn rested(&self) -> Live {
-		self.until(|live| !matches!(live.now, Now::Starting | Now::Idle { .. }));
-		self.until(|live| matches!(live.now, Now::Idle { .. }))
+		self.until(|live| {
+			let prompts = || self.received("session/prompt").len();
+			matches!(live.now, Now::Idle { .. }) && live.unsent == 0 && prompts() == 1
+		})
 	}
 
 	fn received(&self, method: &str) -> Vec<Value> {
@@ -894,6 +898,9 @@ fn says_why_it_cannot_work() {
 			trouble: Some(Trouble::SignedOut)
 		}
 	);
+	// That the program ends after it says nothing new.
+	let next = trial.pictures.recv_timeout(Duration::from_millis(400));
+	assert!(next.is_err(), "{next:?}");
 
 	let trial = open("quota");
 	trial.say("Hi");

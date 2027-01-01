@@ -1,0 +1,158 @@
+//! What to say when the agent of a task can't start or can't go on.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use astreo_engine::{
+	GitError, Halt,
+	agent::{AdapterError, FindError, Trouble},
+	sandbox::WallError,
+};
+use gpui::App;
+
+use super::{common, texts};
+
+texts! {
+	again = "Try again" / "Probar otra vez";
+	go_on = "Go on" / "Seguir";
+
+	no_git = "Git is not installed" / "Falta instalar Git";
+	no_repository = "This project doesn't use Git yet" / "Este proyecto aún no usa Git";
+	no_commits = "This project has no commits yet" / "Este proyecto aún no tiene ningún commit";
+	not_owned = "The project belongs to another user" / "El proyecto es de otro usuario";
+	no_folder = "The project's folder is not there" / "La carpeta del proyecto no está";
+	git_busy = "Git is busy in this project" / "Git está ocupado en este proyecto";
+	no_copy = "The task's copy could not be made" / "No se pudo hacer la copia de la tarea";
+
+	missing(agent: &str) = "{agent} is not installed" / "Falta instalar {agent}";
+	old(agent: &str) = "{agent} has to be updated" / "Hay que actualizar {agent}";
+	broken(agent: &str) = "{agent} doesn't answer" / "{agent} no responde";
+	unsupported(agent: &str) = "Astreo can't work with {agent} yet" / "Astreo aún no trabaja con {agent}";
+	from_to(found: &str, needed: &str) = "{found}, and it takes {needed}" / "{found}, y hace falta la {needed}";
+	no_download(agent: &str) = "There is no connection to prepare {agent}" / "No hay conexión para preparar {agent}";
+	not_prepared(agent: &str) = "{agent} could not be prepared" / "No se pudo preparar {agent}";
+
+	no_wall = "The task can't be closed in" / "No se puede aislar la tarea";
+	no_wall_tool(tool: &str) = "{tool} has to be installed to close tasks in" / "Falta instalar {tool} para aislar las tareas";
+
+	signed_out(agent: &str) = "Nobody is signed in to {agent}" / "Falta entrar en {agent}";
+	no_quota = "You have used all your plan" / "Has gastado todo tu plan";
+	returns(when: &str) = "Until {when}" / "Hasta las {when}";
+	returns_on(when: &str) = "Until {when}" / "Hasta el {when}";
+	offline(agent: &str) = "There is no connection with {agent}" / "No hay conexión con {agent}";
+	too_busy(agent: &str) = "{agent} has too much work" / "{agent} está saturado";
+	too_long = "The conversation is too long" / "La conversación es demasiado larga";
+	cut = "The answer was cut" / "La respuesta se cortó";
+	refused(agent: &str) = "{agent} won't go on with this" / "{agent} no quiere seguir con esto";
+	forgot(agent: &str) = "{agent} doesn't remember what was said before" / "{agent} no recuerda lo anterior";
+	not_available(agent: &str) = "{agent} doesn't have that" / "{agent} no tiene eso";
+	not_started(agent: &str) = "{agent} did not start" / "{agent} no ha arrancado";
+	died(agent: &str) = "{agent} closed by itself" / "{agent} se ha cerrado";
+	failed(agent: &str) = "{agent} could not go on" / "{agent} no ha podido seguir";
+}
+
+pub struct Said {
+	pub what: String,
+	/// What the system or the agent said of it.
+	pub detail: Option<String>,
+	/// The name of trying again, when it can change something.
+	pub again: Option<&'static str>,
+}
+
+impl Said {
+	fn new(what: impl Into<String>, again: &'static str) -> Self {
+		Self {
+			what: what.into(),
+			detail: None,
+			again: Some(again),
+		}
+	}
+
+	fn detail(mut self, detail: impl Into<String>) -> Self {
+		self.detail = Some(detail.into()).filter(|detail| !detail.is_empty());
+		self
+	}
+}
+
+pub fn say_halt(halt: &Halt, agent: &str, cx: &App) -> Said {
+	let again = again(cx);
+	let said = |what: &str| Said::new(what, again);
+	match halt {
+		Halt::Copy(error) => match error {
+			GitError::NoGit => said(no_git(cx)),
+			GitError::NotARepository => said(no_repository(cx)),
+			GitError::NoCommits => said(no_commits(cx)),
+			GitError::NotOwned => said(not_owned(cx)),
+			GitError::Gone => said(no_folder(cx)),
+			GitError::Busy => said(git_busy(cx)),
+			GitError::Failed(detail) => said(no_copy(cx)).detail(detail),
+			GitError::OnlyHere { .. } | GitError::Unresolved | GitError::NoIdentity => {
+				said(no_copy(cx))
+			}
+		},
+		Halt::Agent(error) => match error {
+			FindError::Missing => said(&missing(agent, cx)),
+			FindError::TooOld { found, needed } => {
+				said(&old(agent, cx)).detail(from_to(found, needed, cx))
+			}
+			FindError::Broken { program } => {
+				said(&broken(agent, cx)).detail(program.display().to_string())
+			}
+			FindError::Unsupported => Said {
+				again: None,
+				..said(&unsupported(agent, cx))
+			},
+		},
+		Halt::Adapter(AdapterError::NotDownloaded) => said(&no_download(agent, cx)),
+		Halt::Adapter(AdapterError::Disk(kind)) => {
+			said(&not_prepared(agent, cx)).detail(kind.to_string())
+		}
+		Halt::Adapter(AdapterError::Altered | AdapterError::NoNode) => {
+			said(&not_prepared(agent, cx))
+		}
+		Halt::Wall(error) => match error {
+			WallError::ToolMissing(tool) => said(&no_wall_tool(tool, cx)),
+			WallError::Rejected(detail) => said(no_wall(cx)).detail(detail),
+			WallError::Io(kind) => said(no_wall(cx)).detail(kind.to_string()),
+			WallError::NoFolder(path) | WallError::TooWide(path) | WallError::NoProgram(path) => {
+				said(no_wall(cx)).detail(path.display().to_string())
+			}
+			WallError::NamespacesDisabled
+			| WallError::AlreadyInside
+			| WallError::Leaks
+			| WallError::UnknownRepository => said(no_wall(cx)),
+		},
+	}
+}
+
+pub fn say_trouble(trouble: &Trouble, agent: &str, now: SystemTime, cx: &App) -> Said {
+	let said = |what: &str| Said::new(what, again(cx));
+	match trouble {
+		Trouble::SignedOut => said(&signed_out(agent, cx)),
+		Trouble::NoQuota { resets_at } => {
+			let at = resets_at.and_then(|at| u64::try_from(at).ok());
+			let at = at.map(|at| UNIX_EPOCH + Duration::from_secs(at));
+			let when = at.and_then(|at| common::when(at, now, cx));
+			let when = when.map(|(text, today)| match today {
+				true => returns(&text, cx),
+				false => returns_on(&text, cx),
+			});
+			said(no_quota(cx)).detail(when.unwrap_or_default())
+		}
+		Trouble::Offline => said(&offline(agent, cx)),
+		Trouble::Busy => said(&too_busy(agent, cx)),
+		Trouble::Full => Said {
+			again: None,
+			..said(too_long(cx))
+		},
+		Trouble::CutShort => Said::new(cut(cx), go_on(cx)),
+		Trouble::Refused => Said {
+			again: None,
+			..said(&refused(agent, cx))
+		},
+		Trouble::Forgot => Said::new(forgot(agent, cx), go_on(cx)),
+		Trouble::NotAvailable { said: it } => said(&not_available(agent, cx)).detail(it),
+		Trouble::NotStarted { said: it } => said(&not_started(agent, cx)).detail(it),
+		Trouble::Died { said: it } => said(&died(agent, cx)).detail(it),
+		Trouble::Other { said: it } => said(&failed(agent, cx)).detail(it),
+	}
+}

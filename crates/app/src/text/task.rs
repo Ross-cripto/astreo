@@ -28,6 +28,7 @@ texts! {
 	bring = "Bring something" / "Traer algo";
 	dictate = "Dictate" / "Dictar";
 	send = "Send" / "Enviar";
+	stop = "Stop" / "Parar";
 	copy_code = "Copy the code" / "Copiar el código";
 
 	changes = "Changes" / "Cambios";

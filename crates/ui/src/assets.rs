@@ -95,6 +95,7 @@ IconName, ICONS, {
 	Sidebar => "icons/sidebar.svg",
 	SingleColumn => "icons/single-column.svg",
 	Slash => "icons/slash.svg",
+	Stop => "icons/stop.svg",
 	Tasks => "icons/tasks.svg",
 	Terminal => "icons/terminal.svg",
 	Today => "icons/today.svg",

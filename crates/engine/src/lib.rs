@@ -10,6 +10,7 @@ pub mod audit;
 mod changes;
 mod code;
 mod conversation;
+mod desk;
 mod engine;
 mod failure;
 pub mod forge;
@@ -20,10 +21,10 @@ pub mod plan;
 pub mod project;
 #[cfg(feature = "sample")]
 pub mod sample;
+pub mod sandbox;
 mod store;
 mod syntax;
 pub mod terminal;
-pub mod sandbox;
 mod world;
 
 pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
@@ -31,6 +32,7 @@ pub use code::{CodeText, Span, Token};
 pub use conversation::{
 	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
 };
+pub use desk::{Desk, Halt};
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
