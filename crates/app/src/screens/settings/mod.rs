@@ -184,7 +184,7 @@ impl SettingsView {
 						.px(px(8.))
 						.pt(px(12.))
 						.pb(px(4.))
-						.text_size(px(12.))
+						.small()
 						.weight(500.)
 						.text_color(theme.text_3)
 						.child(title);

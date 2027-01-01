@@ -3,7 +3,7 @@
 use astreo_ui::{ActiveTheme, IconName, dot, icon_button, pane};
 use gpui::{
 	AnyElement, App, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-	RenderOnce, SharedString, StatefulInteractiveElement, Window, div, prelude::*, px,
+	RenderOnce, StatefulInteractiveElement, Window, div, prelude::*, px,
 };
 use smallvec::SmallVec;
 
@@ -172,13 +172,4 @@ pub fn blank_screen(state: &Entity<AppState>, cx: &App) -> Div {
 		.flex_col()
 		.child(top_bar(state))
 		.child(panes().child(pane(false, cx).flex_1()))
-}
-
-/// A key with the one each system uses for commands: «⌘N» or «Ctrl+N».
-pub fn key_name(key: &str) -> SharedString {
-	if cfg!(target_os = "macos") {
-		format!("⌘{key}").into()
-	} else {
-		format!("Ctrl+{key}").into()
-	}
 }

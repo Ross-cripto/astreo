@@ -252,9 +252,9 @@ impl KeysPage {
 						.on_mouse_down_out(cx.listener(|this, _, _, cx| this.stop_recording(cx)))
 				} else {
 					row.hover(|style| style.bg(theme.fill_1))
+						.focus_visible(|style| style.bg(theme.fill_2))
 				}
 			})
-			.focus_visible(|style| style.bg(theme.fill_2))
 			.child(div().flex_1().min_w_0().truncate().child(name))
 			.child(right.flex_none().h(px(22.)))
 			.on_click(cx.listener(move |this, _, _, cx| {

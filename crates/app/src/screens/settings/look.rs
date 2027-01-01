@@ -6,8 +6,8 @@ use astreo_ui::{
 	icon, menu_item, ring, section, select, stepper,
 };
 use gpui::{
-	App, BoxShadow, Context, Div, Entity, Hsla, Render, Role, SharedString, Subscription, Window, div,
-	prelude::*, px, relative,
+	App, BoxShadow, Context, Div, Entity, Hsla, Render, Role, SharedString, Subscription, Window,
+	div, prelude::*, px, relative,
 };
 
 use super::{changes, follow, page};

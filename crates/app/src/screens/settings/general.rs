@@ -6,8 +6,8 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, AgentMark, HintAlign, HintSide, IconName, ServiceMark, TextExt, agent_mark,
-	choice, dashes, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu, menu_item, section,
-	service_mark, stepper,
+	choice, dashes, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu, menu_item,
+	section, service_mark, stepper,
 };
 use gpui::{
 	AnyElement, App, ClipboardItem, Context, Div, Entity, Render, Role, SharedString, Subscription,

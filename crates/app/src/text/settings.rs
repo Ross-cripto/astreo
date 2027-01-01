@@ -66,7 +66,6 @@ texts! {
 	light = "Light" / "Claro";
 	dark = "Dark" / "Oscuro";
 	background = "Background" / "Fondo";
-	no_background = "None" / "Ninguno";
 	see_all = "See all" / "Ver todos";
 	letters = "Text" / "Letra";
 	text = "Text" / "Texto";

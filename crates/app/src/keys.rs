@@ -201,3 +201,92 @@ pub fn held() -> &'static str {
 		"Ctrl"
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use gpui::TestAppContext;
+
+	use super::*;
+	use crate::actions::{NewTask, NextFile, Search, TogglePanel};
+
+	fn pressed(keys: &str, cx: &App) -> Keystroke {
+		read(keys, cx).unwrap()
+	}
+
+	fn prepare(cx: &mut App) {
+		astreo_ui::bind_keys(cx);
+		init(cx);
+	}
+
+	fn bound(action: &impl Action, cx: &App) -> Vec<Keystroke> {
+		let map = cx.key_bindings();
+		let map = map.borrow();
+		map.bindings_for_action(action)
+			.flat_map(|binding| binding.keystrokes().iter().map(|keys| keys.inner().clone()))
+			.collect()
+	}
+
+	#[gpui::test]
+	fn the_keys_that_are_chosen_work_at_once_and_can_go_back(cx: &mut TestAppContext) {
+		cx.update(|cx| {
+			prepare(cx);
+			let original = bound(&Search, cx);
+			let keys = pressed("secondary-shift-p", cx);
+			let kept = choose(Search.name(), &keys, cx).unwrap().unwrap();
+			follow(&BTreeMap::from([(Search.name().into(), kept)]), cx);
+			assert_eq!(bound(&Search, cx), [keys.clone()]);
+			assert_eq!(of(Search.name(), cx), Some(keys));
+			// Nobody has the old ones now.
+			assert_eq!(bound(&NewTask, cx).len(), 1);
+			let old = pressed("secondary-k", cx);
+			assert!(choose(NewTask.name(), &old, cx).is_ok());
+			// The ones it came with are not something to keep.
+			assert_eq!(choose(Search.name(), &old, cx), Ok(None));
+			follow(&BTreeMap::new(), cx);
+			assert_eq!(bound(&Search, cx), original);
+		});
+	}
+
+	#[gpui::test]
+	fn keys_are_for_one_action_in_each_place(cx: &mut TestAppContext) {
+		cx.update(|cx| {
+			prepare(cx);
+			let try_it = |action: &str, keys: &str| choose(action, &pressed(keys, cx), cx);
+			assert_eq!(
+				try_it(Search.name(), "secondary-n"),
+				Err(Refusal::Taken(NewTask.name()))
+			);
+			// A letter alone would stop the person from writing it, but not where nobody writes.
+			assert_eq!(try_it(TogglePanel.name(), "p"), Err(Refusal::Writes));
+			assert_eq!(try_it("field::Send", "a"), Err(Refusal::Writes));
+			assert!(matches!(try_it(NextFile.name(), "n"), Ok(Some(_))));
+			assert!(matches!(
+				try_it(NextFile.name(), "k"),
+				Err(Refusal::Taken(_))
+			));
+			assert!(matches!(
+				try_it("field::Send", "secondary-enter"),
+				Ok(Some(_))
+			));
+		});
+	}
+
+	#[gpui::test]
+	fn keys_that_no_longer_read_are_as_if_they_were_not_there(cx: &mut TestAppContext) {
+		cx.update(|cx| {
+			prepare(cx);
+			let broken = BTreeMap::from([
+				(Search.name().to_owned(), "hyper-nothing-x".to_owned()),
+				("astreo::Gone".to_owned(), "secondary-g".to_owned()),
+			]);
+			follow(&broken, cx);
+			assert_eq!(bound(&Search, cx), [pressed("secondary-k", cx)]);
+			assert_eq!(of(Search.name(), cx), Some(pressed("secondary-k", cx)));
+			assert!(alike(
+				"secondary-k",
+				&pressed("secondary-k", cx).unparse(cx.platform_info().os),
+				cx
+			));
+		});
+	}
+}
