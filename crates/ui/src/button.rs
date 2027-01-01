@@ -3,7 +3,7 @@ use gpui::{
 	prelude::*, px, white,
 };
 
-use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, hint, icon};
+use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, hint, hint::is_shown, icon};
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -133,7 +133,7 @@ pub struct IconButton {
 	color: Option<Hsla>,
 	side: HintSide,
 	align: HintAlign,
-	show_name: bool,
+	over: Option<Hsla>,
 	on_click: Option<OnClick>,
 }
 
@@ -156,7 +156,7 @@ pub fn icon_button(
 		color: None,
 		side: HintSide::default(),
 		align: HintAlign::default(),
-		show_name: false,
+		over: None,
 		on_click: None,
 	}
 }
@@ -204,8 +204,9 @@ impl IconButton {
 		self
 	}
 
-	pub fn show_name(mut self, show: bool) -> Self {
-		self.show_name = show;
+	/// The background while the pointer is over it.
+	pub fn over(mut self, over: Hsla) -> Self {
+		self.over = Some(over);
 		self
 	}
 
@@ -221,21 +222,22 @@ impl IconButton {
 impl RenderOnce for IconButton {
 	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
-		let background = self.background.unwrap_or(if self.selected {
-			theme.fill_3
-		} else {
-			gpui::transparent_black()
-		});
-		let color = self.color.unwrap_or(if self.selected || self.show_name {
+		let filled = self.background.is_some() || self.selected;
+		let over = self
+			.over
+			.unwrap_or(if filled { theme.fill_3 } else { theme.fill_1 });
+		let shown = is_shown(&self.id, cx);
+		let background = match self.background {
+			_ if shown => over,
+			Some(background) => background,
+			None if self.selected => theme.fill_3,
+			None => gpui::transparent_black(),
+		};
+		let color = self.color.unwrap_or(if self.selected || shown {
 			theme.text_1
 		} else {
 			theme.text_2
 		});
-		let over = if self.background.is_some() || self.selected {
-			theme.fill_3
-		} else {
-			theme.fill_1
-		};
 		let strong = self.color.unwrap_or(theme.text_1);
 		let button = div()
 			.id("button")
@@ -257,7 +259,6 @@ impl RenderOnce for IconButton {
 		let named = hint(self.id, self.name)
 			.side(self.side)
 			.align(self.align)
-			.shown(self.show_name)
 			.child(button);
 		match self.key {
 			Some(key) => named.key(key),

@@ -1,6 +1,6 @@
 use gpui::{
-	AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Window,
-	deferred, div, prelude::*, px,
+	AnyElement, App, ElementId, Global, IntoElement, ParentElement, RenderOnce, SharedString,
+	Window, deferred, div, prelude::*, px,
 };
 use smallvec::SmallVec;
 
@@ -22,6 +22,16 @@ pub enum HintAlign {
 	Right,
 }
 
+/// The name that shows without the pointer, to compare a screen with its drawing.
+pub struct ShownHint(pub ElementId);
+
+impl Global for ShownHint {}
+
+pub(crate) fn is_shown(id: &ElementId, cx: &App) -> bool {
+	cx.try_global::<ShownHint>()
+		.is_some_and(|shown| shown.0 == *id)
+}
+
 /// Shows the name of what it wraps while the pointer is over it, with its key beside it.
 #[derive(IntoElement)]
 pub struct Hint {
@@ -30,7 +40,6 @@ pub struct Hint {
 	key: Option<SharedString>,
 	side: HintSide,
 	align: HintAlign,
-	shown: bool,
 	children: SmallVec<[AnyElement; 1]>,
 }
 
@@ -41,7 +50,6 @@ pub fn hint(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Hint {
 		key: None,
 		side: HintSide::default(),
 		align: HintAlign::default(),
-		shown: false,
 		children: SmallVec::new(),
 	}
 }
@@ -61,12 +69,6 @@ impl Hint {
 		self.align = align;
 		self
 	}
-
-	/// Shows the name without the pointer, to compare a screen with its drawing.
-	pub fn shown(mut self, shown: bool) -> Self {
-		self.shown = shown;
-		self
-	}
 }
 
 impl ParentElement for Hint {
@@ -79,7 +81,7 @@ impl RenderOnce for Hint {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
 		let hovered = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
-		let shown = self.shown || *hovered.read(cx);
+		let shown = *hovered.read(cx) || is_shown(&self.id, cx);
 		let name = shown.then(|| {
 			let label = float(cx)
 				.flex_none()

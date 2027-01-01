@@ -24,8 +24,6 @@ macro_rules! drawings {
 		}
 
 		impl $name {
-			pub const ALL: &[Self] = &[$(Self::$variant,)*];
-
 			pub(crate) fn path(self) -> &'static str {
 				match self {
 					$(Self::$variant => $path,)*

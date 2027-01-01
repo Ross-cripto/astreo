@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-	Font, FontFallbacks, FontFeatures, FontWeight, HighlightStyle, Hsla, SharedString, Styled,
-	StyledText, font, px,
+	App, Font, FontFallbacks, FontFeatures, FontWeight, Hsla, IntoElement, RenderOnce,
+	SharedString, Styled, StyledText, Window, font, px,
 };
 
 pub const SANS: &str = "Geist";
@@ -41,23 +41,74 @@ pub trait TextExt: Styled + Sized {
 
 impl<T: Styled> TextExt for T {}
 
-/// One paragraph whose pieces have their own weight and colour.
-pub fn rich<T: Into<SharedString>>(
-	pieces: impl IntoIterator<Item = (T, Option<f32>, Option<Hsla>)>,
-) -> StyledText {
-	let mut text = String::new();
-	let mut highlights = Vec::new();
-	for (piece, weight, color) in pieces {
-		let start = text.len();
-		text.push_str(&piece.into());
-		highlights.push((
-			start..text.len(),
-			HighlightStyle {
-				color,
-				font_weight: weight.map(FontWeight),
-				..Default::default()
-			},
-		));
+/// A paragraph made of pieces with their own weight and colour.
+#[derive(IntoElement)]
+pub struct Rich(Vec<Piece>);
+
+pub fn rich(pieces: impl IntoIterator<Item = Piece>) -> Rich {
+	Rich(pieces.into_iter().collect())
+}
+
+pub struct Piece {
+	text: SharedString,
+	weight: Option<f32>,
+	color: Option<Hsla>,
+	gap: f32,
+}
+
+pub fn piece(text: impl Into<SharedString>) -> Piece {
+	Piece {
+		text: text.into(),
+		weight: None,
+		color: None,
+		gap: 0.,
 	}
-	StyledText::new(text).with_highlights(highlights)
+}
+
+impl Piece {
+	pub fn weight(mut self, weight: f32) -> Self {
+		self.weight = Some(weight);
+		self
+	}
+
+	pub fn color(mut self, color: Hsla) -> Self {
+		self.color = Some(color);
+		self
+	}
+
+	/// Room after the piece, in pixels, inside the line.
+	pub fn gap(mut self, gap: f32) -> Self {
+		self.gap = gap;
+		self
+	}
+}
+
+impl RenderOnce for Rich {
+	fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+		let style = window.text_style();
+		let size = f32::from(style.font_size.to_pixels(window.rem_size()));
+		let mut text = String::new();
+		let mut runs = Vec::new();
+		for piece in self.0 {
+			let mut run = style.to_run(piece.text.len());
+			run.color = piece.color.unwrap_or(run.color);
+			if let Some(weight) = piece.weight {
+				run.font.weight = FontWeight(weight);
+			}
+			// The room goes in the spacing of the last letter, so the text still wraps as one.
+			let last = piece.text.chars().next_back().map_or(0, char::len_utf8);
+			if piece.gap > 0. && last > 0 {
+				let mut end = run.clone();
+				end.len = last;
+				end.letter_spacing += piece.gap / size;
+				run.len -= last;
+				runs.extend([run, end]);
+			} else {
+				runs.push(run);
+			}
+			text.push_str(&piece.text);
+		}
+		runs.retain(|run| run.len > 0);
+		StyledText::new(text).with_runs(runs)
+	}
 }

@@ -19,16 +19,16 @@ mod theme;
 pub use assets::{AgentMark, Assets, IconName, TileName};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
-pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code};
+pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
 pub use composer::{Composer, composer, pill};
 pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,
 };
-pub use hint::{Hint, HintAlign, HintSide, hint};
+pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
-pub use text::{MONO, SANS, TextExt, rich};
+pub use text::{MONO, Piece, Rich, SANS, TextExt, piece, rich};
 pub use theme::{ActiveTheme, Appearance, Theme, set_appearance, system_appearance_changed};
 
 use gpui::App;

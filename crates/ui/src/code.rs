@@ -171,16 +171,18 @@ impl RenderOnce for CodeLine {
 		let (text, tokens, words, guide) = (self.text, self.tokens, self.words, theme.line_1);
 		let height = px(self.height);
 		let code = canvas(
-			move |_, window, _| {
+			move |bounds, window, _| {
 				let runs = runs(&text, &tokens, theme);
 				let indent = text.len() - text.trim_start_matches(' ').len();
 				(
 					window.text_system().shape_line(text, SIZE, &runs, None),
 					indent,
+					window.text_left(bounds),
 				)
 			},
-			move |bounds, (line, indent): (ShapedLine, usize), window, cx| {
-				let origin = bounds.origin;
+			move |bounds, (line, indent, left): (ShapedLine, usize, Pixels), window, cx| {
+				let origin = point(left, bounds.origin.y);
+				let scale = window.scale_factor();
 				if indent > 1 {
 					let column = line.x_for_index(1);
 					let end = column * indent as f32 - px(3.);
@@ -195,10 +197,12 @@ impl RenderOnce for CodeLine {
 						window.paint_quad(fill(bounds, guide));
 					}
 				}
-				let (ascent, descent) = (line.ascent.round(), line.descent.round());
+				let whole = |metric: Pixels| (metric * scale).round() / scale;
+				let (ascent, descent) = (whole(line.ascent), whole(line.descent));
 				for word in words.iter() {
 					let (start, end) = (line.x_for_index(word.start), line.x_for_index(word.end));
-					let top = ((height - ascent - descent) / 2.).floor() - px(2.);
+					let spare = (height - ascent - descent) / 2.;
+					let top = (spare * scale).floor() / scale - px(2.);
 					let bounds = gpui::Bounds::new(
 						point(origin.x + start, origin.y + top),
 						size(end - start, ascent + descent + px(4.)),
@@ -252,8 +256,23 @@ impl RenderOnce for CodeLine {
 	}
 }
 
+/// Something said about the lines over it, right under them. `mark` is whose words they are.
+pub fn note(mark: impl IntoElement, cx: &App) -> Div {
+	div()
+		.relative()
+		.pt(px(10.))
+		.pr(px(12.))
+		.pb(px(11.))
+		.pl(px(72.))
+		.bg(cx.theme().lit_note)
+		.sans()
+		.type_size(13., 19.)
+		.child(note_edge(cx))
+		.child(div().absolute().left(px(45.)).top(px(12.)).child(mark))
+}
+
 /// The stroke that joins a line with the note under it.
-pub(crate) fn note_edge(cx: &App) -> Div {
+fn note_edge(cx: &App) -> Div {
 	div()
 		.absolute()
 		.left_0()

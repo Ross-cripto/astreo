@@ -4,7 +4,7 @@ use gpui::{
 	App, Div, ElementId, Hsla, Role, SharedString, Stateful, Window, div, prelude::*, px, svg,
 };
 
-use crate::{ActiveTheme, TextExt, assets::ShapeName, rich};
+use crate::{ActiveTheme, TextExt, assets::ShapeName, piece, rich};
 
 /// What a colour says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,18 +74,17 @@ pub fn file_path(folder: &str, name: &str, cx: &App) -> Div {
 		.truncate()
 		.text_color(theme.text_3)
 		.child(rich([
-			(folder.to_owned(), None, None),
-			(name.to_owned(), Some(600.), Some(theme.text_1)),
+			piece(folder.to_owned()),
+			piece(name.to_owned()).weight(600.).color(theme.text_1),
 		]))
 }
 
 /// Added and removed lines.
 pub fn counts(added: usize, removed: usize, cx: &App) -> Div {
 	let theme = cx.theme();
-	let mut pieces = vec![(format!("+{added}"), None, Some(theme.ok_ink))];
+	let mut pieces = vec![piece(format!("+{added}")).color(theme.ok_ink)];
 	if removed > 0 {
-		pieces.push((" ".into(), None, None));
-		pieces.push((format!("−{removed}"), None, Some(theme.bad_ink)));
+		pieces.push(piece(format!(" −{removed}")).color(theme.bad_ink));
 	}
 	div()
 		.flex_none()
