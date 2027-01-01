@@ -592,10 +592,26 @@ impl Chat {
 			.as_ref()
 			.and_then(|task| task.branch.clone())
 			.map(|branch| {
-				let branch = branch_name(branch, cx).flex_shrink_1().min_w_0();
-				branch.when(changed > 0, |branch| {
-					branch.child(div().text_color(theme.ok_ink).child(format!("+{changed}")))
-				})
+				let branch = branch_name(branch, cx)
+					.h_full()
+					.min_w_0()
+					.flex_shrink_1()
+					.flex_grow_1()
+					.flex_basis(px(80.))
+					.when(changed > 0, |branch| {
+						let count = div().flex_none().text_color(theme.ok_ink);
+						branch.child(count.child(format!("+{changed}")))
+					});
+				// Without room for a few of its letters it goes to a second line, which is not seen.
+				div()
+					.flex_1()
+					.min_w_0()
+					.h(px(18.))
+					.overflow_hidden()
+					.flex()
+					.flex_wrap()
+					.child(div().h_full())
+					.child(branch)
 			});
 		let mark = agent_mark(look::mark(agent), 13., false, cx).into_any_element();
 		let model = self.conversation.model.clone();
