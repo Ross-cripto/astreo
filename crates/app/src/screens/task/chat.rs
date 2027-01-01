@@ -22,6 +22,7 @@ use gpui::{
 use super::{branch_name, changes::answers};
 use crate::{
 	AppState, Changed, look,
+	screens::project::harness::pieces::made,
 	text::{common, task as text},
 };
 
@@ -164,6 +165,9 @@ impl Chat {
 			Entry::Work(work) => self.work(index, work, cx),
 			Entry::Result { name, previews } => result(name, previews, cx).into_any_element(),
 			Entry::Question(question) => self.question(question, cx).into_any_element(),
+			Entry::Guardrail { area, name, tried } => {
+				made(*area, name, *tried, cx).into_any_element()
+			}
 		};
 		let row = div().pt(px(if index == 0 { 14. } else { 12. }));
 		if self.alone {

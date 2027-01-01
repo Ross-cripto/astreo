@@ -8,6 +8,7 @@ use gpui::{App, Global};
 pub mod agents;
 pub mod common;
 pub mod failure;
+pub mod harness;
 pub mod project;
 pub mod sidebar;
 pub mod task;

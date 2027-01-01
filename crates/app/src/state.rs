@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Settings, Task,
-	TaskId, Update, World,
+	Agents, BotId, Changes, Command, Conversation, Engine, Failure, Harnesses, ProjectId, Settings,
+	Task, TaskId, Update, World,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -21,6 +21,8 @@ pub struct AppState {
 	changes: HashMap<TaskId, Arc<Changes>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
+	pub harnesses: Arc<Harnesses>,
+	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -113,6 +115,8 @@ pub enum Changed {
 	Changes(TaskId),
 	Settings,
 	Agents,
+	/// The guardrails of some project, or the conversation where they are made.
+	Harness,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -149,6 +153,8 @@ impl AppState {
 			changes: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
+			harnesses: Arc::default(),
+			harness_talks: HashMap::new(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -184,6 +190,14 @@ impl AppState {
 				self.agents = agents;
 				cx.emit(Changed::Agents);
 			}
+			Update::Harnesses(harnesses) => {
+				self.harnesses = harnesses;
+				cx.emit(Changed::Harness);
+			}
+			Update::HarnessTalk(project, talk) => {
+				self.harness_talks.insert(project, talk);
+				cx.emit(Changed::Harness);
+			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
 				cx.emit(Changed::Failure);
@@ -211,6 +225,11 @@ impl AppState {
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
+	}
+
+	/// Where the harness of a project is made by talking, once Ayudante has that conversation.
+	pub fn harness_talk(&self, project: ProjectId) -> Option<Arc<Conversation>> {
+		self.harness_talks.get(&project).cloned()
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
