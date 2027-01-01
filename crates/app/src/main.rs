@@ -1,53 +1,62 @@
 //! Astreo's window.
 
-use stencil_ui::{Document, css, ui};
-use stencil_window::{Mode, Size, WindowOptions};
+use std::borrow::Cow;
 
-const GEIST: &[u8] = include_bytes!("../fonts/GeistVariable.ttf");
-const MONO: &[u8] = include_bytes!("../fonts/IoskeleyMonoTerm-Regular.ttf");
-const MONO_MEDIUM: &[u8] = include_bytes!("../fonts/IoskeleyMonoTerm-Medium.ttf");
+use gpui::{
+	App, Bounds, Context, IntoElement, Render, TitlebarOptions, Window, WindowBounds,
+	WindowOptions, div, prelude::*, px, rgb, size,
+};
 
-fn options() -> WindowOptions {
-	WindowOptions {
-		title: "Astreo".into(),
-		size: Size::new(1440.0, 900.0),
-		min_size: Size::new(960.0, 600.0),
-		..WindowOptions::default()
+// One file per weight: GPUI does not pick weights from a variable font.
+const FONTS: [&[u8]; 5] = [
+	include_bytes!("../fonts/Geist-Regular.ttf"),
+	include_bytes!("../fonts/Geist-Medium.ttf"),
+	include_bytes!("../fonts/Geist-SemiBold.ttf"),
+	include_bytes!("../fonts/IoskeleyMonoTerm-Regular.ttf"),
+	include_bytes!("../fonts/IoskeleyMonoTerm-Medium.ttf"),
+];
+
+struct Astreo;
+
+impl Render for Astreo {
+	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+		div()
+			.size_full()
+			.flex()
+			.items_center()
+			.justify_center()
+			.bg(rgb(0x09090b))
+			.text_color(rgb(0xededed))
+			.font_family("Geist")
+			.text_size(px(14.))
+			.child("Build something great")
 	}
 }
 
-#[stencil_window::app(name = "Astreo", id = "app.astreo", window = options, harness)]
-fn boot(_args: &[String], _mode: Mode) -> Result<Document, String> {
-	let mut doc = Document::new();
-	for (family, data, weights) in [
-		("Geist", GEIST, (100.0, 900.0)),
-		("Ioskeley Mono", MONO, (400.0, 400.0)),
-		("Ioskeley Mono", MONO_MEDIUM, (500.0, 500.0)),
-	] {
-		doc.fonts
-			.add_face_data(family, data, weights, false)
-			.map_err(|err| err.to_string())?;
-	}
-	doc.add_style(css! {
-		body {
-			margin: 0;
-			background: #09090b;
-			color: #ededed;
-			font-family: Geist;
-			font-size: 14px;
-		}
-
-		.start {
-			display: grid;
-			place-items: center;
-			height: 100vh;
-		}
+fn main() {
+	gpui_platform::application().run(|cx: &mut App| {
+		cx.text_system()
+			.add_fonts(FONTS.map(Cow::Borrowed).to_vec())
+			.expect("the bundled fonts are valid");
+		let options = WindowOptions {
+			window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+				None,
+				size(px(1440.), px(900.)),
+				cx,
+			))),
+			window_min_size: Some(size(px(960.), px(600.))),
+			titlebar: Some(TitlebarOptions {
+				title: Some("Astreo".into()),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		cx.spawn(async move |cx| {
+			cx.open_window(options, |_, cx| cx.new(|_| Astreo))
+				.await
+				.expect("the window opens");
+			cx.update(|cx| cx.activate(true));
+		})
+		.detach();
 	});
-	let body = doc.body();
-	ui!(retain &mut doc, body =>
-		<main class="start">
-			<p>"Build something great"</p>
-		</main>
-	);
-	Ok(doc)
 }

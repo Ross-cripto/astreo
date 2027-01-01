@@ -19,14 +19,14 @@ You need [rustup](https://rustup.rs). The first build installs the pinned Rust v
 cargo run
 ```
 
-On macOS you also need the Xcode command line tools; on Linux, the Vulkan, Wayland and xkbcommon libraries. Linux has not been tried yet.
+On macOS you also need the Xcode command line tools; on Linux, the [packages GPUI lists](https://gpui.rs/docs/platforms/linux/). Linux has not been tried yet.
 
 ## Built with
 
-Rust and the crates of [Tern](https://github.com/stencil-hq/tern) (MIT): the window, the interface in CSS, the diffs and the terminal. They have no published releases, so `Cargo.toml` pins one commit.
+Rust and [GPUI](https://gpui.rs), the open source engine of the Zed editor (Apache-2.0), which opens the window and draws on the graphics card. What you see and what it does on top of that is Astreo's own.
 
 The earlier Astreo, a review app for macOS, is in the [`mac`](https://github.com/Ross-cripto/astreo/tree/mac) branch.
 
 ## License
 
-[GPL-3.0](LICENSE). Tern's license is in [LICENSE-TERN](LICENSE-TERN), and the fonts' are beside them in `crates/app/fonts`.
+[GPL-3.0](LICENSE). The fonts keep their own, beside them in `crates/app/fonts`.

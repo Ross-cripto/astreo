@@ -1,4 +1,0 @@
-# Tern's manifests use these unstable Cargo features; reading them needs both on.
-[unstable]
-profile-rustflags = true
-profile-hint-mostly-unused = true

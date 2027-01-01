@@ -9,19 +9,10 @@ license = "GPL-3.0-only"
 repository = "https://github.com/Ross-cripto/astreo"
 publish = false
 
-# Tern's crates have no published releases: every one comes from the same commit.
+# GPUI is before 1.0: each release can break, so the pair moves together and by hand.
 [workspace.dependencies]
-stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "010f2d74892a843a0b6d7fb5f1eeabd9bf452f4e" }
-stencil-ui = { git = "https://github.com/stencil-hq/tern", rev = "010f2d74892a843a0b6d7fb5f1eeabd9bf452f4e" }
-stencil-window = { git = "https://github.com/stencil-hq/tern", rev = "010f2d74892a843a0b6d7fb5f1eeabd9bf452f4e", features = ["system", "tray", "webview"] }
-
-# Cargo applies patches only from the root workspace, so Tern's own have to be repeated here.
-[patch.crates-io]
-android-activity = { git = "https://github.com/stencil-hq/tern", rev = "010f2d74892a843a0b6d7fb5f1eeabd9bf452f4e" }
-khronos-egl = { git = "https://github.com/stencil-hq/tern", rev = "010f2d74892a843a0b6d7fb5f1eeabd9bf452f4e" }
-mio = { git = "https://github.com/stencil-hq/tern", rev = "010f2d74892a843a0b6d7fb5f1eeabd9bf452f4e" }
-tracing-core = { git = "https://github.com/stencil-hq/tern", rev = "010f2d74892a843a0b6d7fb5f1eeabd9bf452f4e" }
-x11rb = { git = "https://github.com/stencil-hq/tern", rev = "010f2d74892a843a0b6d7fb5f1eeabd9bf452f4e" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 
 [profile.dev]
 opt-level = 1

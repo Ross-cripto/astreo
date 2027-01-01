@@ -8,6 +8,5 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-stencil-harness.workspace = true
-stencil-ui.workspace = true
-stencil-window.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
