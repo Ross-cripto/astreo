@@ -26,6 +26,8 @@ pub struct Button {
 	height: f32,
 	key: Option<SharedString>,
 	icon: Option<IconName>,
+	color: Option<Hsla>,
+	name: Option<SharedString>,
 	on_click: Option<OnClick>,
 }
 
@@ -37,6 +39,8 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		height: 26.,
 		key: None,
 		icon: None,
+		color: None,
+		name: None,
 		on_click: None,
 	}
 }
@@ -64,6 +68,18 @@ impl Button {
 		self
 	}
 
+	/// The colour of its words, when they are not those of its kind.
+	pub fn color(mut self, color: Hsla) -> Self {
+		self.color = Some(color);
+		self
+	}
+
+	/// What a screen reader says, when the words alone don't tell what it is about.
+	pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+		self.name = Some(name.into());
+		self
+	}
+
 	pub fn on_click(
 		mut self,
 		on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -85,7 +101,7 @@ impl RenderOnce for Button {
 		div()
 			.id(self.id)
 			.role(Role::Button)
-			.aria_label(self.label.clone())
+			.aria_label(self.name.unwrap_or_else(|| self.label.clone()))
 			.tab_index(0)
 			.flex_none()
 			.flex()
@@ -96,7 +112,7 @@ impl RenderOnce for Button {
 			.px(px(if big { 16. } else { 10. }))
 			.rounded(px(if big { 12. } else { 7. }))
 			.bg(background)
-			.text_color(color)
+			.text_color(self.color.unwrap_or(color))
 			.type_size(if big { 15. } else { 13. }, 16.)
 			.weight(500.)
 			.whitespace_nowrap()
@@ -106,7 +122,7 @@ impl RenderOnce for Button {
 			.child(self.label)
 			.children(
 				self.key
-					.map(|key| div().text_size(px(11.)).opacity(0.8).child(key)),
+					.map(|key| div().text_px(11.).opacity(0.8).child(key)),
 			)
 			.when_some(self.on_click, |button, on_click| button.on_click(on_click))
 	}

@@ -254,7 +254,7 @@ impl RenderOnce for Menu {
 					.children(item.note.map(|note| {
 						div()
 							.flex_none()
-							.text_size(px(12.))
+							.small()
 							.text_color(theme.text_3)
 							.child(note)
 					}))

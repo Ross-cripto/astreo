@@ -21,7 +21,7 @@ use gpui::{
 
 use super::{branch_name, changes::answers};
 use crate::{
-	AppState, Changed, look,
+	AppState, Changed, Layer, look,
 	text::{common, task as text},
 };
 
@@ -275,7 +275,7 @@ impl Chat {
 						.flex()
 						.items_center()
 						.gap(px(6.))
-						.text_size(px(12.))
+						.small()
 						.text_color(theme.text_2)
 						.child(icon(IconName::File).size(13.).color(theme.text_3))
 						.child(name.to_owned())
@@ -490,7 +490,8 @@ fn place_in(list: &ListState, index: usize) -> f32 {
 
 impl Render for Chat {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		pane(true, cx)
+		let settings = matches!(self.state.read(cx).layer, Some(Layer::Settings(_)));
+		pane(!settings, cx)
 			.size_full()
 			.child(
 				list(
@@ -547,7 +548,7 @@ fn attached(paths: &[PathBuf], cx: &App) -> Div {
 				.px(px(8.))
 				.rounded(px(7.))
 				.bg(theme.bubble)
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_2)
 				.child(icon(IconName::File).size(13.).color(theme.text_3))
 				.child(
@@ -579,7 +580,7 @@ fn step_row(step: &Step, cx: &App) -> AnyElement {
 			.items_center()
 			.gap(px(8.))
 			.tabular()
-			.text_size(px(12.))
+			.small()
 			.text_color(theme.text_3)
 	};
 	match step {
@@ -752,7 +753,7 @@ fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
 		.child(
 			div()
 				.pb(px(1.))
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_3)
 				.child(name.to_owned()),
 		)

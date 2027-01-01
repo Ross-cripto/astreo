@@ -66,7 +66,7 @@ impl RenderOnce for Section {
 					.children(self.note.map(|note| {
 						div()
 							.flex_none()
-							.text_size(px(12.))
+							.small()
 							.text_color(cx.theme().text_3)
 							.child(note)
 					})),
@@ -143,7 +143,7 @@ pub fn form_row_with(
 		div().child(label.into()).child(
 			div()
 				.mt(px(1.))
-				.text_size(px(12.))
+				.small()
 				.text_color(cx.theme().text_3)
 				.child(note.into()),
 		),

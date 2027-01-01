@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::{
-	AppState, Changed, Screen,
+	AppState, Changed, Layer, Screen,
 	actions::{NewTask, OpenSettings, Search},
 	chrome::{key_name, title_bar, window_buttons},
 	look,
@@ -286,7 +286,7 @@ impl Sidebar {
 							.flex()
 							.justify_between()
 							.mt(px(1.))
-							.text_size(px(12.))
+							.small()
 							.child(if bot.state == BotState::Working {
 								sheen(last).into_any_element()
 							} else {
@@ -326,7 +326,7 @@ impl Sidebar {
 				.flex()
 				.items_center()
 				.gap(px(4.))
-				.text_size(px(12.))
+				.small()
 				.weight(400.)
 				.text_color(theme.text_3)
 				.child(icon(IconName::Box).size(12.))
@@ -426,13 +426,7 @@ impl Sidebar {
 			theme.text_1
 		};
 		let note = task_note(&task.state, cx).map(|note| {
-			let line = |color| {
-				div()
-					.mt(px(1.))
-					.truncate()
-					.text_size(px(12.))
-					.text_color(color)
-			};
+			let line = |color| div().mt(px(1.)).truncate().small().text_color(color);
 			match task.state {
 				TaskState::Working { .. } => div()
 					.flex()
@@ -557,7 +551,7 @@ impl Sidebar {
 						.child(
 							div()
 								.mt(px(1.))
-								.text_size(px(12.))
+								.small()
 								.text_color(theme.text_3)
 								.child(text::closed(cx)),
 						),
@@ -600,7 +594,7 @@ impl Sidebar {
 						.children(detail.map(|detail| {
 							div()
 								.mt(px(1.))
-								.text_size(px(12.))
+								.small()
 								.text_color(theme.text_2)
 								.child(detail)
 						})),
@@ -618,6 +612,7 @@ impl Sidebar {
 
 	fn settings_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
+		let open = matches!(self.state.read(cx).layer, Some(Layer::Settings(_)));
 		div()
 			.flex_none()
 			.mt(px(6.))
@@ -637,8 +632,14 @@ impl Sidebar {
 					.pl(px(9.))
 					.pr(px(8.))
 					.rounded(px(7.))
-					.text_color(theme.text_2)
-					.hover(|style| style.bg(theme.fill_1).text_color(theme.text_1))
+					.map(|row| {
+						if open {
+							row.bg(theme.fill_3).text_color(theme.text_1)
+						} else {
+							row.text_color(theme.text_2)
+								.hover(|style| style.bg(theme.fill_1).text_color(theme.text_1))
+						}
+					})
 					.child(icon(IconName::Settings).color(theme.text_3))
 					.child(text::settings(cx))
 					.child(kbd(key_name(","), cx).ml_auto())
@@ -740,7 +741,7 @@ fn time(text: String, cx: &App) -> Div {
 	div()
 		.flex_none()
 		.tabular()
-		.text_size(px(12.))
+		.small()
 		.text_color(cx.theme().text_3)
 		.child(text)
 }
@@ -759,7 +760,7 @@ fn other_bots(bots: &[&Arc<Bot>], cx: &App) -> Stateful<Div> {
 		(count, _) => Some(
 			div()
 				.tabular()
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.warn_ink)
 				.child(count.to_string()),
 		),

@@ -43,7 +43,7 @@ pub fn chip(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
 		.rounded(px(6.))
 		.bg(background)
 		.text_color(color)
-		.text_size(px(12.))
+		.small()
 		.whitespace_nowrap()
 		.child(text.into())
 }
@@ -60,7 +60,7 @@ pub fn dot(color: Hsla, size: f32) -> Div {
 /// A key or a number beside a label.
 pub fn kbd(text: impl Into<SharedString>, cx: &App) -> Div {
 	div()
-		.text_size(px(12.))
+		.small()
 		.weight(400.)
 		.text_color(cx.theme().text_3)
 		.child(text.into())
@@ -89,7 +89,7 @@ pub fn counts(added: usize, removed: usize, cx: &App) -> Div {
 	div()
 		.flex_none()
 		.tabular()
-		.text_size(px(12.))
+		.small()
 		.whitespace_nowrap()
 		.child(rich(pieces))
 }
@@ -102,7 +102,7 @@ pub fn row_label(text: impl Into<SharedString>, cx: &App) -> Div {
 		.h(px(24.))
 		.pl(px(8.))
 		.pr(px(3.))
-		.text_size(px(12.))
+		.small()
 		.weight(500.)
 		.text_color(cx.theme().text_3)
 		.child(div().flex_1().child(text.into()))
@@ -189,7 +189,7 @@ pub(crate) fn choices_in_sight<T: Copy + PartialEq + 'static>(
 						.h(px(24.))
 						.px(px(room))
 						.rounded(px(6.))
-						.text_size(px(12.))
+						.small()
 						.weight(500.)
 						.whitespace_nowrap()
 						.text_color(if on { theme.text_1 } else { theme.text_2 })

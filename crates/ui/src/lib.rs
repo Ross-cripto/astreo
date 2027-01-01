@@ -31,7 +31,7 @@ pub use controls::{
 };
 pub use field::{
 	Field, FieldEvent, Mention, MenuKey, Piece as FieldPiece, Query, actions as field_actions,
-	field_area,
+	field_area, set_enter_sends,
 };
 pub use form::{
 	FormBox, LevelBars, Section, Stepper, Switch, checkbox, choice, form_box, form_row,
@@ -41,13 +41,13 @@ pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, service_mark, tile};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
-pub use shape::{card, float, pane};
+pub use shape::{card, edge, float, pane};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,
 	TermSelection, TerminalInput, TerminalPicture, TerminalView,
 };
-pub use text::{MONO, Piece, Rich, SANS, TextExt, piece, rich};
+pub use text::{MONO, Piece, Rich, SANS, TextExt, piece, rich, set_text_size};
 pub use theme::{ActiveTheme, Appearance, Theme, set_appearance, system_appearance_changed};
 
 use gpui::App;
@@ -58,5 +58,10 @@ pub fn init(cx: &mut App) {
 	cx.text_system()
 		.add_fonts(fonts)
 		.expect("the bundled fonts are valid");
+	bind_keys(cx);
+}
+
+/// Binds the keys of the fields, again after the app clears every key.
+pub fn bind_keys(cx: &mut App) {
 	field::actions::bind_keys(cx);
 }

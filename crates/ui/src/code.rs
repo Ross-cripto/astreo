@@ -75,7 +75,7 @@ pub fn inline_code(text: impl Into<SharedString>, size: f32, cx: &App) -> Div {
 	let theme = cx.theme();
 	div()
 		.mono()
-		.text_size(px(size))
+		.text_px(size)
 		.px(px(5.))
 		.py(px(1.))
 		.rounded(px(5.))
