@@ -199,6 +199,8 @@ impl Render for BackgroundsScreen {
 				row(name, tiles, columns)
 			})
 			.collect();
+		// Pictures go under the button once the gallery has moved.
+		let moved = self.scroll.offset().y < px(0.);
 		let gallery = div()
 			.id("backgrounds")
 			.key_context(LAYER)
@@ -249,6 +251,7 @@ impl Render for BackgroundsScreen {
 						.radius(8.)
 						.color(theme.text_1.opacity(0.9))
 						.over(theme.fill_3)
+						.when(moved, |close| close.background(theme.float))
 						.hint(HintSide::Below, HintAlign::Right)
 						.on_click(cx.listener(|this, _, _, cx| this.close(cx))),
 				),
