@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
 	AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-	InspectorElementId, LayoutId, Pixels, Style, Window, point, px, size,
+	InspectorElementId, LayoutId, Pixels, Point, Style, Window, point, px, size,
 };
 
 use super::{
@@ -69,12 +69,13 @@ fn arrange(
 		.iter()
 		.map(|(row, _)| layout.shaped(*row).line.width)
 		.fold(px(0.), Pixels::max);
-	size(widest.ceil().min(width), row_height * rows as f32)
+	size(widest.min(width), row_height * rows as f32)
 }
 
 /// What is going to be painted, with the height each row starts at.
 #[derive(Default)]
 pub struct Placed {
+	origin: Point<Pixels>,
 	rows: Vec<(RowIx, Pixels)>,
 	chips: Vec<AnyElement>,
 }
@@ -136,6 +137,7 @@ impl Element for MentionText {
 			return Default::default();
 		};
 		let rows = layout.seen(bounds.size.height);
+		let origin = point(window.text_left(bounds), bounds.top());
 		let (baseline, x_height) = shaper.baseline(self.row_height);
 		let above = baseline - x_height / 2. - CHIP_HEIGHT / 2. - px(1.);
 		let mut chips = Vec::new();
@@ -149,21 +151,29 @@ impl Element for MentionText {
 					let mut chip = chip(mention, width, is_cut, false, cx);
 					let inside = point(span.start + CHIP_MARGIN, *y + above);
 					let room = size(width.into(), CHIP_HEIGHT.into());
-					chip.prepaint_as_root(bounds.origin + inside, room, window, cx);
+					chip.prepaint_as_root(origin + inside, room, window, cx);
 					chips.push(chip);
 				}
 			}
 		}
-		Placed { rows, chips }
+		Placed {
+			origin,
+			rows,
+			chips,
+		}
 	}
 
 	fn paint(
 		&mut self,
 		_: Option<&GlobalElementId>,
 		_: Option<&InspectorElementId>,
-		bounds: Bounds<Pixels>,
+		_: Bounds<Pixels>,
 		_: &mut (),
-		Placed { rows, chips }: &mut Placed,
+		Placed {
+			origin,
+			rows,
+			chips,
+		}: &mut Placed,
 		window: &mut Window,
 		cx: &mut App,
 	) {
@@ -173,7 +183,7 @@ impl Element for MentionText {
 		};
 		let color = cx.theme().text_1;
 		for (row, y) in rows {
-			let origin = bounds.origin + point(layout.lead(*row), *y);
+			let origin = *origin + point(layout.lead(*row), *y);
 			paint_row(
 				layout.shaped(*row),
 				origin,

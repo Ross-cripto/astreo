@@ -23,20 +23,21 @@ pub fn marked(text: impl Into<SharedString>, marks: Vec<Range<usize>>) -> Marked
 }
 
 impl RenderOnce for Marked {
-	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
 		let (ink, soft) = (theme.accent_ink, theme.accent_soft);
 		let lit = self
 			.marks
 			.iter()
 			.map(|mark| (mark.clone(), HighlightStyle::color(ink)));
+		// What the letters take, which is more than their line when it is tight.
+		let height = (window.text_style().font_size.to_pixels(window.rem_size()) * 1.3).round();
 		let text = StyledText::new(self.text).with_highlights(lit);
 		let layout = text.layout().clone();
 		let marks = self.marks;
 		div()
 			.relative()
 			.min_w_0()
-			.truncate()
 			.child(
 				canvas(
 					|_, _, _| (),
@@ -51,8 +52,8 @@ impl RenderOnce for Marked {
 								.position_for_index(mark.end)
 								.map_or(line.right(), |end| end.x);
 							let ground = Bounds::new(
-								point(start.x, line.top()),
-								size(end - start.x, line.size.height),
+								point(start.x, line.center().y - height / 2.),
+								size(end - start.x, height),
 							);
 							window.paint_quad(fill(ground, soft).corner_radii(px(3.)));
 						}
@@ -61,6 +62,6 @@ impl RenderOnce for Marked {
 				.absolute()
 				.size_full(),
 			)
-			.child(text)
+			.child(div().truncate().child(text))
 	}
 }
