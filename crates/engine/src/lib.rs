@@ -30,6 +30,7 @@ mod review;
 #[cfg(feature = "sample")]
 pub mod sample;
 pub mod sandbox;
+mod start;
 mod store;
 mod syntax;
 pub mod terminal;
@@ -61,6 +62,7 @@ pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use review::{
 	Columns, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };
+pub use start::{Available, Bases};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;
 pub use welcome::{Welcome, Writer, WriterState};

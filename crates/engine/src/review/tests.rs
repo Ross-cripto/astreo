@@ -256,11 +256,7 @@ impl Open {
 			Update::World(world) => world.projects.first().map(|project| project.id),
 			_ => None,
 		});
-		open.send(Command::NewTask {
-			project,
-			title: "t".into(),
-			agent: Agent::Claude,
-		});
+		open.run(move |state, _| state.make_task(project, "t".into(), Agent::Claude));
 		open.task = open.until(|update| match update {
 			Update::World(world) => world.tasks().next().map(|task| task.id),
 			_ => None,

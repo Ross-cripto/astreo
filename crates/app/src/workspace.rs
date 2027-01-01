@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use astreo_engine::{Command, Settings, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
-	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke,
-	Modifiers, MouseButton, Render, StyleRefinement, Subscription, TitlebarOptions, Window,
-	WindowBounds, WindowDecorations, WindowOptions, black, div, point, prelude::*, px, size,
+	AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, KeyDownEvent,
+	Keystroke, Modifiers, MouseButton, Render, StyleRefinement, Subscription, TitlebarOptions,
+	Window, WindowBounds, WindowDecorations, WindowOptions, black, div, point, prelude::*, px,
+	size,
 };
 
 use crate::{
@@ -21,6 +22,7 @@ use crate::{
 	screens::{
 		self,
 		bots::sidebar::BotsSidebar,
+		home::HomeScreen,
 		project::{code::CodeScreen, harness::HarnessScreen, tasks::ProjectTasksScreen},
 		task::TaskScreen,
 		welcome::WelcomeScreen,
@@ -39,6 +41,8 @@ pub struct Workspace {
 	layer: Option<OpenLayer>,
 	background_menu: Option<OpenLayer>,
 	focus: FocusHandle,
+	/// The engine has not told what there is, so nobody knows where the keyboard goes.
+	waits: bool,
 	only_seen: bool,
 	_subscriptions: [Subscription; 4],
 }
@@ -64,7 +68,13 @@ impl Workspace {
 					cx.notify();
 				}
 				Changed::Background => this.change_background(window, cx),
-				Changed::World => this.forget_closed(cx),
+				Changed::World => {
+					this.forget_closed(cx);
+					if this.waits && this.state.read(cx).is_ready() {
+						this.waits = false;
+						this.focus_screen(window, cx);
+					}
+				}
 				Changed::Settings => this.follow_settings(window, cx),
 				_ => {}
 			}),
@@ -89,13 +99,14 @@ impl Workspace {
 		let focus = cx.focus_handle();
 		focus.focus(window, cx);
 		let mut this = Self {
-			sidebar: cx.new(|cx| Sidebar::new(state.clone(), cx)),
+			sidebar: cx.new(|cx| Sidebar::new(state.clone(), window, cx)),
 			bots_sidebar: cx.new(|cx| BotsSidebar::new(state.clone(), cx)),
 			screens: HashMap::new(),
 			layer: None,
 			background_menu: None,
 			state,
 			focus,
+			waits: true,
 			only_seen: false,
 			_subscriptions: subscriptions,
 		};
@@ -148,9 +159,18 @@ impl Workspace {
 			let view = screens::build(screen, &self.state, window, cx);
 			self.screens.insert(screen, view);
 		}
+		self.focus_screen(window, cx);
+	}
+
+	fn focus_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let screen = self.state.read(cx).screen;
+		let world = &self.state.read(cx).world;
 		// Where a screen has one place to write, the person can write at once.
 		let writes = match screen {
 			Screen::Task(id) => self.task(id).map(|task| task.focus_handle(cx)),
+			Screen::Home if !world.projects.is_empty() => self
+				.screen::<HomeScreen>(screen)
+				.map(|home| home.focus_handle(cx)),
 			Screen::Project(_, ProjectPage::Tasks) => self
 				.screen::<ProjectTasksScreen>(screen)
 				.map(|tasks| tasks.focus_handle(cx)),
@@ -238,10 +258,9 @@ impl Workspace {
 
 	fn forget_closed(&mut self, cx: &mut Context<Self>) {
 		let state = self.state.read(cx);
-		// A closed task can still come back, with what was being written in it.
-		let closed = state.closed.as_ref().map(|task| Screen::Task(task.id));
+		// What was closed can still come back, with what was being written in it.
 		self.screens
-			.retain(|screen, _| state.exists(*screen) || closed == Some(*screen));
+			.retain(|screen, _| state.may_come_back(*screen));
 	}
 
 	fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
@@ -349,6 +368,11 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
 				this.toggle_layer(Layer::Settings(SettingsPage::default()), cx);
 			}))
+			.on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
+				let paths = dropped.paths().to_vec();
+				this.state
+					.update(cx, |state, cx| state.add_dropped(paths, cx));
+			}))
 			.on_key_down(cx.listener(Self::key_down))
 			.on_action(cx.listener(|this, _: &ChooseBackground, _, cx| {
 				this.state.update(cx, |state, cx| {
@@ -380,6 +404,16 @@ impl Render for Workspace {
 			)
 			.children(background_menu)
 			.children(layer)
+			.child(
+				div()
+					.invisible()
+					.drag_over::<ExternalPaths>(|over, _, _, _| over.visible())
+					.absolute()
+					.inset_0()
+					.border_2()
+					.border_color(theme.accent)
+					.bg(theme.accent_soft),
+			)
 	}
 }
 

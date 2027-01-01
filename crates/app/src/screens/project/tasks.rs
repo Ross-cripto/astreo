@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use astreo_engine::{
-	Agent, BoardCommand, Command, Need, Project, ProjectId, Task, TaskId, TaskState, forge,
+	Agent, BoardCommand, Command, Need, Project, ProjectId, Start, Task, TaskId, TaskState, forge,
 	project::{ClosedTask, Closing, Lines, MissingKey, TasksPage},
 };
 use astreo_ui::{
@@ -21,6 +21,7 @@ use crate::{
 	AppState, Changed, Screen,
 	chrome::{is_drawing, panes},
 	look,
+	screens::home::empty_project::EmptyProject,
 	sidebar::task_note,
 	state::{Layer, ProjectPage, SettingsPage},
 	text::{common, project as text, task as task_text},
@@ -41,6 +42,8 @@ pub struct ProjectTasksScreen {
 	field: Entity<Field>,
 	/// Who the next task is for, if the person chose.
 	agent: Option<Agent>,
+	/// What there is while it has no tasks.
+	empty: Entity<EmptyProject>,
 	_subscriptions: [Subscription; 2],
 }
 
@@ -165,6 +168,7 @@ impl ProjectTasksScreen {
 				_ => {}
 			}),
 		];
+		let empty = cx.new(|cx| EmptyProject::new(project, state.clone(), window, cx));
 		let mut this = Self {
 			project,
 			state,
@@ -174,11 +178,17 @@ impl ProjectTasksScreen {
 			every_closed: false,
 			field,
 			agent: None,
+			empty,
 			_subscriptions: subscriptions,
 		};
 		this.load(cx);
 		this.ask(cx);
 		this
+	}
+
+	#[cfg(feature = "sample")]
+	pub fn empty(&self) -> &Entity<EmptyProject> {
+		&self.empty
 	}
 
 	fn ask(&self, cx: &App) {
@@ -230,10 +240,12 @@ impl ProjectTasksScreen {
 		if text.is_empty() {
 			return;
 		}
-		self.state.read(cx).send(Command::StartTask {
+		self.state.read(cx).send(Command::NewTask {
 			project: self.project,
 			text,
 			agent: self.agent(),
+			model: None,
+			base: Start::DefaultBranch,
 		});
 		self.field.update(cx, |field, cx| field.clear(window, cx));
 	}
@@ -672,7 +684,11 @@ impl ProjectTasksScreen {
 
 impl Focusable for ProjectTasksScreen {
 	fn focus_handle(&self, cx: &App) -> FocusHandle {
-		self.field.focus_handle(cx)
+		if self.rows.is_empty() {
+			self.empty.focus_handle(cx)
+		} else {
+			self.field.focus_handle(cx)
+		}
 	}
 }
 
@@ -698,7 +714,9 @@ impl Render for ProjectTasksScreen {
 				ProjectPage::Tasks,
 				cx,
 			))
-			.child(
+			.child(if self.rows.is_empty() {
+				panes().child(self.empty.clone())
+			} else {
 				panes().child(
 					pane(false, cx).flex_1().child(rows).child(
 						div()
@@ -710,8 +728,8 @@ impl Render for ProjectTasksScreen {
 							.pb(px(16.))
 							.child(div().w_full().max_w(px(WIDTH)).children(writer)),
 					),
-				),
-			)
+				)
+			})
 	}
 }
 

@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use astreo_engine::{BotId, Data, Engine, Origin, ProjectId, Update, sample};
+use astreo_engine::{BotId, Data, Engine, Update, sample};
 use astreo_ui::{
 	ActiveTheme, BotMotion, BotPlace, ButtonKind, FULL, HALF, IconName, LiveBot, TextExt, button,
 	float, icon_button,
@@ -295,11 +295,7 @@ impl Tour {
 	/// Points at what the stop is about, now that everything behind has its place.
 	fn point(&mut self, card: f32, window: Size<Pixels>, now: f32, cx: &App) {
 		let stop = self.stop();
-		let world = &self.behind.read(cx).state().read(cx).world;
 		let counts = |number| match stop {
-			Stop::Tasks => world
-				.project(ProjectId(number))
-				.is_some_and(|project| project.origin == Origin::Own),
 			Stop::Ayudante => BotId(number) == sample::AYUDANTE,
 			_ => true,
 		};

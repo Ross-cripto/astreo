@@ -38,13 +38,13 @@ impl State {
 		}
 		review.notes.retain(|note| !finished.contains(&note.id));
 		for note in &moved {
-			self.keep(task, |store| records::save_note(store.db(), task, note));
+			self.save_review(task, |store| records::save_note(store.db(), task, note));
 			if note.standing == Standing::Hidden {
 				self.uncover(task, note);
 			}
 		}
 		for note in finished {
-			self.keep(task, |store| records::remove_note(store.db(), task, note));
+			self.save_review(task, |store| records::remove_note(store.db(), task, note));
 		}
 		self.tell_review(task);
 	}
@@ -81,7 +81,7 @@ impl State {
 				.filter(|fact| !kept.contains(fact))
 				.collect::<Vec<_>>(),
 		);
-		self.keep(task, |store| {
+		self.save_review(task, |store| {
 			records::save_fact(store.db(), task, &old, &new)
 		});
 		self.tell_review(task);
@@ -98,7 +98,7 @@ impl State {
 			.zip(facts.log.clone())
 			.find(|(old, new)| old != new);
 		if let Some((old, new)) = changed {
-			self.keep(task, |store| {
+			self.save_review(task, |store| {
 				records::change_fact(store.db(), task, &old, &new)
 			});
 			self.tell_review(task);
@@ -137,7 +137,7 @@ impl State {
 			ReviewCommand::RemoveNote(id) => {
 				let review = self.data.reviews.entry(task).or_default();
 				review.notes.retain(|note| note.id != id);
-				self.keep(task, |store| records::remove_note(store.db(), task, id));
+				self.save_review(task, |store| records::remove_note(store.db(), task, id));
 				self.tell_review(task);
 			}
 			ReviewCommand::SendNotes => self.send_notes(task),
@@ -278,7 +278,7 @@ impl State {
 	}
 
 	/// Writes something of a task that may have been made by this very message.
-	fn keep(&mut self, task: TaskId, write: impl FnOnce(&Store) -> Result<(), StoreError>) {
+	fn save_review(&mut self, task: TaskId, write: impl FnOnce(&Store) -> Result<(), StoreError>) {
 		if self
 			.store
 			.as_ref()
@@ -336,7 +336,7 @@ impl State {
 		}
 		let note = Arc::new(note);
 		review.notes.push(note.clone());
-		self.keep(task, |store| records::save_note(store.db(), task, &note));
+		self.save_review(task, |store| records::save_note(store.db(), task, &note));
 		self.tell_review(task);
 	}
 
@@ -347,7 +347,7 @@ impl State {
 		};
 		change(Arc::make_mut(note));
 		let note = note.clone();
-		self.keep(task, |store| records::save_note(store.db(), task, &note));
+		self.save_review(task, |store| records::save_note(store.db(), task, &note));
 		self.tell_review(task);
 	}
 
@@ -376,8 +376,10 @@ impl State {
 		let kept = review.notes.clone();
 		for note in &pending {
 			match kept.iter().find(|kept| kept.id == note.id) {
-				Some(note) => self.keep(task, |store| records::save_note(store.db(), task, note)),
-				None => self.keep(task, |store| {
+				Some(note) => {
+					self.save_review(task, |store| records::save_note(store.db(), task, note))
+				}
+				None => self.save_review(task, |store| {
 					records::remove_note(store.db(), task, note.id)
 				}),
 			}
@@ -437,7 +439,7 @@ impl State {
 	fn keep_plan(&mut self, task: TaskId, plan: Plan) {
 		let plan = Arc::new(plan);
 		self.data.reviews.entry(task).or_default().plan = Some(plan.clone());
-		self.keep(task, |store| records::save_plan(store.db(), task, &plan));
+		self.save_review(task, |store| records::save_plan(store.db(), task, &plan));
 		self.tell_review(task);
 	}
 
@@ -445,7 +447,7 @@ impl State {
 	fn ask(&mut self, task: TaskId, sent: Sent, text: String) {
 		let review = self.data.reviews.entry(task).or_default();
 		Arc::make_mut(&mut review.sent).insert(text.clone(), sent.clone());
-		self.keep(task, |store| {
+		self.save_review(task, |store| {
 			records::save_sent(store.db(), task, &text, &sent)
 		});
 		self.tell_review(task);
