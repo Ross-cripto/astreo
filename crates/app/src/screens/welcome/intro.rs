@@ -2,9 +2,7 @@
 
 use std::time::Duration;
 
-use astreo_ui::{
-	ActiveTheme, BotColor, BotMotion, BotPlace, FULL, LITTLE, LiveBot, TextExt, Theme,
-};
+use astreo_ui::{BotColor, BotMotion, BotPlace, FULL, LITTLE, LiveBot, TextExt, Theme};
 use gpui::{
 	App, Context, EventEmitter, FocusHandle, Hsla, MouseButton, MouseMoveEvent, Pixels, Point,
 	Render, Role, StyleRefinement, Subscription, Task, Window, canvas, div, linear_color_stop,
@@ -392,8 +390,8 @@ impl Render for Intro {
 			move |bounds, _, window, cx: &mut App| {
 				let intro = this.read(cx);
 				intro.constellation.paint(now, bounds, window);
-				let theme: &Theme = cx.theme();
-				intro.bot.paint(now, bounds.origin, theme, window);
+				// The sky is dark in every theme.
+				intro.bot.paint(now, bounds.origin, Theme::dark(), window);
 			},
 		)
 		.absolute()

@@ -77,5 +77,7 @@ pub fn place(mark: Mark, counts: impl Fn(i64) -> bool, cx: &App) -> Option<Bound
 		.iter()
 		.filter(|((kind, number), _)| *kind == mark && counts(*number))
 		.map(|(_, bounds)| *bounds)
+		// What is scrolled out of sight has no size.
+		.filter(|bounds| !bounds.is_empty())
 		.reduce(|all, bounds| all.union(&bounds))
 }

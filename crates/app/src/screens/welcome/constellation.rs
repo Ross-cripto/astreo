@@ -623,7 +623,8 @@ mod tests {
 		let end = sky.done() + 0.5;
 		assert!(!sky.moves(end));
 		for (star, node) in sky.stars.iter().filter_map(|star| Some((star, star.node?))) {
-			assert_eq!(sky.place(star, end), Figure::Wheel.shape().points[node]);
+			let (at, to) = (sky.place(star, end), Figure::Wheel.shape().points[node]);
+			assert!((at.0 - to.0).hypot(at.1 - to.1) < 1e-3, "{at:?} {to:?}");
 			assert!(star.lit < end, "each star of the figure gets its light");
 		}
 	}

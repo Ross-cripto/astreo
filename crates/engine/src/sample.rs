@@ -1,6 +1,7 @@
 //! The projects, bots and tasks drawn in the design.
 
 mod audit;
+mod english;
 mod harness;
 mod plan;
 mod project_code;
@@ -12,6 +13,7 @@ mod tests;
 mod welcome;
 
 pub use audit::{audit, facts};
+pub use english::in_english;
 pub use harness::harness;
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};

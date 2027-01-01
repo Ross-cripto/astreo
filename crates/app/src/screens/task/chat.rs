@@ -440,7 +440,9 @@ impl Chat {
 					.hint(HintSide::Above, HintAlign::Right)
 					.on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
 			);
-		let writer = div().child(writer).children(marks::mark(Mark::Composer, 0, cx));
+		let writer = div()
+			.child(writer)
+			.children(marks::mark(Mark::Composer, 0, cx));
 		self.column(writer).pt(px(26.)).pb(px(14.))
 	}
 

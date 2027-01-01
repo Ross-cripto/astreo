@@ -23,7 +23,7 @@ use crate::{
 	marks::{self, Mark},
 	screens::task::PanelView,
 	state::ProjectPage,
-	text::welcome as text,
+	text::{Language, language, welcome as text},
 };
 
 /// The person has seen it, or as much as they wanted.
@@ -506,11 +506,15 @@ fn example(
 	cx: &mut Context<Tour>,
 ) -> Entity<Workspace> {
 	let now = state.read(cx).now;
+	let data = sample::data(now);
 	let Data {
 		world,
 		conversations,
 		changes,
-	} = sample::data(now);
+	} = match language(cx) {
+		Language::English => sample::in_english(data),
+		Language::Spanish => data,
+	};
 	let (engine, _) = Engine::start(Data::default());
 	let state = cx.new(|cx| {
 		let mut state = AppState::new(engine, cx);
@@ -570,11 +574,7 @@ impl Render for Tour {
 			)
 			.child(
 				// Nothing behind is to be touched.
-				div()
-					.absolute()
-					.inset_0()
-					.occlude()
-					.child(over.size_full()),
+				div().absolute().inset_0().occlude().child(over.size_full()),
 			)
 	}
 }
@@ -608,10 +608,7 @@ mod tests {
 			] {
 				let aim = stop.aim(place, None, card, size(px(width), px(height)));
 				assert!(aim.card.x >= 42. && aim.card.x + CARD <= width, "{stop:?}");
-				assert!(
-					aim.card.y >= 12. && aim.card.y + card <= height,
-					"{stop:?}"
-				);
+				assert!(aim.card.y >= 12. && aim.card.y + card <= height, "{stop:?}");
 			}
 		}
 	}
