@@ -9,7 +9,9 @@ mod changes;
 mod code;
 mod conversation;
 mod engine;
+pub mod forge;
 mod ids;
+pub mod project;
 #[cfg(feature = "sample")]
 pub mod sample;
 mod world;

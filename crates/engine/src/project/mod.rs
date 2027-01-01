@@ -1,0 +1,40 @@
+//! What the page of a project shows: its summary, its files and its history.
+//!
+//! Everything here reads, never writes, and waits for the disk or for `git`: call it through
+//! `State::work`, and send what it returns behind an `Arc`.
+
+mod blame;
+pub(crate) mod cli;
+mod content;
+mod history;
+mod makeup;
+mod summary;
+mod tree;
+
+#[cfg(test)]
+pub(crate) mod testing;
+
+pub use blame::{Blame, BlameCommit, blame};
+pub use chrono::NaiveDate as Day;
+pub use content::{Content, Encoding, MOST_BYTES, read_file};
+pub use history::{Commit, Cursor, FileStat, History, Page, branches, history, line_changes};
+pub use makeup::{Language, Makeup, Script, makeup};
+pub use summary::{
+	AgentTokens, ClosedTask, Closing, CommitLines, DayTotals, Finished, Lines, MissingKey, Period,
+	Summary, TaskTokens, TaskUse, TasksPage, Use, day_of, summarize,
+};
+pub use tree::{Tree, TreeEntry};
+
+/// Why something of a project could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+	/// There is no `git` to run.
+	NoGit,
+	NotARepository,
+	NotFound,
+	/// The path leads out of the project's folder.
+	Outside,
+	TimedOut,
+	/// `detail` is what the program said, for a log.
+	Failed(String),
+}

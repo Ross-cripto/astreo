@@ -13,5 +13,6 @@ sample = []
 
 [dependencies]
 async-channel.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
