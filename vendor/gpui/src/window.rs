@@ -4736,6 +4736,7 @@ impl Window {
 
     fn prepaint_deferred_draws(&mut self, cx: &mut App) {
         assert_eq!(self.element_id_stack.len(), 0);
+        let lost_outside = self.lost_by_snapping;
 
         // Process deferred draws in multiple rounds to support nesting.
         // Each round processes all current deferred draws, which may push new ones.
@@ -4817,6 +4818,7 @@ impl Window {
             self.text_style_stack.clear();
             round_start = round_end;
         }
+        self.lost_by_snapping = lost_outside;
     }
 
     fn paint_deferred_draws(&mut self, cx: &mut App) {

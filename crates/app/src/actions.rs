@@ -22,6 +22,14 @@ actions!(
 		NextFile,
 		PreviousFile,
 		MarkRead,
+		NextLine,
+		PreviousLine,
+		PickNextLine,
+		PickPreviousLine,
+		CommentLine,
+		FindInChanges,
+		SendComments,
+		LeaveChanges,
 		Continue,
 		GoForward,
 		GoBack,
@@ -52,6 +60,8 @@ actions!(
 
 /// Where the keys of the changed files work, so they don't get in the way of writing.
 pub const CHANGES: &str = "Changes";
+/// The changed files while nothing is being written on them.
+const READING: &str = "Changes && !Field";
 /// A task, where Escape stops its agent if nothing nearer wants it.
 pub const TASK: &str = "Task";
 /// The first time.
@@ -90,9 +100,17 @@ pub(crate) fn bind(cx: &mut App) {
 		key("secondary-t", ShowTerminal, Some(TASK), cx),
 		key("escape", NoAction, Some(TERMINAL), cx),
 		key("secondary-q", Quit, None, cx),
-		key("j", NextFile, Some(CHANGES), cx),
-		key("k", PreviousFile, Some(CHANGES), cx),
-		key("v", MarkRead, Some(CHANGES), cx),
+		key("j", NextFile, Some(READING), cx),
+		key("k", PreviousFile, Some(READING), cx),
+		key("v", MarkRead, Some(READING), cx),
+		key("down", NextLine, Some(READING), cx),
+		key("up", PreviousLine, Some(READING), cx),
+		key("shift-down", PickNextLine, Some(READING), cx),
+		key("shift-up", PickPreviousLine, Some(READING), cx),
+		key("c", CommentLine, Some(READING), cx),
+		key("secondary-f", FindInChanges, Some(CHANGES), cx),
+		key("secondary-enter", SendComments, Some(READING), cx),
+		key("escape", LeaveChanges, Some(READING), cx),
 		key("enter", Continue, Some(WELCOME), cx),
 		key("right", GoForward, Some(TOUR), cx),
 		key("left", GoBack, Some(TOUR), cx),

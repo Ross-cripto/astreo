@@ -12,7 +12,8 @@ use gpui::{
 };
 
 use super::{
-	changes::ChangesView,
+	audit::{AuditEvent, AuditView},
+	changes::{ChangesEvent, ChangesView},
 	empty,
 	files::TaskFiles,
 	terminal::{TerminalsEvent, TerminalsView},
@@ -96,12 +97,12 @@ pub struct Panel {
 	below_height: Pixels,
 	/// The last one in sight that was not the terminal, which is what goes over it.
 	last: PanelView,
-	expanded: bool,
 	changes: Entity<ChangesView>,
+	audit: Entity<AuditView>,
 	/// Made when the person first looks at them.
 	files: Option<Entity<TaskFiles>>,
 	terminals: Entity<TerminalsView>,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<PanelEvent> for Panel {}
@@ -122,11 +123,16 @@ impl Panel {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
+		let audit = cx.new(|cx| AuditView::new(task, state.clone(), cx));
 		let changes = cx.new(|cx| ChangesView::new(task, state.clone(), cx));
 		let terminals = cx.new(|cx| TerminalsView::new(task, state.clone(), window, cx));
 		let subscriptions = [
 			cx.subscribe(&state, move |_, _, event, cx| match event {
-				Changed::Conversation(id) | Changed::Changes(id) if *id == task => cx.notify(),
+				Changed::Conversation(id) | Changed::Changes(id) | Changed::Review(id)
+					if *id == task =>
+				{
+					cx.notify();
+				}
 				// What its agent is doing is said while nothing has changed.
 				Changed::World => cx.notify(),
 				_ => {}
@@ -135,9 +141,17 @@ impl Panel {
 			cx.subscribe(&terminals, |this, _, event, cx| match event {
 				TerminalsEvent::Empty => this.without_terminals(cx),
 			}),
+			cx.subscribe(&audit, |this, _, event, cx| {
+				let AuditEvent::Read(path) = event;
+				this.read(path.as_deref(), cx);
+			}),
+			cx.subscribe(&changes, |this, _, event, cx| match event {
+				ChangesEvent::Smaller => this.make_smaller(cx),
+			}),
 		];
 		Self {
 			changes,
+			audit,
 			files: None,
 			terminals,
 			task,
@@ -146,7 +160,6 @@ impl Panel {
 			below: None,
 			below_height: BELOW,
 			last: PanelView::default(),
-			expanded: false,
 			_subscriptions: subscriptions,
 		}
 	}
@@ -174,12 +187,33 @@ impl Panel {
 			self.view = view;
 		}
 		if view != PanelView::Changes {
-			self.expanded = false;
+			self.set_expanded(false, cx);
 		}
 		if view != PanelView::Terminal {
 			self.last = view;
 		}
 		self.moved(cx);
+	}
+
+	/// Gives the changes the whole window, or only the side of the conversation.
+	pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+		self.changes
+			.update(cx, |changes, cx| changes.set_wide(expanded, cx));
+		self.moved(cx);
+	}
+
+	pub fn make_smaller(&mut self, cx: &mut Context<Self>) {
+		self.set_expanded(false, cx);
+		cx.emit(PanelEvent::Left);
+	}
+
+	/// Shows the changes, from a file on if there is one.
+	pub fn read(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
+		if let Some(path) = path {
+			self.changes
+				.update(cx, |changes, cx| changes.show(path, cx));
+		}
+		self.look_at(PanelView::Changes, cx);
 	}
 
 	/// Two views at once.
@@ -194,7 +228,7 @@ impl Panel {
 			return;
 		}
 		(self.view, self.below) = (above, Some(below));
-		self.expanded = false;
+		self.set_expanded(false, cx);
 		self.moved(cx);
 		if [above, below].contains(&PanelView::Terminal) {
 			self.terminals
@@ -256,8 +290,18 @@ impl Panel {
 		cx.notify();
 	}
 
-	pub fn is_expanded(&self) -> bool {
-		self.expanded
+	#[cfg(feature = "sample")]
+	pub fn audit(&self) -> &Entity<AuditView> {
+		&self.audit
+	}
+
+	#[cfg(feature = "sample")]
+	pub fn changes(&self) -> &Entity<ChangesView> {
+		&self.changes
+	}
+
+	pub fn is_expanded(&self, cx: &App) -> bool {
+		self.changes.read(cx).is_wide()
 	}
 
 	/// Whether the person can read and answer the open question here.
@@ -273,8 +317,11 @@ impl Panel {
 			HintAlign::Center
 		};
 		let unchecked = || {
-			let ready = self.state.read(cx).conversation(self.task).ready;
-			ready.is_some_and(|ready| ready.unchecked > 0)
+			let review = self.state.read(cx).review(self.task);
+			review
+				.audit
+				.as_ref()
+				.is_some_and(|audit| !audit.unchecked.is_empty())
 		};
 		let attention = view == PanelView::Audit && !on && unchecked();
 		div()
@@ -355,11 +402,6 @@ impl Panel {
 		if total == 0 {
 			return None;
 		}
-		let (glyph, name) = if self.expanded {
-			(IconName::Collapse, text::smaller(cx))
-		} else {
-			(IconName::Expand, text::full_screen(cx))
-		};
 		Some(
 			div()
 				.flex()
@@ -373,17 +415,17 @@ impl Panel {
 								.flex()
 								.items_center()
 								.h(px(24.))
-								.child(progress_dashes(read, total, cx)),
+								.child(progress_dashes(read, total, 14., cx)),
 						),
 				)
 				.child(
-					icon_button("expand", glyph, name)
+					icon_button("expand", IconName::Expand, text::full_screen(cx))
 						.size(26., 13.)
 						.radius(6.)
 						.hint(HintSide::Above, HintAlign::Right)
-						.on_click(cx.listener(|this, _, _, cx| {
-							this.expanded = !this.expanded;
-							this.moved(cx);
+						.on_click(cx.listener(|this, _, window, cx| {
+							this.changes.focus_handle(cx).focus(window, cx);
+							this.set_expanded(true, cx);
 						})),
 				)
 				.into_any_element(),
@@ -399,15 +441,12 @@ impl Panel {
 			PanelView::Changes => Some(self.changes.clone().into_any_element()),
 			PanelView::Terminal => Some(self.terminals.clone().cached(fill).into_any_element()),
 			#[cfg(feature = "sample")]
-			PanelView::Audit if cx.has_global::<crate::boards::Drawing>() => {
-				Some(empty::drawn::audit(cx).into_any_element())
-			}
-			#[cfg(feature = "sample")]
 			PanelView::Preview if cx.has_global::<crate::boards::Drawing>() => {
 				Some(empty::drawn::preview(cx).into_any_element())
 			}
 			PanelView::Files => self.files.clone().map(|files| files.into_any_element()),
-			PanelView::Audit | PanelView::Preview => None,
+			PanelView::Audit => Some(self.audit.clone().into_any_element()),
+			PanelView::Preview => None,
 		}
 	}
 
@@ -505,6 +544,10 @@ impl Panel {
 
 impl Render for Panel {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		if self.is_expanded(cx) {
+			let changes = self.body(PanelView::Changes, cx);
+			return pane(true, cx).size_full().children(changes);
+		}
 		let theme = cx.theme();
 		let tabs: Vec<_> = PanelView::ALL.map(|view| self.tab(view, cx)).into();
 		let tools = self.tools(self.view, cx);

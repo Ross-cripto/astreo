@@ -29,7 +29,7 @@ use terminals::Held;
 
 use crate::{
 	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, StoreError,
-	Task, TaskId, TaskState, Ticks, Update, Watching, WorkCopy,
+	Task, TaskId, TaskState, Update, Watching, WorkCopy,
 	agent::{
 		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
 		Spent, Start, Trouble,
@@ -214,7 +214,7 @@ enum Watch {
 	Off,
 	Starting,
 	/// It looks for as long as this is here.
-	On(#[expect(dead_code)] Watching),
+	On(Watching),
 }
 
 impl State {
@@ -291,6 +291,19 @@ impl State {
 			self.tell_terminals(task);
 			self.watch(task);
 		}
+	}
+
+	/// Who looks at the copy of a task, while someone does.
+	pub(crate) fn watching(&self, task: TaskId) -> Option<&Watching> {
+		match &self.places.of.get(&task)?.watch {
+			Watch::On(watching) => Some(watching),
+			Watch::Off | Watch::Starting => None,
+		}
+	}
+
+	pub(crate) fn copy_folder(&self, task: TaskId) -> Option<&Path> {
+		let copy = self.places.of.get(&task)?.kept.copy.as_ref()?;
+		Some(&copy.folder)
 	}
 
 	/// Gives what the person says to the agent, which adds it to the conversation. False if it is not
@@ -844,6 +857,7 @@ impl State {
 			return;
 		};
 		let back = self.back();
+		let ticks = self.ticks(task);
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
@@ -855,7 +869,7 @@ impl State {
 			"watch",
 			move || {
 				let tell = move |told| back.apply(move |state| state.changed(task, told));
-				Repository::open(&project, &copies)?.watch(&copy, Ticks::default(), tell)
+				Repository::open(&project, &copies)?.watch(&copy, ticks, tell)
 			},
 			move |state, watching| {
 				if let Some(place) = state.places.of.get_mut(&task)
@@ -863,6 +877,7 @@ impl State {
 					&& matches!(place.watch, Watch::Starting)
 				{
 					place.watch = watching.map_or(Watch::Off, Watch::On);
+					state.tell_review(task);
 				}
 			},
 		);
@@ -875,10 +890,7 @@ impl State {
 		match told {
 			_ if matches!(place.watch, Watch::Off) => {}
 			Ok(changes) => {
-				let known = self.data.changes.insert(task, changes.clone());
-				if known.is_none_or(|known| known != changes) {
-					self.tell_changes(task);
-				}
+				self.set_changes(task, changes);
 				if self.set_ready(task) {
 					self.tell_conversation(task);
 				}
@@ -888,7 +900,10 @@ impl State {
 				}
 			}
 			// There is nothing to look at. The next start brings the copy back.
-			Err(GitError::Gone) => place.watch = Watch::Off,
+			Err(GitError::Gone) => {
+				place.watch = Watch::Off;
+				self.tell_review(task);
+			}
 			// It is tried again with the next change.
 			Err(_) => {}
 		}
@@ -900,6 +915,7 @@ impl State {
 			return false;
 		};
 		let rests = matches!(place.desk.now, Now::Idle { .. } | Now::Gone { .. });
+		let unchecked = self.unchecked(task);
 		place.guard.change(|rules| {
 			if let (Some(changes), Some(copy)) = (self.data.changes.get(&task), &place.kept.copy) {
 				rules.see(changes, copy);
@@ -917,7 +933,7 @@ impl State {
 				files: changes.files.len(),
 				added: changes.files.iter().map(|file| file.added).sum(),
 				removed: changes.files.iter().map(|file| file.removed).sum(),
-				unchecked: 0,
+				unchecked,
 			});
 		match self.data.conversations.get_mut(&task) {
 			Some(conversation) if conversation.ready != ready => {

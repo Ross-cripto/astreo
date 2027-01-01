@@ -11,4 +11,4 @@ macro_rules! ids {
 	};
 }
 
-ids!(ProjectId, TaskId, BotId, QuestionId, JobId, LineId,);
+ids!(ProjectId, TaskId, BotId, QuestionId, NoteId, JobId, LineId,);

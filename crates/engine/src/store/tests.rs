@@ -421,7 +421,7 @@ fn a_tick_lasts_while_the_file_stays_as_it_was_read() {
 				rows: Vec::new(),
 				fate: Fate::Modified,
 				unshown: None,
-				version: 0,
+				version: added as u64,
 			};
 			let changes = Changes {
 				files: vec![Arc::new(file)],

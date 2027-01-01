@@ -104,10 +104,54 @@ pub struct CodeLine {
 	text: SharedString,
 	tokens: Arc<[(Range<usize>, Token)]>,
 	words: Arc<[Range<usize>]>,
+	found: Arc<[(Range<usize>, bool)]>,
 	change: LineChange,
 	lit: bool,
 	fails: bool,
 	height: f32,
+	slid: Pixels,
+}
+
+/// The columns a tab goes up to.
+const TAB: usize = 4;
+
+/// The letters that fit before this place of a line, with its tabs as wide as they are drawn.
+pub fn code_columns(text: &str) -> usize {
+	text.chars().fold(0, |column, c| match c {
+		'\t' => column + TAB - column % TAB,
+		_ => column + 1,
+	})
+}
+
+/// How wide a letter of a line of code is.
+pub fn code_letter(window: &Window, cx: &App) -> Pixels {
+	let runs = runs(" ", &[], cx.theme());
+	let text = window.text_system();
+	text.shape_line(" ".into(), code_size(), &runs, None).width
+}
+
+/// How high a line of code drawn with this height is, in the size the person chose.
+pub fn code_height(drawn: f32) -> Pixels {
+	px(drawn * code_scale()).round()
+}
+
+/// A line with spaces for its tabs, and where each of its bytes is now.
+fn without_tabs(text: &str) -> (String, Vec<usize>) {
+	let (mut drawn, mut places) = (String::new(), Vec::new());
+	let mut column = 0;
+	for c in text.chars() {
+		places.resize(places.len() + c.len_utf8(), drawn.len());
+		if c == '\t' {
+			let spaces = TAB - column % TAB;
+			drawn.extend(std::iter::repeat_n(' ', spaces));
+			column += spaces;
+		} else {
+			drawn.push(c);
+			column += 1;
+		}
+	}
+	places.push(drawn.len());
+	(drawn, places)
 }
 
 pub fn code_line(
@@ -120,10 +164,12 @@ pub fn code_line(
 		text: text.into(),
 		tokens: tokens.into(),
 		words: Arc::default(),
+		found: Arc::default(),
 		change: LineChange::default(),
 		lit: false,
 		fails: false,
 		height: 21.,
+		slid: px(0.),
 	}
 }
 
@@ -131,6 +177,12 @@ impl CodeLine {
 	/// What happened to the line, and which of its words are the change.
 	pub fn change(mut self, change: LineChange, words: impl Into<Arc<[Range<usize>]>>) -> Self {
 		(self.change, self.words) = (change, words.into());
+		self
+	}
+
+	/// What is being searched for in the line, and whether each is the one the person is at.
+	pub fn found(mut self, found: impl Into<Arc<[(Range<usize>, bool)]>>) -> Self {
+		self.found = found.into();
 		self
 	}
 
@@ -150,12 +202,32 @@ impl CodeLine {
 		self.height = height;
 		self
 	}
+
+	/// How far to the side its code is, to read the end of a line that is longer than its room.
+	pub fn slid(mut self, slid: Pixels) -> Self {
+		self.slid = slid;
+		self
+	}
 }
 
 impl RenderOnce for CodeLine {
-	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+	fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
 		let clear = gpui::transparent_black();
+		// As deep as each block is in the code of the project.
+		let block = if self.text.starts_with('\t') { TAB } else { 2 };
+		if self.text.contains('\t') {
+			let (text, places) = without_tabs(&self.text);
+			let moved = |range: &Range<usize>| places[range.start]..places[range.end];
+			self.text = text.into();
+			self.tokens = self
+				.tokens
+				.iter()
+				.map(|(at, it)| (moved(at), *it))
+				.collect();
+			self.words = self.words.iter().map(moved).collect();
+			self.found = self.found.iter().map(|(at, it)| (moved(at), *it)).collect();
+		}
 		let (ground, gutter, number, sign, mark) = match self.change {
 			LineChange::Same => (clear, clear, theme.number, None, clear),
 			LineChange::Added => (
@@ -180,26 +252,40 @@ impl RenderOnce for CodeLine {
 		} else {
 			(ground, gutter, number)
 		};
-		let (text, tokens, words, guide) = (self.text, self.tokens, self.words, theme.line_1);
-		let (letters, height) = (code_size(), px(self.height * code_scale()).round());
+		let (text, tokens, guide) = (self.text, self.tokens, theme.line_1);
+		let slid = self.slid;
+		let searched = |here: bool| theme.warn.opacity(if here { 0.5 } else { 0.22 });
+		let marked: Vec<_> = self
+			.words
+			.iter()
+			.map(|word| (word.clone(), mark))
+			.chain(
+				self.found
+					.iter()
+					.map(|(word, here)| (word.clone(), searched(*here))),
+			)
+			.collect();
+		let (letters, height) = (code_size(), code_height(self.height));
 		let code = canvas(
 			move |bounds, window, _| {
 				let runs = runs(&text, &tokens, theme);
 				let indent = text.len() - text.trim_start_matches(' ').len();
-				(
-					window.text_system().shape_line(text, letters, &runs, None),
-					indent,
-					window.text_left(bounds),
-				)
+				let shape = |text, runs: &[TextRun]| {
+					window.text_system().shape_line(text, letters, runs, None)
+				};
+				let column = shape(" ".into(), &self::runs(" ", &[], theme)).width;
+				(shape(text, &runs), column, indent, window.text_left(bounds))
 			},
-			move |bounds, (line, indent, left): (ShapedLine, usize, Pixels), window, cx| {
-				let origin = point(left, bounds.origin.y);
+			move |bounds,
+			      (line, column, indent, left): (ShapedLine, Pixels, usize, Pixels),
+			      window,
+			      cx| {
+				let origin = point(left - slid, bounds.origin.y);
 				let scale = window.scale_factor();
 				if indent > 1 {
-					let column = line.x_for_index(1);
 					let end = column * indent as f32 - px(3.);
 					let guides = (0..)
-						.map(|step| column * (2 * step) as f32)
+						.map(|step| column * (block * step) as f32)
 						.take_while(|x| *x < end);
 					for x in guides {
 						let bounds = gpui::Bounds::new(
@@ -211,7 +297,7 @@ impl RenderOnce for CodeLine {
 				}
 				let whole = |metric: Pixels| (metric * scale).round() / scale;
 				let (ascent, descent) = (whole(line.ascent), whole(line.descent));
-				for word in words.iter() {
+				for (word, mark) in marked {
 					let (start, end) = (line.x_for_index(word.start), line.x_for_index(word.end));
 					let spare = (height - ascent - descent) / 2.;
 					let top = (spare * scale).floor() / scale - px(2.);
@@ -259,6 +345,8 @@ impl RenderOnce for CodeLine {
 				div()
 					.flex_1()
 					.min_w_0()
+					// Only to the sides: the mark of a word is a little higher than the line.
+					.overflow_x_hidden()
 					.when(self.change == LineChange::Removed, |code| {
 						code.opacity(0.78)
 					})
@@ -292,4 +380,19 @@ fn note_edge(cx: &App) -> Div {
 		.bottom_0()
 		.w(px(3.))
 		.bg(cx.theme().accent)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_tab_goes_up_to_the_next_column() {
+		let (drawn, places) = without_tabs("\tlet é\t= 1;");
+		assert_eq!(drawn, "    let é   = 1;");
+		// The same letters, before and after.
+		assert_eq!(&drawn[places[1]..places[4]], "let");
+		assert_eq!(&drawn[places[8]..places[9]], "=");
+		assert_eq!(code_columns("\tlet é\t"), 12);
+	}
 }

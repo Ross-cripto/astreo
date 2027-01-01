@@ -124,7 +124,8 @@ impl RenderOnce for TopBar {
 				.items_center()
 				.gap(px(8.))
 				.pl(px(2.))
-				.child(window_buttons(cx))
+				.mr(px(4.))
+				.child(div().mr(px(6.)).child(window_buttons(cx)))
 				.child(
 					icon_button("show-sidebar", IconName::Sidebar, text::sidebar::show(cx))
 						.key(keys::name(&ToggleSidebar, cx))
