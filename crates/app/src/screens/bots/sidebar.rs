@@ -12,7 +12,7 @@ use gpui::{
 	Window, div, prelude::*, px,
 };
 
-use super::make_new_bot;
+use super::{acts, inner_line, make_new_bot};
 use crate::{
 	AppState, Changed, MarketPage, Screen,
 	chrome::{key_name, title_bar, window_buttons},
@@ -138,6 +138,7 @@ impl BotsSidebar {
 			.rounded(px(7.))
 			.text_color(theme.text_2)
 			.hover(|style| style.bg(theme.fill_1).text_color(theme.text_1))
+			.focus_visible(|style| style.shadow(inner_line(theme.accent, 2.)))
 			.child(icon(IconName::ChevronLeft))
 			.child(text::back(cx))
 			.when(waiting > 0, |row| {
@@ -185,7 +186,12 @@ impl BotsSidebar {
 						}
 					}))
 					.child(icon(IconName::Search).color(theme.text_3))
-					.child(div().flex_1().min_w_0().child(field_area(field, cx)))
+					.child(
+						div()
+							.flex_1()
+							.min_w_0()
+							.child(field_area(field, cx).child(field.clone())),
+					)
 					.child(
 						icon_button("stop-search", IconName::Close, text::stop_searching(cx))
 							.size(26., 12.)
@@ -211,6 +217,7 @@ impl BotsSidebar {
 				.bg(theme.fill_2)
 				.weight(500.)
 				.hover(|style| style.bg(theme.fill_3))
+				.focus_visible(|style| style.shadow(inner_line(theme.accent, 2.)))
 				.child(icon(IconName::Plus))
 				.child(text::new_bot(cx))
 				.on_click(cx.listener(|this, _, _, cx| make_new_bot(&this.state, cx))),
@@ -254,6 +261,7 @@ impl BotsSidebar {
 				.pr(px(8.))
 				.rounded(px(7.))
 				.weight(500.)
+				.focus_visible(|style| style.shadow(inner_line(theme.accent, 2.)))
 				.map(|row| match open {
 					true => row.bg(theme.fill_3),
 					false => row
@@ -282,9 +290,10 @@ impl BotsSidebar {
 		&self,
 		name: &'static str,
 		bots: &[Arc<Bot>],
+		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Option<Div> {
-		let rows: Vec<_> = bots.iter().map(|bot| self.row(bot, cx)).collect();
+		let rows: Vec<_> = bots.iter().map(|bot| self.row(bot, window, cx)).collect();
 		(!rows.is_empty()).then(|| {
 			div()
 				.flex_none()
@@ -296,9 +305,10 @@ impl BotsSidebar {
 		})
 	}
 
-	fn row(&self, bot: &Arc<Bot>, cx: &mut Context<Self>) -> Stateful<Div> {
-		let state = self.state.read(cx);
+	fn row(&self, bot: &Arc<Bot>, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
 		let (id, pinned) = (bot.id, bot.pinned);
+		let (inside, shows) = acts(("bot-acts", id.0 as u64), window, cx);
+		let state = self.state.read(cx);
 		let open = state.screen == Screen::Bot(id);
 		let time = text::said_at(bot.changed_at, state.now, cx);
 		let theme = cx.theme();
@@ -335,6 +345,7 @@ impl BotsSidebar {
 					.pr(px(8.))
 					.rounded(px(8.))
 					.when(open, |row| row.bg(theme.fill_3))
+					.focus_visible(|style| style.shadow(inner_line(theme.accent, 2.)))
 					.when(!open, |row| row.hover(|style| style.bg(theme.fill_2)))
 					.child(look::bot(bot, 30., open))
 					.child(
@@ -362,6 +373,7 @@ impl BotsSidebar {
 											.tabular()
 											.text_size(px(12.))
 											.text_color(theme.text_3)
+											.when(shows, |time| time.opacity(0.))
 											.group_hover("bot", |style| style.opacity(0.))
 											.child(time),
 									),
@@ -394,9 +406,9 @@ impl BotsSidebar {
 					.right(px(5.))
 					.top(px(5.))
 					.id("acts")
-					.opacity(0.)
+					.track_focus(&inside)
+					.when(!shows, |acts| acts.opacity(0.))
 					.group_hover("bot", |style| style.opacity(1.))
-					.has_focus_visible(|style| style.opacity(1.))
 					.child(
 						icon_button(("pin", id.0 as u64), pin, pin_name)
 							.size(22., 13.)
@@ -458,11 +470,11 @@ impl Render for BotsSidebar {
 					.flex()
 					.flex_col()
 					.gap(px(12.))
-					.children(self.section(text::pinned(cx), &pinned, cx))
-					.children(self.section(text::others(cx), &others, cx))
+					.children(self.section(text::pinned(cx), &pinned, window, cx))
+					.children(self.section(text::others(cx), &others, window, cx))
 					.children(none),
 			)
 			.children(Sidebar::failed_notice(&self.state, cx))
-			.child(Sidebar::settings_row(cx))
+			.child(Sidebar::settings_row(&self.state, cx))
 	}
 }

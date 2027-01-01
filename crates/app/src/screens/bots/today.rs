@@ -16,7 +16,7 @@ use gpui::{
 	prelude::*, px,
 };
 
-use super::ideas::Ideas;
+use super::{acts, ideas::Ideas, inner_line};
 use crate::{
 	AppState, Changed, Screen,
 	chrome::{panes, top_bar},
@@ -117,6 +117,7 @@ impl TodayScreen {
 							.weight(500.)
 							.text_color(theme.text_2)
 							.hover(|style| style.text_color(theme.accent_ink))
+							.focus_visible(|style| style.text_color(theme.accent_ink))
 							.child(bot.name.clone())
 							.on_click(cx.listener(move |this, _, _, cx| this.open_bot(id, cx))),
 					)
@@ -168,6 +169,7 @@ impl TodayScreen {
 				.border_t_1()
 				.border_color(theme.line_1)
 				.hover(|style| style.bg(theme.fill_1))
+				.focus_visible(|style| style.shadow(inner_line(theme.accent, 2.)))
 				.child(tile(look::tile(project), 20.))
 				.child(div().min_w_0().truncate().child(task.title.clone()))
 				.child(
@@ -242,7 +244,7 @@ impl TodayScreen {
 		)
 	}
 
-	fn next(&self, coming: Vec<Coming>, cx: &mut Context<Self>) -> Div {
+	fn next(&self, coming: Vec<Coming>, window: &mut Window, cx: &mut Context<Self>) -> Div {
 		let now = self.state.read(cx).now;
 		let theme = cx.theme();
 		let days = coming.chunk_by(|(.., one), (.., other)| text::days_between(*one, *other) == 0);
@@ -250,7 +252,7 @@ impl TodayScreen {
 			.map(|day| {
 				let rows: Vec<_> = day
 					.iter()
-					.map(|coming| self.coming_row(coming, now, cx))
+					.map(|coming| self.coming_row(coming, now, window, cx))
 					.collect();
 				div()
 					.flex()
@@ -283,10 +285,10 @@ impl TodayScreen {
 		&self,
 		(bot, job, next): &Coming,
 		now: SystemTime,
+		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Stateful<Div> {
 		const SOON: u64 = 6 * 60 * 60;
-		let theme = cx.theme();
 		let (bot_id, job_id) = (bot.id, job.id);
 		let note = match job.when {
 			Schedule::Every { minutes } => text::every_minutes(minutes as usize, cx),
@@ -300,6 +302,8 @@ impl TodayScreen {
 		};
 		let key = SharedString::from(format!("{}-{}", bot_id.0, job_id.0));
 		let group = SharedString::from(format!("coming-{key}"));
+		let (inside, shows) = acts(group.clone(), window, cx);
+		let theme = cx.theme();
 		let act = |id: &str, drawing, size, name: String, command: BotCommand| {
 			icon_button(SharedString::from(format!("{id}-{key}")), drawing, name)
 				.size(28., size)
@@ -327,6 +331,7 @@ impl TodayScreen {
 					.pr(px(12.))
 					.rounded(px(9.))
 					.hover(|style| style.bg(theme.fill_1))
+					.focus_visible(|style| style.shadow(inner_line(theme.accent, 2.)))
 					.child(
 						div()
 							.flex_none()
@@ -358,6 +363,7 @@ impl TodayScreen {
 							.text_size(px(12.))
 							.tabular()
 							.text_color(theme.text_3)
+							.when(shows, |note| note.opacity(0.))
 							.group_hover(group.clone(), |style| style.opacity(0.))
 							.child(note),
 					)
@@ -373,9 +379,9 @@ impl TodayScreen {
 					.rounded(px(7.))
 					.bg(theme.raised)
 					.id("acts")
-					.opacity(0.)
+					.track_focus(&inside)
+					.when(!shows, |acts| acts.opacity(0.))
 					.group_hover(group, |style| style.opacity(1.))
-					.has_focus_visible(|style| style.opacity(1.))
 					.child(act(
 						"do",
 						IconName::Reload,
@@ -457,7 +463,8 @@ impl Render for TodayScreen {
 								.child(div().flex().flex_col().gap(px(10.)).children(cards))
 								.when(next, |page| {
 									page.child(
-										self.next(coming, cx).when(some, |next| next.mt(px(34.))),
+										self.next(coming, window, cx)
+											.when(some, |next| next.mt(px(34.))),
 									)
 								}),
 						),

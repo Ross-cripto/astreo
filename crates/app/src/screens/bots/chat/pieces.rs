@@ -119,18 +119,21 @@ impl TalkView {
 		cx: &mut Context<Self>,
 	) -> (Stateful<Div>, AnyElement) {
 		let open = self.opened.contains(&place);
+		let accent = cx.theme().accent;
 		let head = div()
 			.id(id)
 			.role(Role::Button)
 			.aria_expanded(open)
 			.tab_index(0)
+			.rounded(px(5.))
+			.focus_visible(|style| style.shadow(inner_line(accent, 2.)))
 			.flex()
 			.items_center()
 			.on_click(cx.listener(move |this, _, _, cx| this.toggle(place, cx)));
 		let arrow = div()
 			.flex_none()
 			.text_color(cx.theme().text_3)
-			.child(arrow("arrow", open));
+			.child(arrow("arrow", open, 12.));
 		(head, arrow.into_any_element())
 	}
 

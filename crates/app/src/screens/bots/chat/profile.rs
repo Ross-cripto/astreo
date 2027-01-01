@@ -15,6 +15,7 @@ use gpui::{
 
 use super::{
 	face::{change, choices, face_of, give_face},
+	inner_line,
 	jobs::writing,
 };
 use crate::{AppState, Changed, Screen, look, text::bots as text};
@@ -77,14 +78,14 @@ impl Profile {
 				move |this, _, event, window, cx| match event {
 					Changed::Memory => this.follow_memory(window, cx),
 					Changed::Settings => {
-					let (name, purpose) = (text::name(cx), text::what_for(cx));
-					this.name
-						.update(cx, |field, cx| field.set_placeholder(name, cx));
-					this.purpose
-						.update(cx, |field, cx| field.set_placeholder(purpose, cx));
-					cx.notify();
-				}
-				Changed::World | Changed::Time => cx.notify(),
+						let (name, purpose) = (text::name(cx), text::what_for(cx));
+						this.name
+							.update(cx, |field, cx| field.set_placeholder(name, cx));
+						this.purpose
+							.update(cx, |field, cx| field.set_placeholder(purpose, cx));
+						cx.notify();
+					}
+					Changed::World | Changed::Time => cx.notify(),
 					Changed::Bot(id) if *id == bot => cx.notify(),
 					_ => {}
 				},
@@ -375,6 +376,7 @@ impl Profile {
 				.px(px(8.))
 				.rounded(px(7.))
 				.hover(|style| style.bg(theme.fill_1))
+				.focus_visible(|style| style.shadow(inner_line(theme.accent, 2.)))
 				.child(look::bot(bot, 24., true))
 				.child(
 					div()
@@ -512,6 +514,7 @@ fn ability(index: usize, ability: &Ability, cx: &App) -> Stateful<Div> {
 		.items_center()
 		.gap(px(10.))
 		.min_h(px(30.))
+		.py(px(6.))
 		.when(ability.leave == Leave::Never, |row| {
 			row.text_color(theme.text_2)
 		})

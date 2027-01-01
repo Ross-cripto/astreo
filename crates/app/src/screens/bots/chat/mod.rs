@@ -27,6 +27,7 @@ use crate::{
 	text::bots as text,
 };
 
+use super::inner_line;
 use browser::Page;
 pub use panel::{Panel, Tab};
 pub use talk::TalkView;
@@ -301,15 +302,6 @@ fn widths(window: &Window, sidebar_open: bool, wanted: Option<f32>) -> (f32, f32
 		}
 		None => (room, 0.),
 	}
-}
-
-/// A line inside the edge of a box.
-fn inner_line(color: Hsla, width: f32) -> Vec<BoxShadow> {
-	vec![
-		BoxShadow::new(px(0.), px(0.), color)
-			.spread_radius(px(width))
-			.inset(),
-	]
 }
 
 /// A ring around a box.

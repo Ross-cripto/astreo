@@ -216,11 +216,12 @@ impl Jobs {
 			.min_h(px(54.))
 			.pl(px(11.))
 			.pr(px(60.))
+			.focus_visible(|style| style.shadow(inner_line(theme.accent, 2.)))
 			.child(
 				div()
 					.flex_none()
 					.text_color(theme.text_3)
-					.child(arrow("arrow", open)),
+					.child(arrow("arrow", open, 12.)),
 			)
 			.child(
 				div()

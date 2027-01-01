@@ -263,6 +263,9 @@ pub(super) fn choices(
 				.when(on, |swatch| {
 					swatch.shadow(vec![ring(theme.accent, 4.), ring(theme.card, 2.)])
 				})
+				.focus_visible(|style| {
+					style.shadow(vec![ring(theme.text_1, 4.), ring(theme.card, 2.)])
+				})
 		});
 	let shapes = SHAPES.into_iter().enumerate().map(|(index, shape)| {
 		let on = shape == face.shape;
@@ -277,6 +280,7 @@ pub(super) fn choices(
 			.when(on, |cell| {
 				cell.bg(theme.fill_2).shadow(inner_line(theme.accent, 1.5))
 			})
+			.focus_visible(|style| style.shadow(inner_line(theme.text_1, 2.)))
 			.child(bot(
 				"face",
 				look::bot_shape(shape),
