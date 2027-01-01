@@ -124,6 +124,10 @@ impl FileTree {
 		}
 		self.files = files;
 		self.list(cx);
+		// The name may have been written before there was anything to look in.
+		if self.at.is_none() && !self.query(cx).is_empty() && !self.rows.is_empty() {
+			self.at = Some(0);
+		}
 	}
 
 	fn known(&self) -> Option<&Arc<CodeFiles>> {

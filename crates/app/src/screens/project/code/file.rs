@@ -116,10 +116,12 @@ impl FileView {
 		&self.path
 	}
 
+	#[cfg(feature = "sample")]
 	pub fn has_lines(&self) -> bool {
 		matches!(self.shown, Shown::Lines)
 	}
 
+	#[cfg(feature = "sample")]
 	pub fn code(&self) -> &Entity<CodeView> {
 		&self.code
 	}
@@ -200,7 +202,7 @@ impl FileView {
 /// How it is read.
 impl FileView {
 	/// The ways there are to read this file.
-	fn modes(&self, cx: &App) -> Vec<FileMode> {
+	pub fn modes(&self, cx: &App) -> Vec<FileMode> {
 		let files = self.state.read(cx).code(self.of);
 		let has_git = files
 			.and_then(|code| code.read_files())
@@ -420,9 +422,12 @@ impl FileView {
 	fn chosen_lines(&self, cx: &App) -> Option<Range<usize>> {
 		let code = self.code.read(cx);
 		let rows = code.selected_rows()?;
-		let first = self.file.as_ref()?.lines().get(rows.start)?;
-		let is_whole = code.selected_text().len() >= first.text.len() && !first.text.is_empty();
-		(rows.len() > 1 || is_whole).then_some(rows)
+		// What is in many lines is not put together only to see how long it is.
+		if rows.len() > 1 {
+			return Some(rows);
+		}
+		let line = &self.file.as_ref()?.lines().get(rows.start)?.text;
+		(!line.is_empty() && code.selected_text().len() >= line.len()).then_some(rows)
 	}
 
 	fn close_ask(&mut self, cx: &mut Context<Self>) {
@@ -433,6 +438,7 @@ impl FileView {
 	}
 
 	/// Writes in the box under the chosen lines, if it is open.
+	#[cfg(feature = "sample")]
 	pub fn write(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(ask) = &self.ask {
 			ask.field

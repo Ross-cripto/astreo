@@ -5,6 +5,8 @@ mod diff;
 mod file;
 mod history;
 mod picture;
+#[cfg(all(test, feature = "sample"))]
+mod tests;
 mod tree;
 
 use std::sync::Arc;
@@ -76,6 +78,8 @@ pub struct CodeScreen {
 	/// Whether a first file was looked for.
 	has_started: bool,
 	tabs: ScrollHandle,
+	/// How many buttons are beside the tabs: with more of them, the tabs have less room.
+	modes: usize,
 	left: FocusHandle,
 	_subscriptions: Vec<Subscription>,
 }
@@ -147,6 +151,7 @@ impl CodeScreen {
 			reads: 0,
 			has_started: false,
 			tabs: ScrollHandle::new(),
+			modes: 0,
 			left,
 			_subscriptions: subscriptions,
 		};
@@ -225,7 +230,15 @@ impl CodeScreen {
 			this.history.update(cx, |list, cx| list.show(commit, cx));
 			this.commit.update(cx, |view, cx| view.show(commit, cx));
 		});
-		cx.observe(&view, |_, _, cx| cx.notify()).detach();
+		cx.observe(&view, |this, view, cx| {
+			let modes = view.read(cx).modes(cx).len();
+			if this.file() == Some(&view) && this.modes != modes {
+				this.modes = modes;
+				this.tabs.scroll_to_item(this.active);
+			}
+			cx.notify();
+		})
+		.detach();
 		self.open.push(Open {
 			view,
 			by_itself: false,
@@ -242,6 +255,7 @@ impl CodeScreen {
 		let view = self.open[at].view.read(cx);
 		view.refresh(cx);
 		let path = view.path().to_owned();
+		self.modes = view.modes(cx).len();
 		self.tree.update(cx, |tree, cx| tree.show(Some(path), cx));
 		self.tabs.scroll_to_item(at);
 		cx.notify();
@@ -275,11 +289,13 @@ impl CodeScreen {
 		Some(&self.open.get(self.active)?.view)
 	}
 
+	#[cfg(feature = "sample")]
 	pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.show_side(Side::History, window, cx);
 	}
 
 	/// The commit in sight.
+	#[cfg(feature = "sample")]
 	pub fn commit(&self) -> &Entity<CommitView> {
 		&self.commit
 	}
@@ -440,7 +456,7 @@ impl CodeScreen {
 				}
 			})
 			.child(icon(IconName::File).size(13.).color(color))
-			.child(name.to_owned())
+			.child(div().max_w(px(240.)).truncate().child(name.to_owned()))
 			.children(folder)
 			.children(close)
 			.on_click(cx.listener(move |this, _, _, cx| this.go_to(at, cx)))

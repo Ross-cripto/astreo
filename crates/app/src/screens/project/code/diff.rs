@@ -124,6 +124,14 @@ impl DiffView {
 		let this = cx.weak_entity();
 		let rows = self.rows.clone();
 		let can_open = !self.file.lines().is_empty();
+		let numbers = rows.iter().filter_map(|row| match row {
+			Row::Line(line) => Some(line.number as usize),
+			Row::Fold { .. } => None,
+		});
+		let highest = numbers.max().unwrap_or(0);
+		for view in self.views() {
+			view.update(cx, |view, cx| view.set_highest(highest, cx));
+		}
 		if !self.in_two {
 			let folds: Vec<_> = (0..rows.len()).filter(|row| is_fold(&rows[*row])).collect();
 			self.one.update(cx, |view, cx| {

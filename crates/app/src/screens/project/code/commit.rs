@@ -107,6 +107,12 @@ impl CommitView {
 		}
 	}
 
+	/// What the commit in sight is called.
+	#[cfg(all(test, feature = "sample"))]
+	pub fn title(&self) -> Option<String> {
+		Some(self.signed.as_ref()?.commit.summary.clone())
+	}
+
 	fn tell(&self, command: CodeCommand, cx: &App) {
 		self.state.read(cx).send(Command::Code(self.of, command));
 	}
@@ -308,9 +314,9 @@ impl CommitView {
 			.unwrap_or(&file.path)
 			.to_owned();
 		let path = file.path.clone();
-		// A file that is not text has no lines to count.
-		let counted = file.added.or(file.removed).is_some();
+		// A file that is not text, or that was only moved, has no lines to count.
 		let (added, removed) = (file.added.unwrap_or(0), file.removed.unwrap_or(0));
+		let counted = added + removed > 0;
 		div()
 			.id(("file", at))
 			.role(Role::Tab)
@@ -334,7 +340,7 @@ impl CommitView {
 						.focus_visible(move |style| style.bg(over))
 				}
 			})
-			.child(name)
+			.child(div().max_w(px(240.)).truncate().child(name))
 			.when(counted, |tab| {
 				tab.child(counts(added as usize, removed as usize, cx))
 			})

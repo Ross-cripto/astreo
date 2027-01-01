@@ -90,7 +90,8 @@ impl HistoryList {
 		let was = self.known().map(|history| history.branch.clone());
 		self.history = history;
 		self.asked_with = 0;
-		if was != self.known().map(|history| history.branch.clone()) {
+		let now = self.known().map(|history| history.branch.clone());
+		if was.is_some() && was != now {
 			self.current = None;
 			self.items.clear();
 			self.list.reset(0);
