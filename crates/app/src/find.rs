@@ -188,30 +188,16 @@ impl Turn {
 		let mut found: Vec<Vec<Candidate<T>>> = Vec::new();
 		found.resize_with(groups.unwrap_or(0), Vec::new);
 		for place in &question.shelves {
-			for (index, entry) in place.shelf.entries.iter().enumerate() {
-				if index % STRETCH == 0 && self.is_over() {
-					return None;
-				}
-				let Some((score, by_name)) = words.score(entry, &mut matcher) else {
-					continue;
-				};
-				let recent = question.recent.of(entry.key, question.now);
-				if words.0.is_empty() && recent == 0. {
-					continue;
-				}
-				found[place.group].push(Candidate {
-					entry,
-					by_name,
-					score,
-					value: score + place.pull + RECENT * recent,
-				});
+			self.look(question, place, false, &words, &mut matcher, &mut found)?;
+		}
+		// When the letters are in some name, those that only have them in their folder are noise.
+		let has_names: Vec<bool> = found.iter().map(|all| !all.is_empty()).collect();
+		for place in &question.shelves {
+			if !has_names[place.group] && !words.0.is_empty() {
+				self.look(question, place, true, &words, &mut matcher, &mut found)?;
 			}
 		}
 		let groups = found.into_iter().map(|mut all| {
-			// When the letters are in some name, those that only have them in their folder are noise.
-			if all.iter().any(|it| it.by_name) {
-				all.retain(|it| it.by_name);
-			}
 			let total = all.len();
 			let best = question.most.min(total);
 			if best < total {
@@ -234,11 +220,40 @@ impl Turn {
 		let groups = groups.collect();
 		(!self.is_over()).then_some(groups)
 	}
+
+	/// Goes through a shelf, for what has the words in its name or for what has them `elsewhere`.
+	fn look<'a, T>(
+		&self,
+		question: &Question<T>,
+		place: &'a Place<T>,
+		elsewhere: bool,
+		words: &Words,
+		matcher: &mut Matcher,
+		found: &mut [Vec<Candidate<'a, T>>],
+	) -> Option<()> {
+		for (index, entry) in place.shelf.entries.iter().enumerate() {
+			if index % STRETCH == 0 && self.is_over() {
+				return None;
+			}
+			let Some(score) = words.score(entry, elsewhere, matcher) else {
+				continue;
+			};
+			let recent = question.recent.of(entry.key, question.now);
+			if words.0.is_empty() && recent == 0. {
+				continue;
+			}
+			found[place.group].push(Candidate {
+				entry,
+				score,
+				value: score + place.pull + RECENT * recent,
+			});
+		}
+		Some(())
+	}
 }
 
 struct Candidate<'a, T> {
 	entry: &'a Entry<T>,
-	by_name: bool,
 	score: f32,
 	value: f32,
 }
@@ -254,7 +269,42 @@ impl<T> Candidate<'_, T> {
 }
 
 /// What the person wrote, word by word: all have to be there, in any order.
-struct Words(Vec<(Atom, f32)>);
+struct Words(Vec<Word>);
+
+struct Word {
+	/// Its letters can be apart in a name.
+	name: Scale,
+	/// In a folder they are together, because in a long path any few letters are somewhere.
+	more: Scale,
+}
+
+/// A match, next to what the same letters would get.
+struct Scale {
+	atom: Atom,
+	perfect: f32,
+}
+
+impl Scale {
+	fn new(word: &str, kind: AtomKind, matcher: &mut Matcher) -> Self {
+		let atom = Atom::new(
+			word,
+			CaseMatching::Ignore,
+			Normalization::Smart,
+			kind,
+			false,
+		);
+		let perfect = atom.score(Utf32String::from(word).slice(..), matcher);
+		Self {
+			atom,
+			perfect: f32::from(perfect.unwrap_or(1)),
+		}
+	}
+
+	fn of(&self, text: Utf32Str, matcher: &mut Matcher) -> Option<f32> {
+		let score = f32::from(self.atom.score(text, matcher)?) / self.perfect;
+		(score >= LEAST).then_some(score)
+	}
+}
 
 impl Words {
 	fn new(text: &str) -> Self {
@@ -264,47 +314,54 @@ impl Words {
 			.map(|(_, letter)| chars::normalize(letter))
 			.collect();
 		let words = text.split_whitespace().map(|word| {
-			let atom = Atom::new(
-				word,
-				CaseMatching::Ignore,
-				Normalization::Smart,
-				AtomKind::Fuzzy,
-				false,
-			);
-			let perfect = atom.score(Utf32String::from(word).slice(..), &mut matcher);
-			(atom, f32::from(perfect.unwrap_or(1)))
+			let in_more = if word.contains('/') {
+				AtomKind::Fuzzy
+			} else {
+				AtomKind::Substring
+			};
+			Word {
+				name: Scale::new(word, AtomKind::Fuzzy, &mut matcher),
+				more: Scale::new(word, in_more, &mut matcher),
+			}
 		});
 		Self(words.collect())
 	}
 
-	/// How well it matches, and whether some of the letters are in its name.
-	fn score<T>(&self, entry: &Entry<T>, matcher: &mut Matcher) -> Option<(f32, bool)> {
+	/// How well it matches. Some word has to be in its name, or none if they are `elsewhere`.
+	fn score<T>(&self, entry: &Entry<T>, elsewhere: bool, matcher: &mut Matcher) -> Option<f32> {
 		const IN_MORE: f32 = 0.6;
 		if self.0.is_empty() {
-			return Some((0., true));
+			return Some(0.);
 		}
-		let (mut sum, mut by_name) = (0., false);
-		for (atom, perfect) in &self.0 {
-			let mut score = |text: Utf32Str| {
-				let score = f32::from(atom.score(text, matcher)?) / perfect;
-				(score >= LEAST).then_some(score)
-			};
-			sum += match score(entry.name.slice(..)) {
-				Some(score) => {
-					by_name = true;
-					score
+		let name = entry.name.slice(..);
+		let (mut sum, mut missing) = (0., 0);
+		for word in &self.0 {
+			match word.name.of(name, matcher) {
+				Some(score) => sum += score,
+				None => missing += 1,
+			}
+		}
+		if missing == self.0.len() && !elsewhere {
+			return None;
+		}
+		if missing > 0 {
+			for word in &self.0 {
+				if word.name.of(name, matcher).is_none() {
+					sum += word.more.of(entry.more.slice(..), matcher)? * IN_MORE;
 				}
-				None => score(entry.more.slice(..))? * IN_MORE,
-			};
+			}
 		}
 		// A letter further from the start is not worth more than having been used yesterday.
-		let score = (sum / self.0.len() as f32 * 20.).round() / 20.;
-		Some((score, by_name))
+		Some((sum / self.0.len() as f32 * 20.).round() / 20.)
 	}
 
 	fn marks(&self, name: &Utf32String, matcher: &mut Matcher) -> Vec<Range<usize>> {
 		let mut places = Vec::new();
-		for (atom, perfect) in &self.0 {
+		for Word {
+			name: Scale { atom, perfect },
+			..
+		} in &self.0
+		{
 			let before = places.len();
 			let score = atom.indices(name.slice(..), matcher, &mut places);
 			if score.is_none_or(|score| f32::from(score) / perfect < LEAST) {
@@ -359,4 +416,173 @@ fn hash(key: &str) -> u64 {
 	let mut hasher = DefaultHasher::new();
 	key.hash(&mut hasher);
 	hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::{Duration, Instant};
+
+	use super::*;
+
+	fn shelf<'a>(names: impl IntoIterator<Item = &'a str>) -> Shelf<String> {
+		let mut shelf = Shelf::default();
+		for path in names {
+			let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+			let label = Label {
+				name,
+				more: if folder.is_empty() { "" } else { path },
+				key: path,
+				rank: name.len() as u32,
+			};
+			shelf.add(label, path.to_owned());
+		}
+		shelf
+	}
+
+	fn question(shelf: Shelf<String>, text: &str) -> Question<String> {
+		let place = Place {
+			shelf: Arc::new(shelf),
+			group: 0,
+			pull: 0.,
+		};
+		Question {
+			shelves: vec![place],
+			text: text.into(),
+			recent: Arc::default(),
+			now: SystemTime::now(),
+			most: 100,
+		}
+	}
+
+	fn found(question: &Question<String>) -> Vec<String> {
+		let groups = Finder::default().turn().find(question).unwrap();
+		groups[0].hits.iter().map(|hit| hit.thing.clone()).collect()
+	}
+
+	#[test]
+	fn the_closest_name_goes_first() {
+		let names = [
+			"src/app/recipe_photo.rs",
+			"src/photo/mod.rs",
+			"src/Photo.tsx",
+			"docs/telephone.md",
+			"src/main.rs",
+		];
+		let all = found(&question(shelf(names), "photo"));
+		assert_eq!(all, ["src/Photo.tsx", "src/app/recipe_photo.rs"]);
+		// With no name like it, its folder counts.
+		let all = found(&question(
+			shelf(["src/photo/mod.rs", "src/main.rs"]),
+			"photo",
+		));
+		assert_eq!(all, ["src/photo/mod.rs"]);
+		// A few letters are somewhere in any long path, so there they have to be together.
+		let path = ["src/app/recipes/list/main.rs"];
+		assert!(found(&question(shelf(path), "photo")).is_empty());
+		assert!(found(&question(shelf(path), "rcps")).is_empty());
+		assert_eq!(found(&question(shelf(path), "app/list")), path);
+		// Each word can be in a place of its own.
+		let all = found(&question(shelf(names), "photo mod"));
+		assert_eq!(all, ["src/photo/mod.rs"]);
+	}
+
+	#[test]
+	fn what_was_used_lately_goes_before_what_matches_as_well() {
+		let names = ["a/list.rs", "b/list.rs", "c/listing_of_all.rs"];
+		let mut asked = question(shelf(names), "list");
+		assert_eq!(found(&asked)[0], "a/list.rs");
+		let yesterday = asked.now - Duration::from_secs(24 * 60 * 60);
+		let lately = Lately::from_iter([("b/list.rs".to_owned(), yesterday)]);
+		asked.recent = Arc::new(Recent::new(&lately));
+		assert_eq!(
+			found(&asked),
+			["b/list.rs", "a/list.rs", "c/listing_of_all.rs"]
+		);
+		// With nothing written there is only what was used.
+		asked.text = "  ".into();
+		assert_eq!(found(&asked), ["b/list.rs"]);
+	}
+
+	#[test]
+	fn accents_do_not_matter_and_marks_fall_on_whole_letters() {
+		// The second is written as macOS does, with the accent apart.
+		let names = ["Día de la canción", "Cancio\u{301}n", "Nada"];
+		for text in ["cancion", "canción", "cancio\u{301}n", "CANCIÓN"] {
+			let asked = question(shelf(names), text);
+			let groups = Finder::default().turn().find(&asked).unwrap();
+			assert_eq!(groups[0].total, 2, "{text}");
+			for hit in &groups[0].hits {
+				let marks = bytes_of(&hit.thing, &hit.marks);
+				let marked: String = marks.iter().map(|mark| &hit.thing[mark.clone()]).collect();
+				assert_eq!(marked.to_lowercase().chars().next(), Some('c'));
+				assert!(hit.thing.ends_with(&marked), "{text}: {marked}");
+			}
+		}
+	}
+
+	#[test]
+	fn a_newer_question_ends_the_others() {
+		let finder = Finder::default();
+		let asked = question(shelf(["list.rs"]), "list");
+		let (older, newer) = (finder.turn(), finder.turn());
+		assert!(older.find(&asked).is_none());
+		assert!(newer.find(&asked).is_some());
+	}
+
+	/// Run it with `--release --nocapture --ignored`.
+	#[test]
+	#[ignore = "it measures"]
+	fn measure() {
+		let parts = [
+			"src", "recipe", "Photo", "button", "list", "server", "models", "print",
+		];
+		let name = |index: usize| {
+			let of = |by: usize| parts[index / by % parts.len()];
+			format!(
+				"{}/{}/{}/{}{}{index}.tsx",
+				of(512),
+				of(64),
+				of(8),
+				of(1),
+				of(40)
+			)
+		};
+		let files: Vec<String> = (0..50_000).map(name).collect();
+		let tasks: Vec<String> = (0..2_000)
+			.map(|index| {
+				format!(
+					"{} the {} of {index}",
+					parts[index % 8],
+					parts[index / 8 % 8]
+				)
+			})
+			.collect();
+		let mut asked = question(shelf(files.iter().map(|it| &**it)), "");
+		asked.shelves.push(Place {
+			shelf: Arc::new(shelf(tasks.iter().map(|it| &**it))),
+			group: 1,
+			pull: 0.,
+		});
+		for text in [
+			"r",
+			"re",
+			"rec",
+			"reci",
+			"recipe",
+			"recipe ph",
+			"rcphbt",
+			"zzzz",
+		] {
+			asked.text = text.into();
+			let mut times: Vec<_> = (0..20)
+				.map(|_| {
+					let start = Instant::now();
+					let groups = Finder::default().turn().find(&asked).unwrap();
+					(start.elapsed(), groups[0].total + groups[1].total)
+				})
+				.collect();
+			times.sort();
+			println!("{text:>10}: {:.1?}, {} found", times[10].0, times[10].1);
+		}
+	}
 }
