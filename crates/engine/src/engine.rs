@@ -14,6 +14,7 @@ use crate::{
 	TaskState, World, Writer,
 	agent::Mode,
 	board::BoardState,
+	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
 	desk::Places,
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	store::{Ids, Store},
@@ -105,6 +106,8 @@ pub enum Command {
 	/// Open an agent's own page to sign in, because the person asked for it.
 	SignIn(Agent),
 	StopSigningIn(Agent),
+	/// Look at the code of a project or of a task.
+	Code(CodeOf, CodeCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -118,6 +121,7 @@ pub enum Update {
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Writers(Arc<Vec<Writer>>),
+	Code(CodeOf, CodeUpdate),
 	Failed(Failure),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
@@ -166,6 +170,7 @@ impl Engine {
 			settings,
 			ids,
 			places,
+			browsing: Browsing::default(),
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
@@ -207,6 +212,9 @@ pub struct Data {
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	pub agents: Agents,
 	pub board: BoardData,
+	/// Code that is drawn and in no disk.
+	#[cfg(feature = "sample")]
+	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -217,6 +225,7 @@ pub(crate) struct State {
 	pub(crate) settings: Settings,
 	pub(crate) ids: Ids,
 	pub(crate) places: Places,
+	pub(crate) browsing: Browsing,
 	updates: Sender<Update>,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
@@ -362,6 +371,7 @@ impl State {
 			Command::FindWriters => self.find_writers(),
 			Command::SignIn(agent) => self.sign_in(agent),
 			Command::StopSigningIn(agent) => self.stop_signing_in(agent),
+			Command::Code(of, command) => self.browse(of, command),
 		}
 	}
 

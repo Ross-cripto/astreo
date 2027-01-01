@@ -15,14 +15,14 @@ const NEAR: usize = 40;
 
 /// The text of a file and where its lines are.
 #[derive(Default)]
-pub(super) struct Text {
-	pub(super) text: String,
+pub(crate) struct Text {
+	pub(crate) text: String,
 	/// Where each line starts, and the end of the last one.
 	starts: Vec<usize>,
 }
 
 impl Text {
-	pub(super) fn new(text: String) -> Self {
+	pub(crate) fn new(text: String) -> Self {
 		let mut starts = vec![0];
 		starts.extend(text.split_inclusive('\n').scan(0, |at, line| {
 			*at += line.len();
@@ -31,7 +31,7 @@ impl Text {
 		Self { text, starts }
 	}
 
-	pub(super) fn lines(&self) -> usize {
+	pub(crate) fn lines(&self) -> usize {
 		self.starts.len().saturating_sub(1)
 	}
 
@@ -48,15 +48,15 @@ impl Text {
 
 /// A file as it is at one side of a change.
 #[derive(Default)]
-pub(super) struct Side {
-	pub(super) text: Text,
-	pub(super) syntax: Option<Syntax>,
+pub(crate) struct Side {
+	pub(crate) text: Text,
+	pub(crate) syntax: Option<Syntax>,
 }
 
-pub(super) struct Comparison {
-	pub(super) rows: Vec<Row>,
-	pub(super) added: usize,
-	pub(super) removed: usize,
+pub(crate) struct Comparison {
+	pub(crate) rows: Vec<Row>,
+	pub(crate) added: usize,
+	pub(crate) removed: usize,
 }
 
 enum Item {
@@ -67,7 +67,7 @@ enum Item {
 }
 
 /// The lines around each change are shown, and those of `open`, by their number in the old text.
-pub(super) fn compare(old: &Side, new: &Side, open: &[Range<usize>]) -> Comparison {
+pub(crate) fn compare(old: &Side, new: &Side, open: &[Range<usize>]) -> Comparison {
 	let items = items(&old.text, &new.text, open);
 	let mut of_old = Colours::new(
 		old,

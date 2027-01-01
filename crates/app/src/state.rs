@@ -9,9 +9,12 @@ use std::{
 use astreo_engine::{
 	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
 	Settings, Task, TaskId, Update, Welcome, World, Writer,
+	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
+
+use crate::known_code::KnownCode;
 
 /// The one place the views read from. A view subscribes to it and redraws only for the
 /// [`Changed`] that touches what it shows.
@@ -23,6 +26,7 @@ pub struct AppState {
 	summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
+	code: HashMap<CodeOf, KnownCode>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
@@ -125,6 +129,8 @@ pub enum Changed {
 	TasksPage(ProjectId),
 	/// Its agent is not as it was.
 	Desk(TaskId),
+	/// Some code that someone looks at, or its history.
+	Code(CodeOf),
 	Settings,
 	Agents,
 	Board,
@@ -168,6 +174,7 @@ impl AppState {
 			summaries: HashMap::new(),
 			tasks_pages: HashMap::new(),
 			desks: HashMap::new(),
+			code: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
@@ -210,6 +217,11 @@ impl AppState {
 			Update::Desk(task, desk) => {
 				self.desks.insert(task, desk);
 				cx.emit(Changed::Desk(task));
+			}
+
+			Update::Code(of, update) => {
+				self.code.entry(of).or_default().apply(update);
+				cx.emit(Changed::Code(of));
 			}
 			Update::Settings(settings) => {
 				self.settings = settings;
@@ -268,6 +280,17 @@ impl AppState {
 
 	pub fn tasks_page(&self, project: ProjectId) -> Arc<TasksPage> {
 		self.tasks_pages.get(&project).cloned().unwrap_or_default()
+	}
+
+	/// The last that was told of some code, if anything was.
+	pub fn code(&self, of: CodeOf) -> Option<&KnownCode> {
+		self.code.get(&of)
+	}
+
+	/// Nobody looks at some code any more.
+	pub fn close_code(&mut self, of: CodeOf) {
+		self.code.remove(&of);
+		self.send(Command::Code(of, CodeCommand::Close));
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {

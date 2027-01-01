@@ -3,6 +3,7 @@
 pub mod agents;
 mod audit;
 mod board;
+mod browse;
 mod english;
 mod harness;
 mod plan;
@@ -16,6 +17,7 @@ mod welcome;
 
 pub use audit::{audit, facts};
 pub use board::empty_board;
+pub use browse::DrawnCode;
 pub use english::in_english;
 pub use harness::harness;
 pub use plan::plan;
@@ -62,6 +64,7 @@ pub fn data(now: SystemTime) -> Data {
 		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
 		agents: agents::sample(now),
 		board: Default::default(),
+		code: browse::code(now),
 	};
 	board::add(&mut data, now);
 	data

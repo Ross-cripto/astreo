@@ -8,6 +8,7 @@ mod blocked;
 #[cfg(feature = "sample")]
 pub mod boards;
 mod chrome;
+mod known_code;
 mod look;
 mod marks;
 mod screens;

@@ -14,7 +14,10 @@ use crate::{
 	AppState, Changed, Screen,
 	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
 	screens::{
-		self, bots::sidebar::BotsSidebar, project::tasks::ProjectTasksScreen, task::TaskScreen,
+		self,
+		bots::sidebar::BotsSidebar,
+		project::{code::CodeScreen, tasks::ProjectTasksScreen},
+		task::TaskScreen,
 		welcome::WelcomeScreen,
 	},
 	sidebar::Sidebar,
@@ -125,6 +128,9 @@ impl Workspace {
 			Screen::Project(_, ProjectPage::Tasks) => self
 				.screen::<ProjectTasksScreen>(screen)
 				.map(|tasks| tasks.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Code) => self
+				.screen::<CodeScreen>(screen)
+				.map(|code| code.focus_handle(cx)),
 			Screen::Welcome => self.welcome().map(|welcome| welcome.focus_handle(cx)),
 			_ => None,
 		};
