@@ -399,7 +399,6 @@ impl State {
 			self.load_board();
 			self.tell_drafts();
 			self.load_pulls();
-			self.put_old_away();
 		}
 		self.start_bots();
 		// It is let go at the end, after the database.
@@ -596,10 +595,6 @@ impl State {
 			self.refresh_page();
 			self.follow_pull(id);
 		}
-	}
-
-	pub(crate) fn closing_task(&self) -> Option<&Task> {
-		self.closed.as_ref().map(|closed| &*closed.task)
 	}
 
 	/// The closed task of a project that is gone has nowhere to come back to.

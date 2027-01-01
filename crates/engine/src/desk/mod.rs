@@ -14,7 +14,7 @@ mod tests;
 
 use std::{
 	collections::HashMap,
-	fs, io, mem,
+	io, mem,
 	path::{Path, PathBuf},
 	process::Command,
 	sync::Arc,
@@ -102,9 +102,6 @@ pub(crate) struct Kept {
 	/// What was answered with no agent at work, until one has it.
 	answers: Vec<(QuestionId, String)>,
 }
-
-/// How long the folder of a closed task stays, for who wants it back soon.
-const KEPT_CLOSED: Duration = Duration::from_secs(3 * 24 * 3600);
 
 /// The places of the tasks that were opened, or had something said to them.
 #[derive(Default)]
@@ -1014,34 +1011,6 @@ impl State {
 		if !is_same_kind {
 			self.start_waiting();
 		}
-	}
-
-	/// Deletes the folders of the tasks that were closed days ago, which can be large. What they had
-	/// comes back if the task does.
-	pub(crate) fn put_old_away(&self) {
-		let (Some(store), Some(tools)) = (&self.store, &self.places.tools) else {
-			return;
-		};
-		let closed = match store.closed_places(SystemTime::now() - KEPT_CLOSED) {
-			Ok(closed) => closed,
-			Err(error) => return self.tell(Update::Failed(error.into())),
-		};
-		let data = tools.data.clone();
-		let put_away = move || {
-			for (task, project, kept) in closed {
-				let folders = Folders::new(data.clone(), task);
-				let away = match kept.copy.filter(|copy| copy.root.is_dir()) {
-					Some(copy) => Repository::open(&project, &folders.copies)
-						.and_then(|repository| repository.put_away(&copy)),
-					None => Ok(()),
-				};
-				// What can't be put away stays as it is, for another day.
-				if away.is_ok() {
-					_ = fs::remove_dir_all(&folders.private);
-				}
-			}
-		};
-		self.work("old copies", put_away, |_, ()| {});
 	}
 
 	/// Nothing runs when Astreo opens, whatever it was doing when it closed.

@@ -658,8 +658,10 @@ impl<P: TerminalPicture> Render for TerminalView<P> {
 						let width = f32::from(bounds.size.width) - 2. * PADDING_X;
 						let height = f32::from(bounds.size.height) - 2. * PADDING_Y;
 						let grid = Grid {
-							origin: window.pixel_snap_point(
-								bounds.origin + point(px(PADDING_X), px(PADDING_Y)),
+							// Only the lines: letters go at any fraction of a pixel.
+							origin: point(
+								window.text_left(bounds) + px(PADDING_X),
+								window.pixel_snap_point(bounds.origin).y + px(PADDING_Y),
 							),
 							cell,
 							line,
@@ -829,7 +831,7 @@ impl Painter {
 		);
 		let mut bounds = self.grid.cell_bounds(cursor.column, cursor.row, 1);
 		bounds.size.width = line.width;
-		window.paint_quad(fill(bounds, self.theme.pane));
+		window.paint_quad(fill(window.pixel_snap_bounds(bounds), self.theme.pane));
 		let mut origin = bounds.origin;
 		origin.y +=
 			baseline - ((px(self.grid.line) - line.ascent - line.descent) / 2. + line.ascent);
