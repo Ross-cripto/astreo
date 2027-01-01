@@ -631,7 +631,7 @@ impl Preview {
 				)
 			}
 			WebStage::Failed(trouble) => {
-				let (what, detail) = text::say(trouble, cx);
+				let (what, detail) = text::say(trouble, self.state.read(cx).now, cx);
 				let detail = detail.map(|detail| {
 					div()
 						.mt(px(6.))

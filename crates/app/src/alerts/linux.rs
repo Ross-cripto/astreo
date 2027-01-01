@@ -15,7 +15,7 @@ use gpui::{
 	point, px, size,
 };
 
-use super::{Alerts, card};
+use super::{Alerts, Place, card};
 use crate::{
 	state::{AppState, Screen},
 	text,
@@ -39,7 +39,7 @@ pub fn init(alerts: WeakEntity<Alerts>, cx: &mut App) {
 				let state = alerts.state.read(cx);
 				let Some(alert) = state.inbox.alerts.iter().find(|it| it.serial == serial) else {
 					// The one that says several waited.
-					return alerts.open(Screen::Board, cx);
+					return alerts.open(Place::Screen(Screen::Board), cx);
 				};
 				let chosen = response
 					.action_id
@@ -62,12 +62,9 @@ pub fn init(alerts: WeakEntity<Alerts>, cx: &mut App) {
 					state.send(Command::Notice(NoticeCommand::Dismiss(serial)));
 					return;
 				}
-				let screen = match alert.about {
-					About::Task(task) => Screen::Task(task),
-					About::Bot(bot) => Screen::Bot(bot),
-				};
+				let place = alert.about.into();
 				state.send(Command::Notice(NoticeCommand::Dismiss(serial)));
-				alerts.open(screen, cx);
+				alerts.open(place, cx);
 			})
 			.ok();
 	});

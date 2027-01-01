@@ -27,6 +27,7 @@ use crate::{
 	reach::{self, AtHand, Beside, ProjectFile},
 	store::{Ids, Store},
 	terminal::{Session, TerminalCommand},
+	usage::{AccountUse, Accounts, Usage},
 	web::{Web, WebCommand, Webs},
 	welcome::Writers,
 };
@@ -146,6 +147,8 @@ pub enum Command {
 	},
 	/// Send the tasks of a project with their pull requests, and again when something of it changes.
 	OpenTasks(ProjectId),
+	/// Send what was spent in all, and again each time something else is.
+	OpenUsage(Period),
 	Agents(AgentRequest),
 	Board(BoardCommand),
 	/// Something to look for, or to bring into a message.
@@ -228,6 +231,9 @@ pub enum Update {
 	Available(Arc<[Available]>),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
+	Usage(Arc<Usage>),
+	/// The accounts whose agent has said how much of its plan is used.
+	Accounts(Arc<[AccountUse]>),
 	Harnesses(Arc<Harnesses>),
 	/// The conversation where the harness of a project is made.
 	HarnessTalk(ProjectId, Arc<Conversation>),
@@ -296,6 +302,7 @@ impl Engine {
 			writers: Writers::default(),
 			pulls: Pulls::default(),
 			ringer: Ringer::default(),
+			accounts: Accounts::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -350,6 +357,8 @@ pub struct Data {
 	pub computer: Arc<Computer>,
 	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
+	pub usage: HashMap<Period, Arc<Usage>>,
+	pub accounts: Arc<[AccountUse]>,
 	pub agents: Agents,
 	pub board: BoardData,
 	/// The files of each project and of the copy of each task, since somebody looked for one.
@@ -392,6 +401,7 @@ pub(crate) struct State {
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
 	pub(crate) ringer: Ringer,
+	pub(crate) accounts: Accounts,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -424,11 +434,12 @@ impl State {
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
-		// What waits already is not news.
-		self.tell_notices();
 		if *self.data.computer != Computer::default() {
 			self.tell_computer();
 		}
+		self.load_accounts();
+		// What waits already is not news.
+		self.tell_notices();
 		if self.store.is_some() {
 			self.tell_place();
 			self.check_folders();
@@ -548,6 +559,7 @@ impl State {
 				let photo = self.settings.photo.clone();
 				self.set_settings(Settings { photo, ..settings });
 				self.start_waiting();
+				self.settle_accounts(SystemTime::now());
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
 			Command::LookAtComputer => self.look_at_computer(),
@@ -563,6 +575,7 @@ impl State {
 			Command::OpenSummary { project, period } => self.open_summary(project, period),
 			Command::OpenTasks(project) => self.open_tasks(project),
 			Command::Bot(command) => self.handle_bots(command),
+			Command::OpenUsage(period) => self.open_usage(period),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::Reach(asked) => self.reach(asked),

@@ -20,6 +20,7 @@ mod review;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod usage;
 mod web;
 mod welcome;
 
@@ -39,14 +40,14 @@ pub use project_tasks::{pull_request, tasks_page};
 pub use reach::{calling, looking_for};
 pub use review::{BIZUM, note, review, review_of};
 pub use settings::{computer, settings};
-pub use web::{flights, payment, pointed, web, web_at, web_over_another};
-pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
-
 use std::{
 	collections::HashMap,
 	sync::Arc,
 	time::{Duration, SystemTime},
 };
+pub use web::{flights, payment, pointed, web, web_at, web_over_another};
+
+use usage::{accounts, usage};
 
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Changes, CodeLine, Context, Conversation, Data, Entry,
@@ -54,6 +55,8 @@ use crate::{
 	Ready, Row, Step, Task, TaskId, TaskState, Work, World, project::Period,
 };
 
+pub use usage::{all_at_work, nothing_spent};
+pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 /// The task open in most screens.
 pub const PDF: TaskId = TaskId(1);
 pub const AYUDANTE: BotId = BotId(1);
@@ -80,6 +83,8 @@ pub fn data(now: SystemTime) -> Data {
 			.into(),
 		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
 		reviews: review::reviews(now),
+		usage: usage(),
+		accounts: accounts(now),
 		agents: agents::sample(now),
 		harnesses: harnesses(now),
 		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness_talk()))]),

@@ -9,6 +9,7 @@
 mod home;
 mod search;
 mod terminals;
+mod usage;
 
 use std::{
 	cell::Cell,
@@ -91,6 +92,7 @@ pub fn all() -> Vec<Board> {
 		search::boards(),
 		terminals::boards(),
 		notices(),
+		usage::boards(),
 		welcome(),
 	]
 	.into_iter()

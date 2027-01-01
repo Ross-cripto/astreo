@@ -68,6 +68,7 @@ fn id(about: About) -> i64 {
 	match about {
 		About::Task(task) => task.0,
 		About::Bot(bot) => bot.0,
+		About::Account(_) => 0,
 	}
 }
 

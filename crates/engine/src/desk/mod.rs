@@ -6,6 +6,7 @@
 //! ever runs without its wall, which is only one and stays up until the task or Astreo is closed.
 
 mod bring;
+mod caps;
 mod facts;
 mod guard;
 mod shell;
@@ -30,11 +31,11 @@ use serde::{Deserialize, Serialize};
 use terminals::Held;
 
 use crate::{
-	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, StoreError,
-	Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
+	Agent, Cap, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository,
+	StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
-		Session, Spent, Start, Told, Trouble,
+		Quota, Session, Spent, Start, Told, Trouble,
 	},
 	audit::What,
 	board::places,
@@ -88,6 +89,8 @@ pub enum Halt {
 	Wall(WallError),
 	/// The system gave no terminal, or its program did not start.
 	Terminal(io::ErrorKind),
+	/// It, or its account, spent or failed as much as the person lets it.
+	Cap(Cap),
 }
 
 /// What a task has to remember to go on another day.
@@ -104,6 +107,12 @@ pub(crate) struct Kept {
 	unsent: usize,
 	/// What was answered with no agent at work, until one has it.
 	answers: Vec<(QuestionId, String)>,
+	/// What stopped it with something to go on with.
+	cap: Option<Cap>,
+	/// Its last turn was cut before its end.
+	unfinished: bool,
+	/// What it had spent when the person last let it go on past its cap.
+	tokens_from: u64,
 }
 
 /// The places of the tasks that were opened, or had something said to them.
@@ -166,6 +175,12 @@ pub(crate) struct Place {
 	stage: Stage,
 	/// What the agent has spent that is already noted in the task.
 	noted: Spent,
+	/// The tokens of the task since its first day.
+	spent: u64,
+	/// What its session last said of the account.
+	quota: Option<Quota>,
+	/// Why its session is on hold.
+	cap: Option<Cap>,
 	terminals: Vec<Held>,
 	waiting: Vec<Waiting>,
 	watch: Watch,
@@ -200,6 +215,10 @@ impl Place {
 	/// How its agent is right now.
 	pub(crate) fn desk(&self) -> &Desk {
 		&self.desk
+	}
+
+	fn spent_since(&self) -> u64 {
+		self.spent.saturating_sub(self.kept.tokens_from)
 	}
 
 	/// Leaves the place with nothing running. What is given ends it, and waits until it has ended: the
@@ -237,8 +256,10 @@ impl State {
 	fn place(&mut self, task: TaskId) -> Option<&mut Place> {
 		self.data.world.task(task)?;
 		if !self.places.of.contains_key(&task) {
-			let kept = match self.stored_place(task) {
-				Ok(kept) => kept,
+			let spent = (self.store.as_ref()).map_or(Ok(0), |store| store.tokens_of(task));
+			let stored = self.stored_place(task).and_then(|kept| Ok((kept, spent?)));
+			let (kept, spent) = match stored {
+				Ok(stored) => stored,
 				Err(error) => {
 					self.tell(Update::Failed(error.into()));
 					return None;
@@ -248,6 +269,7 @@ impl State {
 				mode: kept.mode,
 				model: kept.model.clone(),
 				unsent: kept.unsent,
+				halt: kept.cap.clone().map(Halt::Cap),
 				..Desk::default()
 			};
 			let place = Place {
@@ -256,6 +278,9 @@ impl State {
 				turn: 0,
 				stage: Stage::Off,
 				noted: Spent::default(),
+				spent,
+				quota: None,
+				cap: None,
 				terminals: Vec::new(),
 				waiting: Vec::new(),
 				watch: Watch::Off,
@@ -340,6 +365,7 @@ impl State {
 			attachments: Vec::new(),
 		});
 		self.expect_hand_ins(task);
+		self.lift_cap(task);
 		true
 	}
 
@@ -387,6 +413,7 @@ impl State {
 		};
 		session.answer(question, vec![text.to_owned()]);
 		self.expect_hand_ins(task);
+		self.lift_cap(task);
 		true
 	}
 
@@ -422,15 +449,25 @@ impl State {
 
 	/// Goes on after something that was in the way.
 	pub(crate) fn retry_agent(&mut self, task: TaskId) {
-		if let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) {
-			session.retry();
-		} else if self.load_conversation(task) {
-			self.start(task);
+		match self
+			.places
+			.of
+			.get(&task)
+			.map(|place| (&place.stage, &place.cap))
+		{
+			Some((Stage::On(_), Some(_))) => self.lift_cap(task),
+			Some((Stage::On(session), None)) => session.retry(),
+			_ => {
+				if self.load_conversation(task) {
+					self.start(task);
+				}
+			}
 		}
 	}
 
 	/// Goes on with the tasks that were waiting for the person to sign in.
 	pub(crate) fn start_signed_out(&mut self, agent: Agent) {
+		self.forget_account(agent);
 		let waiting = |place: &Place| {
 			matches!(
 				place.desk.now,
@@ -537,6 +574,10 @@ impl State {
 		if !matches!(place.stage, Stage::Off | Stage::Waiting) {
 			return;
 		}
+		if let Some(cap) = self.account_cap(task) {
+			return self.keep_from_starting(task, cap);
+		}
+		self.lift_cap(task);
 		// From here on it wants a place, and the first that wanted one has it.
 		let doing = String::new();
 		self.set_state(task, TaskState::Working { doing });
@@ -861,10 +902,12 @@ impl State {
 				conversation,
 				answered: place.kept.answers.clone(),
 				said,
+				unfinished: place.kept.unfinished,
 			},
 			move |live| back.apply(move |state| state.heard(task, turn, live)),
 		);
 		place.noted = Spent::default();
+		(place.quota, place.cap) = (None, None);
 		place.stage = Stage::On(session);
 	}
 
@@ -882,6 +925,7 @@ impl State {
 			return;
 		};
 		place.kept.session = live.session;
+		place.kept.unfinished = live.unfinished;
 		place.kept.mode = live.mode;
 		place.kept.model.clone_from(&live.model);
 		// What was answered goes first.
@@ -907,6 +951,7 @@ impl State {
 			desk.unsent = live.unsent;
 		});
 		let goes_on = self.read_hand_ins(task);
+		self.show_cap(task);
 		if self.set_ready(task) || is_new {
 			self.tell_conversation(task);
 		}
@@ -914,6 +959,7 @@ impl State {
 			self.follow_agent(task);
 		}
 		self.note_spent(task, live.spent);
+		self.keep_to_caps(task, live.quota, live.failing);
 	}
 
 	/// Notes what was spent since the last time: the tokens as they come, and the time with them or
@@ -930,6 +976,7 @@ impl State {
 		let worked = spent.worked.saturating_sub(place.noted.worked);
 		if tokens > 0 || (rests && !worked.is_zero()) {
 			place.noted = spent;
+			place.spent = place.spent.saturating_add(tokens);
 			self.record_use(task, tokens, worked);
 			if rests {
 				self.refresh_page();
@@ -1072,6 +1119,7 @@ impl State {
 				Some(AskKind::Plan { .. }) => Need::Plan,
 				_ => Need::Answer,
 			}),
+			Now::Idle { .. } | Now::Gone { .. } if desk.halt.is_some() => TaskState::Paused,
 			Now::Idle { trouble: Some(_) } | Now::Gone { trouble: Some(_) } => TaskState::Paused,
 			Now::Idle { trouble: None } | Now::Gone { trouble: None }
 				if desk.unsent == 0 && self.plan_waits(task) =>
@@ -1093,13 +1141,17 @@ impl State {
 	}
 
 	fn halt(&mut self, task: TaskId, halt: Halt) {
-		if let Some(place) = self.places.of.get_mut(&task) {
-			place.stage = Stage::Off;
-			place.turn = 0;
-		}
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		place.stage = Stage::Off;
+		place.turn = 0;
+		let unsent = place.kept.unsent;
 		self.show_desk(task, |desk| {
 			desk.now = Now::Gone { trouble: None };
 			desk.halt = Some(halt);
+			desk.waits = false;
+			desk.unsent = unsent;
 		});
 		self.set_state(task, TaskState::Paused);
 	}

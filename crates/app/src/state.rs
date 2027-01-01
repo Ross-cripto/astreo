@@ -8,9 +8,9 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, Available, Bases, Board, BotId, Changes, Command, Computer, Conversation, Desk, Engine,
-	Failure, GitError, Harnesses, Inbox, Place, Project, ProjectId, Pull, Review, Settings, Task,
-	TaskId, Update, Welcome, World, Writer,
+	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
+	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, Place, Project, ProjectId,
+	Pull, Review, Settings, Task, TaskId, Update, Usage, Welcome, World, Writer,
 	bots::{BotCommand, Face, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
@@ -58,6 +58,9 @@ pub struct AppState {
 	pub board: Arc<Board>,
 	/// Who can write the code. Empty until someone asks.
 	pub writers: Arc<Vec<Writer>>,
+	/// What is known of the account of each agent.
+	pub accounts: Arc<[AccountUse]>,
+	usages: HashMap<Period, Arc<Usage>>,
 	pub harnesses: Arc<Harnesses>,
 	/// What interrupts the person now.
 	pub inbox: Arc<Inbox>,
@@ -211,6 +214,8 @@ pub enum Changed {
 	Writers,
 	/// The guardrails of some project, or the conversation where they are made.
 	Harness,
+	/// What has been spent, or how an account is.
+	Usage,
 	/// A newer version is in place.
 	Release,
 	/// The person went somewhere else.
@@ -297,6 +302,8 @@ impl AppState {
 			agents: Arc::default(),
 			board: Arc::default(),
 			writers: Arc::default(),
+			accounts: Arc::default(),
+			usages: HashMap::new(),
 			harnesses: Arc::default(),
 			inbox: Arc::default(),
 			harness_talks: HashMap::new(),
@@ -427,6 +434,14 @@ impl AppState {
 			Update::Inbox(inbox) => {
 				self.inbox = inbox;
 				cx.emit(Changed::Inbox);
+			}
+			Update::Usage(usage) => {
+				self.usages.insert(usage.period, usage);
+				cx.emit(Changed::Usage);
+			}
+			Update::Accounts(accounts) => {
+				self.accounts = accounts;
+				cx.emit(Changed::Usage);
 			}
 			Update::Release(version) => {
 				self.release = Some(version);
@@ -637,6 +652,17 @@ impl AppState {
 	/// None until the engine has read it once.
 	pub fn summary(&self, project: ProjectId, period: Period) -> Option<Arc<Summary>> {
 		self.summaries.get(&(project, period)).cloned()
+	}
+
+	/// None until the engine has read it once.
+	pub fn usage(&self, period: Period) -> Option<Arc<Usage>> {
+		self.usages.get(&period).cloned()
+	}
+
+	/// No task of this agent works until its account renews.
+	pub fn is_stopped(&self, agent: Agent) -> bool {
+		let account = self.accounts.iter().find(|known| known.agent == agent);
+		account.is_some_and(|account| account.stopped)
 	}
 
 	pub fn tasks_page(&self, project: ProjectId) -> Arc<TasksPage> {

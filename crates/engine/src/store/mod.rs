@@ -10,6 +10,7 @@ mod projects;
 mod records;
 mod schema;
 mod settings;
+mod spending;
 mod state;
 #[cfg(test)]
 mod tests;

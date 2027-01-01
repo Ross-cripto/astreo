@@ -158,7 +158,7 @@ const SPANISH_MONTHS: [&str; 12] = [
 	"diciembre",
 ];
 
-fn weekday(day: Day, cx: &App) -> &'static str {
+pub(super) fn weekday(day: Day, cx: &App) -> &'static str {
 	let index = day.weekday().num_days_from_monday() as usize;
 	match language(cx) {
 		Language::English => ENGLISH_DAYS[index],

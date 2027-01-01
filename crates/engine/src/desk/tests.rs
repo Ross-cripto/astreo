@@ -1,5 +1,7 @@
 //! A task from the first message to another day, behind a real wall and with an agent that is not one.
 
+mod caps;
+
 use std::{
 	collections::HashMap,
 	fs,
@@ -20,9 +22,9 @@ use super::{
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, Changes, Command, Conversation, Engine, Entry, Need, Note, ProjectId, Question,
-	QuestionId, Review, ReviewCommand, Row, Sent, Settings, Start, TaskId, TaskState, TasksAtOnce,
-	Update, World, Written,
+	Agent, Changes, Command, Conversation, Engine, Entry, Mark, Need, Note, ProjectId, Question,
+	QuestionId, Review, ReviewCommand, Row, Say, Sent, Settings, Start, TaskId, TaskState,
+	TasksAtOnce, Update, World, Written,
 	agent::{Mode, Now, Trouble},
 	audit::Audit,
 	board::BoardCommand,
@@ -109,6 +111,9 @@ fn bring_fake(job: &Job) -> Result<Brought, Halt> {
 /// What the window would know.
 #[derive(Default)]
 struct Seen {
+	accounts: Vec<crate::AccountUse>,
+	/// The marks of the accounts that were told, once each notice.
+	marks: Vec<(u64, Mark)>,
 	world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
@@ -215,6 +220,20 @@ impl Trial {
 				}
 				Ok(Update::Reached(Reached::AtHand(_, it))) => {
 					self.seen.terminal_at_hand = it.terminal;
+				}
+				Ok(Update::Accounts(it)) => self.seen.accounts = it.to_vec(),
+				Ok(Update::Inbox(it)) => {
+					for alert in &it.alerts {
+						if let Say::Account { mark, .. } = alert.say
+							&& !self
+								.seen
+								.marks
+								.iter()
+								.any(|(serial, _)| *serial == alert.serial)
+						{
+							self.seen.marks.push((alert.serial, mark));
+						}
+					}
 				}
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}

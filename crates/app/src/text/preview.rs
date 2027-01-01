@@ -1,6 +1,6 @@
 //! The web of a task: what it says while it is not on.
 
-use std::io::ErrorKind;
+use std::{io::ErrorKind, time::SystemTime};
 
 use astreo_engine::{browser::OpenError, web::WebTrouble};
 use gpui::App;
@@ -33,11 +33,11 @@ texts! {
 }
 
 /// What happened, and what to do about it or what the system said.
-pub fn say(trouble: &WebTrouble, cx: &App) -> (String, Option<String>) {
+pub fn say(trouble: &WebTrouble, now: SystemTime, cx: &App) -> (String, Option<String>) {
 	match trouble {
 		// The place of the task is the one of its agent.
 		WebTrouble::Ground(halt) => {
-			let said = halt::say_halt(halt, "", cx);
+			let said = halt::say_halt(halt, "", now, cx);
 			(said.what, said.detail)
 		}
 		WebTrouble::NoBrowser => (no_browser(cx).into(), Some(no_browser_do(cx).into())),

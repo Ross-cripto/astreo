@@ -16,6 +16,7 @@ use crate::{
 	Agent, Need, ProjectId, StoreError, TaskId, TaskState, Update, agent,
 	engine::State,
 	forge::{self, GitHub, PullRequest},
+	usage::Spender,
 };
 
 /// How often a pull request no one is looking at is asked about.
@@ -377,6 +378,9 @@ impl State {
 		};
 		if let Err(error) = store.add_use(task, used) {
 			self.tell(Update::Failed(error.into()));
+		}
+		if let Some(known) = self.data.world.task(task) {
+			self.spend(Spender::Project(known.project), known.agent, tokens);
 		}
 	}
 

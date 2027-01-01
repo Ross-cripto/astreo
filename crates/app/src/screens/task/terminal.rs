@@ -550,9 +550,9 @@ impl Render for TerminalsView {
 			return body;
 		};
 		if let Stage::Failed(why) = &tab.session.stage {
-			let world = self.state.read(cx).world.clone();
+			let (world, now) = (self.state.read(cx).world.clone(), self.state.read(cx).now);
 			let agent = world.task(self.task).map(|task| task.agent);
-			let said = halt::say_halt(why, agent.map_or("", look::agent_name), cx);
+			let said = halt::say_halt(why, agent.map_or("", look::agent_name), now, cx);
 			let id = tab.session.id;
 			let again = said.again.map(|again| {
 				let again = button("again", again).height(32.).on_click(cx.listener(

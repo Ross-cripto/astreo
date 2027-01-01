@@ -154,6 +154,23 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
 		run TEXT NOT NULL
 	);",
+	// What is spent by whoever spends, which is not always a task. And what each agent last said of its
+	// account.
+	"CREATE TABLE spending (
+		day TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		spender INTEGER NOT NULL,
+		agent TEXT NOT NULL,
+		tokens INTEGER NOT NULL,
+		PRIMARY KEY (day, kind, spender, agent)
+	) WITHOUT ROWID;
+	INSERT INTO spending (day, kind, spender, agent, tokens)
+		SELECT day, 'project', project, agent, SUM(tokens) FROM task_use JOIN tasks ON id = task
+		GROUP BY day, project, agent HAVING SUM(tokens) > 0;
+	CREATE TABLE accounts (
+		agent TEXT PRIMARY KEY,
+		content TEXT NOT NULL
+	) WITHOUT ROWID;",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

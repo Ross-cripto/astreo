@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use astreo_engine::{About, Alert, Inbox, Say, Stuck};
+use astreo_engine::{About, Alert, Inbox, Mark, Say, Stuck};
 use gpui::App;
 
 use super::words::sentence;
@@ -59,6 +59,7 @@ pub fn name(about: About, state: &AppState) -> String {
 	match about {
 		About::Task(task) => state.world.task(task).map(|task| task.title.clone()),
 		About::Bot(bot) => state.world.bot(bot).map(|bot| bot.name.clone()),
+		About::Account(agent) => Some(look::agent_name(agent).to_owned()),
 	}
 	.unwrap_or_default()
 }
@@ -68,7 +69,7 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 		About::Task(task) => (state.world.task(task))
 			.and_then(|task| state.world.project(task.project))
 			.map(|project| project.name.clone()),
-		About::Bot(_) => None,
+		About::Bot(_) | About::Account(_) => None,
 	};
 	let waited = state.now.duration_since(alert.since).unwrap_or_default();
 	let mut buttons = Vec::new();
@@ -117,11 +118,11 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 					.world
 					.task(task)
 					.map(|task| look::agent_name(task.agent)),
-				About::Bot(_) => None,
+				About::Bot(_) | About::Account(_) => None,
 			}
 			.unwrap_or_default();
 			let said = match stuck {
-				Stuck::Halt(halt) => text::halt::say_halt(halt, agent, cx),
+				Stuck::Halt(halt) => text::halt::say_halt(halt, agent, state.now, cx),
 				Stuck::Trouble(trouble) => text::halt::say_trouble(trouble, agent, state.now, cx),
 			};
 			match said.detail {
@@ -130,6 +131,26 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 			}
 		}
 		Say::Bot { said } => or(sentence(said).text, text::alerts::bot_spoke(cx)),
+		Say::Account {
+			mark: Mark::Warning,
+			used,
+			..
+		} => text::usage::spent_this_week(&text::usage::percent(*used, cx), cx),
+		Say::Account {
+			mark: Mark::Stop,
+			renews_at,
+			..
+		} => {
+			let at = renews_at.filter(|at| *at > state.now);
+			let stopped = text::alerts::got_to_the_limit(cx);
+			at.map_or_else(
+				|| stopped.to_owned(),
+				|at| {
+					let until = text::usage::moment(at, state.now, cx).until;
+					text::alerts::stuck(stopped, &text::halt::until(&until, cx), cx)
+				},
+			)
+		}
 	};
 	Card {
 		title: name(alert.about, state),
