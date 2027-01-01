@@ -22,6 +22,10 @@ actions!(
 		NextFile,
 		PreviousFile,
 		MarkRead,
+		Continue,
+		GoForward,
+		GoBack,
+		Skip,
 		UndoClose,
 		PreviousRow,
 		NextRow,
@@ -50,6 +54,10 @@ actions!(
 pub const CHANGES: &str = "Changes";
 /// A task, where Escape stops its agent if nothing nearer wants it.
 pub const TASK: &str = "Task";
+/// The first time.
+pub const WELCOME: &str = "Welcome";
+/// The walk at the end of it.
+pub const TOUR: &str = "Tour";
 /// A list that the arrows go through: the files of a project, its history.
 pub const ROWS: &str = "Rows";
 /// The open files of a project.
@@ -79,6 +87,10 @@ pub fn init(cx: &mut App) {
 		key("j", NextFile, Some(CHANGES), cx),
 		key("k", PreviousFile, Some(CHANGES), cx),
 		key("v", MarkRead, Some(CHANGES), cx),
+		key("enter", Continue, Some(WELCOME), cx),
+		key("right", GoForward, Some(TOUR), cx),
+		key("left", GoBack, Some(TOUR), cx),
+		key("escape", Skip, Some(TOUR), cx),
 		key("secondary-c", markdown_keys::Copy, Some(MARKDOWN), cx),
 		key("secondary-a", markdown_keys::SelectAll, Some(MARKDOWN), cx),
 		key("right", markdown_keys::NextLink, Some(MARKDOWN), cx),

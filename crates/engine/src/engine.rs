@@ -11,7 +11,7 @@ use async_channel::{Receiver, Sender, WeakSender};
 use crate::{
 	Agent, AgentRequest, Agents, Board, BoardCommand, BoardData, BotId, Changes, Conversation,
 	Desk, Entry, Failure, Need, ProjectId, QuestionId, Settings, StoreError, Task, TaskId,
-	TaskState, World,
+	TaskState, World, Writer,
 	agent::Mode,
 	board::BoardState,
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
@@ -22,6 +22,7 @@ use crate::{
 	pulls::{PullCommand, Pulls},
 	store::{Ids, Store},
 	terminal::{Session, TerminalCommand},
+	welcome::Writers,
 };
 
 /// What the window asks for.
@@ -104,6 +105,11 @@ pub enum Command {
 	},
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	/// Look for the agents that write code, and whether the person is signed in to them.
+	FindWriters,
+	/// Open an agent's own page to sign in, because the person asked for it.
+	SignIn(Agent),
+	StopSigningIn(Agent),
 	/// Look at the code of a project or of a task.
 	Code(CodeOf, CodeCommand),
 	Pull(PullCommand),
@@ -150,6 +156,7 @@ pub enum Update {
 	Settings(Arc<Settings>),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
+	Writers(Arc<Vec<Writer>>),
 	Code(CodeOf, CodeUpdate),
 	Pull(TaskId, Arc<crate::Pull>),
 	/// The terminals of a task, in order. What is on their screens comes straight from each one.
@@ -213,6 +220,7 @@ impl Engine {
 			closed: None,
 			pages: Pages::default(),
 			board: BoardState::default(),
+			writers: Writers::default(),
 			pulls: Pulls::default(),
 		};
 		thread::Builder::new()
@@ -272,6 +280,7 @@ pub(crate) struct State {
 	closed: Option<Closed>,
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
+	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
 }
 
@@ -417,6 +426,9 @@ impl State {
 			} => self.start_task(project, text, agent),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::FindWriters => self.find_writers(),
+			Command::SignIn(agent) => self.sign_in(agent),
+			Command::StopSigningIn(agent) => self.stop_signing_in(agent),
 			Command::Code(of, command) => self.browse(of, command),
 			Command::Pull(command) => self.pull_command(command),
 			Command::KeepGuardrail {

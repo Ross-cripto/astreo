@@ -19,7 +19,7 @@ use gpui::{
 	App, Context, Div, Entity, FocusHandle, Focusable, Render, StyleRefinement, Subscription,
 	Window, div, prelude::*, px,
 };
-use panel::{Panel, PanelEvent, PanelView};
+use panel::{Panel, PanelEvent};
 
 use crate::{
 	AppState, Changed,
@@ -30,6 +30,8 @@ use crate::{
 	look,
 	text::task as text,
 };
+
+pub use panel::PanelView;
 
 pub struct TaskScreen {
 	task: TaskId,

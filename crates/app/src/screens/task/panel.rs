@@ -19,6 +19,7 @@ use super::{
 };
 use crate::{
 	AppState, Changed,
+	marks::{self, Mark},
 	text::{task as text, terminal as words},
 };
 
@@ -153,6 +154,22 @@ impl Panel {
 	/// Puts a view in sight, in the place of the one on top, and the keyboard in it if it is one to
 	/// write in.
 	pub fn show(&mut self, view: PanelView, window: &mut Window, cx: &mut Context<Self>) {
+		if view == PanelView::Files {
+			let (task, state) = (self.task, self.state.clone());
+			let files = self
+				.files
+				.get_or_insert_with(|| cx.new(|cx| TaskFiles::new(task, state, window, cx)));
+			window.focus(&files.focus_handle(cx), cx);
+		}
+		self.look_at(view, cx);
+		if view == PanelView::Terminal {
+			self.terminals
+				.update(cx, |terminals, cx| terminals.enter(window, cx));
+		}
+	}
+
+	/// The same for a view to read, with the keyboard where it was.
+	pub fn look_at(&mut self, view: PanelView, cx: &mut Context<Self>) {
 		if self.below != Some(view) {
 			self.view = view;
 		}
@@ -162,18 +179,7 @@ impl Panel {
 		if view != PanelView::Terminal {
 			self.last = view;
 		}
-		if view == PanelView::Files {
-			let (task, state) = (self.task, self.state.clone());
-			let files = self
-				.files
-				.get_or_insert_with(|| cx.new(|cx| TaskFiles::new(task, state, window, cx)));
-			window.focus(&files.focus_handle(cx), cx);
-		}
 		self.moved(cx);
-		if view == PanelView::Terminal {
-			self.terminals
-				.update(cx, |terminals, cx| terminals.enter(window, cx));
-		}
 	}
 
 	/// Two views at once.
@@ -530,6 +536,7 @@ impl Render for Panel {
 					.children(right.into_iter().flatten()),
 			);
 		let above = div().flex_1().min_h_0().children(self.body(self.view, cx));
+		let mark = (self.view == PanelView::Changes).then(|| marks::mark(Mark::Changes, 0, cx));
 		pane(false, cx)
 			.size_full()
 			.on_drag_move(cx.listener(|this, event: &DragMoveEvent<Divider>, _, cx| {
@@ -540,6 +547,7 @@ impl Render for Panel {
 				this.below_height = height.min(most).max(LEAST);
 				cx.notify();
 			}))
+			.children(mark.flatten())
 			.child(bar)
 			.child(above.when(self.below.is_some(), |above| above.min_h(LEAST)))
 			.children(self.below.map(|view| self.below(view, cx)))

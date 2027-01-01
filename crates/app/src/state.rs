@@ -8,7 +8,7 @@ use std::{
 
 use astreo_engine::{
 	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, Harnesses,
-	ProjectId, Pull, Settings, Task, TaskId, Update, World,
+	ProjectId, Pull, Settings, Task, TaskId, Update, Welcome, World, Writer,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 	terminal::Session,
@@ -34,6 +34,8 @@ pub struct AppState {
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
 	pub board: Arc<Board>,
+	/// Who can write the code. Empty until someone asks.
+	pub writers: Arc<Vec<Writer>>,
 	pub harnesses: Arc<Harnesses>,
 	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 	pub screen: Screen,
@@ -148,6 +150,7 @@ pub enum Changed {
 	Settings,
 	Agents,
 	Board,
+	Writers,
 	/// The guardrails of some project, or the conversation where they are made.
 	Harness,
 	/// A newer version is in place.
@@ -199,6 +202,7 @@ impl AppState {
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
+			writers: Arc::default(),
 			harnesses: Arc::default(),
 			harness_talks: HashMap::new(),
 			screen: Screen::default(),
@@ -268,6 +272,10 @@ impl AppState {
 				self.board = board;
 				cx.emit(Changed::Board);
 			}
+			Update::Writers(writers) => {
+				self.writers = writers;
+				cx.emit(Changed::Writers);
+			}
 			Update::Harnesses(harnesses) => {
 				self.harnesses = harnesses;
 				cx.emit(Changed::Harness);
@@ -294,6 +302,7 @@ impl AppState {
 			Screen::Task(task) => self.world.task(task).is_some(),
 			Screen::Project(project, _) => self.world.project(project).is_some(),
 			Screen::Bot(bot) => self.world.bots.iter().any(|known| known.id == bot),
+			Screen::Welcome => self.settings.welcome != Welcome::Done,
 			_ => true,
 		}
 	}

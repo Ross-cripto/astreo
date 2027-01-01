@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use super::{schema, *};
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
-	FileChange, Look, Project, Question, QuestionId, TaskState, Update,
+	FileChange, Look, Project, Question, QuestionId, TaskState, Update, Welcome,
 	engine::{Message, State},
 };
 
@@ -210,6 +210,7 @@ fn everything_is_the_same_the_next_time() {
 		appearance: Appearance::Light,
 		language: Language::Es,
 		tasks_at_once: Default::default(),
+		welcome: Welcome::Tour,
 		..Settings::default()
 	}));
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
@@ -228,6 +229,7 @@ fn everything_is_the_same_the_next_time() {
 	});
 	assert_eq!(settings.appearance, Appearance::Light);
 	assert_eq!(settings.language, Language::Es);
+	assert_eq!(settings.welcome, Welcome::Tour);
 	// The second picture has what looking at the folders found.
 	let world = open.world(|world| world.projects[0].git);
 	assert_eq!(*world, *before);
@@ -562,4 +564,25 @@ fn a_save_that_fails_is_told_once_and_tried_again() {
 	let open = Open::new(&temp.database());
 	assert_eq!(names(&open.world(|_| true)), ["two"]);
 	open.close();
+}
+
+#[test]
+fn only_who_never_used_it_gets_the_welcome() {
+	let welcome = schema::MIGRATIONS
+		.iter()
+		.position(|migration| migration.contains("'welcome'"))
+		.unwrap();
+	for (projects, expected) in [(0, Welcome::Intro), (1, Welcome::Done)] {
+		let mut db = Connection::open_in_memory().unwrap();
+		schema::migrate(&mut db, &schema::MIGRATIONS[..welcome]).unwrap();
+		for id in 0..projects {
+			db.execute(
+				"INSERT INTO projects (id, position, name, path, look, origin) VALUES (?1, 0, 'app', '/app', '{}', '{}')",
+				[id],
+			)
+			.unwrap();
+		}
+		schema::migrate(&mut db, schema::MIGRATIONS).unwrap();
+		assert_eq!(records::settings(&db).unwrap().welcome, expected);
+	}
 }
