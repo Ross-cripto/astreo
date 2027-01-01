@@ -15,6 +15,8 @@ pub enum ButtonKind {
 	Flat,
 	/// Without a background.
 	Bare,
+	/// It deletes something, and is only shown once the person has asked for it.
+	Danger,
 }
 
 /// A button with words.
@@ -97,6 +99,7 @@ impl RenderOnce for Button {
 			ButtonKind::Main => (theme.accent_fill, white(), theme.accent_fill.opacity(0.9)),
 			ButtonKind::Flat => (theme.fill_2, theme.text_1, theme.fill_3),
 			ButtonKind::Bare => (gpui::transparent_black(), theme.text_2, theme.fill_1),
+			ButtonKind::Danger => (theme.bad_soft, theme.bad_ink, theme.bad_ink.opacity(0.2)),
 		};
 		div()
 			.id(self.id)

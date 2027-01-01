@@ -1,6 +1,9 @@
+use std::time::Duration;
+
 use gpui::{
-	App, BoxShadow, Hsla, IntoElement, Pixels, RenderOnce, Rgba, SharedString, Window, div,
-	linear_color_stop, linear_gradient, prelude::*, px, svg, white,
+	Animation, AnimationExt, App, BoxShadow, ElementId, Hsla, IntoElement, Pixels, RenderOnce,
+	Rgba, SharedString, Transformation, Window, div, ease_out_quint, linear_color_stop,
+	linear_gradient, percentage, prelude::*, px, svg, white,
 };
 
 use crate::{ActiveTheme, AgentMark, IconName, TileName, assets::ShapeName};
@@ -47,6 +50,49 @@ impl RenderOnce for Icon {
 			.flex_none()
 			.size(self.size)
 			.text_color(color)
+	}
+}
+
+/// The arrow before something that opens. It points at it, and turns down while it is open.
+#[derive(IntoElement)]
+pub struct Arrow {
+	id: ElementId,
+	open: bool,
+}
+
+pub fn arrow(id: impl Into<ElementId>, open: bool) -> Arrow {
+	Arrow {
+		id: id.into(),
+		open,
+	}
+}
+
+impl RenderOnce for Arrow {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		// It only turns when it changes, not when it comes into sight.
+		let known = window.use_keyed_state((self.id, "arrow"), cx, |_, _| (self.open, false));
+		if known.read(cx).0 != self.open {
+			known.update(cx, |known, _| *known = (self.open, true));
+		}
+		let turns = known.read(cx).1 && !cx.reduce_motion();
+		let open = self.open;
+		let turned = |share: f32| Transformation::rotate(percentage(share / 4.));
+		let arrow = svg()
+			.path(IconName::ChevronRight.path())
+			.flex_none()
+			.size(px(12.))
+			.text_color(window.text_style().color);
+		if !turns {
+			return arrow
+				.with_transformation(turned(f32::from(u8::from(open))))
+				.into_any_element();
+		}
+		let turn = Animation::new(Duration::from_millis(120)).with_easing(ease_out_quint());
+		arrow
+			.with_animation(("turn", usize::from(open)), turn, move |arrow, share| {
+				arrow.with_transformation(turned(if open { share } else { 1. - share }))
+			})
+			.into_any_element()
 	}
 }
 

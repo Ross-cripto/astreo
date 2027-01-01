@@ -1,8 +1,6 @@
 use gpui::{App, ElementId, Role, SharedString, div, prelude::*, px};
 
-use crate::{
-	ActiveTheme, HintAlign, HintSide, IconName, Menu, button::focus, icon, menu,
-};
+use crate::{ActiveTheme, HintAlign, HintSide, IconName, Menu, button::focus, icon, menu};
 
 /// A choice among some that only show once it opens. What is chosen is always in sight.
 ///
