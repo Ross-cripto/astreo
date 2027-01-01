@@ -14,6 +14,9 @@ use crate::{
 	},
 };
 
+/// The project that has a harness of its own.
+pub const RECETARIO: ProjectId = ProjectId(1);
+
 /// What holds in each project, with «recetario» as the one that has its own.
 pub fn harnesses(now: SystemTime) -> Harnesses {
 	split(harness_at(now))
@@ -39,7 +42,7 @@ fn split(mut harness: Harness) -> Harnesses {
 		.into_iter()
 		.partition(|guardrail| guardrail.scope == Scope::Everywhere);
 	harness.guardrails = everywhere;
-	Harnesses::new(Ok(harness), HashMap::from([(ProjectId(1), Ok(own))]))
+	Harnesses::new(Ok(harness), HashMap::from([(RECETARIO, Ok(own))]))
 }
 
 const FOUR_SIZES: &str = "Solo tu letra, en cuatro tamaños";
@@ -109,7 +112,7 @@ fn harness_at(now: SystemTime) -> Harness {
 		id: GuardrailId(id.into()),
 		area,
 		name: Name::Own(name.into()),
-		scope: Scope::Project(ProjectId(1)),
+		scope: Scope::Project(RECETARIO),
 		check,
 		now: None,
 		show: None,
@@ -254,9 +257,9 @@ fn harness_at(now: SystemTime) -> Harness {
 	Harness {
 		guardrails,
 		reviewers: vec![
-			reviewer("Interfaz", BotShape::Capsule, 0x4c6dbf, MINUTE),
-			reviewer("Revisor", BotShape::Egg, 0xbd6a47, 14 * MINUTE),
-			reviewer("Seguridad", BotShape::Box, 0x3b8f72, DAY),
+			reviewer("Interfaz", BotShape::Capsule, 0x5b86e0, MINUTE),
+			reviewer("Revisor", BotShape::Egg, 0xe8824a, 14 * MINUTE),
+			reviewer("Seguridad", BotShape::Box, 0x45b07f, DAY),
 			reviewer("Lectura", BotShape::Cloud, 0x8b78ff, 2 * DAY),
 			reviewer("Datos", BotShape::Drop, 0x38a3ea, 3 * DAY),
 		],
