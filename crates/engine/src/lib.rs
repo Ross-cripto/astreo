@@ -23,6 +23,7 @@ pub mod sample;
 mod store;
 mod syntax;
 pub mod terminal;
+pub mod sandbox;
 mod world;
 
 pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};

@@ -1,0 +1,586 @@
+//! The wall on Linux: namespaces, through bubblewrap.
+//!
+//! A first process, the holder, keeps a network and a tree of processes for the task. Each program of
+//! the task enters them and then sees only its own files. When the holder ends, the system kills all that
+//! is in its tree, and it ends by itself if the app does.
+
+use std::{
+	collections::HashMap,
+	ffi::{OsStr, OsString},
+	fs,
+	io::{self, BufRead, BufReader, IoSlice, IoSliceMut, Read},
+	mem::MaybeUninit,
+	net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
+	os::{
+		fd::{AsFd, OwnedFd},
+		unix::{net::UnixStream, process::CommandExt},
+	},
+	path::{Path, PathBuf},
+	process::{Child, Command, Stdio},
+	sync::{Arc, Mutex, PoisonError},
+	thread,
+	time::Duration,
+};
+
+use rustix::{
+	net::{
+		AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+		SendAncillaryMessage, SendFlags, SocketFlags, SocketType,
+		sockopt::{Timeout, set_socket_timeout},
+	},
+	thread::{LinkNameSpaceType, move_into_link_name_space},
+};
+
+use super::{
+	Places, WallError,
+	git::Repository,
+	proxy::{OwnServer, join, prepare},
+};
+
+pub(super) const SHELL: &str = "/bin/sh";
+/// The task has a network of its own, where what is in this computer is only itself.
+pub(super) const DIRECT: &str = "localhost,127.0.0.1,::1";
+
+/// What a program reads in `/etc` to know names, certificates, languages and where things are.
+const ETC: &[&str] = &[
+	"alternatives",
+	"bash.bashrc",
+	"bashrc",
+	"ca-certificates",
+	"ca-certificates.conf",
+	"crypto-policies",
+	"fonts",
+	"gitconfig",
+	"group",
+	"hosts",
+	"java",
+	"ld.so.cache",
+	"ld.so.conf",
+	"ld.so.conf.d",
+	"locale.conf",
+	"localtime",
+	"mime.types",
+	"nsswitch.conf",
+	"os-release",
+	"passwd",
+	"pki",
+	"profile",
+	"profile.d",
+	"protocols",
+	"services",
+	"shells",
+	"ssl",
+	"static",
+	"timezone",
+	"zsh",
+];
+
+fn tool(name: &'static str) -> Result<PathBuf, WallError> {
+	// Not in the `PATH`: who puts up the wall can't be something that the person's tools left there.
+	[
+		"/usr/bin",
+		"/bin",
+		"/usr/local/bin",
+		"/run/current-system/sw/bin",
+	]
+	.iter()
+	.map(|folder| Path::new(folder).join(name))
+	.find(|tool| tool.is_file())
+	.ok_or(WallError::ToolMissing(name))
+}
+
+/// The process that keeps what the programs of the task share.
+struct Holder {
+	bwrap: Child,
+	/// The first of its tree, as it is seen from here.
+	first: rustix::process::Pid,
+}
+
+impl Holder {
+	fn start(bwrap: &Path) -> Result<Self, WallError> {
+		let mut holder = Command::new(bwrap)
+			.args([
+				"--unshare-user",
+				"--unshare-pid",
+				"--unshare-net",
+				"--cap-drop",
+				"ALL",
+				"--bind",
+				"/",
+				"/",
+			])
+			// It says that it is there, and then waits for the end of what it reads, which comes with ours.
+			.args(["--info-fd", "1", "/bin/sh", "-c", "echo >&2; read -r _"])
+			.env_clear()
+			.current_dir("/")
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			// Ctrl+C in the terminal where the app was opened is not for it.
+			.process_group(0)
+			.spawn()?;
+		let (mut about, mut said) = (String::new(), String::new());
+		if let (Some(out), Some(errors)) = (&mut holder.stdout, &mut holder.stderr) {
+			let mut errors = BufReader::new(errors);
+			while errors.read_line(&mut said)? > 1 {}
+			out.read_to_string(&mut about)?;
+		}
+		let about: serde_json::Value = serde_json::from_str(&about).unwrap_or_default();
+		let first = about["child-pid"]
+			.as_i64()
+			.and_then(|first| rustix::process::Pid::from_raw(first.try_into().ok()?));
+		match first {
+			Some(first) if said.ends_with("\n\n") || said == "\n" => Ok(Self {
+				bwrap: holder,
+				first,
+			}),
+			_ => {
+				let _ = holder.kill();
+				let _ = holder.wait();
+				Err(rejection(&said))
+			}
+		}
+	}
+
+	fn space(&self, name: &str) -> String {
+		format!("/proc/{}/ns/{name}", self.first.as_raw_nonzero())
+	}
+}
+
+impl Drop for Holder {
+	fn drop(&mut self) {
+		// Nobody else ends it or waits for it, so the number is still its own. It doesn't come back from
+		// `wait` until the last one of its tree has ended.
+		let _ = rustix::process::kill_process(self.first, rustix::process::Signal::KILL);
+		let _ = self.bwrap.wait();
+	}
+}
+
+/// What bubblewrap says when the system, or its AppArmor, doesn't let it make namespaces.
+fn rejection(said: &str) -> WallError {
+	if ["namespace", "uid map", "loopback:"]
+		.iter()
+		.any(|sign| said.contains(sign))
+	{
+		WallError::NamespacesDisabled
+	} else {
+		WallError::Rejected(said.trim().to_owned())
+	}
+}
+
+/// The network of the task, used from here. A socket is of the network where it was made, whoever has it.
+struct Network {
+	user: fs::File,
+	network: fs::File,
+	bwrap: PathBuf,
+}
+
+impl Network {
+	fn socket(&self, family: AddressFamily) -> io::Result<OwnedFd> {
+		let (ours, theirs) = UnixStream::pair()?;
+		let (user, network) = (self.user.try_clone()?, self.network.try_clone()?);
+		// Only a process with one thread can enter. This one makes the socket, hands it over and ends.
+		let mut visitor = Command::new(&self.bwrap);
+		visitor
+			.arg("--version")
+			.env_clear()
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null());
+		// SAFETY: it runs between `fork` and `exec`, and only makes calls to the system.
+		unsafe {
+			visitor.pre_exec(move || {
+				move_into_link_name_space(user.as_fd(), Some(LinkNameSpaceType::User))?;
+				move_into_link_name_space(network.as_fd(), Some(LinkNameSpaceType::Network))?;
+				let socket = rustix::net::socket_with(
+					family,
+					SocketType::STREAM,
+					SocketFlags::CLOEXEC,
+					None,
+				)?;
+				let files = [socket.as_fd()];
+				let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+				let mut message = SendAncillaryBuffer::new(&mut space);
+				message.push(SendAncillaryMessage::ScmRights(&files));
+				rustix::net::sendmsg(
+					&theirs,
+					&[IoSlice::new(b"s")],
+					&mut message,
+					SendFlags::empty(),
+				)?;
+				Ok(())
+			});
+		}
+		visitor.status()?;
+		// With it goes the other end, so there is always an answer.
+		drop(visitor);
+		let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+		let mut message = RecvAncillaryBuffer::new(&mut space);
+		rustix::net::recvmsg(
+			&ours,
+			&mut [IoSliceMut::new(&mut [0])],
+			&mut message,
+			RecvFlags::CMSG_CLOEXEC,
+		)?;
+		let socket = message.drain().find_map(|part| match part {
+			RecvAncillaryMessage::ScmRights(mut files) => files.next(),
+			_ => None,
+		});
+		socket.ok_or_else(|| io::ErrorKind::UnexpectedEof.into())
+	}
+
+	fn listen(&self) -> io::Result<TcpListener> {
+		let socket = self.socket(AddressFamily::INET)?;
+		rustix::net::bind(&socket, &SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
+		rustix::net::listen(&socket, 128)?;
+		Ok(socket.into())
+	}
+
+	/// Connects to a server of the task.
+	fn connect(&self, port: u16) -> io::Result<TcpStream> {
+		let connect = |family, address: SocketAddr| {
+			let socket = self.socket(family)?;
+			set_socket_timeout(&socket, Timeout::Send, Some(Duration::from_secs(5)))?;
+			rustix::net::connect(&socket, &address)?;
+			set_socket_timeout(&socket, Timeout::Send, None)?;
+			io::Result::Ok(socket.into())
+		};
+		connect(AddressFamily::INET, (Ipv4Addr::LOCALHOST, port).into())
+			.or_else(|_| connect(AddressFamily::INET6, (Ipv6Addr::LOCALHOST, port).into()))
+	}
+}
+
+/// A port of this computer that leads to one of the task.
+struct Door {
+	address: SocketAddr,
+	listener: Arc<TcpListener>,
+}
+
+impl Door {
+	fn open(network: Arc<Network>, port: u16) -> io::Result<Self> {
+		// The same number if it is free, because a server can write its address in what it answers.
+		let same = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+		let listener = Arc::new(same.or_else(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))?);
+		let address = listener.local_addr()?;
+		thread::Builder::new().name("wall browser".into()).spawn({
+			let listener = listener.clone();
+			move || {
+				loop {
+					let browser = match listener.accept() {
+						Ok((browser, _)) => browser,
+						// It was told to end.
+						Err(error) if error.kind() == io::ErrorKind::InvalidInput => return,
+						Err(_) => {
+							thread::sleep(Duration::from_millis(50));
+							continue;
+						}
+					};
+					let network = network.clone();
+					// If there is no thread for it, the connection closes here.
+					let _ = thread::Builder::new()
+						.name("wall browser".into())
+						.spawn(move || {
+							let Ok(server) = network.connect(port) else {
+								return;
+							};
+							if prepare(&browser).and_then(|()| prepare(&server)).is_ok() {
+								join(&browser, &server);
+							}
+						});
+				}
+			}
+		})?;
+		Ok(Self { address, listener })
+	}
+}
+
+impl Drop for Door {
+	fn drop(&mut self) {
+		wake(&self.listener);
+	}
+}
+
+/// Makes who waits in `accept` look up, and nobody else can enter.
+pub(super) fn wake(door: &TcpListener) {
+	let _ = rustix::net::shutdown(door, rustix::net::Shutdown::Both);
+}
+
+/// What there is before the proxy, which listens in the network of the task.
+pub(super) struct Beginning {
+	nsenter: PathBuf,
+	bwrap: PathBuf,
+	holder: Holder,
+	network: Arc<Network>,
+	proxy: std::cell::Cell<u16>,
+}
+
+impl Beginning {
+	pub(super) fn new(_: &Places) -> Result<Self, WallError> {
+		let (bwrap, nsenter) = (tool("bwrap")?, tool("nsenter")?);
+		let holder = Holder::start(&bwrap)?;
+		let network = Network {
+			user: fs::File::open(holder.space("user"))?,
+			network: fs::File::open(holder.space("net"))?,
+			bwrap: bwrap.clone(),
+		};
+		Ok(Self {
+			nsenter,
+			bwrap,
+			holder,
+			network: Arc::new(network),
+			proxy: Default::default(),
+		})
+	}
+
+	pub(super) fn door(&self) -> io::Result<TcpListener> {
+		let door = self.network.listen()?;
+		self.proxy.set(door.local_addr()?.port());
+		Ok(door)
+	}
+
+	pub(super) fn own_server(&self) -> Box<OwnServer> {
+		let network = self.network.clone();
+		Box::new(move |port| network.connect(port).ok())
+	}
+
+	pub(super) fn finish(self, places: &Places) -> Result<System, WallError> {
+		let mut enter: Vec<OsString> = vec!["--preserve-credentials".into()];
+		enter.extend(
+			["user", "net", "pid"]
+				.map(|space| format!("--{space}={}", self.holder.space(space)).into()),
+		);
+		enter.push(self.bwrap.into());
+		enter.extend(View::of(places)?.0);
+		Ok(System {
+			_holder: self.holder,
+			network: self.network,
+			nsenter: self.nsenter,
+			enter,
+			proxy: self.proxy.get(),
+			outside: places.base.join("outside"),
+			doors: Mutex::default(),
+		})
+	}
+}
+
+/// What the task sees of the files, as bubblewrap is told. Later parts cover earlier ones.
+///
+/// It is made before anything of the task runs: afterwards the task could leave a link where a folder was.
+struct View(Vec<OsString>);
+
+impl View {
+	fn of(places: &Places) -> Result<Self, WallError> {
+		let mut view = Self(Vec::new());
+		view.add(&[
+			"--unshare-user",
+			"--disable-userns",
+			"--unshare-pid",
+			"--unshare-ipc",
+			"--unshare-uts",
+		]);
+		view.add(&[
+			"--unshare-cgroup-try",
+			"--die-with-parent",
+			"--cap-drop",
+			"ALL",
+		]);
+
+		view.add(&["--ro-bind", "/usr", "/usr"]);
+		for folder in ["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"] {
+			match fs::read_link(folder) {
+				Ok(link) => view.add(&[
+					OsStr::new("--symlink"),
+					link.as_os_str(),
+					OsStr::new(folder),
+				]),
+				Err(_) => view.add(&["--ro-bind-try", folder, folder]),
+			}
+		}
+		for name in ETC {
+			let place = format!("/etc/{name}");
+			view.add(&["--ro-bind-try", &place, &place]);
+		}
+		view.add(&[
+			"--proc",
+			"/proc",
+			"--dev",
+			"/dev",
+			"--perms",
+			"1777",
+			"--tmpfs",
+			"/tmp",
+			"--symlink",
+			"../tmp",
+			"/var/tmp",
+		]);
+
+		for place in &places.readable {
+			view.show("--ro-bind", place);
+		}
+		for place in [&places.temporary, &places.copy, &places.private]
+			.into_iter()
+			.chain(&places.writable)
+		{
+			view.show("--bind", place);
+		}
+		match &places.repository {
+			// There is no way to say that something can't appear.
+			Repository::None => {}
+			Repository::Whole => view.protect_own_repository(&places.copy.join(".git"))?,
+			Repository::Worktree(worktree) => {
+				view.show("--ro-bind", &worktree.common);
+				view.show("--ro-bind", &places.copy.join(".git"));
+			}
+		}
+		// The folders on the way to each place are only names. Nothing can be left in them.
+		view.add(&["--remount-ro", "/", "--chdir"]);
+		view.0.push(places.copy.clone().into());
+		Ok(view)
+	}
+
+	fn add(&mut self, parts: &[impl AsRef<OsStr>]) {
+		self.0
+			.extend(parts.iter().map(|part| part.as_ref().to_owned()));
+	}
+
+	fn show(&mut self, how: &str, place: &Path) {
+		self.add(&[OsStr::new(how), place.as_os_str(), place.as_os_str()]);
+	}
+
+	/// What git runs by itself when someone uses the copy from outside: hooks and some lines of `config`.
+	///
+	/// Only what exists can be covered, so what git would also read is written first, saying nothing new.
+	fn protect_own_repository(&mut self, git: &Path) -> Result<(), WallError> {
+		// Covered as a whole too, so that it can't be changed for another.
+		self.show("--bind", git);
+		for (name, text) in [
+			("config", ""),
+			("config.worktree", ""),
+			("commondir", ".\n"),
+		] {
+			match fs::File::create_new(git.join(name)) {
+				Ok(mut file) => io::Write::write_all(&mut file, text.as_bytes())?,
+				Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+				Err(error) => return Err(error.into()),
+			}
+		}
+		fs::create_dir(git.join("hooks")).or_else(|error| match error.kind() {
+			io::ErrorKind::AlreadyExists => Ok(()),
+			_ => Err(error),
+		})?;
+		for name in ["config", "config.worktree", "commondir", "hooks", "modules"] {
+			let place = git.join(name);
+			match fs::symlink_metadata(&place) {
+				Ok(about) if about.is_symlink() => return Err(WallError::UnknownRepository),
+				Ok(_) => self.show("--ro-bind", &place),
+				Err(_) => {}
+			}
+		}
+		Ok(())
+	}
+}
+
+pub(super) struct System {
+	// First of all, because what is inside ends with it.
+	_holder: Holder,
+	network: Arc<Network>,
+	nsenter: PathBuf,
+	enter: Vec<OsString>,
+	proxy: u16,
+	outside: PathBuf,
+	doors: Mutex<HashMap<u16, Door>>,
+}
+
+impl System {
+	pub(super) fn command(&self, program: &Path, _: &Places) -> Command {
+		let mut command = Command::new(&self.nsenter);
+		command.args(&self.enter).arg(program);
+		// SAFETY: it runs between `fork` and `exec`, and only makes calls to the system.
+		unsafe { command.pre_exec(leave_the_app) };
+		command
+	}
+
+	/// Tries to read from inside something that is outside.
+	pub(super) fn check(&self) -> Result<(), WallError> {
+		fs::write(&self.outside, "")?;
+		let done = Command::new(&self.nsenter)
+			.args(&self.enter)
+			.args([
+				"/bin/sh",
+				"-c",
+				r#"cat "$1" 2>/dev/null && exit 3; exit 0"#,
+				"sh",
+			])
+			.arg(&self.outside)
+			.env_clear()
+			.env("PATH", "/usr/bin:/bin")
+			.stdin(Stdio::null())
+			.output()?;
+		match done.status.code() {
+			Some(0) => Ok(()),
+			Some(3) => Err(WallError::Leaks),
+			_ => Err(rejection(&String::from_utf8_lossy(&done.stderr))),
+		}
+	}
+
+	pub(super) fn own_tools(&self) -> Option<PathBuf> {
+		None
+	}
+
+	pub(super) fn proxy_port(&self) -> u16 {
+		self.proxy
+	}
+
+	pub(super) fn ports(&self) -> &[u16] {
+		&[]
+	}
+
+	pub(super) fn environment(&self, _: &Places) -> Vec<(OsString, OsString)> {
+		Vec::new()
+	}
+
+	pub(super) fn reach(&self, port: u16) -> io::Result<SocketAddr> {
+		// To know that someone listens.
+		self.network.connect(port)?;
+		let mut doors = self.doors.lock().unwrap_or_else(PoisonError::into_inner);
+		if let Some(door) = doors.get(&port) {
+			return Ok(door.address);
+		}
+		let door = Door::open(self.network.clone(), port)?;
+		let address = door.address;
+		doors.insert(port, door);
+		Ok(address)
+	}
+
+	pub(super) fn can_commit(&self, repository: &Repository) -> bool {
+		matches!(repository, Repository::Whole)
+	}
+}
+
+/// Cuts the last ties with the app: its open files and its terminal, where keys could be written.
+///
+/// It doesn't start a session, because who gives the task a terminal of its own has to do it.
+fn leave_the_app() -> io::Result<()> {
+	// SAFETY: calls to the system with numbers and a fixed text.
+	unsafe {
+		let terminal = libc::open(
+			c"/dev/tty".as_ptr(),
+			libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+		);
+		if terminal != -1 && libc::ioctl(terminal, libc::TIOCNOTTY, 0) == -1 {
+			return Err(io::Error::last_os_error());
+		}
+		if libc::syscall(
+			libc::SYS_close_range,
+			3,
+			libc::c_uint::MAX,
+			libc::CLOSE_RANGE_CLOEXEC,
+		) == -1
+		{
+			for file in 3..libc::getdtablesize() {
+				libc::fcntl(file, libc::F_SETFD, libc::FD_CLOEXEC);
+			}
+		}
+	}
+	Ok(())
+}
