@@ -31,6 +31,7 @@ use crate::{
 	text::task as text,
 };
 
+pub use halt::is_at_work;
 pub use panel::PanelView;
 
 pub struct TaskScreen {

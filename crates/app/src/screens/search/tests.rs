@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use astreo_engine::{
 	Data, Engine, Look, Origin, Project, ProjectId, Reached, Task, TaskId, TaskState, Update,
 	World, reach::ProjectFile,
@@ -5,6 +7,7 @@ use astreo_engine::{
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
+use crate::Workspace;
 
 struct Desk<'a> {
 	state: Entity<AppState>,
@@ -141,4 +144,56 @@ fn what_is_not_found_can_be_a_task(cx: &mut TestAppContext) {
 	desk.cx.simulate_keystrokes("enter");
 	desk.state
 		.read_with(desk.cx, |state, _| assert_eq!(state.layer, None));
+}
+
+/// What the search offers to do, with its keys, when it is opened from there.
+fn orders_from(
+	screen: Screen,
+	workspace: &Entity<Workspace>,
+	cx: &mut VisualTestContext,
+) -> HashMap<String, Option<String>> {
+	workspace.update(cx, |workspace, cx| {
+		let state = workspace.state().clone();
+		state.update(cx, |state, cx| state.open(screen, cx));
+	});
+	cx.run_until_parked();
+	cx.simulate_keystrokes("secondary-k");
+	let orders = workspace.read_with(cx, |workspace, cx| {
+		let search: Entity<Search> = workspace.layer().expect("the search is open");
+		let orders = search.read(cx).orders.iter();
+		orders
+			.map(|order| (order.key.clone(), order.keys.clone()))
+			.collect()
+	});
+	cx.simulate_keystrokes("escape");
+	orders
+}
+
+#[gpui::test]
+fn only_what_can_be_done_from_there_is_offered(cx: &mut TestAppContext) {
+	let state = cx.update(|cx| {
+		crate::prepare(cx);
+		let (engine, _) = Engine::start(Data::default());
+		cx.new(|cx| AppState::new(engine, cx))
+	});
+	state.update(cx, |state, cx| {
+		state.apply(Update::World(world().into()), cx);
+	});
+	let (workspace, cx) =
+		cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
+
+	let in_a_task = orders_from(Screen::Task(TaskId(2)), &workspace, cx);
+	let keys = if cfg!(target_os = "macos") {
+		"⌘T"
+	} else {
+		"Ctrl+T"
+	};
+	assert_eq!(in_a_task["astreo::ShowTerminal"].as_deref(), Some(keys));
+	assert!(in_a_task.contains_key("astreo::ShowChanges"));
+	// Its agent is not at work.
+	assert!(!in_a_task.contains_key("astreo::StopAgent"));
+
+	let at_home = orders_from(Screen::Home, &workspace, cx);
+	assert!(!at_home.contains_key("astreo::ShowTerminal"));
+	assert!(at_home.contains_key("astreo::ToggleSidebar"));
 }

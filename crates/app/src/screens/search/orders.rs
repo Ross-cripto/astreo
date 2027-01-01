@@ -8,12 +8,12 @@ use crate::{
 	AppState, Screen,
 	actions::{
 		About, AddProject, ChooseBackground, MarkRead, NewTask, NextFile, OpenHelp, OpenSettings,
-		PreviousFile, Quit, ReportProblem, ShowNotices, ShowTerminal, TogglePanel, ToggleSidebar,
-		UndoClose,
+		PreviousFile, Quit, ReportProblem, ShowAudit, ShowChanges, ShowFiles, ShowNotices,
+		ShowPreview, ShowTerminal, StopAgent, TogglePanel, ToggleSidebar, UndoClose,
 	},
 	chrome::keys_of,
-	screens::about::NOTICES,
-	text::{app as words, search as text, sidebar},
+	screens::{about::NOTICES, task::is_at_work},
+	text::{app as words, search as text, sidebar, task},
 };
 
 pub struct Order {
@@ -73,7 +73,22 @@ pub fn orders(
 		let name = text::terminal_in(&project, cx);
 		dispatch(IconName::Terminal, name, || Box::new(ShowTerminal));
 	}
-	let of_the_screen: [(IconName, &str, fn() -> Box<dyn Action>); 4] = [
+	if let Screen::Task(task) = state.screen
+		&& is_at_work(&state.desk(task).now)
+		&& can(|| Box::new(StopAgent))
+	{
+		let name = text::stop_agent(cx).to_owned();
+		dispatch(IconName::Stop, name, || Box::new(StopAgent));
+	}
+	let of_the_screen: [(IconName, &str, fn() -> Box<dyn Action>); 8] = [
+		(IconName::Branch, task::changes(cx), || {
+			Box::new(ShowChanges)
+		}),
+		(IconName::Audit, task::audit(cx), || Box::new(ShowAudit)),
+		(IconName::Folder, task::project_files(cx), || {
+			Box::new(ShowFiles)
+		}),
+		(IconName::Globe, task::preview(cx), || Box::new(ShowPreview)),
 		(IconName::Panel, text::toggle_panel(cx), || {
 			Box::new(TogglePanel)
 		}),
