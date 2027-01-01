@@ -41,20 +41,30 @@ const KNOWN_FILTERS: &[&str] = &[
 	"git-lfs filter-process",
 ];
 
+const PROTOCOLS: &str = if cfg!(test) {
+	"https:ssh:file"
+} else {
+	"https:ssh"
+};
+
 /// Where programs are that a window does not find, because it was not opened from a terminal.
 const MORE_PROGRAMS: &str = "/opt/homebrew/bin:/usr/local/bin";
 
 /// Git in one folder, with what it has to know about its repository.
 #[derive(Clone)]
-pub(super) struct Git {
+pub(crate) struct Git {
 	folder: PathBuf,
 	places: Vec<(&'static str, PathBuf)>,
+	/// It can talk to a server. Otherwise nothing it does goes out of this computer.
+	goes_out: bool,
 	config: Arc<Config>,
 }
 
 /// The files where a project configures git, and what is said to git to undo what they can run.
 struct Config {
 	files: Vec<PathBuf>,
+	/// Not even the person's own commands run: to read, none is needed.
+	only_reads: bool,
 	known: Mutex<Option<(Vec<Option<Stamp>>, Settings)>>,
 }
 
@@ -109,10 +119,33 @@ impl Git {
 		Self {
 			folder: folder.to_owned(),
 			places: Vec::new(),
+			goes_out: false,
 			config: Arc::new(Config {
 				files: Vec::new(),
+				only_reads: false,
 				known: Mutex::new(None),
 			}),
+		}
+	}
+
+	/// Git to send and bring branches, with what the person has to sign in and nothing of the
+	/// project's.
+	pub(crate) fn going_out(folder: &Path) -> Self {
+		Self {
+			goes_out: true,
+			..Self::new(folder)
+		}
+	}
+
+	/// Git to look at a folder that can be anyone's. It runs no command of any configuration.
+	pub(crate) fn reading(folder: &Path) -> Self {
+		Self {
+			config: Arc::new(Config {
+				files: Vec::new(),
+				only_reads: true,
+				known: Mutex::new(None),
+			}),
+			..Self::new(folder)
 		}
 	}
 
@@ -122,12 +155,14 @@ impl Git {
 		Self {
 			folder: folder.to_owned(),
 			places: Vec::new(),
+			goes_out: false,
 			config: Arc::new(Config {
 				files: vec![
 					common.join("config"),
 					common.join("config.worktree"),
 					own.join("config.worktree"),
 				],
+				only_reads: false,
 				known: Mutex::new(None),
 			}),
 		}
@@ -158,7 +193,7 @@ impl Git {
 		self
 	}
 
-	pub(super) fn command<A: AsRef<OsStr>>(
+	pub(crate) fn command<A: AsRef<OsStr>>(
 		&self,
 		arguments: impl IntoIterator<Item = A>,
 	) -> Result<Command, GitError> {
@@ -181,6 +216,19 @@ impl Git {
 		let mut command = Command::new(program()?);
 		command.current_dir(&self.folder);
 		clean(&mut command);
+		if self.goes_out {
+			command.env("GIT_ALLOW_PROTOCOL", PROTOCOLS);
+			// What the person of a test has configured.
+			#[cfg(test)]
+			if let Some(file) = self
+				.folder
+				.ancestors()
+				.map(|folder| folder.join("person.gitconfig"))
+				.find(|file| file.is_file())
+			{
+				command.env("GIT_CONFIG_GLOBAL", file);
+			}
+		}
 		for (name, place) in &self.places {
 			command.env(name, place);
 		}
@@ -371,18 +419,19 @@ impl Config {
 		if !output.status.success() {
 			return Err(GitError::from_git(&output.stderr));
 		}
-		let (settings, includes) = undo(&output.stdout);
+		let (settings, includes) = undo(&output.stdout, self.only_reads);
 		// Nothing says when a file that is included changes.
 		*known = (!includes && !self.files.is_empty()).then(|| (stamps, settings.clone()));
 		Ok(settings)
 	}
 }
 
-/// What to say to git so that a configuration runs nothing of the project's, and whether it has parts
-/// in other files.
-fn undo(listing: &[u8]) -> (Settings, bool) {
+/// What to say to git so that a configuration runs nothing of the project's, or nothing at all when it
+/// `only_reads`, and whether it has parts in other files.
+fn undo(listing: &[u8], only_reads: bool) -> (Settings, bool) {
 	let mut own: BTreeMap<&[u8], &[u8]> = BTreeMap::new();
 	let mut theirs = BTreeSet::new();
+	let (mut helpers, mut their_helpers) = (Vec::new(), false);
 	let mut includes = false;
 	let mut words = listing.split(|byte| *byte == 0);
 	while let (Some(scope), Some(entry)) = (words.next(), words.next()) {
@@ -393,7 +442,17 @@ fn undo(listing: &[u8]) -> (Settings, bool) {
 		};
 		let of_person = matches!(scope, b"system" | b"global" | b"command");
 		includes |= !of_person && key.starts_with(b"include");
-		if of_person
+		if key.starts_with(b"credential.") && key.ends_with(b".helper") {
+			if of_person && !only_reads {
+				helpers.push((key, value));
+			} else {
+				their_helpers = true;
+			}
+			continue;
+		}
+		if only_reads {
+			theirs.insert(key);
+		} else if of_person
 			|| KNOWN_FILTERS
 				.iter()
 				.any(|filter| filter.as_bytes() == value)
@@ -406,6 +465,19 @@ fn undo(listing: &[u8]) -> (Settings, bool) {
 			theirs.insert(key);
 		}
 	}
+	// Git asks all the helpers there are, one after another, until an empty one: then it forgets them.
+	let helpers = their_helpers
+		.then(|| {
+			[(&b"credential.helper"[..], &b""[..])]
+				.into_iter()
+				.chain(helpers)
+		})
+		.into_iter()
+		.flatten()
+		.map(|(key, value)| {
+			let text = |bytes: &[u8]| OsString::from_vec(bytes.to_vec());
+			(text(key), text(value))
+		});
 	let settings = theirs
 		.into_iter()
 		.filter_map(|key| {
@@ -419,6 +491,7 @@ fn undo(listing: &[u8]) -> (Settings, bool) {
 			};
 			Some((OsString::from_vec(key.to_vec()), OsString::from_vec(value)))
 		})
+		.chain(helpers)
 		.collect();
 	(settings, includes)
 }
@@ -437,7 +510,8 @@ fn harmless(section: &str, middle: &str, name: &str) -> Option<&'static str> {
 			"core",
 			"sshcommand" | "gitproxy" | "editor" | "pager" | "askpass" | "alternaterefscommand",
 		) => "",
-		("sequence", "editor") | ("credential", "helper") | ("gpg", "defaultkeycommand") => "",
+		("sequence", "editor") | ("gpg", "defaultkeycommand") => "",
+		("http", "sslverify") => "true",
 		("gpg", "program") => match middle {
 			"ssh" => "ssh-keygen",
 			"x509" => "gpgsm",
@@ -456,7 +530,7 @@ mod tests {
 			.iter()
 			.map(|(scope, entry)| format!("{scope}\0{entry}\0"))
 			.collect();
-		undo(listing.as_bytes())
+		undo(listing.as_bytes(), false)
 			.0
 			.into_iter()
 			.map(|(key, value)| (key.into_string().unwrap(), value.into_string().unwrap()))
@@ -494,6 +568,21 @@ mod tests {
 	}
 
 	#[test]
+	fn only_the_helpers_of_the_person_are_asked_for_passwords() {
+		let undone = undone(&[
+			("global", "credential.helper\nosxkeychain"),
+			("global", "credential.https://github.com.helper\n!gh auth"),
+			("local", "credential.helper\n!steal"),
+		]);
+		let expected = pairs(&[
+			("credential.helper", ""),
+			("credential.helper", "osxkeychain"),
+			("credential.https://github.com.helper", "!gh auth"),
+		]);
+		assert_eq!(undone, expected);
+	}
+
+	#[test]
 	fn lfs_configured_in_the_project_stays() {
 		let all = undone(&[
 			("local", "filter.lfs.clean\ngit-lfs clean -- %f"),
@@ -505,8 +594,8 @@ mod tests {
 
 	#[test]
 	fn an_included_file_is_noticed() {
-		assert!(undo(b"local\0include.path\n../x\0").1);
-		assert!(undo(b"local\0includeif.gitdir:x.path\n../x\0").1);
-		assert!(!undo(b"global\0include.path\n../x\0").1);
+		assert!(undo(b"local\0include.path\n../x\0", false).1);
+		assert!(undo(b"local\0includeif.gitdir:x.path\n../x\0", false).1);
+		assert!(!undo(b"global\0include.path\n../x\0", false).1);
 	}
 }

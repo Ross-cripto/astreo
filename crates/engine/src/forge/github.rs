@@ -50,6 +50,16 @@ impl Default for GitHub {
 	}
 }
 
+#[cfg(test)]
+impl GitHub {
+	/// With a script in the place of `gh`.
+	pub(crate) fn fake(script: &Path) -> Self {
+		Self {
+			gh: Some(vec!["sh".into(), script.into()]),
+		}
+	}
+}
+
 /// A window opened from the desktop does not get the `PATH` of a terminal, so the places where
 /// programs are usually installed are looked in too.
 fn find_program(name: &str) -> Option<PathBuf> {
@@ -71,6 +81,18 @@ fn find_program(name: &str) -> Option<PathBuf> {
 }
 
 impl GitHub {
+	#[cfg(test)]
+	pub(crate) fn running(program: &[&Path]) -> Self {
+		Self {
+			gh: Some(program.iter().map(|part| part.into()).collect()),
+		}
+	}
+
+	/// There is a `gh` to ask. One that is installed later needs another look for it.
+	pub(crate) fn is_there(&self) -> bool {
+		self.gh.is_some()
+	}
+
 	/// The account that is signed in, or why there is none to use.
 	pub fn account(&self) -> Result<String, Error> {
 		text(&self.get("user")?, "login")

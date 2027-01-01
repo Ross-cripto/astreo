@@ -406,6 +406,37 @@ fn blend(color: [f32; 3], under: [f32; 3], share: f32) -> Color {
 const NIGHT: u32 = 0x0b0914;
 const DEPTH: u32 = 0x120a3c;
 
+/// A still bot as a picture on its own, for the icon of the app: dark glass, red, green, blue and
+/// alpha. `large` adds the details only a big one has room for.
+pub fn bot_picture(
+	shape: BotShape,
+	color: BotColor,
+	mood: BotMood,
+	pixels: u32,
+	large: bool,
+) -> RgbaImage {
+	let face = Face {
+		shape,
+		color,
+		mood,
+		gaze: (0, 0),
+	};
+	let theme = crate::Theme::dark();
+	let seen = Seen {
+		face,
+		pixels: pixels.max(1),
+		large,
+		dark: true,
+	};
+	let (drawn, fade) = Painter::new(seen, theme.glass, theme.eye).drawn();
+	let mut picture = frame(drawn, fade);
+	// The window wants blue first.
+	for pixel in picture.pixels_mut() {
+		pixel.0.swap(0, 2);
+	}
+	picture
+}
+
 /// Draws a face, or some rows of it.
 struct Painter {
 	seen: Seen,
@@ -445,6 +476,12 @@ impl Painter {
 	}
 
 	fn still(&self) -> Arc<RenderImage> {
+		let (drawn, fade) = self.drawn();
+		picture([drawn], fade)
+	}
+
+	/// The whole face without moving, and how much of it is seen.
+	fn drawn(&self) -> (Pixmap, f32) {
 		let mut sheet = self.sheet(0..self.seen.pixels);
 		self.glass(&mut sheet);
 		if self.seen.large {
@@ -458,7 +495,7 @@ impl Painter {
 		} else {
 			1.
 		};
-		picture([sheet.pixmap], fade)
+		(sheet.pixmap, fade)
 	}
 
 	fn alive(&self) -> Alive {
@@ -690,17 +727,21 @@ fn solid(color: Color) -> Paint<'static> {
 
 /// What was drawn, as the window takes it.
 fn picture(pictures: impl IntoIterator<Item = Pixmap>, fade: f32) -> Arc<RenderImage> {
-	let frames = pictures.into_iter().map(|picture| {
-		let bytes = picture.pixels().iter().flat_map(|pixel| {
-			let pixel = pixel.demultiply();
-			let alpha = (pixel.alpha() as f32 * fade).round() as u8;
-			[pixel.blue(), pixel.green(), pixel.red(), alpha]
-		});
-		let (width, height) = (picture.width(), picture.height());
-		let picture = RgbaImage::from_raw(width, height, bytes.collect());
-		Frame::new(picture.expect("as many bytes as pixels"))
-	});
+	let frames = pictures
+		.into_iter()
+		.map(|picture| Frame::new(frame(picture, fade)));
 	Arc::new(RenderImage::new(frames.collect::<SmallVec<[Frame; 1]>>()))
+}
+
+/// The pixels of what was drawn: blue, green, red and alpha.
+fn frame(picture: Pixmap, fade: f32) -> RgbaImage {
+	let bytes = picture.pixels().iter().flat_map(|pixel| {
+		let pixel = pixel.demultiply();
+		let alpha = (pixel.alpha() as f32 * fade).round() as u8;
+		[pixel.blue(), pixel.green(), pixel.red(), alpha]
+	});
+	let (width, height) = (picture.width(), picture.height());
+	RgbaImage::from_raw(width, height, bytes.collect()).expect("as many bytes as pixels")
 }
 
 /// Where the eyes of a bot at work are along one look around.

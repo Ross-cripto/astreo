@@ -91,6 +91,27 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		id INTEGER PRIMARY KEY CHECK (id = 1),
 		content TEXT NOT NULL
 	);",
+	// What each task spent, day by day, and how it ended.
+	"CREATE TABLE task_use (
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		day TEXT NOT NULL,
+		tokens INTEGER NOT NULL,
+		worked INTEGER NOT NULL,
+		PRIMARY KEY (task, day)
+	) WITHOUT ROWID;
+	ALTER TABLE tasks ADD COLUMN closed_how TEXT;
+	ALTER TABLE tasks ADD COLUMN asked_changes INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE tasks ADD COLUMN added INTEGER;
+	ALTER TABLE tasks ADD COLUMN removed INTEGER;",
+	"CREATE TABLE pulls (task INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, record TEXT NOT NULL);",
+	// Without a project it holds in all of them. Without content it was taken out: its row stays so
+	// that its id is never given to another.
+	"CREATE TABLE guardrails (
+		id TEXT PRIMARY KEY NOT NULL,
+		project INTEGER REFERENCES projects (id) ON DELETE CASCADE,
+		content TEXT
+	);
+	CREATE INDEX guardrails_of_project ON guardrails (project);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

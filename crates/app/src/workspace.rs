@@ -2,25 +2,31 @@
 
 use std::collections::HashMap;
 
-use astreo_engine::{Command, TaskId};
+use astreo_engine::{Command, Settings, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
-	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, Render, StyleRefinement,
-	Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black,
-	div, point, prelude::*, px, size,
+	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke,
+	Modifiers, MouseButton, Render, StyleRefinement, Subscription, TitlebarOptions, Window,
+	WindowBounds, WindowDecorations, WindowOptions, black, div, point, prelude::*, px, size,
 };
 
 use crate::{
 	AppState, Changed, Screen,
-	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
+	actions::{
+		About, AddProject, ChooseBackground, CloseLayer, LAYER, NewTask, OpenSettings, Search,
+		ShowNotices, ToggleSidebar, UndoClose,
+	},
+	backgrounds::{self, BackgroundMenu},
+	place,
 	screens::{
 		self,
 		bots::{chat::BotScreen, sidebar::BotsSidebar},
+		project::{code::CodeScreen, harness::HarnessScreen, tasks::ProjectTasksScreen},
 		task::TaskScreen,
 	},
 	sidebar::Sidebar,
-	state::{Layer, SettingsPage, Side},
-	text,
+	state::{Layer, ProjectPage, SettingsPage, Side},
+	text, window as system_window,
 };
 
 pub struct Workspace {
@@ -30,8 +36,9 @@ pub struct Workspace {
 	/// Every screen opened since the app started, so each keeps its place and what was being written.
 	screens: HashMap<Screen, AnyView>,
 	layer: Option<OpenLayer>,
+	background_menu: Option<OpenLayer>,
 	focus: FocusHandle,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 4],
 }
 
 struct OpenLayer {
@@ -46,22 +53,34 @@ impl Workspace {
 			cx.subscribe_in(&state, window, |this, _, event, window, cx| match event {
 				Changed::Screen => {
 					this.prepare_screen(window, cx);
+					backgrounds::dress(&this.state, cx);
 					cx.notify();
 				}
 				Changed::Layer => this.change_layer(window, cx),
-				Changed::Layout => cx.notify(),
+				Changed::Layout => {
+					backgrounds::dress(&this.state, cx);
+					cx.notify();
+				}
+				Changed::Background => this.change_background(window, cx),
 				Changed::World => this.forget_closed(cx),
 				Changed::Settings => this.follow_settings(window, cx),
 				_ => {}
 			}),
-			cx.observe_window_appearance(window, |_, window, cx| {
+			cx.observe_window_appearance(window, |this, window, cx| {
 				astreo_ui::system_appearance_changed(window, cx);
+				this.develop_background(cx);
 			}),
 			// A folder may have been moved or deleted while the person was in another app.
 			cx.observe_window_activation(window, |this, window, cx| {
 				if window.is_window_active() {
 					this.state.read(cx).send(Command::CheckFolders);
 				}
+			}),
+			// What had the keyboard is gone, like a row that led somewhere else. Without this no key
+			// would do anything until the next click.
+			cx.on_focus_lost(window, |this, window, cx| {
+				let near = window.focus_lost_restore_target(cx);
+				near.unwrap_or(this.focus.clone()).focus(window, cx);
 			}),
 		];
 		astreo_ui::system_appearance_changed(window, cx);
@@ -72,11 +91,19 @@ impl Workspace {
 			bots_sidebar: cx.new(|cx| BotsSidebar::new(state.clone(), cx)),
 			screens: HashMap::new(),
 			layer: None,
+			background_menu: None,
 			state,
 			focus,
 			_subscriptions: subscriptions,
 		};
+		// They may have arrived before there was a window.
+		if *this.state.read(cx).settings != Settings::default() {
+			this.follow_settings(window, cx);
+		}
+		backgrounds::dress(&this.state, cx);
 		this.prepare_screen(window, cx);
+		place::watch(window, cx);
+		system_window::keep_open(window, cx);
 		this
 	}
 
@@ -115,11 +142,37 @@ impl Workspace {
 				let bot = self.screen::<BotScreen>(screen);
 				bot.map(|bot| bot.focus_handle(cx))
 			}
+			Screen::Project(_, ProjectPage::Tasks) => self
+				.screen::<ProjectTasksScreen>(screen)
+				.map(|tasks| tasks.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Code) => self
+				.screen::<CodeScreen>(screen)
+				.map(|code| code.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Harness) => self
+				.screen::<HarnessScreen>(screen)
+				.and_then(|harness| harness.read(cx).writer(cx)),
 			_ => None,
 		};
 		if self.layer.is_none() {
 			writes.unwrap_or(self.focus.clone()).focus(window, cx);
 		}
+	}
+
+	/// Tab goes around what can be pressed, unless what has the keyboard keeps that key for itself.
+	fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+		let Keystroke { key, modifiers, .. } = &event.keystroke;
+		if key != "tab" || self.layer.is_some() {
+			return;
+		}
+		if *modifiers == Modifiers::shift() {
+			window.focus_prev(cx);
+		} else if !modifiers.modified() {
+			window.focus_next(cx);
+		} else {
+			return;
+		}
+		// Or the field that had the keyboard would write it.
+		cx.stop_propagation();
 	}
 
 	fn change_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -147,6 +200,30 @@ impl Workspace {
 		};
 		astreo_ui::set_appearance(appearance, window, cx);
 		text::set_language(settings.language.into(), cx);
+		self.develop_background(cx);
+	}
+
+	fn develop_background(&mut self, cx: &mut Context<Self>) {
+		let dark = cx.theme().is_dark;
+		self.state
+			.update(cx, |state, cx| state.develop_background(dark, cx));
+	}
+
+	fn change_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		backgrounds::dress(&self.state, cx);
+		let choosing = self.state.read(cx).behind.is_choosing();
+		if choosing && self.background_menu.is_none() {
+			let before = window.focused(cx);
+			let menu = cx.new(|cx| BackgroundMenu::new(self.state.clone(), window, cx));
+			menu.focus_handle(cx).focus(window, cx);
+			self.background_menu = Some(OpenLayer {
+				view: menu.into(),
+				before,
+			});
+		} else if !choosing && let Some(menu) = self.background_menu.take() {
+			menu.before.unwrap_or(self.focus.clone()).focus(window, cx);
+		}
+		cx.notify();
 	}
 
 	fn forget_closed(&mut self, cx: &mut Context<Self>) {
@@ -182,6 +259,7 @@ impl Render for Workspace {
 		let fill = StyleRefinement::default().size_full();
 		let state = self.state.read(cx);
 		let screen = self.screens.get(&state.screen).cloned();
+		let at_home = state.screen == Screen::Home;
 		let sidebar: AnyView = match state.side {
 			Side::Projects => self.sidebar.clone().into(),
 			Side::Bots => self.bots_sidebar.clone().into(),
@@ -192,6 +270,14 @@ impl Render for Workspace {
 				.w(px(256.))
 				.h_full()
 				.child(sidebar.cached(fill.clone()))
+		});
+		let background_menu = self.background_menu.as_ref().map(|menu| {
+			let left = if sidebar.is_some() { 262. } else { 6. };
+			div()
+				.absolute()
+				.left(px(left))
+				.bottom(px(12.))
+				.child(menu.view.clone())
 		});
 		let layer = self.layer.as_ref().map(|layer| {
 			div()
@@ -233,6 +319,16 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
 				this.state.update(cx, |state, cx| state.toggle_sidebar(cx));
 			}))
+			.on_action(cx.listener(|this, _: &AddProject, _, cx| {
+				this.state.update(cx, |state, cx| state.choose_project(cx));
+			}))
+			.on_action(cx.listener(|this, _: &About, _, cx| {
+				this.toggle_layer(Layer::About, cx);
+			}))
+			.on_action(cx.listener(|this, _: &ShowNotices, _, cx| {
+				this.state
+					.update(cx, |state, cx| state.show_layer(Some(Layer::Notices), cx));
+			}))
 			.on_action(cx.listener(|this, _: &UndoClose, _, cx| {
 				this.state.update(cx, |state, cx| state.undo_close(cx));
 			}))
@@ -243,14 +339,36 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
 				this.toggle_layer(Layer::Settings(SettingsPage::default()), cx);
 			}))
+			.on_key_down(cx.listener(Self::key_down))
+			.on_action(cx.listener(|this, _: &ChooseBackground, _, cx| {
+				this.state.update(cx, |state, cx| {
+					if state.screen == Screen::Welcome {
+						return;
+					}
+					let choosing = !state.behind.is_choosing();
+					state.open(Screen::Home, cx);
+					state.show_background_menu(choosing, cx);
+				});
+			}))
+			.children(backgrounds::behind(&self.state, cx))
 			.children(sidebar)
 			.child(
 				div()
 					.flex_1()
 					.min_w_0()
 					.h_full()
+					.when(at_home, |home| {
+						home.on_mouse_down(
+							MouseButton::Right,
+							cx.listener(|this, _, _, cx| {
+								this.state
+									.update(cx, |state, cx| state.show_background_menu(true, cx));
+							}),
+						)
+					})
 					.children(screen.map(|screen| screen.cached(fill))),
 			)
+			.children(background_menu)
 			.children(layer)
 	}
 }

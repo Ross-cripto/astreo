@@ -13,6 +13,7 @@ mod settings;
 mod state;
 #[cfg(test)]
 mod tests;
+mod usage;
 
 use std::{
 	collections::{HashMap, HashSet},
@@ -92,6 +93,7 @@ pub fn default_database() -> Option<PathBuf> {
 
 /// The open database and what it is known to hold.
 pub(crate) struct Store {
+	folder: PathBuf,
 	db: Connection,
 	saved: Saved,
 	/// Conversations that could not be read, which nothing may write over.
@@ -125,6 +127,11 @@ impl Store {
 	#[allow(dead_code)]
 	pub(crate) fn db(&self) -> &Connection {
 		&self.db
+	}
+
+	/// Where this person's data is, for what is kept as a file of its own.
+	pub(crate) fn folder(&self) -> &Path {
+		&self.folder
 	}
 
 	pub(crate) fn open(path: &Path) -> Result<(Self, Data, Settings, Ids), StoreError> {
@@ -166,6 +173,7 @@ impl Store {
 		let settings = records::settings(&db)?;
 		let ids = records::last_ids(&db)?;
 		let store = Self {
+			folder: path.parent().map(Path::to_path_buf).unwrap_or_default(),
 			db,
 			saved: Saved {
 				world: world.clone(),

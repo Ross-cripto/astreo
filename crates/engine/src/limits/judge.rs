@@ -56,6 +56,12 @@ pub fn commits(line: &str, place: &Place) -> bool {
 	traces(line, place).commits
 }
 
+/// True when the line can only read and print, so it is not worth a question. What is not known to be
+/// so is not.
+pub fn only_looks(line: &str, place: &Place) -> bool {
+	programs::only_look(&shell::read(line, &place.folder, &place.home))
+}
+
 /// The files of the project that a command line writes or deletes, as far as it says it. What a
 /// program does by itself is only known after, from the changes.
 pub fn writes(line: &str, place: &Place) -> Vec<String> {

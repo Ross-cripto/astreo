@@ -37,9 +37,10 @@ fn capture(board: &boards::Board) -> RgbaImage {
 	);
 	// The engine answers from its own thread.
 	cx.allow_parking();
-	// The drawings say «9:00» and «2 min»: it is eleven in the morning in them.
-	let now = jiff::ZonedDateTime::now()
-		.date()
+	// The drawings say «9:00» and «2 min», and the days of a month: it is always this moment in them.
+	let now = board
+		.day
+		.unwrap_or(jiff::civil::date(2026, 12, 31))
 		.at(11, 0, 0, 0)
 		.to_zoned_datetime(jiff::tz::TimeZone::system())
 		.unwrap()
@@ -50,7 +51,7 @@ fn capture(board: &boards::Board) -> RgbaImage {
 		astreo::speak_spanish(cx);
 		cx.set_reduce_motion(true);
 		cx.set_global(boards::Drawing);
-		let state = astreo::start(Engine::start(astreo_engine::sample::data(now)), cx);
+		let state = astreo::start(Engine::start((board.data)(now)), cx);
 		state.update(cx, |state, cx| state.set_now(now, cx));
 		state
 	});

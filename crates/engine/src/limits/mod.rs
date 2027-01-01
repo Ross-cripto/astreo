@@ -15,7 +15,7 @@ pub(crate) mod path;
 pub(crate) mod programs;
 mod proposal;
 mod rule;
-mod secret;
+pub(crate) mod secret;
 pub(crate) mod shell;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -25,9 +25,10 @@ pub use guardrail::{
 };
 pub use harness::{Amounts, Harness, Reviewer, Stage, Week};
 pub(crate) use judge::judge;
-pub use judge::{Verdict, commits, writes};
+pub use judge::{Verdict, commits, only_looks, writes};
 pub use proposal::{Example, Problem, Proposal};
 pub use rule::{
 	Act, Attempt, BranchUse, Branches, Deed, Hit, Limit, Measure, PathUse, Place, SecretKind,
 	Service, Watch,
 };
+pub(crate) use secret::find as secrets;

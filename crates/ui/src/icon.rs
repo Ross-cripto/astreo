@@ -1,9 +1,9 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-	Animation, AnimationExt, App, BoxShadow, ElementId, Hsla, IntoElement, Pixels, RenderOnce,
-	Rgba, SharedString, Transformation, Window, div, ease_out_quint, linear_color_stop,
-	linear_gradient, percentage, prelude::*, px, svg, white,
+	App, BoxShadow, ElementId, Hsla, IntoElement, Pixels, RenderOnce, Rgba, SharedString,
+	Transformation, Window, div, linear_color_stop, linear_gradient, percentage, prelude::*, px,
+	svg, white,
 };
 
 use crate::{ActiveTheme, AgentMark, IconName, TileName, assets::ShapeName};
@@ -53,46 +53,58 @@ impl RenderOnce for Icon {
 	}
 }
 
-/// The arrow before something that opens. It points at it, and turns down while it is open.
+/// The arrow of something that opens in its place: it points at it while it is closed and down once
+/// it is open.
 #[derive(IntoElement)]
 pub struct Arrow {
 	id: ElementId,
 	open: bool,
+	size: f32,
 }
 
-pub fn arrow(id: impl Into<ElementId>, open: bool) -> Arrow {
+pub fn arrow(id: impl Into<ElementId>, open: bool, size: f32) -> Arrow {
 	Arrow {
 		id: id.into(),
 		open,
+		size,
 	}
 }
 
+const TURN: Duration = Duration::from_millis(120);
+
 impl RenderOnce for Arrow {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		// It only turns when it changes, not when it comes into sight.
-		let known = window.use_keyed_state((self.id, "arrow"), cx, |_, _| (self.open, false));
-		if known.read(cx).0 != self.open {
-			known.update(cx, |known, _| *known = (self.open, true));
-		}
-		let turns = known.read(cx).1 && !cx.reduce_motion();
-		let open = self.open;
-		let turned = |share: f32| Transformation::rotate(percentage(share / 4.));
-		let arrow = svg()
-			.path(IconName::ChevronRight.path())
-			.flex_none()
-			.size(px(12.))
-			.text_color(window.text_style().color);
-		if !turns {
-			return arrow
-				.with_transformation(turned(f32::from(u8::from(open))))
-				.into_any_element();
-		}
-		let turn = Animation::new(Duration::from_millis(120)).with_easing(ease_out_quint());
-		arrow
-			.with_animation(("turn", usize::from(open)), turn, move |arrow, share| {
-				arrow.with_transformation(turned(if open { share } else { 1. - share }))
-			})
-			.into_any_element()
+		let turned = window.use_keyed_state(self.id, cx, |_, _| (self.open, None::<Instant>));
+		let since = turned.update(cx, |(open, since), _| {
+			if *open != self.open {
+				(*open, *since) = (self.open, Some(Instant::now()));
+			}
+			*since
+		});
+		let passed = since
+			.filter(|_| !cx.reduce_motion())
+			.map(|since| since.elapsed().as_secs_f32() / TURN.as_secs_f32())
+			.filter(|passed| *passed < 1.);
+		let color = window.text_style().color;
+		let arrow = |name: IconName| {
+			svg()
+				.path(name.path())
+				.flex_none()
+				.size(px(self.size))
+				.text_color(color)
+		};
+		let Some(passed) = passed else {
+			return arrow(if self.open {
+				IconName::ChevronDown
+			} else {
+				IconName::ChevronRight
+			});
+		};
+		window.request_animation_frame();
+		let left = (1. - passed).powi(3);
+		let turn = if self.open { 1. - left } else { left };
+		arrow(IconName::ChevronRight)
+			.with_transformation(Transformation::rotate(percentage(turn / 4.)))
 	}
 }
 

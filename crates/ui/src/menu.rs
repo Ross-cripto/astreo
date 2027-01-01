@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-	AnyElement, App, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, RenderOnce, Role,
-	SharedString, Window, anchored, deferred, div, prelude::*, px,
+	AnyElement, App, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, Pixels, RenderOnce,
+	Role, SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 
 use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, float, icon};
@@ -117,6 +117,8 @@ struct Open {
 	at: Option<usize>,
 	focus: FocusHandle,
 	before: Option<FocusHandle>,
+	/// Where what opens the list is in the window, from top to bottom.
+	trigger: (Pixels, Pixels),
 }
 
 impl Open {
@@ -149,6 +151,7 @@ impl RenderOnce for Menu {
 			at: None,
 			focus: cx.focus_handle(),
 			before: None,
+			trigger: Default::default(),
 		});
 		let (at, focus) = {
 			let open = open.read(cx);
@@ -263,7 +266,16 @@ impl RenderOnce for Menu {
 						cx.notify();
 					});
 				});
-			let (below, corner) = (self.side == HintSide::Below, self.align);
+			let height = (11. + 29. * count as f32).min(420.) + 5. + 8.;
+			let (top, bottom) = open.read(cx).trigger;
+			let over = f32::from(top) - height;
+			let under = f32::from(window.viewport_size().height - bottom) - height;
+			// On the other side if it only fits there, so it never covers what opens it.
+			let below = match self.side == HintSide::Below {
+				true => under >= 0. || over < 0.,
+				false => over < 0. && under >= 0.,
+			};
+			let corner = self.align;
 			let anchor = match (below, corner) {
 				(true, HintAlign::Left) => gpui::Anchor::TopLeft,
 				(true, HintAlign::Center) => gpui::Anchor::TopCenter,
@@ -294,8 +306,15 @@ impl RenderOnce for Menu {
 			)
 		});
 		let has_items = at.is_some();
-		let keyed = open.clone();
+		let (keyed, placed) = (open.clone(), open.clone());
 		div()
+			.on_children_prepainted(move |bounds, _, cx| {
+				if let Some(trigger) = bounds.first() {
+					placed.update(cx, |open, _| {
+						open.trigger = (trigger.top(), trigger.bottom())
+					});
+				}
+			})
 			.id(self.id)
 			.relative()
 			.flex_none()

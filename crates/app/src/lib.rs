@@ -4,18 +4,27 @@
 //! listens for its part and draws it. See `CLAUDE.md` for how to add a screen.
 
 mod actions;
+mod backgrounds;
 mod blocked;
 #[cfg(feature = "sample")]
 pub mod boards;
 mod chrome;
+mod known_code;
 mod look;
+mod menus;
+mod place;
 mod screens;
 mod sidebar;
+mod single;
 mod state;
 mod text;
+mod updates;
+mod window;
 mod workspace;
 
-use astreo_engine::{Engine, StoreError, Update};
+use std::path::Path;
+
+use astreo_engine::{Command, Engine, StoreError, Update};
 use astreo_ui::Assets;
 use async_channel::Receiver;
 use gpui::{App, AppContext, Entity};
@@ -27,13 +36,43 @@ pub use workspace::Workspace;
 pub type Started = (Engine, Receiver<Update>);
 
 pub fn run() {
+	let database = if sampled() {
+		None
+	} else {
+		astreo_engine::default_database()
+	};
+	// Before anything shows: a second start is only a way to get to the first.
+	if database.as_deref().is_some_and(single::show_the_other) {
+		return;
+	}
 	gpui_platform::application()
 		.with_assets(Assets)
-		.run(|cx: &mut App| {
+		.run(move |cx: &mut App| {
 			prepare(cx);
-			let options = workspace::window_options(cx);
+			menus::init(cx);
+			if let Some(database) = &database {
+				place::init(database, cx);
+			}
+			let mut options = workspace::window_options(cx);
+			place::restore(&mut options, cx);
 			cx.spawn(async move |cx| {
-				blocked::open_window(open_engine(), options, cx)
+				let engine = open_engine();
+				// Another one may have started at the same moment.
+				if matches!(engine, Err(StoreError::InUse))
+					&& database.as_deref().is_some_and(single::show_the_other)
+				{
+					cx.update(|cx| cx.quit());
+					return;
+				}
+				if let (Ok(_), Some(database)) = (&engine, &database) {
+					cx.update(|cx| hear_later_starts(database, cx));
+				}
+				if let Ok((engine, _)) = &engine
+					&& let Some(releases) = cx.update(updates::releases)
+				{
+					engine.send(Command::WatchReleases(releases));
+				}
+				blocked::open_window(engine, options, cx)
 					.await
 					.expect("the system can open a window");
 				cx.update(|cx| cx.activate(true));
@@ -42,9 +81,29 @@ pub fn run() {
 		});
 }
 
+/// Shows the window when Astreo is started again.
+fn hear_later_starts(database: &Path, cx: &mut App) {
+	let asks = match single::listen(database) {
+		Ok(asks) => asks,
+		// The second one then says that Astreo is open, which is not wrong.
+		Err(error) => return eprintln!("astreo: a second start will not be heard: {error}"),
+	};
+	cx.spawn(async move |cx| {
+		while asks.recv().await.is_ok() {
+			cx.update(window::bring_forward);
+		}
+	})
+	.detach();
+}
+
+/// Whether the app shows the data of the drawings.
+fn sampled() -> bool {
+	cfg!(feature = "sample") && std::env::args().any(|argument| argument == "--sample")
+}
+
 fn open_engine() -> Result<Started, StoreError> {
 	#[cfg(feature = "sample")]
-	if std::env::args().any(|argument| argument == "--sample") {
+	if sampled() {
 		let data = astreo_engine::sample::data(std::time::SystemTime::now());
 		let (engine, updates) = Engine::start(data);
 		let pause = std::time::Duration::from_millis(700);

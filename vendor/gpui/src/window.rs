@@ -6122,7 +6122,37 @@ impl Window {
         Ok(())
     }
 
-    /// Where a frame of an image is in the atlas, putting it there if it is not.
+    /// Paint a whole image at exactly `bounds`, whose edges are not moved to whole pixels. For an
+    /// image that is bigger than what clips it, so its edges are not seen.
+    pub fn paint_image_unsnapped(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        if bounds.is_empty() {
+            return Ok(());
+        }
+        let tile = self.image_tile(&data, frame_index)?;
+        let content_mask = self.snapped_content_mask();
+        let opacity = self.element_opacity();
+
+        self.next_frame.scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::NONE,
+            grayscale: false.into(),
+            bounds: bounds.scale(self.scale_factor()),
+            content_mask,
+            corner_radii: Corners::default(),
+            tile,
+            opacity,
+        });
+        Ok(())
+    }
+
+    /// The place of an image in the atlas, where it is put if it was not there.
     fn image_tile(&mut self, data: &Arc<RenderImage>, frame_index: usize) -> Result<AtlasTile> {
         let params = RenderImageParams {
             image_id: data.id,

@@ -7,7 +7,9 @@ mod blame;
 pub(crate) mod cli;
 mod content;
 mod history;
+mod lines;
 mod makeup;
+mod pages;
 mod summary;
 mod tree;
 
@@ -15,14 +17,15 @@ mod tree;
 pub(crate) mod testing;
 
 pub use blame::{Blame, BlameCommit, blame};
-pub use chrono::NaiveDate as Day;
+pub use chrono::{Datelike, NaiveDate as Day};
 pub use content::{Content, Encoding, MOST_BYTES, read_file};
 use history::last_commit;
 pub use history::{Commit, Cursor, FileStat, History, Page, branches, history, line_changes};
 pub use makeup::{Language, Makeup, Script, makeup};
+pub(crate) use pages::Pages;
 pub use summary::{
-	AgentTokens, ClosedTask, Closing, CommitLines, DayTotals, Finished, Lines, MissingKey, Period,
-	Summary, TaskTokens, TaskUse, TasksPage, Use, day_of, summarize,
+	AgentTokens, ClosedTask, Closing, CommitLines, DayTotals, Finished, Lines, MissingKey, Model,
+	Period, Summary, TaskTokens, TaskUse, TasksPage, Use, day_of, summarize,
 };
 pub use tree::{Tree, TreeEntry};
 
@@ -32,6 +35,8 @@ pub enum Error {
 	/// There is no `git` to run.
 	NoGit,
 	NotARepository,
+	/// The repository belongs to another user of the computer, and git does not trust it.
+	NotOwned,
 	NotFound,
 	/// The path leads out of the project's folder.
 	Outside,

@@ -13,15 +13,15 @@ use rusqlite::Connection;
 use super::{schema, *};
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
-	FileChange, Look, Project, Question, QuestionId, TaskState, Update, engine::Message,
-	engine::State,
+	FileChange, Look, Project, Question, QuestionId, TaskState, Update,
+	engine::{Message, State},
 };
 
 /// A folder that goes away with the test.
-struct Temp(PathBuf);
+pub(super) struct Temp(PathBuf);
 
 impl Temp {
-	fn new() -> Self {
+	pub(super) fn new() -> Self {
 		static NEXT: AtomicUsize = AtomicUsize::new(0);
 		let name = format!(
 			"astreo-store-{}-{}",
@@ -34,13 +34,13 @@ impl Temp {
 		Self(fs::canonicalize(path).unwrap())
 	}
 
-	fn folder(&self, name: &str) -> PathBuf {
+	pub(super) fn folder(&self, name: &str) -> PathBuf {
 		let path = self.0.join(name);
 		fs::create_dir_all(&path).unwrap();
 		path
 	}
 
-	fn database(&self) -> PathBuf {
+	pub(super) fn database(&self) -> PathBuf {
 		self.0.join("data/astreo.db")
 	}
 }
@@ -51,29 +51,29 @@ impl Drop for Temp {
 	}
 }
 
-struct Open {
+pub(super) struct Open {
 	engine: Engine,
 	updates: Receiver<Update>,
 }
 
 impl Open {
-	fn new(database: &Path) -> Self {
+	pub(super) fn new(database: &Path) -> Self {
 		let (engine, updates) = Engine::open(database).unwrap();
 		Self { engine, updates }
 	}
 
-	fn send(&self, command: Command) {
+	pub(super) fn send(&self, command: Command) {
 		self.engine.send(command);
 	}
 
-	fn run(&self, change: impl FnOnce(&mut State) + Send + 'static) {
+	pub(super) fn run(&self, change: impl FnOnce(&mut State) + Send + 'static) {
 		self.engine
 			.inbox
 			.try_send(Message::Apply(Box::new(change)))
 			.unwrap();
 	}
 
-	fn until<T>(&self, mut wanted: impl FnMut(Update) -> Option<T>) -> T {
+	pub(super) fn until<T>(&self, mut wanted: impl FnMut(Update) -> Option<T>) -> T {
 		loop {
 			let update = self.updates.recv_blocking().expect("the engine is there");
 			if let Some(found) = wanted(update) {
@@ -82,7 +82,7 @@ impl Open {
 		}
 	}
 
-	fn world(&self, ready: impl Fn(&World) -> bool) -> Arc<World> {
+	pub(super) fn world(&self, ready: impl Fn(&World) -> bool) -> Arc<World> {
 		self.until(|update| match update {
 			Update::World(world) if ready(&world) => Some(world),
 			Update::Failed(failure) => panic!("{failure:?}"),
@@ -105,13 +105,13 @@ impl Open {
 		})
 	}
 
-	fn add(&self, path: &Path) -> Arc<World> {
+	pub(super) fn add(&self, path: &Path) -> Arc<World> {
 		self.send(Command::AddProject { path: path.into() });
 		self.world(|world| world.projects.iter().any(|project| project.path == path))
 	}
 
 	/// Waits until everything is on the disk and the database is free.
-	fn close(self) {
+	pub(super) fn close(self) {
 		drop(self.engine);
 		while self.updates.recv_blocking().is_ok() {}
 	}
@@ -210,6 +210,7 @@ fn everything_is_the_same_the_next_time() {
 		appearance: Appearance::Light,
 		language: Language::Es,
 		tasks_at_once: Default::default(),
+		..Settings::default()
 	}));
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
 	// The answer starts the agent, which can't make a copy of something that isn't a repository.

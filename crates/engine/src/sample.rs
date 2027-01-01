@@ -4,23 +4,26 @@ pub mod agents;
 mod audit;
 mod board;
 mod bots;
+mod browse;
 mod harness;
 mod plan;
 mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
+pub mod pulls;
 #[cfg(test)]
 mod tests;
 
 pub use audit::{audit, facts};
 pub use board::empty_board;
 pub use bots::{BotScene, bot_scene, lines};
-pub use harness::harness;
+pub use browse::DrawnCode;
+pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
-pub use project_summary::summary;
+pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
 
 use std::{
@@ -32,11 +35,14 @@ use std::{
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Changes, CodeLine, Context, Conversation, Data, Entry,
 	Look, Need, Origin, Outcome, PlanStep, Preview, Project, ProjectId, Question, QuestionId,
-	Ready, Row, Step, Task, TaskId, TaskState, Work, World,
+	Ready, Row, Step, Task, TaskId, TaskState, Work, World, project::Period,
 };
 
 /// The task open in most screens.
 pub const PDF: TaskId = TaskId(1);
+
+/// Its project.
+pub const RECETARIO: ProjectId = ProjectId(1);
 
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
@@ -50,8 +56,15 @@ pub fn data(now: SystemTime) -> Data {
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
 		bots: bots::kept(now),
+		summaries: [Period::Week, Period::Month, Period::All]
+			.map(|period| ((RECETARIO, period), Arc::new(summary_of(period))))
+			.into(),
+		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
 		agents: agents::sample(now),
+		harnesses: harnesses(now),
+		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness_talk()))]),
 		board: Default::default(),
+		code: browse::code(now),
 	};
 	board::add(&mut data, now);
 	data

@@ -1,0 +1,38 @@
+#!/bin/sh
+# Lets bubblewrap make namespaces where AppArmor would not (Ubuntu 24.04 and later), so that tasks
+# can be fenced in. The profile is put in /etc/apparmor.d from here, not as a file of the package:
+# it must not be there when the system has its own for bubblewrap, or can't read it.
+set -e
+[ "$1" = configure ] || exit 0
+
+root=${DPKG_ROOT:-}
+profiles=$root/etc/apparmor.d
+ours=$profiles/astreo-bwrap
+
+# A profile of someone else's for bubblewrap, such as Ubuntu's bwrap-userns-restrict.
+other=
+for file in "$profiles"/*; do
+	[ -f "$file" ] && [ "$file" != "$ours" ] && [ ! -e "$profiles/disable/${file##*/}" ] || continue
+	if grep -Eqs '^[[:space:]]*(profile[[:space:]]+([^[:space:]]+[[:space:]]+)?)?/(usr/)?bin/bwrap([[:space:]]|$)' "$file"; then
+		other=$file
+		break
+	fi
+done
+if [ -n "$other" ]; then
+	if [ -f "$ours" ]; then
+		apparmor_parser --remove "$ours" || true
+		rm -f "$ours"
+	fi
+	exit 0
+fi
+
+# AppArmor is on, and both it and the kernel know of user namespaces.
+[ "$(cat "$root/sys/module/apparmor/parameters/enabled" 2>/dev/null)" = Y ] || exit 0
+grep -qs userns_create "$root/sys/kernel/security/apparmor/features/namespaces/mask" || exit 0
+[ -e "$profiles/abi/4.0" ] || exit 0
+command -v apparmor_parser >/dev/null || exit 0
+
+cp "$root/usr/share/astreo/bwrap.apparmor" "$ours"
+chmod 644 "$ours"
+apparmor_parser --replace "$ours" ||
+	echo "astreo: AppArmor did not load $ours: tasks may not be able to start" >&2

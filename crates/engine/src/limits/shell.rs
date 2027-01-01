@@ -91,6 +91,8 @@ pub(crate) struct Line {
 	pub calls: Vec<Call>,
 	/// False when part of it can't be followed, so it could do anything.
 	pub clear: bool,
+	/// It gives a value to a variable, which can change what any program does.
+	pub sets: bool,
 }
 
 pub(crate) fn read(line: &str, folder: &Path, home: &Path) -> Line {
@@ -98,6 +100,7 @@ pub(crate) fn read(line: &str, folder: &Path, home: &Path) -> Line {
 	panic::catch_unwind(|| follow(line, folder, home)).unwrap_or(Line {
 		calls: Vec::new(),
 		clear: false,
+		sets: false,
 	})
 }
 
@@ -105,6 +108,7 @@ fn follow(line: &str, folder: &Path, home: &Path) -> Line {
 	let mut reader = Reader {
 		calls: Vec::new(),
 		clear: true,
+		sets: false,
 		home,
 		folder: Some(folder.to_path_buf()),
 		variables: HashMap::new(),
@@ -115,6 +119,7 @@ fn follow(line: &str, folder: &Path, home: &Path) -> Line {
 	Line {
 		calls: reader.calls,
 		clear: reader.clear,
+		sets: reader.sets,
 	}
 }
 
@@ -130,6 +135,7 @@ enum Input<'a> {
 struct Reader<'a> {
 	calls: Vec<Call>,
 	clear: bool,
+	sets: bool,
 	home: &'a Path,
 	folder: Option<PathBuf>,
 	variables: HashMap<String, Word>,
@@ -368,6 +374,7 @@ impl Reader<'_> {
 	}
 
 	fn assignment(&mut self, assignment: &ast::Assignment) -> (String, Word) {
+		self.sets = true;
 		let (name, mut value) = match (&assignment.name, &assignment.value) {
 			(ast::AssignmentName::VariableName(name), ast::AssignmentValue::Scalar(value)) => {
 				(name, self.one_word(value))
@@ -518,7 +525,9 @@ impl Reader<'_> {
 						args,
 						&["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R"],
 					);
-					skip + assignments(&args[skip.min(args.len())..])
+					let given = assignments(&args[skip.min(args.len())..]);
+					self.sets |= given > 0;
+					skip + given
 				}
 				"env" => {
 					if args.iter().any(|arg| {
@@ -535,7 +544,9 @@ impl Reader<'_> {
 						self.folder = None;
 						elsewhere = true;
 					}
-					skip + assignments(&args[skip.min(args.len())..])
+					let given = assignments(&args[skip.min(args.len())..]);
+					self.sets |= given > 0;
+					skip + given
 				}
 				"xargs" | "gxargs" => {
 					let skip = options(
@@ -637,6 +648,7 @@ impl Reader<'_> {
 				return;
 			}
 			"export" | "declare" | "typeset" | "local" | "readonly" => {
+				self.sets = true;
 				for arg in &args {
 					if let Some((name, value)) = arg.text.split_once('=') {
 						let value = Word {
@@ -649,6 +661,7 @@ impl Reader<'_> {
 				return;
 			}
 			"unset" | "read" | "mapfile" | "readarray" | "getopts" => {
+				self.sets = true;
 				for arg in args.iter().filter(|arg| !arg.is_option()) {
 					self.variables.insert(arg.text.clone(), Word::unknown());
 				}
