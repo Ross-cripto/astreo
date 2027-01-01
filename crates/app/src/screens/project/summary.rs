@@ -18,7 +18,7 @@ use gpui::{
 	Subscription, UniformListScrollHandle, Window, div, prelude::*, px, relative,
 };
 
-use self::groups::{Group, Unit, groups};
+use self::groups::{Group, LINE_STEPS, Unit, groups, line_steps};
 use super::project_bar;
 use crate::{
 	AppState, Changed, Screen,
@@ -30,9 +30,8 @@ use crate::{
 
 /// How many tasks have a bar of their own before the rest is added up.
 const TASKS: usize = 6;
-/// The tokens and the lines of code each have a scale of this many steps at most.
+/// The scale of the tokens has this many steps at most.
 const TOKEN_STEPS: u32 = 5;
-const LINE_STEPS: u32 = 2;
 
 pub struct SummaryScreen {
 	project: ProjectId,
@@ -369,7 +368,9 @@ impl SummaryScreen {
 				self.task_row(task, most, open, cx)
 			})
 			.collect();
-		if !rest.is_empty() {
+		if tasks.is_empty() {
+			rows.push(div().text_color(theme.text_3).child("—").into_any_element());
+		} else if !rest.is_empty() {
 			let name = text::other_tasks(rest.len(), cx);
 			let name = self.more("other-tasks", name, true, cx);
 			rows.push(share_row(div(), name, others, most, theme.number, cx).into_any_element());
@@ -548,7 +549,7 @@ fn results(summary: &Summary, cx: &App) -> Div {
 		[
 			(
 				text::tasks_finished(cx),
-				figure_value(div().child(summary.finished.to_string())),
+				figure_value(div().child(text::grouped(summary.finished as u64, cx))),
 				finished,
 			),
 			(
@@ -646,18 +647,9 @@ fn lines_chart(
 	cx: &App,
 ) -> BarChart {
 	let theme = cx.theme();
-	let most_added = groups.iter().map(|group| group.added).max().unwrap_or(0) as f32;
-	let most_removed = groups.iter().map(|group| group.removed).max().unwrap_or(0) as f32;
-	let step = if most_added > 0. {
-		chart_step(most_added, LINE_STEPS).max(1.)
-	} else {
-		50.
-	};
-	let down = if step / 2. >= most_removed {
-		step / 2.
-	} else {
-		chart_step(most_removed, 1)
-	};
+	let most_added = groups.iter().map(|group| group.added).max().unwrap_or(0);
+	let most_removed = groups.iter().map(|group| group.removed).max().unwrap_or(0);
+	let (step, down) = line_steps(most_added, most_removed);
 	let top = step * LINE_STEPS as f32;
 	let bars = groups.iter().enumerate().map(|(ix, group)| {
 		let (added, removed) = (

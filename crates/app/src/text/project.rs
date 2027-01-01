@@ -43,7 +43,8 @@ texts! {
 	work_hours = "Hours of work" / "Horas de trabajo";
 	per_task(time: &str) = "{time} per task" / "{time} por tarea";
 	lines_of_code = "Lines of code" / "Líneas de código";
-	in_files[count] = "in 1 file" | "in {count} files" / "en 1 archivo" | "en {count} archivos";
+	in_one_file = "in 1 file" / "en 1 archivo";
+	in_many_files(count: &str) = "in {count} files" / "en {count} archivos";
 	where_spent = "Where they went" / "En qué tareas se han ido";
 	other_tasks[count] = "1 more task" | "{count} more tasks" / "Otra tarea" | "Otras {count} tareas";
 	discarded = "discarded" / "descartada";
@@ -305,6 +306,13 @@ pub fn round_tokens(count: f32, cx: &App) -> String {
 		unit(short(count / 1_000.), "K", cx)
 	} else {
 		format!("{count:.0}")
+	}
+}
+
+pub fn in_files(count: usize, cx: &App) -> String {
+	match count {
+		1 => in_one_file(cx).to_owned(),
+		_ => in_many_files(&grouped(count as u64, cx), cx),
 	}
 }
 

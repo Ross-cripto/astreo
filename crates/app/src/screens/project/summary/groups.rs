@@ -1,12 +1,15 @@
 //! The days of a chart. Many of them are drawn by weeks, and a lot of them by months.
 
 use astreo_engine::project::{AgentTokens, Datelike, Day, DayTotals};
+use astreo_ui::chart_step;
 use gpui::{App, SharedString};
 
 use crate::text::project as text;
 
 const MOST_DAYS: usize = 62;
 const MOST_DAYS_BY_WEEK: usize = 371;
+/// How many steps the scale of the lines of code goes up.
+pub const LINE_STEPS: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
@@ -93,6 +96,26 @@ impl Group {
 	}
 }
 
+/// One step up of the scale of the lines of code, and how far down it goes. Both are whole: a line
+/// of code has no halves.
+pub fn line_steps(most_added: u64, most_removed: u64) -> (f32, f32) {
+	let (added, removed) = (most_added as f32, most_removed as f32);
+	let step = match most_added.max(most_removed) {
+		0 => 50.,
+		// The steps up keep their room when nearly everything was removed.
+		_ => chart_step(added.max(removed / 3.), LINE_STEPS).ceil(),
+	};
+	let half = step / 2.;
+	let down = if half >= removed && half.fract() == 0. {
+		half
+	} else if step >= removed {
+		step
+	} else {
+		chart_step(removed, 1).ceil()
+	};
+	(step, down)
+}
+
 #[cfg(test)]
 mod tests {
 	use astreo_engine::Agent;
@@ -127,6 +150,20 @@ mod tests {
 			let added: u64 = groups.iter().map(|group| group.added).sum();
 			assert_eq!((tokens, added), (3 * count as u64, 3 * count as u64));
 			assert_eq!(groups[0].tokens[0].agent, Agent::Claude);
+		}
+	}
+
+	#[test]
+	fn the_scale_of_lines_is_whole_and_holds_every_bar() {
+		assert_eq!(line_steps(0, 0), (50., 25.));
+		assert_eq!(line_steps(82, 18), (50., 25.));
+		assert_eq!(line_steps(2, 0), (1., 1.));
+		for added in (0..400).chain([12_345, 1_000_000]) {
+			for removed in (0..400).chain([12_345, 1_000_000]) {
+				let (step, down) = line_steps(added, removed);
+				assert!(step.fract() == 0. && down.fract() == 0. && down >= 1.);
+				assert!(step * LINE_STEPS as f32 >= added as f32 && down >= removed as f32);
+			}
 		}
 	}
 }
