@@ -1,0 +1,72 @@
+//! The copies of a project where tasks work, and what each one changed.
+//!
+//! [`Repository`] is the only way in. All that changes something, and the list of what changed, is
+//! asked to the `git` program (`run.rs`); the lines are compared here, because both texts are needed
+//! whole for their colours.
+
+mod commit;
+mod compare;
+mod copies;
+mod files;
+mod live;
+mod reader;
+mod renames;
+mod run;
+mod snapshots;
+mod words;
+
+pub use commit::BranchState;
+pub use copies::{Repository, Start, WorkCopy};
+pub use live::Watching;
+pub use reader::Ticks;
+
+/// Why something about a project's Git could not be done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitError {
+	/// There is no `git` in this computer.
+	NoGit,
+	NotARepository,
+	/// The repository has no commit yet, so there is nothing to make a copy of.
+	NoCommits,
+	/// The repository belongs to another user of the computer, and git does not trust it.
+	NotOwned,
+	/// The folder, the branch or the commit is not there any more.
+	Gone,
+	/// The copy has work that is nowhere else: files without a commit, and commits no other branch has.
+	OnlyHere {
+		files: usize,
+		commits: usize,
+	},
+	/// Another git is working in it. It can be tried again.
+	Busy,
+	/// A merge left files with both versions in them, and somebody has to choose.
+	Unresolved,
+	/// Git does not know who signs the commits: `user.name` and `user.email` are not set.
+	NoIdentity,
+	/// Anything else, as git says it. It is for the person to read, not to decide on.
+	Failed(String),
+}
+
+impl GitError {
+	fn from_git(said: &[u8]) -> Self {
+		let said = String::from_utf8_lossy(said);
+		let has = |text: &str| said.contains(text);
+		if has("not a git repository") || has("must be run in a work tree") {
+			Self::NotARepository
+		} else if has("dubious ownership") {
+			Self::NotOwned
+		} else if has(".lock': File exists") {
+			Self::Busy
+		} else if has("Please tell me who you are")
+			|| has("empty ident name")
+			|| has("auto-detect email")
+		{
+			Self::NoIdentity
+		} else {
+			Self::Failed(said.trim().chars().take(2000).collect())
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 //! The conversation with the agent of a task.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use astreo_engine::{Command, Conversation, Entry, Preview, Question, Ready, Step, TaskId, Work};
 use astreo_ui::{
@@ -130,6 +130,7 @@ impl Chat {
 		};
 		let content = match &*entry {
 			Entry::Person { text } => bubble(text, cx).into_any_element(),
+			Entry::Files { paths } => attached(paths, cx).into_any_element(),
 			Entry::Agent { text } => said(text).into_any_element(),
 			Entry::Work(work) => self.work(index, work, cx),
 			Entry::Result { name, previews } => result(name, previews, cx).into_any_element(),
@@ -483,6 +484,37 @@ fn bubble(text: &str, cx: &App) -> Div {
 	)
 }
 
+/// What the person sent with their message, under it.
+fn attached(paths: &[PathBuf], cx: &App) -> Div {
+	let theme = cx.theme();
+	div()
+		.flex()
+		.flex_wrap()
+		.justify_end()
+		.gap(px(6.))
+		.children(paths.iter().map(|path| {
+			let name = path.file_name().unwrap_or(path.as_os_str());
+			div()
+				.max_w(px(280.))
+				.flex()
+				.items_center()
+				.gap(px(6.))
+				.h(px(24.))
+				.px(px(8.))
+				.rounded(px(7.))
+				.bg(theme.bubble)
+				.text_size(px(12.))
+				.text_color(theme.text_2)
+				.child(icon(IconName::File).size(13.).color(theme.text_3))
+				.child(
+					div()
+						.min_w_0()
+						.truncate()
+						.child(name.to_string_lossy().into_owned()),
+				)
+		}))
+}
+
 fn said(text: &str) -> Div {
 	div()
 		.max_w(px(620.))
@@ -584,10 +616,58 @@ fn step_row(step: &Step, cx: &App) -> AnyElement {
 			.child(inline_code(line.clone(), 12.5, cx).min_w_0().truncate())
 			.child(
 				tail()
-					.children(outcome.as_ref().map(|outcome| {
-						let tone = if outcome.good { Tone::Good } else { Tone::Bad };
-						chip(outcome.text.clone(), tone, cx)
-					}))
+					.children(
+						outcome
+							.as_ref()
+							.filter(|outcome| !outcome.text.is_empty())
+							.map(|outcome| {
+								let tone = if outcome.good { Tone::Good } else { Tone::Bad };
+								chip(outcome.text.clone(), tone, cx)
+							}),
+					)
+					.child(common::seconds(*seconds, cx)),
+			)
+			.into_any_element(),
+		Step::Look {
+			files,
+			searches,
+			seconds,
+		} => {
+			let (glyph, name, what) = if files.is_empty() {
+				(IconName::Search, text::search(cx), searches)
+			} else {
+				(IconName::File, text::read(cx), files)
+			};
+			let what = match &what[..] {
+				[only] if searches.is_empty() || files.is_empty() => only.clone(),
+				_ => text::looked(files.len(), searches.len(), cx),
+			};
+			row(glyph, theme.text_3, name)
+				.child(quiet(what, cx))
+				.child(tail().child(common::seconds(*seconds, cx)))
+				.into_any_element()
+		}
+		Step::Web { what, seconds } => row(IconName::Globe, theme.text_3, text::web(cx))
+			.child(quiet(what.clone(), cx))
+			.child(tail().child(common::seconds(*seconds, cx)))
+			.into_any_element(),
+		Step::Other {
+			title,
+			outcome,
+			seconds,
+		} => row(IconName::Box, theme.text_3, text::tool(cx))
+			.child(quiet(title.clone(), cx))
+			.child(
+				tail()
+					.children(
+						outcome
+							.as_ref()
+							.filter(|outcome| !outcome.text.is_empty())
+							.map(|outcome| {
+								let tone = if outcome.good { Tone::Good } else { Tone::Bad };
+								chip(outcome.text.clone(), tone, cx)
+							}),
+					)
 					.child(common::seconds(*seconds, cx)),
 			)
 			.into_any_element(),
@@ -596,6 +676,14 @@ fn step_row(step: &Step, cx: &App) -> AnyElement {
 			.child(tail().child(chip(text::stopped(cx), Tone::Bad, cx)))
 			.into_any_element(),
 	}
+}
+
+fn quiet(what: String, cx: &App) -> Div {
+	div()
+		.min_w_0()
+		.truncate()
+		.text_color(cx.theme().text_2)
+		.child(what)
 }
 
 fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
