@@ -8,6 +8,7 @@
 pub mod agent;
 mod agents;
 pub mod audit;
+mod background;
 mod board;
 pub mod browse;
 mod changes;
@@ -42,6 +43,7 @@ pub use agents::{
 	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
 	Trial, TrialRow, compare,
 };
+pub use background::{Background, PhotoFailure};
 pub use board::{
 	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, Places, SideBySide,
 	TasksAtOnce, places,

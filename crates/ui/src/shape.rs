@@ -2,7 +2,10 @@ use std::f32::consts::PI;
 
 use gpui::{App, BoxShadow, Div, Hsla, PathBuilder, canvas, div, point, prelude::*, px};
 
-use crate::ActiveTheme;
+use crate::{
+	ActiveTheme,
+	backdrop::{Backdrop, faint},
+};
 
 /// A line of one pixel inside the edge, under what the box holds.
 pub fn edge(color: Hsla) -> Vec<BoxShadow> {
@@ -61,20 +64,24 @@ pub fn dashes(radius: f32, color: Hsla) -> impl IntoElement {
 /// A pane of the main area. Only the pane in use is `focused`.
 pub fn pane(focused: bool, cx: &App) -> Div {
 	let theme = cx.theme();
-	div()
+	let line = if focused {
+		theme.focus_ring
+	} else {
+		theme.line_1
+	};
+	let pane = div()
 		.relative()
 		.min_w_0()
 		.min_h_0()
 		.flex()
 		.flex_col()
 		.overflow_hidden()
-		.rounded(px(12.))
-		.bg(theme.pane)
-		.shadow(edge(if focused {
-			theme.focus_ring
-		} else {
-			theme.line_1
-		}))
+		.rounded(px(12.));
+	match cx.try_global::<Backdrop>() {
+		None | Some(Backdrop::Plain) => pane.bg(theme.pane).shadow(edge(line)),
+		Some(Backdrop::Clear) => pane.shadow(edge(line)),
+		Some(Backdrop::Faint(drawing)) => pane.child(faint(drawing.clone(), line)),
+	}
 }
 
 /// A box inside a pane.

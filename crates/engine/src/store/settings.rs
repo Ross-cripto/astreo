@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Notices, Quiet, Roles};
+use crate::{Background, Notices, Quiet, Roles};
 
 /// What the person chose for the whole app.
 ///
@@ -30,6 +30,9 @@ pub struct Settings {
 	/// The keys the person changed: the name of an action and its keys.
 	pub keys: BTreeMap<String, String>,
 	pub tasks_at_once: crate::TasksAtOnce,
+	pub background: Background,
+	/// The copy of the last photo put behind the window. Only the engine changes it.
+	pub photo: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -50,6 +53,8 @@ impl Default for Settings {
 			keep_awake: true,
 			keys: BTreeMap::new(),
 			tasks_at_once: Default::default(),
+			background: Background::default(),
+			photo: None,
 		}
 	}
 }

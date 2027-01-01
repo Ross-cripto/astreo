@@ -13,8 +13,8 @@ use rusqlite::Connection;
 use super::{schema, *};
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
-	FileChange, Look, Project, Question, QuestionId, TaskState, Update, engine::Message,
-	engine::State,
+	FileChange, Look, Project, Question, QuestionId, TaskState, Update,
+	engine::{Message, State},
 };
 
 /// A folder that goes away with the test.

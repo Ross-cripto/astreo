@@ -353,6 +353,7 @@ dependencies = [
  "chrono",
  "glob",
  "httparse",
+ "image",
  "imara-diff",
  "libc",
  "minisign",

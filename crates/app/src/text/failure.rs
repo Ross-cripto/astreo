@@ -1,6 +1,6 @@
 //! What to say when something did not work, and what the person can do about it.
 
-use astreo_engine::{ComputerFailure, Failure, ProjectFailure, StoreError};
+use astreo_engine::{ComputerFailure, Failure, PhotoFailure, ProjectFailure, StoreError};
 use gpui::{App, SharedString};
 
 use super::{harness, texts};
@@ -30,6 +30,11 @@ texts! {
 	copies_kept[count] = "1 copy has work that is not saved" | "{count} copies have work that is not saved" / "1 copia tiene trabajo sin guardar" | "{count} copias tienen trabajo sin guardar";
 	copies_kept_do = "They were not deleted." / "No se han borrado.";
 	startup = "Could not change how Astreo starts" / "No se ha podido cambiar el arranque";
+
+	no_photo = "That photo is not there" / "Esa foto no está";
+	photo_unreadable = "Astreo can't read that photo" / "Astreo no puede leer esa foto";
+	not_a_picture = "Astreo can't open that as a picture" / "Astreo no puede abrir eso como imagen";
+	photo_too_big = "That photo is too big" / "Esa foto es demasiado grande";
 }
 
 /// What happened, in one line, and a second one with what to do or what the system said.
@@ -58,6 +63,15 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 			(what.into(), path.map(|path| path.display().to_string()))
 		}
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
+		Failure::Photo(failure) => {
+			let (what, path) = match failure {
+				PhotoFailure::NotFound { path } => (no_photo(cx), path),
+				PhotoFailure::Unreadable { path } => (photo_unreadable(cx), path),
+				PhotoFailure::NotAPicture { path } => (not_a_picture(cx), path),
+				PhotoFailure::TooBig { path } => (photo_too_big(cx), path),
+			};
+			(what.into(), Some(path.display().to_string()))
+		}
 	}
 }
 
