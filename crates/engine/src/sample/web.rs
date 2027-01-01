@@ -80,7 +80,7 @@ pub fn payment() -> Arc<Page> {
 pub fn pointed() -> Arc<Pointed> {
 	Arc::new(Pointed {
 		place: Area {
-			x: 179.14,
+			x: 179.5,
 			y: 92.5,
 			width: 115.48,
 			height: 30.,

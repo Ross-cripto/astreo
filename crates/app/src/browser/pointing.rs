@@ -15,9 +15,9 @@ const NOTE_WIDTH: f32 = 316.;
 /// What a note of one line takes, to know if it fits below.
 const NOTE_HEIGHT: f32 = 68.;
 /// Between what was chosen and its note.
-const GAP: f32 = 12.;
+const GAP: f32 = 11.5;
 /// The note starts this much before what it is about.
-const BEFORE: f32 = 31.;
+const BEFORE: f32 = 31.5;
 const MARGIN: f32 = 12.;
 /// The outline, and the air between it and what it surrounds.
 const LINE: f32 = 2.;
