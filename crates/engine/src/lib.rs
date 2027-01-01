@@ -5,6 +5,7 @@
 //! once they are sent. Nothing here knows about the window, so the same engine can work behind a
 //! window, a phone or a test.
 
+mod board;
 mod changes;
 mod code;
 mod conversation;
@@ -19,10 +20,15 @@ mod store;
 pub mod terminal;
 mod world;
 
+pub use board::{
+	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, Places, SideBySide,
+	TasksAtOnce, places,
+};
 pub use changes::{Changes, FileChange, LineChange, Row, RowLine};
 pub use code::{CodeText, Span, Token};
 pub use conversation::{
-	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
+	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Proposal, ProposedStep,
+	Question, Ready, Step, Work,
 };
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;

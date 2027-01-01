@@ -1,10 +1,12 @@
 //! The projects, bots and tasks drawn in the design.
 
+mod board;
 mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
 
+pub use board::empty_board;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::summary;
@@ -33,11 +35,14 @@ pub fn data(now: SystemTime) -> Data {
 	let changes: Changes = serde_json::from_str(include_str!("sample/exportar-pdf.json"))
 		.expect("the sample is valid");
 	let conversation = conversation(&changes);
-	Data {
+	let mut data = Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
-	}
+		board: Default::default(),
+	};
+	board::add(&mut data, now);
+	data
 }
 
 fn world(now: SystemTime) -> World {
@@ -294,6 +299,7 @@ fn conversation(changes: &Changes) -> Conversation {
 			id: QuestionId(1),
 			text: "Si la receta no tiene foto, aquí queda un hueco en blanco. ¿Lo quito?".into(),
 			options: vec!["Quítalo".into(), "Déjalo así".into()],
+			details: Vec::new(),
 			about,
 			answer: None,
 		}),
