@@ -556,12 +556,33 @@ pub fn sample(now: SystemTime) -> Agents {
 	}
 }
 
+/// The agents of the app, as a reviewer that is called when each task ends would be described.
+fn newcomer_market() -> Vec<Arc<Listing>> {
+	let mut market = crate::agents::catalog::listings();
+	for listing in &mut market {
+		if listing.key == "reviewer" {
+			Arc::make_mut(listing).title = own(
+				"Revisor",
+				"Busca fallos",
+				Some("Busca fallos al terminar cada tarea"),
+			);
+		}
+	}
+	market
+}
+
 /// Someone who has not used an agent yet, with two coding tools.
 pub fn newcomer() -> Agents {
 	Agents {
 		ready: true,
-		market: crate::agents::catalog::listings(),
-		installed: installed(&TOOLS[..2]),
+		market: newcomer_market(),
+		installed: installed(&TOOLS[..2])
+			.into_iter()
+			.map(|installed| Installed {
+				allowed: false,
+				..installed
+			})
+			.collect(),
 		..Agents::default()
 	}
 }

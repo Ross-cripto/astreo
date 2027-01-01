@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Agent, BotShape, Look, ProjectId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+	Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
 #[serde(transparent)]
 pub struct SpecialistId(pub i64);
 
@@ -102,12 +104,6 @@ pub struct Specialist {
 	/// What it is doing now.
 	#[serde(skip)]
 	pub doing: Option<(String, SystemTime)>,
-}
-
-impl Default for SpecialistId {
-	fn default() -> Self {
-		Self(0)
-	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
