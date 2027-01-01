@@ -38,7 +38,7 @@ pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use live_bot::{BotMotion, BotPlace, FULL, HALF, LITTLE, LiveBot, launch, swell};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
-pub use shape::{card, float, pane};
+pub use shape::{card, edge, float, pane};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,

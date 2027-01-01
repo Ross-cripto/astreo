@@ -68,6 +68,7 @@ IconName, ICONS, {
 	Home => "icons/home.svg",
 	Key => "icons/key.svg",
 	Lines => "icons/lines.svg",
+	Mac => "icons/mac.svg",
 	Market => "icons/market.svg",
 	Mention => "icons/mention.svg",
 	Microphone => "icons/microphone.svg",
