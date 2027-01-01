@@ -1,0 +1,13 @@
+{
+  "full_name": "cli/cli",
+  "default_branch": "trunk",
+  "fork": false,
+  "permissions": {
+    "admin": false,
+    "maintain": false,
+    "push": false,
+    "triage": false,
+    "pull": true
+  },
+  "parent": null
+}

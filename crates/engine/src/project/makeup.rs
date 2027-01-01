@@ -4,7 +4,7 @@ use std::{collections::HashMap, fs, path::Path, time::SystemTime};
 
 use serde_json::Value;
 
-use super::{Content, Error, History, Tree, history, read_file, summary::generated};
+use super::{Content, Error, Tree, last_commit, read_file, summary::generated};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Makeup {
@@ -102,12 +102,12 @@ pub fn makeup(folder: &Path) -> Result<Makeup, Error> {
 		})
 		.collect();
 	languages.sort_by(|one, other| other.bytes.cmp(&one.bytes).then(one.name.cmp(other.name)));
-	let last = history(folder, History::default(), None, 1)?;
+	let last_activity = last_commit(folder)?;
 	Ok(Makeup {
 		files: tree.len(),
 		languages,
 		scripts: scripts(folder),
-		last_activity: last.commits.first().map(|commit| commit.when),
+		last_activity,
 	})
 }
 
@@ -149,7 +149,11 @@ fn scripts(folder: &Path) -> Vec<Script> {
 					.chars()
 					.all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
 				&& !rest.starts_with('=');
-			if named && !scripts.iter().any(|known| known.name == name && known.from == file) {
+			if named
+				&& !scripts
+					.iter()
+					.any(|known| known.name == name && known.from == file)
+			{
 				scripts.push(Script {
 					name: name.to_owned(),
 					command: String::new(),
@@ -174,7 +178,10 @@ mod tests {
 		project.write("vendor/c.js", "x".repeat(100));
 		project.write("README.md", "x".repeat(100));
 		project.write("package.json", r#"{"scripts":{"test":"vitest"}}"#);
-		project.write("Makefile", "CC := cc\n.PHONY: all\nbuild: src\n\techo: no\n");
+		project.write(
+			"Makefile",
+			"CC := cc\n.PHONY: all\nbuild: src\n\techo: no\n",
+		);
 		project.commit("one");
 		let makeup = makeup(project.path()).unwrap();
 		let shares: Vec<_> = makeup

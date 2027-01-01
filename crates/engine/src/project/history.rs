@@ -138,9 +138,9 @@ pub fn line_changes(
 		return Ok(Vec::new());
 	};
 	// A day before, for whoever committed in another time zone; the days are told apart below.
-	let from = since.and_then(|day| day.pred_opt()).map(|day| {
-		format!("--since={day}T00:00:00")
-	});
+	let from = since
+		.and_then(|day| day.pred_opt())
+		.map(|day| format!("--since={day}T00:00:00"));
 	let mut args = vec![
 		"log",
 		"-z",
@@ -183,12 +183,34 @@ pub fn branches(folder: &Path) -> Result<Vec<String>, Error> {
 		.collect())
 }
 
+/// When the last commit was made, without reading what it changed.
+pub(super) fn last_commit(folder: &Path) -> Result<Option<SystemTime>, Error> {
+	let Some(tip) = resolve(folder, None)? else {
+		return Ok(None);
+	};
+	let said = git(
+		folder,
+		&["log", "-n1", "--format=%ct", "--end-of-options", &tip],
+	)?;
+	let seconds = String::from_utf8_lossy(&said).trim().parse().ok();
+	Ok(seconds.map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)))
+}
+
 /// The commit a revision stands for, or none in a repository without commits.
 fn resolve(folder: &Path, revision: Option<&str>) -> Result<Option<String>, Error> {
-	let name = format!("{}^{{commit}}", checked_revision(revision.unwrap_or("HEAD"))?);
+	let name = format!(
+		"{}^{{commit}}",
+		checked_revision(revision.unwrap_or("HEAD"))?
+	);
 	match git(
 		folder,
-		&["rev-parse", "--verify", "--quiet", "--end-of-options", &name],
+		&[
+			"rev-parse",
+			"--verify",
+			"--quiet",
+			"--end-of-options",
+			&name,
+		],
 	) {
 		Ok(id) => Ok(Some(String::from_utf8_lossy(&id).trim().to_owned())),
 		// `--quiet` fails without a word when there is no such commit.

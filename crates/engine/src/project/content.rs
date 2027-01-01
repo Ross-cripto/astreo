@@ -145,8 +145,10 @@ fn decode(bytes: Vec<u8>) -> Content {
 	};
 	let utf16 = |from_bytes: fn([u8; 2]) -> u16| {
 		let units: Vec<u16> = bytes[2..]
-			.chunks_exact(2)
-			.map(|pair| from_bytes([pair[0], pair[1]]))
+			.as_chunks::<2>()
+			.0
+			.iter()
+			.map(|pair| from_bytes(*pair))
 			.collect();
 		String::from_utf16_lossy(&units)
 	};
@@ -166,7 +168,11 @@ fn decode(bytes: Vec<u8>) -> Content {
 	match String::from_utf8(bytes) {
 		Ok(found) => text(found, Encoding::Utf8),
 		Err(error) => text(
-			error.as_bytes().iter().map(|byte| char::from(*byte)).collect(),
+			error
+				.as_bytes()
+				.iter()
+				.map(|byte| char::from(*byte))
+				.collect(),
 			Encoding::Latin1,
 		),
 	}
@@ -223,7 +229,13 @@ mod tests {
 		let other = Folder::new();
 		other.write("secret", "x");
 		std::os::unix::fs::symlink(other.path(), project.path().join("out")).unwrap();
-		for path in ["../x", "/etc/hosts", ".git/config", "a/../../x", "out/secret"] {
+		for path in [
+			"../x",
+			"/etc/hosts",
+			".git/config",
+			"a/../../x",
+			"out/secret",
+		] {
 			assert_eq!(
 				read_file(project.path(), None, path),
 				Err(Error::Outside),

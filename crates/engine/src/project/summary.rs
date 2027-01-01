@@ -138,10 +138,21 @@ pub(super) fn generated(path: &str) -> bool {
 		)
 }
 
+/// Tokens by agent, in the order agents are shown.
+type ByAgent = BTreeMap<u8, (Agent, u64)>;
+
 /// Adds up what happened in `period`, which ends `today`.
-pub fn summarize(tasks: &[TaskUse], commits: &[CommitLines], period: Period, today: Day) -> Summary {
+pub fn summarize(
+	tasks: &[TaskUse],
+	commits: &[CommitLines],
+	period: Period,
+	today: Day,
+) -> Summary {
 	let from = period.since(today).unwrap_or_else(|| {
-		let used = tasks.iter().flat_map(|task| &task.days).map(|used| used.day);
+		let used = tasks
+			.iter()
+			.flat_map(|task| &task.days)
+			.map(|used| used.day);
 		let committed = commits.iter().map(|commit| commit.day);
 		used.chain(committed).min().unwrap_or(today).min(today)
 	});
@@ -151,12 +162,12 @@ pub fn summarize(tasks: &[TaskUse], commits: &[CommitLines], period: Period, tod
 		Some(first..from)
 	});
 
-	let mut days: BTreeMap<Day, (BTreeMap<u8, (Agent, u64)>, u64, u64)> = from
+	let mut days: BTreeMap<Day, (ByAgent, u64, u64)> = from
 		.iter_days()
 		.take_while(|day| *day <= today)
 		.map(|day| (day, Default::default()))
 		.collect();
-	let mut agents: BTreeMap<u8, (Agent, u64)> = BTreeMap::new();
+	let mut agents = ByAgent::new();
 	let mut previous = 0;
 	let mut worked = Duration::ZERO;
 	let mut by_task = Vec::new();
@@ -200,7 +211,12 @@ pub fn summarize(tasks: &[TaskUse], commits: &[CommitLines], period: Period, tod
 			finished_without_changes += usize::from(!end.asked_changes);
 		}
 	}
-	by_task.sort_by(|one, other| other.tokens.cmp(&one.tokens).then(one.task.cmp(&other.task)));
+	by_task.sort_by(|one, other| {
+		other
+			.tokens
+			.cmp(&one.tokens)
+			.then(one.task.cmp(&other.task))
+	});
 
 	let mut added = 0;
 	let mut removed = 0;
@@ -218,7 +234,7 @@ pub fn summarize(tasks: &[TaskUse], commits: &[CommitLines], period: Period, tod
 		}
 	}
 
-	let list = |agents: BTreeMap<u8, (Agent, u64)>| {
+	let list = |agents: ByAgent| {
 		agents
 			.into_values()
 			.map(|(agent, tokens)| AgentTokens { agent, tokens })

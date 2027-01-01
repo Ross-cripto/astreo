@@ -41,7 +41,12 @@ pub fn blame(folder: &Path, revision: Option<&str>, path: &str) -> Result<Blame,
 	let Content::Text { text, .. } = read_file(folder, revision, path)? else {
 		return Ok(Blame::default());
 	};
-	let mut args = vec!["--literal-pathspecs", "blame", "--porcelain", "--no-textconv"];
+	let mut args = vec![
+		"--literal-pathspecs",
+		"blame",
+		"--porcelain",
+		"--no-textconv",
+	];
 	if let Some(revision) = revision {
 		args.push(checked_revision(revision)?);
 	}
@@ -129,9 +134,6 @@ mod tests {
 	fn a_new_file_has_no_commits() {
 		let project = Folder::repository();
 		project.write("a", "one\n");
-		assert_eq!(
-			blame(project.path(), None, "a").unwrap().lines,
-			vec![None]
-		);
+		assert_eq!(blame(project.path(), None, "a").unwrap().lines, vec![None]);
 	}
 }

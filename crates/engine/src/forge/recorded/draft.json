@@ -1,0 +1,125 @@
+{
+	"data": {
+		"repository": {
+			"pullRequest": {
+				"number": 15502,
+				"url": "https://github.com/cli/cli/pull/15502",
+				"title": "Display immutable status in `gh release view` and `gh release list`",
+				"state": "OPEN",
+				"isDraft": true,
+				"mergedAt": null,
+				"baseRefName": "trunk",
+				"headRefName": "a-branch",
+				"headRefOid": "248bcd86f4e27383c8b9b3bce5e470b45a742f2e",
+				"mergeable": "MERGEABLE",
+				"mergeStateStatus": "BLOCKED",
+				"reviewDecision": "REVIEW_REQUIRED",
+				"commits": {
+					"nodes": [
+						{
+							"commit": {
+								"statusCheckRollup": {
+									"contexts": {
+										"pageInfo": {
+											"hasNextPage": false
+										},
+										"nodes": [
+											{
+												"__typename": "CheckRun",
+												"name": "label-external / label_issues",
+												"status": "COMPLETED",
+												"conclusion": "SUCCESS",
+												"detailsUrl": "https://github.com/cli/cli/actions/runs/53073231351/job/164345376435",
+												"checkSuite": {
+													"workflowRun": {
+														"workflow": {
+															"name": "PR Triaging"
+														}
+													}
+												}
+											},
+											{
+												"__typename": "CheckRun",
+												"name": "close-from-default-branch / close-from-default-branch",
+												"status": "COMPLETED",
+												"conclusion": "SKIPPED",
+												"detailsUrl": "https://github.com/cli/cli/actions/runs/53073231351/job/164345377830",
+												"checkSuite": {
+													"workflowRun": {
+														"workflow": {
+															"name": "PR Triaging"
+														}
+													}
+												}
+											},
+											{
+												"__typename": "CheckRun",
+												"name": "check-requirements / check-requirements",
+												"status": "COMPLETED",
+												"conclusion": "SKIPPED",
+												"detailsUrl": "https://github.com/cli/cli/actions/runs/53073231351/job/164345377822",
+												"checkSuite": {
+													"workflowRun": {
+														"workflow": {
+															"name": "PR Triaging"
+														}
+													}
+												}
+											}
+										]
+									}
+								}
+							}
+						}
+					]
+				},
+				"latestReviews": {
+					"nodes": [
+						{
+							"author": {
+								"login": "bot-1",
+								"__typename": "Bot"
+							},
+							"state": "COMMENTED",
+							"body": "What was said.",
+							"submittedAt": "2027-01-01T02:10:07Z",
+							"url": "https://github.com/cli/cli/pull/15502#pullrequestreview-6580541010"
+						}
+					]
+				},
+				"reviewThreads": {
+					"pageInfo": {
+						"hasNextPage": false
+					},
+					"nodes": [
+						{
+							"isResolved": false,
+							"isOutdated": false,
+							"path": "pkg/cmd/release/view/view.go",
+							"line": 143,
+							"comments": {
+								"nodes": [
+									{
+										"author": {
+											"login": "bot-1",
+											"__typename": "Bot"
+										},
+										"body": "What was said.",
+										"createdAt": "2027-01-01T02:10:07Z",
+										"url": "https://github.com/cli/cli/pull/15502#discussion_r5114172904"
+									}
+								]
+							}
+						}
+					]
+				},
+				"comments": {
+					"nodes": []
+				}
+			}
+		},
+		"viewer": {
+			"login": "me"
+		}
+	}
+}
