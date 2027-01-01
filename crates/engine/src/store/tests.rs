@@ -5,6 +5,7 @@ use std::{
 		Arc,
 		atomic::{AtomicUsize, Ordering},
 	},
+	time::SystemTime,
 };
 
 use async_channel::Receiver;
@@ -13,8 +14,8 @@ use rusqlite::Connection;
 use super::{schema, *};
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
-	FileChange, Look, Project, Question, QuestionId, TaskState, Update, engine::Message,
-	engine::State,
+	FileChange, Look, Project, ProjectId, Question, QuestionId, Task, TaskState, Update,
+	engine::Message, engine::State,
 };
 
 /// A folder that goes away with the test.
@@ -110,6 +111,25 @@ impl Open {
 		self.world(|world| world.projects.iter().any(|project| project.path == path))
 	}
 
+	/// A task where nothing was said, at the end of its project.
+	fn make_task(&self, project: ProjectId, title: &str, agent: Agent) {
+		let title = title.to_owned();
+		self.run(move |state| {
+			let task = Task {
+				id: state.ids.next_task(&state.data.world),
+				project,
+				title,
+				agent,
+				state: TaskState::Paused,
+				changed_at: SystemTime::now(),
+				branch: None,
+			};
+			let project = state.project_mut(project).unwrap();
+			Arc::make_mut(project).tasks.push(Arc::new(task));
+			state.tell_world();
+		});
+	}
+
 	/// Waits until everything is on the disk and the database is free.
 	fn close(self) {
 		drop(self.engine);
@@ -152,11 +172,7 @@ fn everything_is_the_same_the_next_time() {
 
 	let project = world.projects[0].id;
 	for title in ["first", "second", "third"] {
-		open.send(Command::NewTask {
-			project,
-			title: title.into(),
-			agent: Agent::Codex,
-		});
+		open.make_task(project, title, Agent::Codex);
 	}
 	let world = open.world(|world| world.tasks().count() == 3);
 	let task = world.projects[0].tasks[1].id;
@@ -186,7 +202,7 @@ fn everything_is_the_same_the_next_time() {
 			color: 0x123456,
 			state: BotState::News,
 			last: "done".into(),
-			changed_at: std::time::SystemTime::UNIX_EPOCH,
+			changed_at: SystemTime::UNIX_EPOCH,
 			pinned: false,
 		}));
 		state.tell_world();
@@ -238,11 +254,7 @@ fn one_more_message_writes_one_row_after_the_stored_ones() {
 	let temp = Temp::new();
 	let open = Open::new(&temp.database());
 	let project = open.add(&temp.folder("app")).projects[0].id;
-	open.send(Command::NewTask {
-		project,
-		title: "t".into(),
-		agent: Agent::Claude,
-	});
+	open.make_task(project, "t", Agent::Claude);
 	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
 	let say = |open: &Open, text: &str| {
 		open.send(Command::Say {
@@ -290,11 +302,7 @@ fn closing_and_undoing_are_kept() {
 	let open = Open::new(&temp.database());
 	let project = open.add(&temp.folder("app")).projects[0].id;
 	for title in ["a", "b", "c"] {
-		open.send(Command::NewTask {
-			project,
-			title: title.into(),
-			agent: Agent::Claude,
-		});
+		open.make_task(project, title, Agent::Claude);
 	}
 	let world = open.world(|world| world.tasks().count() == 3);
 	open.send(Command::CloseTask(world.projects[0].tasks[1].id));
@@ -315,11 +323,7 @@ fn a_removed_project_leaves_its_folder_and_its_ids_are_not_given_again() {
 	fs::write(folder.join("keep"), "mine").unwrap();
 	let open = Open::new(&temp.database());
 	let project = open.add(&folder).projects[0].id;
-	open.send(Command::NewTask {
-		project,
-		title: "t".into(),
-		agent: Agent::Claude,
-	});
+	open.make_task(project, "t", Agent::Claude);
 	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
 	open.send(Command::Say {
 		task,
@@ -338,11 +342,7 @@ fn a_removed_project_leaves_its_folder_and_its_ids_are_not_given_again() {
 	let open = Open::new(&temp.database());
 	let world = open.add(&folder);
 	assert!(world.projects[0].id > project);
-	open.send(Command::NewTask {
-		project: world.projects[0].id,
-		title: "u".into(),
-		agent: Agent::Claude,
-	});
+	open.make_task(world.projects[0].id, "u", Agent::Claude);
 	let world = open.world(|world| world.tasks().count() == 1);
 	assert!(world.projects[0].tasks[0].id > task);
 	open.close();
@@ -402,11 +402,7 @@ fn a_tick_lasts_while_the_file_stays_as_it_was_read() {
 	let temp = Temp::new();
 	let open = Open::new(&temp.database());
 	let project = open.add(&temp.folder("app")).projects[0].id;
-	open.send(Command::NewTask {
-		project,
-		title: "t".into(),
-		agent: Agent::Claude,
-	});
+	open.make_task(project, "t", Agent::Claude);
 	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
 
 	// As the part that reads the repository would put them: without ticks.

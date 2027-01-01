@@ -62,6 +62,17 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	) WITHOUT ROWID;",
+	// What a task starts with, and what is being written for a project and is not a task yet.
+	"CREATE TABLE starts (
+		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
+		base TEXT NOT NULL,
+		model TEXT,
+		copy TEXT
+	);
+	CREATE TABLE drafts (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		text TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

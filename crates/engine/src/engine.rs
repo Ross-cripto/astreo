@@ -9,8 +9,8 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	Agent, Available, Bases, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId,
+	QuestionId, Settings, Start, StartFailure, StoreError, Task, TaskId, TaskState, World,
 	store::{Ids, Store},
 };
 
@@ -43,8 +43,13 @@ pub enum Command {
 		bot: BotId,
 		pinned: bool,
 	},
-	/// Make a folder of the disk a project. One that already is changes nothing.
+	/// Make a folder of the disk a project. [`Update::Added`] says which, also when it already was.
 	AddProject {
+		path: PathBuf,
+	},
+	/// Say where the folder of a project is now.
+	PointProject {
+		project: ProjectId,
 		path: PathBuf,
 	},
 	/// Forget a project. Its folder is not touched.
@@ -58,11 +63,27 @@ pub enum Command {
 		project: ProjectId,
 		to: usize,
 	},
+	/// Start a task with its first message, whose first line is its title. [`Update::Started`] says
+	/// which one it is.
 	NewTask {
 		project: ProjectId,
-		title: String,
+		text: String,
 		agent: Agent,
+		/// The id of one of the agent's models, or the one it takes by itself.
+		model: Option<String>,
+		base: Start,
 	},
+	/// Try again with a task that could not start.
+	StartTask(TaskId),
+	/// Keep what the person is writing for a project, which is not a task yet.
+	SetDraft {
+		project: ProjectId,
+		text: String,
+	},
+	/// Tell the branches a task of this project can start from.
+	LookAtBases(ProjectId),
+	/// Look for the agents of this computer.
+	FindAgents,
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
@@ -76,6 +97,14 @@ pub enum Update {
 	Changes(TaskId, Arc<Changes>),
 	Settings(Arc<Settings>),
 	Failed(Failure),
+	/// A folder is this project, new or not.
+	Added(ProjectId),
+	/// A task was made of what the person wrote.
+	Started(TaskId),
+	/// What was being written for each project when Astreo closed.
+	Drafts(Vec<(ProjectId, String)>),
+	Bases(ProjectId, Result<Bases, StartFailure>),
+	Agents(Arc<[Available]>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -139,6 +168,8 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	/// What [`Command::FindAgents`] finds when there is no database, and so nothing is looked for.
+	pub agents: Arc<[Available]>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -182,6 +213,8 @@ impl State {
 		self.tell_world();
 		if self.store.is_some() {
 			self.check_folders();
+			self.tell_drafts();
+			self.resume_starts();
 		}
 		while let Ok(message) = messages.recv_blocking() {
 			match message {
@@ -246,11 +279,18 @@ impl State {
 			Command::RemoveProject(project) => self.remove_project(project),
 			Command::RenameProject { project, name } => self.rename_project(project, &name),
 			Command::MoveProject { project, to } => self.move_project(project, to),
+			Command::PointProject { project, path } => self.point_project(project, path),
 			Command::NewTask {
 				project,
-				title,
+				text,
 				agent,
-			} => self.new_task(project, &title, agent),
+				model,
+				base,
+			} => self.new_task(project, &text, agent, model.as_deref(), base),
+			Command::StartTask(task) => self.start_task(task),
+			Command::SetDraft { project, text } => self.set_draft(project, &text),
+			Command::LookAtBases(project) => self.look_at_bases(project),
+			Command::FindAgents => self.find_agents(),
 			Command::CheckFolders => self.check_folders(),
 			Command::SetSettings(settings) => self.set_settings(settings),
 		}

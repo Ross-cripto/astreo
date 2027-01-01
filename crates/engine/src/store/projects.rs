@@ -1,16 +1,13 @@
-//! Adding folders as projects, and the tasks a person makes in them.
+//! The folders a person works in, as projects.
 
 use std::{
 	fs, io,
 	os::unix::fs::MetadataExt,
 	path::{Path, PathBuf},
 	sync::Arc,
-	time::SystemTime,
 };
 
-use crate::{
-	Agent, Look, Origin, Project, ProjectId, Task, TaskId, TaskState, Update, World, engine::State,
-};
+use crate::{Look, Origin, Project, ProjectId, TaskId, Update, World, engine::State};
 
 /// Why something asked about projects and tasks was not done.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +20,8 @@ pub enum ProjectFailure {
 	Unreadable { path: PathBuf },
 	/// A project and a task need a name.
 	EmptyName,
+	/// It is the folder of another project.
+	Taken { path: PathBuf },
 }
 
 /// The last ids given, so none is given twice.
@@ -39,7 +38,7 @@ impl Ids {
 		ProjectId(self.project)
 	}
 
-	fn next_task(&mut self, world: &World) -> TaskId {
+	pub(crate) fn next_task(&mut self, world: &World) -> TaskId {
 		let used = world.tasks().map(|task| task.id.0).max();
 		self.task = self.task.max(used.unwrap_or(0)) + 1;
 		TaskId(self.task)
@@ -66,9 +65,15 @@ fn look_at(path: &Path) -> Folder {
 	}
 }
 
-/// The folder as it will be kept: without links or `..`, so the same one is not added twice. When it
-/// already is a project's, by whatever name, there is nothing to add.
-fn new_folder(path: &Path, known: &[PathBuf]) -> Result<Option<(PathBuf, Folder)>, ProjectFailure> {
+/// What a folder the person brings turns out to be.
+enum Brought {
+	/// As it will be kept: without links or `..`, so the same one is not added twice.
+	New(PathBuf, Folder),
+	/// It already is a project's, by whatever name.
+	Known(ProjectId),
+}
+
+fn bring(path: &Path, known: &[(ProjectId, PathBuf)]) -> Result<Brought, ProjectFailure> {
 	let failure = |error: io::Error| {
 		let path = path.to_path_buf();
 		match error.kind() {
@@ -86,12 +91,17 @@ fn new_folder(path: &Path, known: &[PathBuf]) -> Result<Option<(PathBuf, Folder)
 	}
 	fs::read_dir(&real).map_err(failure)?;
 	// A disk that ignores capitals gives two spellings of one folder, which only this tells apart.
-	let same = known.iter().any(|known| {
+	let same = known.iter().find(|(_, known)| {
 		fs::metadata(known)
 			.is_ok_and(|other| (other.dev(), other.ino()) == (found.dev(), found.ino()))
 	});
-	let folder = look_at(&real);
-	Ok((!same).then_some((real, folder)))
+	Ok(match same {
+		Some((project, _)) => Brought::Known(*project),
+		None => {
+			let folder = look_at(&real);
+			Brought::New(real, folder)
+		}
+	})
 }
 
 /// The first look no project has, or the one fewest have.
@@ -109,42 +119,42 @@ fn next_look(world: &World) -> Look {
 }
 
 impl State {
+	/// Makes a folder a project, and tells which one it is now, also when it already was.
 	pub(crate) fn add_project(&mut self, path: PathBuf) {
-		let known: Vec<PathBuf> = self
-			.data
-			.world
-			.projects
-			.iter()
-			.map(|project| project.path.clone())
-			.collect();
+		let known = self.folders();
 		self.work(
 			"add project",
-			move || new_folder(&path, &known),
+			move || bring(&path, &known),
 			|state, found| match found {
-				Ok(Some((path, folder))) => state.insert_project(path, folder),
-				Ok(None) => {}
+				Ok(Brought::New(path, folder)) => state.insert_project(path, folder),
+				Ok(Brought::Known(project)) => state.tell(Update::Added(project)),
 				Err(failure) => state.tell(Update::Failed(failure.into())),
 			},
 		);
 	}
 
-	fn insert_project(&mut self, path: PathBuf, folder: Folder) {
-		// The same folder may have been asked for twice before the first was looked at.
-		if self
-			.data
+	fn folders(&self) -> Vec<(ProjectId, PathBuf)> {
+		self.data
 			.world
 			.projects
 			.iter()
-			.any(|known| known.path == path)
-		{
+			.map(|project| (project.id, project.path.clone()))
+			.collect()
+	}
+
+	fn insert_project(&mut self, path: PathBuf, folder: Folder) {
+		// The same folder may have been asked for twice before the first was looked at.
+		if let Some(known) = self.data.world.projects.iter().find(|p| p.path == path) {
+			self.tell(Update::Added(known.id));
 			return;
 		}
 		let name = path.file_name().map_or_else(
 			|| path.to_string_lossy().into_owned(),
 			|name| name.to_string_lossy().into_owned(),
 		);
+		let id = self.ids.next_project(&self.data.world);
 		let project = Project {
-			id: self.ids.next_project(&self.data.world),
+			id,
 			name,
 			look: next_look(&self.data.world),
 			origin: Origin::Own,
@@ -155,17 +165,38 @@ impl State {
 		};
 		self.data.world.projects.push(Arc::new(project));
 		self.tell_world();
+		self.tell(Update::Added(id));
+	}
+
+	/// The folder of a project was moved, and the person says where it is now.
+	pub(crate) fn point_project(&mut self, id: ProjectId, path: PathBuf) {
+		let known = self.folders();
+		self.work(
+			"point project",
+			move || (bring(&path, &known), path),
+			move |state, (found, path)| match found {
+				Ok(Brought::New(path, folder)) => {
+					if let Some(project) = state.project_mut(id) {
+						let project = Arc::make_mut(project);
+						project.path = path;
+						project.missing = folder.missing;
+						project.git = folder.git;
+						state.tell_world();
+					}
+				}
+				// It was put back where it was.
+				Ok(Brought::Known(other)) if other == id => state.check_folders(),
+				Ok(Brought::Known(_)) => {
+					state.tell(Update::Failed(ProjectFailure::Taken { path }.into()));
+				}
+				Err(failure) => state.tell(Update::Failed(failure.into())),
+			},
+		);
 	}
 
 	/// Looks again at every project's folder, which may have been moved, deleted or put back.
 	pub(crate) fn check_folders(&self) {
-		let paths: Vec<(ProjectId, PathBuf)> = self
-			.data
-			.world
-			.projects
-			.iter()
-			.map(|project| (project.id, project.path.clone()))
-			.collect();
+		let paths = self.folders();
 		self.work(
 			"check folders",
 			move || {
@@ -193,7 +224,7 @@ impl State {
 		);
 	}
 
-	fn project_mut(&mut self, id: ProjectId) -> Option<&mut Arc<Project>> {
+	pub(crate) fn project_mut(&mut self, id: ProjectId) -> Option<&mut Arc<Project>> {
 		self.data
 			.world
 			.projects
@@ -230,31 +261,6 @@ impl State {
 		if let Some(from) = projects.iter().position(|project| project.id == id) {
 			let project = projects.remove(from);
 			projects.insert(to.min(projects.len()), project);
-			self.tell_world();
-		}
-	}
-
-	/// A task starts paused: nothing is running until an agent is started in it.
-	pub(crate) fn new_task(&mut self, project: ProjectId, title: &str, agent: Agent) {
-		let title = title.trim();
-		if title.is_empty() {
-			self.tell(Update::Failed(ProjectFailure::EmptyName.into()));
-			return;
-		}
-		if self.data.world.project(project).is_none() {
-			return;
-		}
-		let task = Arc::new(Task {
-			id: self.ids.next_task(&self.data.world),
-			project,
-			title: title.into(),
-			agent,
-			state: TaskState::Paused,
-			changed_at: SystemTime::now(),
-			branch: None,
-		});
-		if let Some(project) = self.project_mut(project) {
-			Arc::make_mut(project).tasks.push(task);
 			self.tell_world();
 		}
 	}

@@ -2,7 +2,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CodeText, QuestionId};
+use crate::{CodeText, QuestionId, StartFailure};
 
 /// Everything said and done in a task, from the first message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -74,6 +74,8 @@ pub enum Entry {
 	Files {
 		paths: Vec<PathBuf>,
 	},
+	/// The task could not start. It goes away when it does.
+	NotStarted(StartFailure),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

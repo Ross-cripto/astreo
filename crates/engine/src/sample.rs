@@ -2,6 +2,7 @@
 
 mod audit;
 mod harness;
+mod home;
 mod plan;
 mod project_code;
 mod project_history;
@@ -12,6 +13,7 @@ mod tests;
 
 pub use audit::{audit, facts};
 pub use harness::harness;
+pub use home::{ADDED, agents, empty_project, first_day, lost, others_added};
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
@@ -44,6 +46,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		agents: agents(),
 	}
 }
 

@@ -93,6 +93,7 @@ pub fn default_database() -> Option<PathBuf> {
 /// The open database and what it is known to hold.
 pub(crate) struct Store {
 	db: Connection,
+	folder: PathBuf,
 	saved: Saved,
 	/// Conversations that could not be read, which nothing may write over.
 	unreadable: HashSet<TaskId>,
@@ -121,8 +122,12 @@ struct Saved {
 }
 
 impl Store {
+	/// Where the database is, and what Astreo makes for itself.
+	pub(crate) fn folder(&self) -> &Path {
+		&self.folder
+	}
+
 	/// For the parts that keep tables of their own, added as migrations in `schema.rs`.
-	#[allow(dead_code)]
 	pub(crate) fn db(&self) -> &Connection {
 		&self.db
 	}
@@ -167,6 +172,7 @@ impl Store {
 		let ids = records::last_ids(&db)?;
 		let store = Self {
 			db,
+			folder: path.parent().unwrap_or(Path::new("")).to_path_buf(),
 			saved: Saved {
 				world: world.clone(),
 				..Saved::default()
