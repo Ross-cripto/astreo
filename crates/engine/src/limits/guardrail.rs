@@ -100,6 +100,34 @@ pub struct Script {
 	pub code: Vec<CodeText>,
 }
 
+impl Script {
+	/// What runs it, by the end of its name. Nothing when nobody knows.
+	pub fn program(&self) -> Option<&'static str> {
+		Self::runs_with(&self.file)
+	}
+
+	pub(super) fn runs_with(file: &str) -> Option<&'static str> {
+		let (_, end) = file.rsplit_once('.')?;
+		Some(match end {
+			"sh" => "sh",
+			"py" => "python3",
+			"js" | "mjs" | "cjs" | "ts" | "mts" => "node",
+			"rb" => "ruby",
+			"php" => "php",
+			_ => return None,
+		})
+	}
+
+	pub fn text(&self) -> String {
+		let mut text = String::new();
+		for line in &self.code {
+			text.push_str(&line.text);
+			text.push('\n');
+		}
+		text
+	}
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Show {
@@ -155,16 +183,9 @@ impl Guardrail {
 
 	/// The ones that hold everywhere from the first day.
 	pub fn starting() -> Vec<Self> {
-		[Starting::Copy, Starting::Keys, Starting::Leaving]
+		Starting::ALL
 			.map(|starting| Self {
-				id: GuardrailId(
-					match starting {
-						Starting::Copy => "copy",
-						Starting::Keys => "keys",
-						Starting::Leaving => "leaving",
-					}
-					.into(),
-				),
+				id: GuardrailId(starting.id().into()),
 				area: Area::Security,
 				name: Name::Starting(starting),
 				scope: Scope::Everywhere,
@@ -290,6 +311,20 @@ const PUBLISHING: &[&str] = &[
 ];
 
 impl Starting {
+	const ALL: [Self; 3] = [Self::Copy, Self::Keys, Self::Leaving];
+
+	fn id(self) -> &'static str {
+		match self {
+			Self::Copy => "copy",
+			Self::Keys => "keys",
+			Self::Leaving => "leaving",
+		}
+	}
+
+	pub(crate) fn named(id: &GuardrailId) -> Option<Self> {
+		Self::ALL.into_iter().find(|starting| starting.id() == id.0)
+	}
+
 	fn limits(self) -> Vec<Limit> {
 		use BranchUse::{Erase, Force, Merge, Push, Write};
 		let all = |words: &[&str]| {
