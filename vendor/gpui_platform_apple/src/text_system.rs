@@ -1,7 +1,7 @@
 use anyhow::anyhow;
 use core_foundation::{
     array::{CFArray, CFArrayRef},
-    attributed_string::CFMutableAttributedString,
+    attributed_string::{CFAttributedStringRemoveAttribute, CFMutableAttributedString},
     base::{CFRange, CFType, TCFType},
     number::CFNumber,
     string::CFString,
@@ -573,6 +573,13 @@ impl AppleTextSystemState {
                             cf_range,
                             kCTKernAttributeName,
                             &CFNumber::from(f64::from(run.letter_spacing)),
+                        );
+                    } else {
+                        // Inserted text takes the attributes of the letter before it.
+                        CFAttributedStringRemoveAttribute(
+                            string.as_concrete_TypeRef(),
+                            cf_range,
+                            kCTKernAttributeName,
                         );
                     }
                 }

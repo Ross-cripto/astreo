@@ -2,7 +2,7 @@ use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
     Point, Size, Style, Window, size,
     util::{
-        ceil_to_device_pixel, round_half_toward_zero, round_stroke_to_device_pixel,
+        round_half_toward_zero, round_stroke_to_device_pixel,
         round_to_device_pixel,
     },
 };
@@ -553,7 +553,7 @@ impl TaffyLayoutEngine {
                                 window,
                                 cx,
                             );
-                            snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
+                            round_up_measured_size(measured_size, scale_factor).into()
                         },
                     )
                 },
@@ -588,7 +588,9 @@ impl TaffyLayoutEngine {
     //     authored absolute lengths are rounded in `to_taffy`. This
     //     includes borders, padding, gaps, and explicit sizes.
     //     Custom-measured leaf nodes have their measured sizes rounded up
-    //     to integer device-pixel lengths.
+    //     to 1/64 of a device pixel. Browsers do the same, so what is
+    //     centered or at the end of a row with text lands where it does
+    //     there.
     //
     //  2. Post-layout edge snapping. After Taffy resolves the tree, layout
     //     relationships such as flex shares, grid tracks, percentages, and
@@ -636,7 +638,35 @@ impl TaffyLayoutEngine {
     // snapped independently, but the raw content-box origin can carry a
     // 1dp residual into descendants.
 
-    pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
+    /// The size of a node that isn't in its place yet.
+    pub fn size(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
+        let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
+        Size::from(layout.size).map(|it: f32| Pixels(round_half_toward_zero(it) / scale_factor))
+    }
+
+    /// What snapping took from the left edge and the width of a node. Its
+    /// [`Self::layout_bounds`] have to be known.
+    pub fn lost_by_snapping(&self, id: LayoutId, scale_factor: f32) -> LostBySnapping {
+        let (Some(origin), Some(bounds), Ok(layout)) = (
+            self.absolute_outer_origins.get(&id),
+            self.absolute_layout_bounds.get(&id),
+            self.taffy.layout(id.into()),
+        ) else {
+            return LostBySnapping::default();
+        };
+        LostBySnapping {
+            left: Pixels(origin.x / scale_factor) - bounds.left(),
+            width: Pixels(layout.size.width / scale_factor) - bounds.size.width,
+        }
+    }
+
+    /// `root_left` is what snapping took from the place where the root of this tree starts.
+    pub fn layout_bounds(
+        &mut self,
+        id: LayoutId,
+        root_left: Pixels,
+        scale_factor: f32,
+    ) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
             return layout;
         }
@@ -649,14 +679,18 @@ impl TaffyLayoutEngine {
         let absolute_outer_origin = match parent {
             Some(parent_id) => {
                 let parent_id = LayoutId::from(parent_id);
-                self.layout_bounds(parent_id, scale_factor);
+                self.layout_bounds(parent_id, root_left, scale_factor);
                 let parent_origin = *self
                     .absolute_outer_origins
                     .get(&parent_id)
                     .expect("parent absolute outer origin should be cached");
                 parent_origin + Point::from(layout_location)
             }
-            None => Point::from(layout_location),
+            None => {
+                let mut origin = Point::<f32>::from(layout_location);
+                origin.x += root_left.0 * scale_factor;
+                origin
+            }
         };
         self.absolute_outer_origins
             .insert(id, absolute_outer_origin);
@@ -737,8 +771,16 @@ impl From<LayoutId> for NodeId {
     }
 }
 
-fn snap_measured_size_to_device_pixels(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
-    size.map(|d| ceil_to_device_pixel(d.0.max(0.0), scale_factor))
+/// Boxes are painted on whole pixels of the screen and letters at any fraction of one, so what a
+/// box lost is kept for the text in it, as browsers do.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LostBySnapping {
+    pub left: Pixels,
+    pub width: Pixels,
+}
+
+fn round_up_measured_size(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
+    size.map(|d| (d.0.max(0.0) * scale_factor * 64.).ceil() / 64.)
 }
 
 fn border_widths_to_taffy(

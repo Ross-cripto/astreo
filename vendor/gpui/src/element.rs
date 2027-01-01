@@ -439,6 +439,8 @@ impl<E: Element> Drawable<E> {
                 }
 
                 let bounds = window.layout_bounds(layout_id);
+                let lost_by_snapping = window.layout_lost_by_snapping(layout_id);
+                let lost_outside = mem::replace(&mut window.lost_by_snapping, lost_by_snapping);
                 let mut pushed_a11y_node = false;
                 if window.a11y.is_active() {
                     if let Some(global_id) = global_id.as_ref() {
@@ -487,6 +489,7 @@ impl<E: Element> Drawable<E> {
                     cx,
                 );
                 window.next_frame.dispatch_tree.pop_node();
+                window.lost_by_snapping = lost_outside;
 
                 if pushed_a11y_node {
                     if let Some(global_id) = global_id.as_ref() {
@@ -622,7 +625,7 @@ impl<E: Element> Drawable<E> {
             _ => panic!("cannot measure after painting"),
         };
 
-        window.layout_bounds(layout_id).size
+        window.layout_size(layout_id)
     }
 }
 

@@ -5,7 +5,7 @@ use crate::Inspector;
 #[cfg(feature = "profiler")]
 use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
-use crate::taffy::TaffyLayoutEngine;
+use crate::taffy::{LostBySnapping, TaffyLayoutEngine};
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
@@ -1043,6 +1043,7 @@ pub(crate) struct DeferredDraw {
     rem_size: Pixels,
     element: Option<AnyElement>,
     absolute_offset: Point<Pixels>,
+    lost_by_root: Pixels,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     /// The entities the deferred element accessed while it was last drawn, in
@@ -1534,6 +1535,10 @@ pub struct Window {
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
     layout_engine: Option<TaffyLayoutEngine>,
+    /// What snapping took from the element being prepainted.
+    pub(crate) lost_by_snapping: LostBySnapping,
+    /// What snapping took from the place where the tree being prepainted starts.
+    pub(crate) lost_by_root: Pixels,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
@@ -2743,6 +2748,8 @@ impl Window {
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
             layout_engine: Some(TaffyLayoutEngine::new()),
+            lost_by_snapping: LostBySnapping::default(),
+            lost_by_root: Pixels::ZERO,
             root: None,
             element_id_stack: ElementIdStack::default(),
             text_style_stack: Vec::new(),
@@ -4739,6 +4746,7 @@ impl Window {
             for deferred_draw_ix in traversal_order {
                 let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
+                    self.lost_by_snapping.left = deferred_draw.lost_by_root;
                     self.element_id_stack
                         .clone_from(&deferred_draw.element_id_stack);
                     self.text_style_stack
@@ -4897,6 +4905,7 @@ impl Window {
                     priority: deferred_draw.priority,
                     element: None,
                     absolute_offset: deferred_draw.absolute_offset,
+                    lost_by_root: deferred_draw.lost_by_root,
                     prepaint_range: deferred_draw.prepaint_range.clone(),
                     paint_range: deferred_draw.paint_range.clone(),
                     accessed_entities: deferred_draw.accessed_entities.clone(),
@@ -5056,7 +5065,10 @@ impl Window {
         };
 
         let abs_offset = self.element_offset() + offset;
-        self.with_absolute_element_offset(abs_offset, f)
+        self.element_offset_stack.push(abs_offset);
+        let result = f(self);
+        self.element_offset_stack.pop();
+        result
     }
 
     /// Updates the global element offset based on the given offset. This is used to implement
@@ -5069,7 +5081,9 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_prepaint();
         self.element_offset_stack.push(offset);
+        let lost_by_root = mem::replace(&mut self.lost_by_root, self.lost_by_snapping.left);
         let result = f(self);
+        self.lost_by_root = lost_by_root;
         self.element_offset_stack.pop();
         result
     }
@@ -5385,6 +5399,7 @@ impl Window {
             priority,
             element: Some(element),
             absolute_offset,
+            lost_by_root: self.lost_by_root,
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
             accessed_entities: FxHashSet::default(),
@@ -6383,11 +6398,39 @@ impl Window {
             .layout_engine
             .as_mut()
             .unwrap()
-            .layout_bounds(layout_id, scale_factor)
+            .layout_bounds(layout_id, self.lost_by_root, scale_factor)
             .map(Into::into);
         let snapped_offset = self.pixel_snap_point(self.element_offset());
         bounds.origin += snapped_offset;
         bounds
+    }
+
+    /// The size of an element that isn't in its place yet.
+    pub(crate) fn layout_size(&self, layout_id: LayoutId) -> Size<Pixels> {
+        self.layout_engine
+            .as_ref()
+            .unwrap()
+            .size(layout_id, self.scale_factor())
+    }
+
+    /// What snapping took from the [`Self::layout_bounds`] of `layout_id`.
+    pub(crate) fn layout_lost_by_snapping(&self, layout_id: LayoutId) -> LostBySnapping {
+        self.layout_engine
+            .as_ref()
+            .unwrap()
+            .lost_by_snapping(layout_id, self.scale_factor())
+    }
+
+    /// Where text at the left of `bounds`, those of the element being prepainted, has to start: letters
+    /// go at any fraction of a pixel, and boxes don't.
+    pub fn text_left(&self, bounds: Bounds<Pixels>) -> Pixels {
+        bounds.left() + self.lost_by_snapping.left
+    }
+
+    /// The width of the element being prepainted as layout gave it: what it gives to the trees it
+    /// lays out by itself.
+    pub(crate) fn exact_width(&self, bounds: Bounds<Pixels>) -> Pixels {
+        bounds.size.width + self.lost_by_snapping.width
     }
 
     /// This method should be called during `prepaint`. You can use

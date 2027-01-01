@@ -7,7 +7,7 @@ use refineable::Refineable as _;
 use crate::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Pixels, Size, Style, StyleRefinement, Styled,
-    Window, relative,
+    Window, relative, size,
 };
 
 /// Construct a container query element with the given render callback.
@@ -90,7 +90,8 @@ impl Element for ContainerQuery {
     ) -> Option<AnyElement> {
         let render = self.render.take()?;
         let mut child = render(bounds.size, window, cx);
-        child.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
+        let space = size(window.exact_width(bounds), bounds.size.height);
+        child.layout_as_root(space.map(AvailableSpace::Definite), window, cx);
         child.prepaint_at(bounds.origin, window, cx);
         Some(child)
     }

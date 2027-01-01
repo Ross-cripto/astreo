@@ -26,10 +26,13 @@ the same design.
 
 ## What we changed
 
-- The baseline of a line is rounded like browsers do.
+- The baseline of a line is rounded like browsers do, in pixels of the screen.
+- Boxes are painted on whole pixels of the screen, but text keeps the fraction where layout put it, also through lists and cached views (`LostBySnapping` in `gpui/src/taffy.rs`). Before, text in the middle or at the end of a row was off by up to a pixel.
 - A space at the end of a line no longer pushes its word to the next one.
 - macOS no longer thickens the glyphs.
 - `.SystemUIFont` also works as a fallback font on macOS.
+- Gradients take up to four stops, sheets of glass blur what is behind them, letters can be spaced, a light can cross a text, and round corners clip what is inside. Both renderers have all of it.
+- On Linux, glyphs sit at their exact position on screens of 2x, and by default text has no hinting, no added contrast and gray edges, as on macOS.
 
 ## Moving to a new version
 

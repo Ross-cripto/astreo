@@ -776,6 +776,20 @@ impl ListState {
         Point::new(px(0.), -state.scroll_top(&state.logical_scroll_top()))
     }
 
+    /// Where an item starts, counted from the top of the whole content. Items that were never
+    /// measured count as empty.
+    pub fn item_top(&self, ix: usize) -> Pixels {
+        let state = &*self.0.borrow();
+        let mut cursor = state.items.cursor::<ListItemSummary>(());
+        cursor.seek(&Count(ix), Bias::Right);
+        cursor.start().height
+    }
+
+    /// The height of the whole content. Items that were never measured count as empty.
+    pub fn content_height(&self) -> Pixels {
+        self.0.borrow().items.summary().height
+    }
+
     /// Return the bounds of the viewport in pixels.
     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.0.borrow().last_layout_bounds.unwrap_or_default()
@@ -1264,7 +1278,7 @@ impl StateInner {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<LayoutItemsResponse, ListOffset> {
-        let item_width = bounds.size.width - padding.along(Axis::Horizontal);
+        let item_width = window.exact_width(bounds) - padding.along(Axis::Horizontal);
         window.transact(|window| {
             match self.measuring_behavior {
                 ListMeasuringBehavior::Measure(has_measured) if !has_measured => {

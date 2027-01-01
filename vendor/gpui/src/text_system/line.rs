@@ -537,11 +537,12 @@ fn paint_line(
     ),
 ) -> Result<()> {
     window.paint_layer(|window| {
+        let scale_factor = window.scale_factor();
         let baseline_offset = point(
             px(0.),
-            baseline_in_line(line_height, layout.ascent, layout.descent),
+            baseline_in_line(line_height, layout.ascent, layout.descent, scale_factor),
         );
-        let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
+        let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent, scale_factor);
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
         let mut run_end = 0;
@@ -1107,7 +1108,7 @@ mod tests {
                     )
                     .unwrap();
                     let start = px(origin_x + offset);
-                    let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
+                    let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent, window.scale_factor());
                     assert_eq!(
                         strokes,
                         [
@@ -1193,7 +1194,7 @@ mod tests {
                 / 2.;
             let origin = point(px(40.25), px(10.25));
             let line_height = px(20.);
-            let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
+            let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent, window.scale_factor());
             for (align, offset) in [
                 (TextAlign::Left, 0.),
                 (TextAlign::Center, 16.),
@@ -1262,7 +1263,7 @@ mod tests {
                     / 2.;
                 let origin = point(px(40.25), px(10.25));
                 let line_height = px(20.);
-                let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
+                let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent, window.scale_factor());
                 let wrapped = WrappedLine {
                     layout: Arc::new(WrappedLineLayout {
                         unwrapped_layout: line.layout,

@@ -500,10 +500,11 @@ impl Element for UniformList {
                             let item_origin = padded_bounds.origin
                                 + point(scroll_offset.x, Pixels::from(item_top));
 
+                            let padded_width = window.exact_width(padded_bounds);
                             let available_width = if can_scroll_horizontally {
-                                padded_bounds.size.width + scroll_offset.x.abs()
+                                padded_width + scroll_offset.x.abs()
                             } else {
-                                padded_bounds.size.width
+                                padded_width
                             };
                             let available_space = size(
                                 AvailableSpace::Definite(available_width),

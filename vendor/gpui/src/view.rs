@@ -4,7 +4,7 @@ use crate::{
     LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
     StyleRefinement, TextStyle, WeakEntity,
 };
-use crate::{Empty, Window};
+use crate::{Empty, Window, size, taffy::LostBySnapping};
 use anyhow::Result;
 use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
@@ -323,6 +323,7 @@ struct ViewElementState {
 
 struct ViewElementCacheKey {
     bounds: Bounds<Pixels>,
+    lost_by_snapping: LostBySnapping,
     content_mask: ContentMask<Pixels>,
     text_style: TextStyle,
     opacity: f32,
@@ -535,6 +536,7 @@ fn prepaint_view(
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
+                let lost_by_snapping = window.lost_by_snapping;
                 let content_mask = window.content_mask();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
@@ -543,6 +545,7 @@ fn prepaint_view(
                 // and the view keeps using its cache.
                 if let Some(mut element_state) = element_state
                     && element_state.cache_key.bounds == bounds
+                    && element_state.cache_key.lost_by_snapping == window.lost_by_snapping
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
@@ -563,7 +566,8 @@ fn prepaint_view(
                 let prepaint_start = window.prepaint_index();
                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
                     let mut element = render(window, cx);
-                    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
+                    let size = size(window.exact_width(bounds), bounds.size.height);
+                    element.layout_as_root(Size::<AvailableSpace>::from(size), window, cx);
                     element.prepaint_at(bounds.origin, window, cx);
                     element
                 });
@@ -579,6 +583,7 @@ fn prepaint_view(
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {
                             bounds,
+                            lost_by_snapping,
                             content_mask,
                             text_style,
                             opacity,

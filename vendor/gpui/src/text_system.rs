@@ -55,19 +55,30 @@ pub const SUBPIXEL_VARIANTS_X: u8 = 4;
 /// Number of subpixel glyph variants along the Y axis.
 pub const SUBPIXEL_VARIANTS_Y: u8 = 1;
 
-/// The distance from the top of a line to its baseline, rounded the way browsers do: whole-pixel
-/// font metrics and the spare height above the text rounded down.
-pub fn baseline_in_line(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
-    let (ascent, descent) = (ascent.round(), descent.round());
-    ((line_height - ascent - descent) / 2.).floor() + ascent
+/// The distance from the top of a line to its baseline, rounded the way browsers do: font metrics
+/// in whole pixels of the screen and the spare height above the text rounded down.
+pub fn baseline_in_line(
+    line_height: Pixels,
+    ascent: Pixels,
+    descent: Pixels,
+    scale_factor: f32,
+) -> Pixels {
+    let (ascent, descent) = ((ascent * scale_factor).round(), (descent * scale_factor).round());
+    (((line_height * scale_factor - ascent - descent) / 2.).floor() + ascent) / scale_factor
 }
 
 // Leave enough room below the underline for its stroke while keeping it below the baseline.
 const UNDERLINE_DESCENT_OFFSET_FACTOR: f32 = 0.618;
 
 /// Returns the vertical offset used to paint an underline within a line.
-pub fn underline_y_offset(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
-    baseline_in_line(line_height, ascent, descent) + descent * UNDERLINE_DESCENT_OFFSET_FACTOR
+pub fn underline_y_offset(
+    line_height: Pixels,
+    ascent: Pixels,
+    descent: Pixels,
+    scale_factor: f32,
+) -> Pixels {
+    baseline_in_line(line_height, ascent, descent, scale_factor)
+        + descent * UNDERLINE_DESCENT_OFFSET_FACTOR
 }
 
 const MAX_REPORTED_MISSING_GLYPHS: usize = 1024;
@@ -1415,7 +1426,7 @@ impl FontMetrics {
     pub fn baseline_offset(&self, font_size: Pixels, line_height: Pixels) -> Pixels {
         let ascent = self.ascent(font_size);
         let descent = self.descent(font_size);
-        baseline_in_line(line_height, ascent, descent)
+        baseline_in_line(line_height, ascent, descent, 1.)
     }
 }
 
