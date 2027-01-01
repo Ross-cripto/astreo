@@ -17,6 +17,7 @@ pub mod harness;
 pub mod home;
 pub mod project;
 pub mod pull_request;
+pub mod secrets;
 pub mod settings;
 pub mod sidebar;
 pub mod task;

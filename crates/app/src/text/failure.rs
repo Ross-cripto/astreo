@@ -3,7 +3,7 @@
 use astreo_engine::{ComputerFailure, Failure, PhotoFailure, ProjectFailure, StoreError};
 use gpui::{App, SharedString};
 
-use super::{harness, texts};
+use super::{harness, secrets, texts};
 
 texts! {
 	close = "Close" / "Cerrar";
@@ -65,6 +65,7 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 			(what.into(), path.map(|path| path.display().to_string()))
 		}
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
+		Failure::Key(failure) => secrets::failure(failure, cx),
 		Failure::Photo(failure) => {
 			let (what, path) = match failure {
 				PhotoFailure::NotFound { path } => (no_photo(cx), path),

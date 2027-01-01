@@ -214,6 +214,9 @@ fn settings() -> Vec<Board> {
 		board("AjustesAtajos", |workspace, _, cx| {
 			open_settings(SettingsPage::Keys, workspace, cx);
 		}),
+		board("AjustesClaves", |workspace, _, cx| {
+			open_settings(SettingsPage::Secrets, workspace, cx);
+		}),
 		board("AjustesPC", |workspace, _, cx| {
 			open_settings(SettingsPage::Computer, workspace, cx);
 		}),
