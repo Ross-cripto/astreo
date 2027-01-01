@@ -59,10 +59,10 @@ texts! {
 	died(agent: &str) = "{agent} closed by itself" / "{agent} se ha cerrado";
 	failed(agent: &str) = "{agent} could not go on" / "{agent} no ha podido seguir";
 
-	got_to_the_stop(agent: &str) = "{agent} got to your limit for the week" / "{agent} ha llegado a tu límite de la semana";
-	goes_on(when: &str) = "Goes on by itself {when}" / "Sigue sola {when}";
+	got_to_the_stop(agent: &str) = "{agent} got to your limit" / "{agent} ha llegado a tu límite";
+	goes_on(when: &str) = "Resumes {when}" / "Sigue sola {when}";
 	until(when: &str) = "Until {when}" / "Hasta {when}";
-	see_limits = "See the limits" / "Ver los límites";
+	change_it = "Change it" / "Cambiarlo";
 	has_spent(tokens: &str) = "It has spent {tokens} tokens" / "Ha gastado {tokens} de tokens";
 	failed_again[count] = "It failed" | "The same failed {count} times" / "Ha fallado" | "Lo mismo ha fallado {count} veces";
 }

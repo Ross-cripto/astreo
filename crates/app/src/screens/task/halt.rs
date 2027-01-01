@@ -91,7 +91,7 @@ pub fn row(
 		Some(Halt::Cap(Cap::Account { used_up: false, .. }))
 	) && state.read(cx).is_stopped(agent);
 	let again = if by_limit {
-		Some(text::see_limits(cx))
+		Some(text::change_it(cx))
 	} else {
 		again
 	};

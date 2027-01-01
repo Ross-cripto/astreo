@@ -9,8 +9,9 @@ use astreo_ui::{
 };
 use gpui::{
 	AnyElement, App, BoxShadow, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, Entity,
-	Hsla, KeyDownEvent, MouseButton, MouseUpEvent, Render, Rgba, Role, SharedString, Stateful,
-	Subscription, Window, accesskit::Toggled, div, pattern_slash, prelude::*, px, relative,
+	Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, Render, Rgba, Role,
+	SharedString, Stateful, Subscription, Window, accesskit::Toggled, div, pattern_slash,
+	prelude::*, px, relative,
 };
 
 use super::{MARGIN, WIDTH, changes, page};
@@ -38,7 +39,8 @@ pub(super) struct LimitsPage {
 	/// How they are while a handle is dragged. What it passes over stops nothing: only where it is
 	/// left is kept.
 	moving: Option<Caps>,
-	/// Where the handle was taken, from its stick.
+	/// How far the mouse is from what the handle was at, noted as it is pressed: a drag only begins
+	/// once the mouse has moved.
 	grab: f32,
 	_subscription: Subscription,
 }
@@ -303,7 +305,6 @@ impl LimitsPage {
 			.bg(if is_lit { brighter(color) } else { color })
 			.group_hover(GRIP, move |style| style.bg(brighter(color)))
 			.shadow(vec![around]);
-		let page = cx.entity();
 		let slider = div()
 			.id(id.clone())
 			.role(Role::Slider)
@@ -314,15 +315,19 @@ impl LimitsPage {
 			.aria_max_numeric_value(grip.most)
 			.track_focus(&keyboard)
 			.tab_index(0)
+			.debug_selector(|| format!("{id}"))
 			.group(GRIP)
 			.w(px(left + right))
 			.h(px(grip.stick + 34.))
 			.cursor(CursorStyle::ResizeLeftRight)
 			.on_key_down(cx.listener(move |this, event, _, cx| this.key_down(handle, event, cx)))
-			.on_drag(handle, move |_, taken, _, cx| {
-				page.update(cx, |page, _| page.grab = f32::from(taken.x) - left);
-				cx.new(|_| Empty)
-			})
+			.on_mouse_down(
+				MouseButton::Left,
+				cx.listener(move |this, event: &MouseDownEvent, _, _| {
+					this.grab = f32::from(event.position.x) - grip.at;
+				}),
+			)
+			.on_drag(handle, |_, _, _, cx| cx.new(|_| Empty))
 			.child(
 				div()
 					.absolute()
@@ -354,9 +359,8 @@ impl LimitsPage {
 					return;
 				}
 				cx.set_active_drag_cursor_style(CursorStyle::ResizeLeftRight, window);
-				let bounds = event.bounds;
-				let at = f32::from(event.event.position.x - bounds.left()) - this.grab;
-				let part = (at / f32::from(bounds.size.width)).clamp(0., 1.);
+				let at = f32::from(event.event.position.x) - this.grab;
+				let part = (at / f32::from(event.bounds.size.width)).clamp(0., 1.);
 				this.drag(handle, part, cx);
 			},
 		))
@@ -795,8 +799,9 @@ fn at_once(
 		.role(Role::Group)
 		.aria_label(name)
 		.flex()
-		.flex_wrap()
-		.gap(px(8.))
+		.justify_between()
+		// In a narrow window they come closer, always in one line.
+		.max_w(px(340.))
 		.p(px(14.))
 		.children(places);
 	group(name, Some(most.to_string()), form_box().row(places), cx)
@@ -917,7 +922,116 @@ impl Render for LimitsPage {
 
 #[cfg(test)]
 mod tests {
+	use std::time::{Duration, Instant, SystemTime};
+
+	use astreo_engine::{Engine, sample};
+	use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
+
 	use super::*;
+	use crate::{Layer, SettingsPage, Workspace};
+
+	fn open(cx: &mut TestAppContext) -> (Entity<AppState>, &mut VisualTestContext) {
+		// The engine answers from its own thread.
+		cx.executor().allow_parking();
+		let state = cx.update(|cx| {
+			crate::prepare(cx);
+			let started = Engine::start(sample::data(SystemTime::now()));
+			crate::start(started, cx)
+		});
+		let (_, cx) = cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
+		cx.simulate_resize(size(px(1440.), px(900.)));
+		until(cx, |cx| {
+			state.read_with(cx, |state, _| !state.accounts.is_empty())
+		});
+		let page = Layer::Settings(SettingsPage::Limits);
+		state.update(cx, |state, cx| state.show_layer(Some(page), cx));
+		until(cx, |cx| {
+			state.read_with(cx, |state, _| state.usage(Period::Week).is_some())
+		});
+		(state, cx)
+	}
+
+	fn until(cx: &mut VisualTestContext, is_so: impl Fn(&mut VisualTestContext) -> bool) {
+		let start = Instant::now();
+		loop {
+			cx.run_until_parked();
+			if is_so(cx) {
+				return;
+			}
+			let waited = start.elapsed();
+			assert!(waited < Duration::from_secs(5), "it never happened");
+			std::thread::sleep(Duration::from_millis(2));
+		}
+	}
+
+	/// On the label of a handle, over its stick.
+	fn handle(id: &'static str, cx: &mut VisualTestContext) -> Point<Pixels> {
+		let bounds = cx.debug_bounds(id).expect("the handle is drawn");
+		point(bounds.center().x, bounds.top() + px(10.))
+	}
+
+	fn drag(from: Point<Pixels>, by: f32, cx: &mut VisualTestContext) {
+		let none = Modifiers::none();
+		cx.simulate_mouse_down(from, MouseButton::Left, none);
+		for part in [0.2, 0.6, 1.] {
+			let at = point(from.x + px(by * part), from.y);
+			cx.simulate_mouse_move(at, MouseButton::Left, none);
+		}
+	}
+
+	fn release(at: Point<Pixels>, cx: &mut VisualTestContext) {
+		cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+	}
+
+	#[gpui::test]
+	fn what_a_handle_passes_over_is_not_kept_and_where_it_is_left_is(cx: &mut TestAppContext) {
+		let (state, cx) = open(cx);
+		let week = |cx: &mut VisualTestContext| {
+			state.read_with(cx, |state, _| state.settings.caps.week(Agent::Claude))
+		};
+		// A hundredth of the track, in this window.
+		let hundredth = (732. - BESIDE_TRACK) / 100.;
+		let from = handle("stops-0", cx);
+		drag(from, -45. * hundredth, cx);
+		cx.run_until_parked();
+		assert_eq!(week(cx), WeekCaps { warn: 80, stop: 95 });
+		release(point(from.x - px(45. * hundredth), from.y), cx);
+		until(cx, |cx| week(cx) == WeekCaps { warn: 48, stop: 50 });
+		// Out of the window it goes as far as there is.
+		let from = handle("stops-0", cx);
+		drag(from, 2000., cx);
+		release(point(from.x + px(2000.), from.y), cx);
+		until(cx, |cx| {
+			week(cx)
+				== WeekCaps {
+					warn: 48,
+					stop: 100,
+				}
+		});
+	}
+
+	#[gpui::test]
+	fn the_keyboard_moves_what_it_is_on(cx: &mut TestAppContext) {
+		let (state, cx) = open(cx);
+		let caps = |cx: &mut VisualTestContext| {
+			state.read_with(cx, |state, _| state.settings.caps.clone())
+		};
+		let at = handle("warns-0", cx);
+		cx.simulate_click(at, Modifiers::none());
+		// Faster than the engine answers.
+		cx.simulate_keystrokes("left left left pagedown");
+		until(cx, |cx| caps(cx).week(Agent::Claude).warn == 67);
+		let at = handle("tokens", cx);
+		cx.simulate_click(at, Modifiers::none());
+		cx.simulate_keystrokes("right");
+		until(cx, |cx| caps(cx).task_tokens == Some(5_500_000));
+		cx.simulate_keystrokes("end");
+		until(cx, |cx| caps(cx).task_tokens.is_none());
+		// The first step back is under all it can be.
+		cx.simulate_keystrokes("left");
+		until(cx, |cx| caps(cx).task_tokens == Some(9_500_000));
+		assert_eq!(caps(cx).week(Agent::Codex), WeekCaps { warn: 80, stop: 95 });
+	}
 
 	#[test]
 	fn the_warning_is_always_before_the_stop() {

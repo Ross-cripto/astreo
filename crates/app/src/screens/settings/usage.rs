@@ -1,6 +1,6 @@
 //! What is left of each account and where the tokens have gone.
 
-use std::{sync::Arc, time::SystemTime};
+use std::sync::Arc;
 
 use astreo_engine::{
 	AccountUse, Agent, Command, Service, Spender, SpenderTokens, Usage,
@@ -138,7 +138,7 @@ impl UsagePage {
 	) -> Div {
 		let theme = cx.theme();
 		let name = look::agent_name(agent);
-		let windows = known.map_or_else(Vec::new, |known| self.windows(known, cx));
+		let windows = known.map_or_else(Vec::new, |known| self.windows(known, alone, cx));
 		let plan = plan.map(|plan| {
 			div()
 				.when(!alone, |plan| plan.small())
@@ -181,7 +181,7 @@ impl UsagePage {
 			.when(has_windows, |section| section.child(body.children(windows)))
 	}
 
-	fn windows(&self, known: &AccountUse, cx: &App) -> Vec<AnyElement> {
+	fn windows(&self, known: &AccountUse, alone: bool, cx: &App) -> Vec<AnyElement> {
 		let theme = cx.theme();
 		let state = self.state.read(cx);
 		let (now, caps) = (state.now, state.settings.caps.week(known.agent));
@@ -192,15 +192,7 @@ impl UsagePage {
 			let back = hours.renews_at.map(|at| text::hour(at, cx).when);
 			let note = back.map(|when| (text::comes_back(&when, cx), theme.text_3));
 			let inks = if hours.used >= 100. { spent } else { calm };
-			window(
-				known.agent,
-				text::five_hours(cx),
-				&hours,
-				note,
-				inks,
-				now,
-				cx,
-			)
+			(text::five_hours(cx), hours, note, inks)
 		});
 		let week = known.quota.week.map(|week| {
 			let back = week.renews_at.map(|at| text::moment(at, now, cx));
@@ -223,9 +215,19 @@ impl UsagePage {
 				let note = back.map(|at| (text::comes_back(&at.when, cx), theme.text_3));
 				(note, inks)
 			};
-			window(known.agent, text::week(cx), &week, note, inks, now, cx)
+			(text::week(cx), week, note, inks)
 		});
-		hours.into_iter().chain(week).collect()
+		let windows = hours.into_iter().chain(week);
+		let windows = windows.map(|(name, left, note, inks)| {
+			let row = window(known.agent, name, &left, note, inks, alone, cx);
+			match text::said_ago(left.seen_at, now, cx) {
+				Some(ago) => hint((name, 10 + known.agent as usize), ago)
+					.child(row)
+					.into_any_element(),
+				None => row.into_any_element(),
+			}
+		});
+		windows.collect()
 	}
 
 	fn spent(&self, usage: &Usage, under_card: bool, cx: &mut Context<Self>) -> Div {
@@ -455,9 +457,9 @@ fn window(
 	left: &Left,
 	note: Option<(String, Hsla)>,
 	inks: (Hsla, Hsla),
-	now: SystemTime,
+	alone: bool,
 	cx: &App,
-) -> AnyElement {
+) -> Div {
 	let theme = cx.theme();
 	let used = left.used.clamp(0., 100.);
 	let percent = text::percent(left.used, cx);
@@ -471,14 +473,14 @@ fn window(
 			false => figure.tabular().text_color(inks.0),
 		})
 		.child(percent.clone());
-	let row = div()
+	div()
 		.child(
 			div()
 				.flex()
 				.items_baseline()
 				.gap(px(8.))
 				// The note, which is smaller, stands on the same line and takes it down a little.
-				.h(px(if is_new { 18. } else { 18.5 }))
+				.h(px(if alone { 18. } else { 18.5 }))
 				.line_height(px(18.))
 				.whitespace_nowrap()
 				.child(div().flex_none().weight(500.).child(name))
@@ -499,7 +501,7 @@ fn window(
 				.role(Role::Meter)
 				.aria_label(text::spent_of(name, &percent, cx))
 				.h(px(4.))
-				.mt(px(if is_new { 7. } else { 6. }))
+				.mt(px(if alone { 7. } else { 6. }))
 				.rounded(px(2.))
 				.overflow_hidden()
 				.bg(theme.fill_3)
@@ -512,13 +514,7 @@ fn window(
 							.bg(inks.1),
 					)
 				}),
-		);
-	match text::said_ago(left.seen_at, now, cx) {
-		Some(ago) => hint((name, 10 + agent as usize), ago)
-			.child(row)
-			.into_any_element(),
-		None => row.into_any_element(),
-	}
+		)
 }
 
 #[derive(Clone, Copy)]
