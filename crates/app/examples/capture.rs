@@ -38,8 +38,10 @@ fn capture(board: &boards::Board) -> RgbaImage {
 	// The engine answers from its own thread.
 	cx.allow_parking();
 	// The drawings say «9:00» and «2 min»: it is eleven in the morning in them.
-	let now = jiff::ZonedDateTime::now()
-		.date()
+	let today = || jiff::ZonedDateTime::now().date();
+	let now = board
+		.day
+		.unwrap_or_else(today)
 		.at(11, 0, 0, 0)
 		.to_zoned_datetime(jiff::tz::TimeZone::system())
 		.unwrap()

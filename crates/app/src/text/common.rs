@@ -70,12 +70,12 @@ pub fn thousands(count: u64) -> String {
 	}
 }
 
-fn local(time: SystemTime) -> Option<ZonedDateTime> {
+pub(super) fn local(time: SystemTime) -> Option<ZonedDateTime> {
 	let time = Timestamp::try_from(time).ok()?;
 	Some(time.to_zoned_datetime(TimeZone::system()))
 }
 
-fn day(at: &ZonedDateTime, cx: &App) -> String {
+pub(super) fn day(at: &ZonedDateTime, cx: &App) -> String {
 	const ENGLISH: [&str; 12] = [
 		"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 	];

@@ -2,6 +2,7 @@
 
 mod changes;
 mod chat;
+mod files;
 mod panel;
 
 use astreo_engine::TaskId;

@@ -5,6 +5,7 @@
 
 use gpui::{App, Global};
 
+pub mod code;
 pub mod common;
 pub mod failure;
 pub mod project;
