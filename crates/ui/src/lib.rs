@@ -12,6 +12,7 @@ mod controls;
 mod hint;
 mod icon;
 mod menu;
+mod search_field;
 mod shape;
 mod sheen;
 mod terminal;
@@ -29,6 +30,7 @@ pub use controls::{
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use menu::{Menu, MenuItem, menu, menu_item};
+pub use search_field::{SearchField, Searched};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{
