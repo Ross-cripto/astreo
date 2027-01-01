@@ -16,6 +16,8 @@ smallvec.workspace = true
 tiny-skia.workspace = true
 unicode-bidi = "0.3"
 unicode-segmentation = "1.10"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+url = "2"
 
 [dev-dependencies]
 astreo-engine.workspace = true

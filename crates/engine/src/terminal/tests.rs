@@ -91,7 +91,7 @@ fn typing_reaches_the_program() {
 #[test]
 fn looks_wide_characters_and_unchanged_lines() {
 	let mut running = sh(
-		"printf '\\033[1;32mok\\033[0m 日é\\xf0\\x9f\\x8e\\x89\\n\\033[38;5;200;48;2;1;2;3mx\\033[0m\\n'; read a; echo more",
+		"printf '\\033[1;32mok\\033[0m 日é🎉\\n\\033[38;5;200;48;2;1;2;3mx\\033[0m\\n'; read a; echo more",
 	);
 	let first = running.shows("x");
 	let runs = &first.lines[0].runs;
