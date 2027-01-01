@@ -37,7 +37,7 @@ use crate::{
 	AppState, Changed,
 	find::{Finder, Group as Found, Label, Place, Question, Shelf, bytes_of},
 	reach::{Thing, key_of_bot, key_of_file, key_of_task},
-	text::{agents as words, search as text},
+	text::{agents as words, search as text, task as task_text},
 };
 
 pub struct Bring {
@@ -820,7 +820,7 @@ impl Bring {
 /// What opens the menu with the mouse, for the actions of the composer.
 pub fn button(bring: &Entity<Bring>, cx: &App) -> impl IntoElement + use<> {
 	let (is_open, field) = (bring.read(cx).is_open(), bring.read(cx).field.clone());
-	let button = icon_button("bring", IconName::Mention, text::bring(cx))
+	let button = icon_button("bring", IconName::Mention, task_text::bring(cx))
 		.size(30., 14.)
 		.key("@")
 		.hint(HintSide::Above, HintAlign::Right)
@@ -1019,7 +1019,7 @@ impl Bring {
 		div()
 			.id("bring")
 			.role(Role::ListBox)
-			.aria_label(text::bring(cx))
+			.aria_label(task_text::bring(cx))
 			.min_h_0()
 			.max_h(px(442.))
 			.overflow_y_scroll()

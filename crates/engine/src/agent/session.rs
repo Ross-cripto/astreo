@@ -17,8 +17,9 @@ use serde_json::{Value, json};
 use super::{
 	Attachment, Trouble,
 	ask::{Asked, What},
+	judge::Ruling,
 	link::{Failure, Heard, Link},
-	live::{Ask, AskKind, Live, Mode, Model, Now, Start, Told},
+	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start, Told},
 	settings::{Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
@@ -120,6 +121,8 @@ enum Event {
 struct Message {
 	text: String,
 	attachments: Vec<Attachment>,
+	/// From Astreo and not from the person, who is not shown it.
+	is_note: bool,
 }
 
 /// How long each thing can take.
@@ -214,6 +217,7 @@ struct Worker<T> {
 	changes: VecDeque<Change>,
 	models: Arc<[Model]>,
 	story: Story,
+	tokens: u64,
 	asks: VecDeque<Asked>,
 	queue: VecDeque<Message>,
 	/// The queue waits until the person says something else.
@@ -255,6 +259,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			changes: VecDeque::new(),
 			models: Arc::default(),
 			story,
+			tokens: 0,
 			asks: VecDeque::new(),
 			queue: VecDeque::new(),
 			held: false,
@@ -395,7 +400,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			params["sessionId"] = session.into();
 		}
 		if self.start.agent != Agent::Codex
-			&& let Some(meta) = claude_meta(self.start.boxed)
+			&& let Some(meta) = claude_meta(self.start.boxed, self.start.judge.is_some())
 		{
 			params["_meta"] = meta.into();
 		}
@@ -427,6 +432,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let mut message = Message {
 			text: handed.text,
 			attachments: told.attachments,
+			is_note: false,
 		};
 		for file in handed.files {
 			match Attachment::read(&file, &self.start.folder) {
@@ -508,6 +514,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			self.send(Message {
 				text,
 				attachments: Vec::new(),
+				is_note: false,
 			});
 		}
 	}
@@ -523,6 +530,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			self.send(Message {
 				text,
 				attachments: Vec::new(),
+				is_note: false,
 			});
 		}
 	}
@@ -581,6 +589,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.queue.push_back(Message {
 					text,
 					attachments: Vec::new(),
+					is_note: false,
 				});
 			} else {
 				self.queue.extend(self.last.clone());
@@ -714,6 +723,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 					.set_mode(update["currentModeId"].as_str().unwrap_or_default());
 				return self.learn_settings();
 			}
+			// One for each call to the model, also those of its helpers and of a turn that was stopped.
+			Some("token_usage") => {
+				let tokens = update["usage"]["totalTokens"].as_u64().unwrap_or_default();
+				self.tokens = self.tokens.saturating_add(tokens);
+				return;
+			}
 			_ => {}
 		}
 		let Ok(update) = serde_json::from_value::<SessionUpdate>(update) else {
@@ -763,6 +778,29 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		if let What::Permission(permission) = &asked.what {
 			self.story.hear_asked((*permission.call).clone());
+			let ruling = self
+				.start
+				.judge
+				.as_ref()
+				.filter(|_| !asked.is_plan())
+				.and_then(|judge| judge.rule(&permission.call.fields, self.start.mode));
+			let yes = matches!(ruling, Some(Ruling::Go));
+			let reply = permission.reply(yes);
+			match (ruling, reply) {
+				(Some(Ruling::Go), Some(reply)) => return link.reply(&id, &reply),
+				(Some(Ruling::Stop { why }), reply) => {
+					self.story.refuse(permission.call.tool_call_id.to_string());
+					link.reply(&id, &reply.unwrap_or_else(|| asked.nobody()));
+					// The answer has no place for a reason, and without it the agent gives up.
+					self.queue.push_back(Message {
+						text: why,
+						attachments: Vec::new(),
+						is_note: true,
+					});
+					return;
+				}
+				_ => {}
+			}
 		}
 		self.asks.push_back(asked);
 		self.show_ask();
@@ -1138,7 +1176,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			},
 		};
 		let steered = self.expected.values().map(|expected| match expected {
-			Expected::Steer(messages) => messages.len(),
+			Expected::Steer(messages) => from_person(messages),
 			_ => 0,
 		});
 		Live {
@@ -1149,7 +1187,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			mode: self.start.mode,
 			model: self.start.model.clone(),
 			models: self.models.clone(),
-			unsent: self.queue.len() + steered.sum::<usize>(),
+			unsent: from_person(&self.queue) + steered.sum::<usize>(),
+			spent: Spent {
+				tokens: self.tokens,
+				worked: self.story.worked(),
+			},
 		}
 	}
 
@@ -1181,6 +1223,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 const CANCELLED: i64 = -32800;
 
 /// Without a box, nothing is done without asking.
+fn from_person<'a>(messages: impl IntoIterator<Item = &'a Message>) -> usize {
+	let messages = messages.into_iter();
+	messages.filter(|message| !message.is_note).count()
+}
+
 fn allowed(mode: Mode, boxed: bool) -> Mode {
 	if mode == Mode::Free && !boxed {
 		Mode::Careful
@@ -1196,6 +1243,7 @@ fn hello() -> Value {
 		"clientCapabilities": {
 			// Without forms, the agents have no way to ask and do not.
 			"elicitation": { "form": {} },
+			"session": { "tokenUsage": {} },
 			"_meta": { "terminal_output": true, "terminal_output_delta": true },
 		},
 	})

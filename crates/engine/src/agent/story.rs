@@ -215,6 +215,10 @@ impl Story {
 		}
 	}
 
+	pub fn worked(&self) -> Duration {
+		self.clock.now()
+	}
+
 	/// Puts the time that has passed in what is being done.
 	pub fn tick(&mut self) {
 		self.count();

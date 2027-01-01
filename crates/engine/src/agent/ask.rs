@@ -244,6 +244,13 @@ impl Asked {
 }
 
 impl Permission {
+	/// The answer that somebody else gives for the person, when the agent offers it.
+	pub fn reply(&self, yes: bool) -> Option<Value> {
+		let wanted = if yes { Choice::Yes } else { Choice::No };
+		let (option, _) = self.options.iter().find(|(_, choice)| *choice == wanted)?;
+		Some(json!({ "outcome": { "outcome": "selected", "optionId": option.option_id } }))
+	}
+
 	fn answer(&self, answers: &[String]) -> Answered {
 		let chosen = answers.first().and_then(|answer| {
 			self.options

@@ -37,7 +37,6 @@ texts! {
 	reopen(task: &str) = "Reopen {task}" / "Volver a abrir {task}";
 	quit = "Quit Astreo" / "Salir de Astreo";
 
-	bring = "Bring something" / "Traer algo";
 	everything = "All" / "Todo";
 	agents = "Agents" / "Agentes";
 	web = "Web" / "Web";

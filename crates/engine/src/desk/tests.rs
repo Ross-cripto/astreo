@@ -23,6 +23,7 @@ use crate::{
 	TaskId, TaskState, Update, World, Written,
 	agent::{Mode, Now},
 	engine::Message,
+	project::{Period, Summary},
 	reach::{Brought as Thing, Found, Part, hand},
 	sandbox::{Enclosure, WallError},
 };
@@ -42,6 +43,7 @@ while IFS= read -r line; do
 			printf 'done\n' >> made.txt
 			if printf 'x' > "$OUTSIDE" 2>/dev/null; then said=escaped; else said=closed; fi
 			update '{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"'$said'"}}'
+			update '{"sessionUpdate":"token_usage","usage":{"totalTokens":1200}}'
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"'*'"id":'*|*'"id":'*'"method":"'*) reply "$line" '{}' ;;
 	esac
@@ -75,6 +77,7 @@ struct Seen {
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
+	summary: Option<Arc<Summary>>,
 }
 
 struct Trial {
@@ -165,6 +168,7 @@ impl Trial {
 				Ok(Update::Desk(task, it)) => {
 					self.seen.desks.insert(task, it);
 				}
+				Ok(Update::Summary(_, it)) => self.seen.summary = Some(it),
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {
@@ -254,6 +258,33 @@ fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
 			.ready
 			.is_some_and(|ready| ready.files == 1)
 	});
+}
+
+#[test]
+fn what_an_agent_spends_is_in_its_project() {
+	let mut trial = Trial::new(bring_fake);
+	let (project, period) = (trial.project(), Period::Month);
+	trial.send(Command::CloseTask(trial.task()));
+	trial.send(Command::OpenSummary { project, period });
+	trial.send(Command::StartTask {
+		project,
+		text: "Ordena las recetas".into(),
+		agent: Agent::Claude,
+	});
+	trial.until_state(&REVIEW);
+	let spent = |tokens| {
+		move |seen: &Seen| {
+			let summary = seen.summary.as_ref();
+			summary.is_some_and(|it| it.total_tokens() == tokens && !it.worked.is_zero())
+		}
+	};
+	trial.until("what it spent", spent(1_200));
+
+	trial.say("por orden alfabético");
+	trial.until("the second turn", spent(2_400));
+	trial.another_day(bring_fake);
+	trial.send(Command::OpenSummary { project, period });
+	trial.until("what it spent another day", spent(2_400));
 }
 
 #[test]

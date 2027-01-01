@@ -19,7 +19,7 @@ pub use harness::harness;
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
-pub use project_summary::summary;
+pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
 pub use reach::{calling, looking_for};
 
@@ -32,11 +32,14 @@ use std::{
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Changes, CodeLine, Context, Conversation, Data, Entry,
 	Look, Need, Origin, Outcome, PlanStep, Preview, Project, ProjectId, Question, QuestionId,
-	Ready, Row, Step, Task, TaskId, TaskState, Work, World,
+	Ready, Row, Step, Task, TaskId, TaskState, Work, World, project::Period,
 };
 
 /// The task open in most screens.
 pub const PDF: TaskId = TaskId(1);
+
+/// Its project.
+pub const RECETARIO: ProjectId = ProjectId(1);
 
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
@@ -49,6 +52,10 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		summaries: [Period::Week, Period::Month, Period::All]
+			.map(|period| ((RECETARIO, period), Arc::new(summary_of(period))))
+			.into(),
+		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
 		agents: agents::sample(now),
 		board: Default::default(),
 		files: reach::files(),

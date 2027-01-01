@@ -256,7 +256,7 @@ impl State {
 			return;
 		};
 		// The files of its copy are its own; without one, they are those of the project.
-		let (beside, folder) = match self.copy_of(task) {
+		let (beside, folder) = match self.folder_of_copy(task) {
 			Some(copy) => (Beside::Task(task), copy),
 			None => match self.folder_beside(Beside::Project(project)) {
 				Some(folder) => (Beside::Project(project), folder),
@@ -312,7 +312,7 @@ impl State {
 
 	/// Where the files of a task are: in its copy, or in its project while it has none.
 	fn folder_of(&mut self, task: TaskId) -> Option<PathBuf> {
-		if let Some(copy) = self.copy_of(task) {
+		if let Some(copy) = self.folder_of_copy(task) {
 			return Some(copy);
 		}
 		let world = &self.data.world;
