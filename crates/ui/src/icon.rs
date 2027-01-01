@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-	App, BoxShadow, ElementId, Hsla, IntoElement, Pixels, RenderOnce, Rgba, SharedString,
+	App, BoxShadow, Div, ElementId, Hsla, IntoElement, Pixels, RenderOnce, Rgba, SharedString,
 	Transformation, Window, div, linear_color_stop, linear_gradient, percentage, prelude::*, px,
 	svg, white,
 };
@@ -183,6 +183,23 @@ impl TileLook {
 			bottom: 0x267a78,
 		},
 	];
+}
+
+/// The person, where the projects have their tile and the bots their face.
+pub fn person_face(size: f32, cx: &App) -> Div {
+	let theme = cx.theme();
+	div()
+		.flex_none()
+		.size(px(size))
+		.rounded_full()
+		.bg(theme.fill_3)
+		.shadow(crate::edge(theme.line_3))
+		.child(
+			svg()
+				.path(ShapeName::Person.path())
+				.size(px(size))
+				.text_color(theme.text_1),
+		)
 }
 
 /// The square that stands for a project.

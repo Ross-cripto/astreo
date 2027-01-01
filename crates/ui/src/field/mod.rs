@@ -90,6 +90,7 @@ struct Options {
 	min_rows: usize,
 	max_rows: usize,
 	enter_sends: bool,
+	is_unbroken: bool,
 	triggers: SharedString,
 	is_centered: bool,
 	has_plain_caret: bool,
@@ -195,6 +196,7 @@ impl Field {
 				min_rows: 1,
 				max_rows: 1,
 				enter_sends: false,
+				is_unbroken: false,
 				triggers: SharedString::default(),
 				is_centered: false,
 				has_plain_caret: false,
@@ -264,6 +266,12 @@ impl Field {
 	/// Enter sends, and shift+enter breaks the line. A field of one line always does.
 	pub fn enter_sends(mut self) -> Self {
 		self.options.enter_sends = true;
+		self
+	}
+
+	/// Its text is one line for who reads it, however many it takes here: enter always sends.
+	pub fn unbroken(mut self) -> Self {
+		self.options.is_unbroken = true;
 		self
 	}
 
@@ -1043,7 +1051,7 @@ impl Field {
 			cx.emit(FieldEvent::Sent);
 			// A form can also do something with enter.
 			cx.propagate();
-		} else if self.options.enter_sends && enter_sends(cx) {
+		} else if self.options.is_unbroken || (self.options.enter_sends && enter_sends(cx)) {
 			cx.emit(FieldEvent::Sent);
 		} else {
 			self.insert(Content::from_text("\n"), EditKind::Typed, window, cx);
@@ -1051,7 +1059,7 @@ impl Field {
 	}
 
 	fn on_newline(&mut self, _: &actions::Newline, window: &mut Window, cx: &mut Context<Self>) {
-		if self.is_one_line() {
+		if self.is_one_line() || self.options.is_unbroken {
 			self.on_enter(&actions::Enter, window, cx);
 		} else if self.can_edit() {
 			self.insert(Content::from_text("\n"), EditKind::Typed, window, cx);
@@ -1059,7 +1067,7 @@ impl Field {
 	}
 
 	fn on_open_line(&mut self, _: &actions::OpenLine, window: &mut Window, cx: &mut Context<Self>) {
-		if self.is_one_line() || !self.can_edit() {
+		if self.is_one_line() || self.options.is_unbroken || !self.can_edit() {
 			return;
 		}
 		self.insert(Content::from_text("\n"), EditKind::Typed, window, cx);
