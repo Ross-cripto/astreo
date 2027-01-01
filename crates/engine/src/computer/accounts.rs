@@ -29,6 +29,23 @@ const PATIENCE: Duration = Duration::from_secs(10 * 60);
 impl Service {
 	pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::GitHub];
 
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Claude => "Claude",
+			Self::Codex => "Codex",
+			Self::GitHub => "GitHub",
+		}
+	}
+
+	/// Where it is told how to install its program.
+	pub fn page(self) -> &'static str {
+		match self {
+			Self::Claude => "https://code.claude.com/docs/en/setup",
+			Self::Codex => "https://developers.openai.com/codex/cli",
+			Self::GitHub => "https://cli.github.com",
+		}
+	}
+
 	fn agent(self) -> Option<Agent> {
 		match self {
 			Self::Claude => Some(Agent::Claude),

@@ -27,7 +27,7 @@ pub struct Settings {
 	pub sound: bool,
 	/// The computer does not go to sleep while an agent works.
 	pub keep_awake: bool,
-	/// The keys the person changed: the name of an action and its keys. Empty keys are none.
+	/// The keys the person changed: the name of an action and its keys.
 	pub keys: BTreeMap<String, String>,
 }
 

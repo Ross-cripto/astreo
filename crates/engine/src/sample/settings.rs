@@ -1,13 +1,15 @@
 //! The computer of the design, and what its person chose.
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{
 	Account, Agent, Appearance, Computer, Copies, Device, DeviceId, DeviceKind, Language, Load,
 	ModelChoice, Other, Program, Service, Settings, Share,
 };
 
-const GB: u64 = 1 << 30;
+/// Memory counts by 1024 and disks by 1000.
+const GIB: u64 = 1 << 30;
+const GB: u64 = 1_000_000_000;
 const MINUTE: u64 = 60;
 const DAY: u64 = 24 * 60 * MINUTE;
 
@@ -21,6 +23,8 @@ pub fn settings() -> Settings {
 
 pub fn computer(now: SystemTime) -> Computer {
 	let ago = |seconds| now - Duration::from_secs(seconds);
+	// The day is in sight, so it is always the one of the design: the 29th of December of 2026.
+	let joined = |days: u64| UNIX_EPOCH + Duration::from_secs(1_798_552_800 + days * DAY);
 	let account = |service, plan: Option<&str>| Account {
 		service,
 		plan: plan.map(str::to_owned),
@@ -58,8 +62,8 @@ pub fn computer(now: SystemTime) -> Computer {
 		load: Some(Load {
 			processor: 0.34,
 			memory: Share {
-				used: 18 * GB,
-				total: 32 * GB,
+				used: 18 * GIB,
+				total: 32 * GIB,
 			},
 			disk: Share {
 				used: 412 * GB,
@@ -78,7 +82,7 @@ pub fn computer(now: SystemTime) -> Computer {
 				kind: DeviceKind::Computer,
 				name: "Mac".into(),
 				last_seen: None,
-				since: ago(2 * DAY),
+				since: joined(0),
 				agents: vec![Agent::Claude, Agent::Cursor],
 				agent_count: 5,
 			},
@@ -87,7 +91,7 @@ pub fn computer(now: SystemTime) -> Computer {
 				kind: DeviceKind::Phone,
 				name: "Móvil".into(),
 				last_seen: Some(ago(20 * MINUTE)),
-				since: ago(DAY),
+				since: joined(1),
 				agents: Vec::new(),
 				agent_count: 0,
 			},
