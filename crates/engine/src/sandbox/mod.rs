@@ -62,6 +62,8 @@ pub struct Wall {
 	pub readable: Vec<PathBuf>,
 	/// More to write, such as the folder where the agent keeps its sign-in.
 	pub writable: Vec<PathBuf>,
+	/// What is right inside one of those and can only be read, such as the settings of the agent.
+	pub sealed: Vec<PathBuf>,
 	/// The `PATH` of the person, where their tools are looked for. An app that was opened from the
 	/// desktop doesn't have it: it has to come from their shell.
 	pub path: OsString,
@@ -80,6 +82,7 @@ impl Wall {
 			hosts: Vec::new(),
 			readable: Vec::new(),
 			writable: Vec::new(),
+			sealed: Vec::new(),
 			path: std::env::var_os("PATH").unwrap_or_default(),
 			environment: Vec::new(),
 		}
@@ -99,7 +102,8 @@ pub enum WallError {
 	Rejected(String),
 	/// It went up, but something outside could be read from inside.
 	Leaks,
-	/// It doesn't exist, or it isn't a folder.
+	/// It doesn't exist, or it isn't a folder. Of what is sealed: it isn't right inside one that can be
+	/// written, or it is a link.
 	NoFolder(PathBuf),
 	/// It has the person's home inside, and to write in it would be to write in everything.
 	TooWide(PathBuf),
@@ -126,6 +130,7 @@ struct Places {
 	temporary: PathBuf,
 	readable: Vec<PathBuf>,
 	writable: Vec<PathBuf>,
+	sealed: Vec<PathBuf>,
 	repository: Repository,
 }
 
@@ -170,6 +175,24 @@ impl Enclosure {
 			.iter()
 			.map(|folder| to_write(folder))
 			.collect::<Result<Vec<_>, _>>()?;
+		// Deeper, one of the folders on the way could be changed for another.
+		let sealed = wall
+			.sealed
+			.iter()
+			.map(|place| {
+				let folder = place.parent().and_then(|folder| folder.canonicalize().ok());
+				folder
+					.filter(|folder| writable.contains(folder))
+					.zip(place.file_name())
+					.map(|(folder, name)| folder.join(name))
+					.filter(|place| {
+						place
+							.symlink_metadata()
+							.is_ok_and(|found| !found.is_symlink())
+					})
+					.ok_or_else(|| WallError::NoFolder(place.clone()))
+			})
+			.collect::<Result<Vec<_>, _>>()?;
 		let repository = git::of(&copy, wall.branch.as_deref())
 			.map_err(|git::Unknown| WallError::UnknownRepository)?;
 
@@ -195,6 +218,7 @@ impl Enclosure {
 			private,
 			readable: outermost(readable),
 			writable: outermost(writable),
+			sealed,
 			repository,
 		};
 		fs::DirBuilder::new()

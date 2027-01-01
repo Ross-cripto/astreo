@@ -439,6 +439,10 @@ impl Profile {
 				"(deny file-write-create file-write-unlink (literal {root}))"
 			));
 		}
+		for place in &places.sealed {
+			let place = profile.parameter(place);
+			profile.add(&format!("(deny file-write* file-link (subpath {place}))"));
+		}
 
 		match &places.repository {
 			// A repository that appears later is the task's, and nobody outside should trust it. But it
