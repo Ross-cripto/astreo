@@ -5,8 +5,9 @@ use std::borrow::Cow;
 use gpui::{AssetSource, Result, SharedString};
 
 /// One file per weight: GPUI does not pick weights from a variable font.
-pub(crate) const FONTS: [&[u8]; 7] = [
+pub(crate) const FONTS: [&[u8]; 8] = [
 	include_bytes!("../assets/fonts/Geist-Regular.ttf"),
+	include_bytes!("../assets/fonts/Geist-Italic.ttf"),
 	include_bytes!("../assets/fonts/Geist-Medium.ttf"),
 	include_bytes!("../assets/fonts/Geist-MediumPlus.ttf"),
 	include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
@@ -55,6 +56,7 @@ IconName, ICONS, {
 	Collapse => "icons/collapse.svg",
 	Columns => "icons/columns.svg",
 	Comment => "icons/comment.svg",
+	Copy => "icons/copy.svg",
 	Devices => "icons/devices.svg",
 	Diff => "icons/diff.svg",
 	Enter => "icons/enter.svg",

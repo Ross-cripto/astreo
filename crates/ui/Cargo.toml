@@ -10,13 +10,15 @@ publish.workspace = true
 [dependencies]
 gpui.workspace = true
 image.workspace = true
+pulldown-cmark = { version = "0.13.6", default-features = false }
 smallvec.workspace = true
 tiny-skia.workspace = true
+url = "2"
 
 [dev-dependencies]
 astreo-engine.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
-gpui_platform.workspace = true
+gpui_platform = { workspace = true, features = ["test-support"] }
 
 # Without it a macOS window can't render to a picture, which the examples do.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
