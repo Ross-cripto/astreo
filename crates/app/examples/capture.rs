@@ -3,6 +3,9 @@
 //! `capture Main Cerrado` draws those two; without names, all. Each leaves `<name>.png` and
 //! `<name>.diff.png`, where what differs is red, in `target/capture`. It opens no window, so it
 //! works anywhere and always draws the same.
+//!
+//! `capture --size 960x640 Main` draws it in a window of that size, as `Main-960x640.png`, with
+//! `--light` in light and with `--english` in English. Those have no drawing to be compared with.
 
 use std::{
 	path::Path,
@@ -12,24 +15,52 @@ use std::{
 
 use astreo::{Workspace, boards};
 use astreo_engine::Engine;
+use astreo_ui::Appearance;
 use gpui::{AppContext, HeadlessAppContext, px, size};
 use image::{Rgba, RgbaImage};
 
 fn main() {
-	let names: Vec<String> = std::env::args().skip(1).collect();
+	let (mut names, mut size) = (Vec::new(), None);
+	let (mut light, mut english) = (false, false);
+	let mut arguments = std::env::args().skip(1);
+	while let Some(argument) = arguments.next() {
+		match &*argument {
+			"--size" => {
+				let given = arguments.next().unwrap_or_default();
+				let (width, height) = given.split_once('x').expect("a size, as 960x640");
+				size = Some((width.parse().unwrap(), height.parse().unwrap()));
+			}
+			"--light" => light = true,
+			"--english" => english = true,
+			_ => names.push(argument),
+		}
+	}
 	std::fs::create_dir_all("target/capture").unwrap();
-	for board in boards::all() {
-		if names.is_empty() || names.iter().any(|name| name == board.name) {
-			let image = capture(&board);
-			image
-				.save(format!("target/capture/{}.png", board.name))
-				.unwrap();
+	for mut board in boards::all() {
+		if !names.is_empty() && !names.iter().any(|name| name == board.name) {
+			continue;
+		}
+		let mut name = board.name.to_owned();
+		if let Some((width, height)) = size {
+			board.size = (width, height);
+			name += &format!("-{width}x{height}");
+		}
+		if light {
+			board.appearance = Appearance::Light;
+			name += "-light";
+		}
+		if english {
+			name += "-english";
+		}
+		let image = capture(&board, english);
+		image.save(format!("target/capture/{name}.png")).unwrap();
+		if name == board.name {
 			compare(board.name, &image);
 		}
 	}
 }
 
-fn capture(board: &boards::Board) -> RgbaImage {
+fn capture(board: &boards::Board, english: bool) -> RgbaImage {
 	let mut cx = HeadlessAppContext::with_platform(
 		gpui_platform::current_platform(true).text_system(),
 		Arc::new(astreo_ui::Assets),
@@ -48,7 +79,9 @@ fn capture(board: &boards::Board) -> RgbaImage {
 	let now = UNIX_EPOCH + Duration::from_secs(now.as_second() as u64);
 	let state = cx.update(|cx| {
 		astreo::prepare(cx);
-		astreo::speak_spanish(cx);
+		if !english {
+			astreo::speak_spanish(cx);
+		}
 		cx.set_reduce_motion(true);
 		cx.set_global(boards::Drawing);
 		let state = astreo::start(Engine::start((board.data)(now)), cx);

@@ -2,10 +2,15 @@
 
 use std::sync::Arc;
 
-use super::PDF;
-use crate::{Data, Entry, Part, TaskState, Written, limits::Name};
+use super::{PDF, VIGIA};
+use crate::{
+	Data, Entry, Part, TaskState, Written,
+	audit::What,
+	bots::{self, Inside, Piece, Talk},
+	limits::Name,
+};
 
-const WORDS: [(&str, &str); 59] = [
+const WORDS: [(&str, &str); 101] = [
 	("recetario", "recipes"),
 	("tienda", "shop"),
 	("agenda", "calendar"),
@@ -107,6 +112,90 @@ const WORDS: [(&str, &str); 59] = [
 	("Seguridad", "Security"),
 	("Lectura", "Reading"),
 	("Datos", "Data"),
+	(
+		"Descargar cada receta en PDF, con la foto y los pasos numerados",
+		"Download each recipe as a PDF, with the photo and numbered steps",
+	),
+	("Botón", "Button"),
+	(
+		"«Descargar PDF» en la receta",
+		"“Download PDF” on the recipe",
+	),
+	("Hoja de impresión", "Print sheet"),
+	("con la foto y los pasos", "with the photo and the steps"),
+	("Recetas largas", "Long recipes"),
+	("siguen en otra hoja", "go on to another page"),
+	("Sin librería nueva", "No new library"),
+	(
+		"tu hoja de impresión ya hacía casi todo",
+		"your print sheet already did most of it",
+	),
+	("12 pasos por hoja", "12 steps per page"),
+	("lo que cabe con letra normal", "what fits at a normal size"),
+	("3 recetas en PDF", "3 recipes as PDF"),
+	("abiertas y leídas", "opened and read"),
+	("Recetas sin foto", "Recipes without a photo"),
+	(
+		"quedaría un hueco en blanco",
+		"there would be a blank space",
+	),
+	("Papel A5", "A5 paper"),
+	("solo se probó en A4", "only tried on A4"),
+	("¿Algo raro esta noche?", "Anything odd last night?"),
+	(
+		"Un error nuevo. Sale del carrito viejo, el que ya se está quitando.",
+		"One new error. It comes from the old cart, the one already being removed.",
+	),
+	(
+		"Al abrir un carrito vacío falta el total",
+		"An empty cart opens without its total",
+	),
+	(
+		"4 veces desde las 23:10, a 3 personas",
+		"4 times since 23:10, to 3 people",
+	),
+	(
+		"¿Y el correo de aviso, sigue lento?",
+		"And the notice email, still slow?",
+	),
+	(
+		"Sigue lento, unos 12 segundos. He preguntado a Ojeador si nos pasa solo a nosotros.",
+		"Still slow, about 12 seconds. I asked Scout whether it’s only us.",
+	),
+	("Mandó 42 correos de prueba", "Sent 42 test emails"),
+	("Sacó la media", "Worked out the average"),
+	(
+		"¿Conoces envíos lentos con la librería del correo, la 4.2.0?",
+		"Have you seen slow sending with the email library, 4.2.0?",
+	),
+	(
+		"Sí, es un fallo suyo: abre una conexión por cada correo. Lo arreglaron ayer en la 4.2.1.",
+		"Yes, it’s their bug: it opens a connection for each email. They fixed it yesterday in 4.2.1.",
+	),
+	(
+		"Es de la librería y ya está arreglado en la 4.2.1. ¿Abro una tarea para subirla?",
+		"It’s the library, and 4.2.1 already fixes it. Shall I open a task to update it?",
+	),
+	("Abrir la tarea", "Open the task"),
+	("Ahora no", "Not now"),
+	(
+		"Que la tienda no falle sin que te enteres",
+		"The shop never fails without you knowing",
+	),
+	("Leer los registros de la tienda", "Read the shop’s logs"),
+	("Hacer pedidos de prueba", "Place test orders"),
+	("Medir el correo de aviso", "Time the notice email"),
+	("Abrir tareas en tienda", "Open tasks in shop"),
+	("Cambiar el código", "Change the code"),
+	("Escribir a tus clientes", "Write to your customers"),
+	("Lo que tarda el pago", "How long paying takes"),
+	("Errores de la noche", "Errors of the night"),
+	("Avisar si falla el pago", "Say if a payment fails"),
+	("Copiar la base de datos", "Copy the database"),
+	(
+		"El fallo de la librería del correo",
+		"The email library’s bug",
+	),
 ];
 
 pub fn in_english(mut data: Data) -> Data {
@@ -118,7 +207,8 @@ pub fn in_english(mut data: Data) -> Data {
 	data
 }
 
-/// What people read of the example without opening anything: of the conversations, the one in front.
+/// What people read of the example without opening anything: of the conversations, the one in front
+/// and the one of the bot that the tour stops at.
 fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 	for project in &mut data.world.projects {
 		let project = Arc::make_mut(project);
@@ -148,6 +238,34 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 			change(&mut reviewer.name);
 		}
 	}
+	if let Some(inside) = data.bots.insides.get_mut(&VIGIA) {
+		each_inside(Arc::make_mut(inside), &mut change);
+	}
+	if let Some(talk) = data.bots.talks.get_mut(&VIGIA) {
+		each_said(Arc::make_mut(talk), &mut change);
+	}
+	if let Some(review) = data.reviews.get_mut(&PDF) {
+		change(&mut review.facts.asked);
+		for fact in &mut review.facts.log {
+			let What::HandedIn(told) = &mut fact.what else {
+				continue;
+			};
+			let told = Arc::make_mut(told);
+			change(&mut told.asked);
+			for note in &mut told.changed {
+				change(&mut note.what);
+				change(&mut note.detail);
+			}
+			for note in told.decided.iter_mut().chain(&mut told.unchecked) {
+				change(&mut note.what);
+				change(&mut note.detail);
+			}
+			for claim in &mut told.checked {
+				change(&mut claim.what);
+				change(&mut claim.detail);
+			}
+		}
+	}
 	let in_front = data.conversations.get_mut(&PDF);
 	for conversation in in_front.into_iter().chain(data.harness_talks.values_mut()) {
 		for entry in &mut Arc::make_mut(conversation).entries {
@@ -168,6 +286,52 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 					question.options.iter_mut().for_each(&mut change);
 				}
 				Entry::Work(_) | Entry::Files { .. } | Entry::Called(_) => {}
+			}
+		}
+	}
+}
+
+fn each_inside(inside: &mut Inside, change: &mut impl FnMut(&mut String)) {
+	change(&mut inside.purpose);
+	for ability in &mut inside.abilities {
+		change(&mut ability.text);
+	}
+	for job in &mut inside.jobs {
+		change(&mut Arc::make_mut(job).name);
+	}
+	for friend in &mut inside.friends {
+		change(&mut friend.about);
+	}
+}
+
+fn each_said(talk: &mut Talk, change: &mut impl FnMut(&mut String)) {
+	for said in &mut talk.said {
+		let pieces = match &mut Arc::make_mut(said).what {
+			bots::What::Person { text } => {
+				change(text);
+				continue;
+			}
+			bots::What::Bot { pieces } => pieces,
+		};
+		for piece in pieces {
+			match Arc::make_mut(piece) {
+				Piece::Text(text) => change(text),
+				Piece::Steps(steps) => {
+					for did in &mut steps.did {
+						change(&mut did.text);
+					}
+				}
+				Piece::Asked(asked) => {
+					for (_, text) in &mut asked.said {
+						change(text);
+					}
+				}
+				Piece::Finding(finding) => {
+					change(&mut finding.title);
+					change(&mut finding.detail);
+				}
+				Piece::Question(question) => question.options.iter_mut().for_each(&mut *change),
+				_ => {}
 			}
 		}
 	}

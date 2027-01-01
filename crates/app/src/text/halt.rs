@@ -41,6 +41,8 @@ texts! {
 	no_wall = "The task can't be closed in" / "No se puede aislar la tarea";
 	no_wall_tool(tool: &str) = "{tool} has to be installed to close tasks in" / "Falta instalar {tool} para aislar las tareas";
 
+	not_sent(agent: &str) = "{agent} didn't get your message" / "{agent} no recibió tu mensaje";
+
 	no_terminal = "The terminal did not start" / "La terminal no arrancó";
 	no_program = "Its program is not on this computer" / "Su programa no está en este ordenador";
 
@@ -81,6 +83,11 @@ impl Said {
 		self.detail = Some(detail.into()).filter(|detail| !detail.is_empty());
 		self
 	}
+}
+
+/// What was said to it stayed here, and the reason went away when Astreo closed.
+pub fn say_unsent(agent: &str, cx: &App) -> Said {
+	Said::new(not_sent(agent, cx), again(cx))
 }
 
 pub fn say_halt(halt: &Halt, agent: &str, cx: &App) -> Said {

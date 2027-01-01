@@ -36,7 +36,7 @@ pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
 pub use reach::{calling, looking_for};
-pub use review::{BIZUM, note, review};
+pub use review::{BIZUM, note, review, review_of};
 pub use settings::{computer, settings};
 pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 

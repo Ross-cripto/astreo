@@ -19,7 +19,6 @@ use super::{
 };
 use crate::{
 	AppState, Screen, Workspace,
-	chrome::is_drawing,
 	marks::{self, Mark},
 	screens::task::PanelView,
 	state::ProjectPage,
@@ -30,7 +29,6 @@ use crate::{
 pub struct Seen;
 
 pub struct Tour {
-	stops: Vec<Stop>,
 	at: usize,
 	/// The app it walks through: this same one, with the example and without anybody at the keys.
 	behind: Entity<Workspace>,
@@ -107,11 +105,6 @@ impl Stop {
 		Self::Guardrails,
 		Self::Ayudante,
 	];
-
-	/// Whether the app has what it points at. One more goes here once its view has its mark.
-	fn is_built(self) -> bool {
-		!matches!(self, Self::Audit | Self::Bots)
-	}
 
 	fn side(self) -> Side {
 		match self {
@@ -211,10 +204,6 @@ impl Tour {
 		let mut clock = Clock::default();
 		clock.run(window.is_window_active());
 		Self {
-			stops: Stop::ALL
-				.into_iter()
-				.filter(|stop| stop.is_built() || is_drawing(cx))
-				.collect(),
 			at: 0,
 			behind: example(state, window, cx),
 			clock,
@@ -232,11 +221,11 @@ impl Tour {
 	}
 
 	fn stop(&self) -> Stop {
-		self.stops[self.at]
+		Stop::ALL[self.at]
 	}
 
 	fn is_last(&self) -> bool {
-		self.at + 1 == self.stops.len()
+		self.at + 1 == Stop::ALL.len()
 	}
 
 	pub fn next(&mut self, cx: &mut Context<Self>) {
@@ -379,7 +368,7 @@ impl Tour {
 	fn card(&self, cx: &mut Context<Self>) -> AnyElement {
 		let theme = cx.theme();
 		let (title, detail) = self.stop().words(cx);
-		let (at, of) = (self.at + 1, self.stops.len());
+		let (at, of) = (self.at + 1, Stop::ALL.len());
 		let dashes = (0..of).map(|dash| {
 			div()
 				.w(px(10.))
@@ -509,6 +498,8 @@ fn example(
 		changes,
 		harnesses,
 		harness_talks,
+		reviews,
+		bots,
 		..
 	} = match language(cx) {
 		Language::English => sample::in_english(data),
@@ -525,8 +516,16 @@ fn example(
 		for (task, changes) in changes {
 			state.apply(Update::Changes(task, changes), cx);
 		}
-		let review = sample::review(sample::PDF, now);
-		state.apply(Update::Review(sample::PDF, Arc::new(review)), cx);
+		for (task, review) in reviews {
+			let review = sample::review_of(review);
+			state.apply(Update::Review(task, Arc::new(review)), cx);
+		}
+		for (bot, inside) in bots.insides {
+			state.apply(Update::Bot(bot, inside), cx);
+		}
+		for (bot, talk) in bots.talks {
+			state.apply(Update::Talk(bot, talk), cx);
+		}
 		state.apply(Update::Harnesses(Arc::new(harnesses)), cx);
 		for (project, talk) in harness_talks {
 			state.apply(Update::HarnessTalk(project, talk), cx);

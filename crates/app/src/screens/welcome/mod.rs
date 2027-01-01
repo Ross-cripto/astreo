@@ -173,7 +173,7 @@ impl WelcomeScreen {
 	}
 
 	/// Does what the main button of the page does.
-	fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+	pub(crate) fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match &self.page {
 			Page::Intro(intro, _) => intro.update(cx, |intro, cx| intro.begin(cx)),
 			Page::Writers if self.can_write(cx) => self.go_on(window, cx),

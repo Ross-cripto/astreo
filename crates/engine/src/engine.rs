@@ -37,6 +37,10 @@ pub enum Command {
 	OpenTask(TaskId),
 	/// Take a task out of the list.
 	CloseTask(TaskId),
+	RenameTask {
+		task: TaskId,
+		name: String,
+	},
 	/// Bring back the last task that was closed.
 	UndoClose,
 	/// Say something to the agent of a task, which starts if it is not at work.
@@ -481,6 +485,7 @@ impl State {
 				self.show_pull(task);
 			}
 			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
+			Command::RenameTask { task, name } => self.rename_task(task, &name),
 			Command::UndoClose => self.undo_close(),
 			Command::Say { task, text } => self.say(task, text),
 			Command::Stop(task) => self.stop_agent(task),
@@ -715,6 +720,13 @@ impl State {
 		}
 	}
 
+	fn rename_task(&mut self, id: TaskId, name: &str) {
+		let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+		if !name.is_empty() {
+			self.change_task(id, |task| task.title = name);
+		}
+	}
+
 	pub(crate) fn tell_world(&self) {
 		self.tell(Update::World(Arc::new(self.data.world.clone())));
 	}
@@ -784,6 +796,19 @@ mod tests {
 				other => panic!("expected the world, got {other:?}"),
 			}
 		}
+	}
+
+	#[test]
+	fn a_task_is_never_left_without_a_name() {
+		let (engine, updates) = engine();
+		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
+		for name in ["  ", " first \n of  all "] {
+			engine.send(Command::RenameTask {
+				task: TaskId(1),
+				name: name.into(),
+			});
+		}
+		assert_eq!(next_titles(&updates), ["first of all", "two", "three"]);
 	}
 
 	#[test]

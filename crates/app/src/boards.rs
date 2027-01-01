@@ -521,6 +521,18 @@ fn welcome() -> Vec<Board> {
 				welcome.show(Welcome::Tour, window, cx);
 			});
 		}),
+		board("TourAuditoria", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show(Welcome::Tour, window, cx);
+				(0..3).for_each(|_| welcome.enter(window, cx));
+			});
+		}),
+		board("TourBots", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show(Welcome::Tour, window, cx);
+				(0..4).for_each(|_| welcome.enter(window, cx));
+			});
+		}),
 	]
 }
 

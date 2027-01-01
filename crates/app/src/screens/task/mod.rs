@@ -15,12 +15,13 @@ mod write;
 
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{
-	ActiveTheme, HintAlign, HintSide, IconName, TextExt, agent_mark, icon, icon_button, tile,
+	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Menu, TextExt, agent_mark,
+	field_area, icon, icon_button, menu, menu_item, tile,
 };
 use chat::{Chat, ChatEvent};
 use gpui::{
-	App, Context, Div, Entity, FocusHandle, Focusable, Render, StyleRefinement, Subscription,
-	Window, div, prelude::*, px,
+	App, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable, Render, StyleRefinement,
+	Subscription, Window, div, prelude::*, px,
 };
 use panel::{Panel, PanelEvent};
 
@@ -43,7 +44,14 @@ pub struct TaskScreen {
 	chat: Entity<Chat>,
 	panel: Entity<Panel>,
 	panel_open: bool,
+	/// While its name is being changed.
+	renaming: Option<Renaming>,
 	_subscriptions: [Subscription; 3],
+}
+
+struct Renaming {
+	field: Entity<Field>,
+	_subscription: Subscription,
 }
 
 impl Focusable for TaskScreen {
@@ -92,6 +100,7 @@ impl TaskScreen {
 			chat,
 			panel,
 			panel_open: true,
+			renaming: None,
 			_subscriptions: subscriptions,
 		};
 		this.place_question(cx);
@@ -152,6 +161,76 @@ impl TaskScreen {
 		});
 	}
 
+	fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let world = &self.state.read(cx).world;
+		let Some(name) = world.task(self.task).map(|task| task.title.clone()) else {
+			return;
+		};
+		let field = cx.new(|cx| {
+			Field::new(window, cx)
+				.label(text::rename(cx))
+				.type_size(13., 16.)
+				.text_to_edit(&name)
+		});
+		field.update(cx, |field, cx| field.select_all(window, cx));
+		let subscription =
+			cx.subscribe_in(&field, window, move |this, field, event, window, cx| {
+				match event {
+					FieldEvent::Sent | FieldEvent::Blurred => {
+						let text = field.read(cx).text();
+						if this.renaming.take().is_some() && text.trim() != name {
+							let task = this.task;
+							let rename = Command::RenameTask { task, name: text };
+							this.state.read(cx).send(rename);
+						}
+					}
+					FieldEvent::Cancelled => this.renaming = None,
+					_ => return,
+				}
+				if !matches!(event, FieldEvent::Blurred) {
+					this.chat.focus_handle(cx).focus(window, cx);
+				}
+				cx.notify();
+			});
+		field.focus_handle(cx).focus(window, cx);
+		self.renaming = Some(Renaming {
+			field,
+			_subscription: subscription,
+		});
+		cx.notify();
+	}
+
+	/// What can be done with the task, besides working in it.
+	fn more(&self, branch: Option<String>, cx: &mut Context<Self>) -> Menu {
+		let (this, state, task) = (cx.entity(), self.state.clone(), self.task);
+		let review = self.state.read(cx).review(task);
+		let copy = review.copy.clone();
+		let show = if cfg!(target_os = "macos") {
+			text::show_in_finder(cx)
+		} else {
+			text::show_folder(cx)
+		};
+		let dots = icon_button("more", IconName::More, text::more(cx))
+			.hint(HintSide::Below, HintAlign::Right);
+		menu("task-menu", text::more(cx), dots)
+			.place(HintSide::Below, HintAlign::Right)
+			.item(menu_item(text::rename(cx), move |window, cx| {
+				this.update(cx, |this, cx| this.rename(window, cx));
+			}))
+			.items(branch.map(|branch| {
+				menu_item(text::copy_branch(cx), move |_, cx| {
+					cx.write_to_clipboard(ClipboardItem::new_string(branch.clone()));
+				})
+			}))
+			.items(copy.map(|copy| menu_item(show, move |_, cx| cx.reveal_path(&copy))))
+			.item(
+				menu_item(text::close(cx), move |_, cx| {
+					state.update(cx, |state, cx| state.close_task(task, cx));
+				})
+				.apart(),
+			)
+	}
+
 	fn bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
 		let world = self.state.read(cx).world.clone();
@@ -176,13 +255,21 @@ impl TaskScreen {
 			)
 			.child(div().text_color(theme.text_3).child("/"))
 			.child(agent_mark(look::mark(task.agent), 15., false, cx))
-			.child(
-				div()
+			.child(match &self.renaming {
+				Some(renaming) => field_area(&renaming.field, cx)
+					.w(px(260.))
+					.min_w_0()
+					.px(px(6.))
+					.py(px(4.))
+					.rounded(px(6.))
+					.bg(theme.fill_2)
+					.child(renaming.field.clone()),
+				None => div()
 					.min_w_0()
 					.truncate()
 					.weight(600.)
 					.child(task.title.clone()),
-			)
+			})
 			.children(
 				task.branch
 					.clone()
@@ -206,10 +293,7 @@ impl TaskScreen {
 					.hint(HintSide::Below, HintAlign::Right)
 					.on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
 			)
-			.action(
-				icon_button("more", IconName::More, text::more(cx))
-					.hint(HintSide::Below, HintAlign::Right),
-			),
+			.action(self.more(task.branch.clone(), cx)),
 		)
 	}
 }

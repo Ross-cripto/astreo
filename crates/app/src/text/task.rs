@@ -6,6 +6,11 @@ texts! {
 	hide_panel = "Hide the panel" / "Esconder el panel";
 	show_panel = "Show the panel" / "Enseñar el panel";
 	more = "More" / "Más";
+	rename = "Rename" / "Cambiar el nombre";
+	copy_branch = "Copy the branch" / "Copiar la rama";
+	show_in_finder = "Show in Finder" / "Mostrar en el Finder";
+	show_folder = "Show its folder" / "Mostrar su carpeta";
+	close = "Close the task" / "Cerrar la tarea";
 
 	worked(time: &str) = "Worked {time}" / "Trabajó {time}";
 	files[count] = "1 file" | "{count} files" / "1 archivo" | "{count} archivos";

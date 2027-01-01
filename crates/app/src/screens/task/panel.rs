@@ -567,6 +567,12 @@ impl Render for Panel {
 			.px(px(6.))
 			.border_b_1()
 			.border_color(theme.line_1)
+			.relative()
+			.children(
+				(self.view == PanelView::Audit)
+					.then(|| marks::mark(Mark::Audit, 0, cx))
+					.flatten(),
+			)
 			.children(tabs)
 			.child(
 				div()

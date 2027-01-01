@@ -23,6 +23,7 @@ use gpui::{
 use super::{chat::preview, empty};
 use crate::{
 	AppState, Changed, look,
+	marks::{self, Mark},
 	text::{common, review as text},
 };
 
@@ -647,12 +648,7 @@ impl Render for AuditView {
 		let changed = &audit.changed;
 		let has_changes = !changed.notes.is_empty() || !changed.others.is_empty();
 		let sections = div()
-			.id("audit")
-			.flex_1()
-			.min_h_0()
-			.overflow_y_scroll()
-			.px(px(12.))
-			.pb(px(12.))
+			.relative()
 			.flex()
 			.flex_col()
 			.gap(px(2.))
@@ -669,6 +665,14 @@ impl Render for AuditView {
 			.when(!audit.limits.is_empty(), |sections| {
 				sections.child(self.limits(audit, cx))
 			});
+		let sections = div()
+			.id("audit")
+			.flex_1()
+			.min_h_0()
+			.overflow_y_scroll()
+			.px(px(12.))
+			.pb(px(12.))
+			.child(sections.children(marks::mark(Mark::Audit, 1, cx)));
 		div()
 			.size_full()
 			.flex()
