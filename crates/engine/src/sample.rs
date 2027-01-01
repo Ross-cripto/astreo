@@ -9,6 +9,7 @@ mod project_summary;
 mod project_tasks;
 #[cfg(test)]
 mod tests;
+mod welcome;
 
 pub use audit::{audit, facts};
 pub use harness::harness;
@@ -17,6 +18,7 @@ pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::summary;
 pub use project_tasks::{pull_request, tasks_page};
+pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 
 use std::{
 	collections::HashMap,
