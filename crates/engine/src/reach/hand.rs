@@ -7,9 +7,10 @@ use std::{
 	sync::Arc,
 };
 
-use super::{Brought, Part, Who, Written};
+use super::{Brought, Dropped, Part, Who, Written, keep};
 use crate::{
 	Changes, Conversation, Entry, LineChange, Manual, Row, SpecialistId, Task, TaskId,
+	browser::Page,
 	project::{Content, read_file},
 };
 
@@ -175,8 +176,8 @@ pub struct Source {
 	pub tasks: HashMap<TaskId, String>,
 	/// What the agents that were called are told to do.
 	pub agents: HashMap<SpecialistId, String>,
-	/// A picture of the preview, for the part that takes them.
-	pub preview: Option<PathBuf>,
+	/// What the preview shows, while it is on.
+	pub preview: Option<Arc<Page>>,
 	/// The last that came out of the terminals of the task, when it was brought.
 	pub terminal: Option<String>,
 }
@@ -195,7 +196,7 @@ impl Source {
 				path, first, last, ..
 			} => self.file(path, Some((*first, *last))),
 			Brought::Changes => found(self.changes.as_deref().map(|it| Found::Text(patch(it)))),
-			Brought::Preview => found(self.preview.clone().map(Found::Apart)),
+			Brought::Preview => found(self.picture().map(Found::Apart)),
 			Brought::Terminal => found(self.terminal.as_ref().map(|text| {
 				let mut start = text.len().saturating_sub(MOST_OF_ONE);
 				while !text.is_char_boundary(start) {
@@ -250,6 +251,18 @@ impl Source {
 			// A link can lead anywhere.
 			Ok(Content::Link { .. }) => Found::Named,
 			Err(_) => Found::Gone,
+		}
+	}
+
+	/// Of the preview as it is now.
+	fn picture(&self) -> Option<PathBuf> {
+		let picture = Dropped::Picture {
+			name: "preview.png".into(),
+			bytes: self.preview.as_ref()?.picture()?.into(),
+		};
+		match keep(&picture, None, &self.copies) {
+			Ok(Brought::Copy { path, .. }) => Some(path),
+			_ => None,
 		}
 	}
 

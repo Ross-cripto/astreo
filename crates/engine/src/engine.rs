@@ -27,6 +27,7 @@ use crate::{
 	reach::{self, AtHand, Beside, ProjectFile},
 	store::{Ids, Store},
 	terminal::{Session, TerminalCommand},
+	web::{Web, WebCommand, Webs},
 	welcome::Writers,
 };
 
@@ -149,6 +150,7 @@ pub enum Command {
 	Board(BoardCommand),
 	/// Something to look for, or to bring into a message.
 	Reach(Reach),
+	Web(TaskId, WebCommand),
 	/// Look for the agents that write code, and whether the person is signed in to them.
 	FindWriters,
 	/// Open an agent's own page to sign in, because the person asked for it.
@@ -209,6 +211,7 @@ pub enum Update {
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Reached(Reached),
+	Web(TaskId, Arc<Web>),
 	Writers(Arc<Vec<Writer>>),
 	Code(CodeOf, CodeUpdate),
 	Pull(TaskId, Arc<crate::Pull>),
@@ -251,7 +254,8 @@ pub(crate) enum Message {
 impl Engine {
 	pub fn start(data: Data) -> (Self, Receiver<Update>) {
 		let (settings, ids) = (Settings::default(), Ids::default());
-		Self::spawn(data, None, settings, ids, Places::default())
+		let webs = Webs::default();
+		Self::spawn(data, None, settings, ids, Places::default(), webs)
 	}
 
 	/// Starts with what is kept in the database at `path`, made if it is not there, and keeps it
@@ -259,7 +263,8 @@ impl Engine {
 	pub fn open(path: &Path) -> Result<(Self, Receiver<Update>), StoreError> {
 		let (store, data, settings, ids) = Store::open(path)?;
 		let places = path.parent().map(Places::new).unwrap_or_default();
-		Ok(Self::spawn(data, Some(store), settings, ids, places))
+		let webs = path.parent().map(Webs::new).unwrap_or_default();
+		Ok(Self::spawn(data, Some(store), settings, ids, places, webs))
 	}
 
 	fn spawn(
@@ -268,6 +273,7 @@ impl Engine {
 		settings: Settings,
 		ids: Ids,
 		places: Places,
+		webs: Webs,
 	) -> (Self, Receiver<Update>) {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
@@ -286,6 +292,7 @@ impl Engine {
 			pages: Pages::default(),
 			board: BoardState::default(),
 			reach: reach::Kept::default(),
+			webs,
 			writers: Writers::default(),
 			pulls: Pulls::default(),
 			ringer: Ringer::default(),
@@ -355,6 +362,9 @@ pub struct Data {
 	/// Code that is drawn and in no disk.
 	#[cfg(feature = "sample")]
 	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
+	/// Webs that no program serves.
+	#[cfg(feature = "sample")]
+	pub webs: HashMap<TaskId, crate::web::Web>,
 	pub harnesses: Harnesses,
 	/// The conversations where the harness of each project is made.
 	pub harness_talks: HashMap<ProjectId, Arc<Conversation>>,
@@ -378,6 +388,7 @@ pub(crate) struct State {
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
 	pub(crate) reach: reach::Kept,
+	pub(crate) webs: Webs,
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
 	pub(crate) ringer: Ringer,
@@ -448,6 +459,7 @@ impl State {
 		}
 		// What is said from now on is for nobody.
 		messages.close();
+		self.leave_webs();
 		self.leave_places();
 		drop(self);
 	}
@@ -554,6 +566,7 @@ impl State {
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::Reach(asked) => self.reach(asked),
+			Command::Web(task, command) => self.web_command(task, command),
 			Command::FindWriters => self.find_writers(),
 			Command::SignIn(agent) => self.sign_in(agent),
 			Command::StopSigningIn(agent) => self.stop_signing_in(agent),
@@ -583,6 +596,7 @@ impl State {
 	}
 
 	pub(crate) fn close(&mut self, id: TaskId, how: Closing) {
+		self.forget_web(id);
 		self.leave_place(id);
 		self.leave_pull(id);
 		for known in &mut self.data.world.projects {

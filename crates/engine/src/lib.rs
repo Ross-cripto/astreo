@@ -12,6 +12,7 @@ mod background;
 mod board;
 pub mod bots;
 pub mod browse;
+pub mod browser;
 mod changes;
 mod code;
 mod computer;
@@ -40,6 +41,7 @@ mod start;
 mod store;
 mod syntax;
 pub mod terminal;
+pub mod web;
 mod welcome;
 mod world;
 

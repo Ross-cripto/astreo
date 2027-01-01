@@ -10,6 +10,7 @@ mod blocked;
 #[cfg(feature = "sample")]
 pub mod boards;
 mod bring;
+pub mod browser;
 mod chrome;
 mod find;
 mod keys;

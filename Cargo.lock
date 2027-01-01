@@ -363,6 +363,7 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "notify",
+ "png",
  "polling",
  "rusqlite",
  "rustix",
@@ -397,6 +398,7 @@ dependencies = [
  "tree-sitter-yaml",
  "unicode-normalization",
  "unicode-segmentation",
+ "zune-jpeg",
 ]
 
 [[package]]

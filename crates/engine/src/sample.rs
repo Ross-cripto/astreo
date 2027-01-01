@@ -20,6 +20,7 @@ mod review;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod web;
 mod welcome;
 
 pub use audit::{audit, facts};
@@ -38,6 +39,7 @@ pub use project_tasks::{pull_request, tasks_page};
 pub use reach::{calling, looking_for};
 pub use review::{BIZUM, note, review, review_of};
 pub use settings::{computer, settings};
+pub use web::{flights, payment, pointed, web, web_at, web_over_another};
 pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 
 use std::{
@@ -86,6 +88,7 @@ pub fn data(now: SystemTime) -> Data {
 		code: browse::code(now),
 		files: reach::files(),
 		at_hand: HashMap::from([(PDF, Arc::new(reach::at_hand()))]),
+		webs: HashMap::new(),
 	};
 	board::add(&mut data, now);
 	data

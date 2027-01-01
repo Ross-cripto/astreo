@@ -15,6 +15,7 @@ use astreo_engine::{
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 	terminal::Session,
+	web::Web,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -47,6 +48,7 @@ pub struct AppState {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	reviews: HashMap<TaskId, Arc<Review>>,
 	code: HashMap<CodeOf, KnownCode>,
+	webs: HashMap<TaskId, Arc<Web>>,
 	pulls: HashMap<TaskId, Arc<Pull>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
 	pub settings: Arc<Settings>,
@@ -195,6 +197,8 @@ pub enum Changed {
 	Review(TaskId),
 	/// Some code that someone looks at, or its history.
 	Code(CodeOf),
+	/// The web of a task goes on or off, or its page is another.
+	Web(TaskId),
 	/// Its pull request is not as it was.
 	Pull(TaskId),
 	/// It has one more or one less, or one of them is not as it was.
@@ -285,6 +289,7 @@ impl AppState {
 			desks: HashMap::new(),
 			reviews: HashMap::new(),
 			code: HashMap::new(),
+			webs: HashMap::new(),
 			pulls: HashMap::new(),
 			terminals: HashMap::new(),
 			settings: Arc::default(),
@@ -366,6 +371,10 @@ impl AppState {
 			Update::Code(of, update) => {
 				self.code.entry(of).or_default().apply(update);
 				cx.emit(Changed::Code(of));
+			}
+			Update::Web(task, web) => {
+				self.webs.insert(task, web);
+				cx.emit(Changed::Web(task));
 			}
 			Update::Pull(task, pull) => {
 				self.pulls.insert(task, pull);
@@ -641,6 +650,10 @@ impl AppState {
 	/// The last that was told of some code, if anything was.
 	pub fn code(&self, of: CodeOf) -> Option<&KnownCode> {
 		self.code.get(&of)
+	}
+
+	pub fn web(&self, task: TaskId) -> Arc<Web> {
+		self.webs.get(&task).cloned().unwrap_or_default()
 	}
 
 	/// Nobody looks at some code any more.

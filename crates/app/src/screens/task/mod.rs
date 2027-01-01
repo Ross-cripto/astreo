@@ -9,6 +9,7 @@ mod halt;
 mod live;
 pub(crate) mod panel;
 mod plan;
+mod preview;
 mod pull_request;
 mod terminal;
 mod write;
@@ -37,6 +38,7 @@ use crate::{
 
 pub use halt::is_at_work;
 pub use panel::PanelView;
+pub use preview::Preview;
 
 pub struct TaskScreen {
 	task: TaskId,
