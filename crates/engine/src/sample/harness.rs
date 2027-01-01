@@ -1,0 +1,184 @@
+use std::{
+	collections::HashMap,
+	time::{Duration, SystemTime},
+};
+
+use super::{DAY, MINUTE};
+use crate::{
+	BotShape, CodeText, ProjectId,
+	audit::CheckKind,
+	limits::{
+		Act, Area, Check, Guardrail, GuardrailId, Harness, Limit, Name, PathUse, Reviewer, Scope,
+		Script, Show, Swatch, Watch,
+	},
+};
+
+/// The harness of «recetario».
+pub fn harness() -> Harness {
+	let mut code: HashMap<String, Vec<CodeText>> =
+		serde_json::from_str(include_str!("harness-recetario.json")).expect("the sample is valid");
+	let mut script = |file: &str| {
+		Check::Script(Script {
+			file: file.into(),
+			code: code.remove(file).expect("the sample has its code"),
+		})
+	};
+	let own = |id: &str, area, name: &str, check| Guardrail {
+		id: GuardrailId(id.into()),
+		area,
+		name: Name::Own(name.into()),
+		scope: Scope::Project(ProjectId(1)),
+		check,
+		now: None,
+		show: None,
+		new: false,
+	};
+	let swatch = |name: &str, color| Swatch {
+		name: name.into(),
+		color,
+	};
+	let recipes = Check::Limits(vec![Limit {
+		watch: Watch::Path {
+			does: vec![PathUse::Write, PathUse::Delete],
+			like: vec!["datos/recetas/**".into()],
+			except: Vec::new(),
+		},
+		act: Act::Stop,
+	}]);
+	let mut guardrails = vec![
+		Guardrail {
+			show: Some(Show::Colors(vec![
+				swatch("Albahaca", 0x2f7a4a),
+				swatch("Papel", 0xf7f4ee),
+				swatch("Tinta", 0x2b2a27),
+				swatch("Barro", 0xa65f3a),
+				swatch("Miel", 0xd9a066),
+			])),
+			..own(
+				"colors",
+				Area::Interface,
+				"Solo tus colores",
+				script("colores.mjs"),
+			)
+		},
+		Guardrail {
+			show: Some(Show::Letter {
+				font: "Georgia".into(),
+				sizes: vec![11, 13, 15, 18, 24],
+			}),
+			..own(
+				"letter",
+				Area::Interface,
+				"Solo tu letra, en cinco tamaños",
+				script("letra.mjs"),
+			)
+		},
+		Guardrail {
+			show: Some(Show::Width {
+				pixels: 390,
+				title: "Recetario".into(),
+			}),
+			..own(
+				"mobile",
+				Area::Interface,
+				"Nada se sale en un móvil",
+				script("movil.mjs"),
+			)
+		},
+		Guardrail {
+			show: Some(Show::Keyboard {
+				field: "tomate".into(),
+				button: "Buscar".into(),
+			}),
+			..own(
+				"keyboard",
+				Area::Interface,
+				"Se puede usar sin ratón",
+				script("teclado.mjs"),
+			)
+		},
+		Guardrail {
+			now: Some("el mayor, 214".into()),
+			..own(
+				"files",
+				Area::Code,
+				"Archivos de menos de 300 líneas",
+				script("archivos.mjs"),
+			)
+		},
+		own(
+			"repeated",
+			Area::Code,
+			"Nada de código repetido",
+			script("repetido.mjs"),
+		),
+		Guardrail {
+			now: Some("hay 11".into()),
+			..own(
+				"libraries",
+				Area::Code,
+				"Sin librerías nuevas",
+				script("librerias.mjs"),
+			)
+		},
+		Guardrail {
+			now: Some("la mayor, 31".into()),
+			new: true,
+			..own(
+				"functions",
+				Area::Reading,
+				"Funciones de menos de 40 líneas",
+				script("funciones.mjs"),
+			)
+		},
+		own(
+			"names",
+			Area::Reading,
+			"Sin nombres de una letra",
+			script("nombres.mjs"),
+		),
+		own(
+			"commented",
+			Area::Reading,
+			"Nada de código comentado",
+			script("comentado.mjs"),
+		),
+		Guardrail {
+			new: true,
+			..own(
+				"recipes",
+				Area::Data,
+				"Las recetas guardadas no se tocan",
+				recipes,
+			)
+		},
+		Guardrail {
+			now: Some("42 en verde".into()),
+			..own(
+				"green",
+				Area::Tests,
+				"Nada termina con pruebas en rojo",
+				Check::Ends(CheckKind::Tests),
+			)
+		},
+	];
+	guardrails.extend(Guardrail::starting());
+	let now = SystemTime::now();
+	let reviewer = |name: &str, shape, color, seconds| Reviewer {
+		name: name.into(),
+		shape,
+		color,
+		last_ran: Some(now - Duration::from_secs(seconds)),
+	};
+	Harness {
+		guardrails,
+		reviewers: vec![
+			reviewer("Interfaz", BotShape::Capsule, 0x4c6dbf, MINUTE),
+			reviewer("Revisor", BotShape::Egg, 0xbd6a47, 14 * MINUTE),
+			reviewer("Seguridad", BotShape::Box, 0x3b8f72, DAY),
+			reviewer("Lectura", BotShape::Cloud, 0x8b78ff, 2 * DAY),
+			reviewer("Datos", BotShape::Drop, 0x38a3ea, 3 * DAY),
+		],
+		..Harness::default()
+	}
+}

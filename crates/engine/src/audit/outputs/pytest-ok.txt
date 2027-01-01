@@ -1,0 +1,8 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.0, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/ana/recetario
+collected 3 items
+
+test_pasos.py ..s                                                        [100%]
+
+========================= 2 passed, 1 skipped in 0.02s =========================

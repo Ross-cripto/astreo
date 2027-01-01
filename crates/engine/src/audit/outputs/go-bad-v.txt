@@ -1,0 +1,18 @@
+=== RUN   TestPhoto
+    f_test.go:3: hueco
+--- FAIL: TestPhoto (0.00s)
+FAIL
+FAIL	example.com/recetario/foto	0.361s
+=== RUN   TestOne
+--- PASS: TestOne (0.00s)
+=== RUN   TestTwo
+=== RUN   TestTwo/a
+--- PASS: TestTwo (0.00s)
+    --- PASS: TestTwo/a (0.00s)
+=== RUN   TestLater
+    p_test.go:5: x
+--- SKIP: TestLater (0.00s)
+PASS
+ok  	example.com/recetario/pasos	0.194s
+?   	example.com/recetario/vacio	[no test files]
+FAIL

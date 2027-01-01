@@ -1,0 +1,7 @@
+--- FAIL: TestPhoto (0.00s)
+    f_test.go:3: hueco
+FAIL
+FAIL	example.com/recetario/foto	0.200s
+ok  	example.com/recetario/pasos	(cached)
+?   	example.com/recetario/vacio	[no test files]
+FAIL
