@@ -1,10 +1,10 @@
 use gpui::{
-	AnyElement, App, Div, ElementId, IntoElement, ParentElement, RenderOnce, Role, SharedString,
-	Window, div, prelude::*, px, relative,
+	AnyElement, App, Div, ElementId, Entity, IntoElement, ParentElement, RenderOnce, Role,
+	SharedString, Window, div, prelude::*, px, relative,
 };
 use smallvec::SmallVec;
 
-use crate::{ActiveTheme, IconName, TextExt, button::focus, float, icon};
+use crate::{ActiveTheme, Field, IconName, TextExt, button::focus, field_area, float, icon};
 
 /// The box to write to an agent or a bot.
 ///
@@ -13,7 +13,7 @@ use crate::{ActiveTheme, IconName, TextExt, button::focus, float, icon};
 #[derive(IntoElement)]
 pub struct Composer {
 	placeholder: SharedString,
-	field: Option<AnyElement>,
+	field: Option<Entity<Field>>,
 	context: Option<(f32, SharedString)>,
 	children: SmallVec<[AnyElement; 2]>,
 	actions: SmallVec<[AnyElement; 3]>,
@@ -30,9 +30,9 @@ pub fn composer(placeholder: impl Into<SharedString>) -> Composer {
 }
 
 impl Composer {
-	/// Where the person writes. Without it, only the placeholder shows.
-	pub fn field(mut self, field: impl IntoElement) -> Self {
-		self.field = Some(field.into_any_element());
+	/// Where the person writes, in 14 px on lines of 20. Without it, only the placeholder shows.
+	pub fn field(mut self, field: &Entity<Field>) -> Self {
+		self.field = Some(field.clone());
 		self
 	}
 
@@ -92,34 +92,34 @@ impl RenderOnce for Composer {
 				)
 				.child(label().absolute().right_0().bottom(px(3.)).child(total))
 		});
-		let field = self.field.unwrap_or_else(|| {
-			div()
+		// The boxes of the mentions already leave room around their rows.
+		let has_mentions = self
+			.field
+			.as_ref()
+			.is_some_and(|field| field.read(cx).has_mentions());
+		let (above, below) = if has_mentions { (12., 8.) } else { (13., 11.) };
+		let writing = match self.field {
+			Some(field) => field_area(&field, cx).child(field),
+			None => div()
+				.type_size(14., 20.)
 				.text_color(theme.text_3)
-				.child(self.placeholder)
-				.into_any_element()
-		});
+				.child(self.placeholder),
+		};
 		div()
 			.relative()
 			.flex_none()
 			.child(
 				float(cx)
 					.rounded(px(16.))
-					.pt(px(12.))
-					.pr(px(10.))
-					.pb(px(10.))
-					.pl(px(14.))
-					.child(
-						div()
-							.type_size(14., 22.)
-							.text_color(theme.text_1)
-							.child(field),
-					)
+					.child(writing.pt(px(above)).pr(px(10.)).pb(px(below)).pl(px(14.)))
 					.child(
 						div()
 							.flex()
 							.items_center()
 							.gap(px(10.))
-							.mt(px(10.))
+							.pr(px(10.))
+							.pb(px(10.))
+							.pl(px(14.))
 							.children(self.children)
 							.child(
 								div()
