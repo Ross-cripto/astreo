@@ -25,7 +25,9 @@ pub fn installed_at(executable: &Path) -> Option<Installed> {
 	if cfg!(target_os = "macos") {
 		let bundle = executable.parent()?.parent()?.parent()?;
 		let inside = executable.parent()? == bundle.join("Contents/MacOS");
-		let app = bundle.extension().is_some_and(|extension| extension == "app");
+		let app = bundle
+			.extension()
+			.is_some_and(|extension| extension == "app");
 		let moved = executable.starts_with("/Volumes")
 			|| executable
 				.components()

@@ -39,6 +39,9 @@ impl Blocked {
 		match open_engine() {
 			Ok(engine) => {
 				let state = start(engine, cx);
+				if let Some(database) = astreo_engine::default_database() {
+					crate::hear_later_starts(&database, cx);
+				}
 				window.replace_root(cx, |window, cx| Workspace::new(state, window, cx));
 			}
 			Err(error) => {

@@ -421,9 +421,11 @@ impl Render for Markdown {
 			.on_action(cx.listener(|this, _: &field_actions::Copy, window, cx| {
 				this.copy(&Copy, window, cx);
 			}))
-			.on_action(cx.listener(|this, _: &field_actions::SelectAll, window, cx| {
-				this.select_all(&SelectAll, window, cx);
-			}))
+			.on_action(
+				cx.listener(|this, _: &field_actions::SelectAll, window, cx| {
+					this.select_all(&SelectAll, window, cx);
+				}),
+			)
 			.on_action(cx.listener(|this, _: &NextLink, _, cx| this.choose(1, cx)))
 			.on_action(cx.listener(|this, _: &PreviousLink, _, cx| this.choose(-1, cx)))
 			.on_action(cx.listener(|this, _: &OpenLink, _, cx| match this.chosen {

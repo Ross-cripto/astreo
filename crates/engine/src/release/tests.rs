@@ -98,7 +98,11 @@ impl Release {
 		let archive = folder.join("astreo.tar.gz");
 		let top = inside[0].0.split('/').next().unwrap();
 		let mut tar = Command::new("tar");
-		tar.arg("-czf").arg(&archive).arg("-C").arg(made.path()).arg(top);
+		tar.arg("-czf")
+			.arg(&archive)
+			.arg("-C")
+			.arg(made.path())
+			.arg(top);
 		assert!(tar.status().unwrap().success());
 		let manifest = format!(
 			r#"{{"version":"{version}","files":{{"{}":{{"name":"astreo.tar.gz","sha256":"{}","size":{}}}}}}}"#,
@@ -123,7 +127,10 @@ impl Release {
 	}
 
 	fn left_behind(&self) -> usize {
-		fs::read_dir(self.program.parent().unwrap()).unwrap().count() - 1
+		fs::read_dir(self.program.parent().unwrap())
+			.unwrap()
+			.count()
+			- 1
 	}
 }
 
@@ -201,7 +208,10 @@ fn an_archive_without_the_program_changes_nothing() {
 fn a_bundle_is_swapped_whole() {
 	let release = Release::new();
 	let bundle = release.program.with_file_name("Astreo.app");
-	for (path, content) in [("Contents/MacOS/astreo", "old"), ("Contents/Resources/gone", "old")] {
+	for (path, content) in [
+		("Contents/MacOS/astreo", "old"),
+		("Contents/Resources/gone", "old"),
+	] {
 		let path = bundle.join(path);
 		fs::create_dir_all(path.parent().unwrap()).unwrap();
 		fs::write(path, content).unwrap();

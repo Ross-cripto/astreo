@@ -12,11 +12,15 @@ use gpui::{
 
 use crate::{
 	AppState, Changed, Screen,
-	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
+	actions::{
+		About, AddProject, CloseLayer, LAYER, NewTask, OpenSettings, Search, ShowNotices,
+		ToggleSidebar, UndoClose,
+	},
+	place,
 	screens::{self, bots::sidebar::BotsSidebar, task::TaskScreen},
 	sidebar::Sidebar,
 	state::{Layer, SettingsPage, Side},
-	text,
+	text, window as system_window,
 };
 
 pub struct Workspace {
@@ -73,6 +77,8 @@ impl Workspace {
 			_subscriptions: subscriptions,
 		};
 		this.prepare_screen(window, cx);
+		place::watch(window, cx);
+		system_window::keep_open(window, cx);
 		this
 	}
 
@@ -224,6 +230,16 @@ impl Render for Workspace {
 			.type_size(13., 16.)
 			.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
 				this.state.update(cx, |state, cx| state.toggle_sidebar(cx));
+			}))
+			.on_action(cx.listener(|this, _: &AddProject, _, cx| {
+				this.state.update(cx, |state, cx| state.choose_project(cx));
+			}))
+			.on_action(cx.listener(|this, _: &About, _, cx| {
+				this.toggle_layer(Layer::About, cx);
+			}))
+			.on_action(cx.listener(|this, _: &ShowNotices, _, cx| {
+				this.state
+					.update(cx, |state, cx| state.show_layer(Some(Layer::Notices), cx));
 			}))
 			.on_action(cx.listener(|this, _: &UndoClose, _, cx| {
 				this.state.update(cx, |state, cx| state.undo_close(cx));
