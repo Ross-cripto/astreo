@@ -1,9 +1,10 @@
+use crate::glass::{BlurPipelines, GlassFrame, GlassResources};
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use gpui::{
-    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch, ScaledPixels,
-    Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
+    AtlasTextureId, Bounds, DevicePixels, Glass, GpuSpecs, PaintedPath, PrimitiveBatch,
+    ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
 };
 use gpui_util::collections::FxHashMap;
 use log::warn;
@@ -133,6 +134,8 @@ struct WgpuPipelines {
     poly_sprites: wgpu::RenderPipeline,
     #[allow(dead_code)]
     surfaces: wgpu::RenderPipeline,
+    glasses: wgpu::RenderPipeline,
+    blurs: BlurPipelines,
     premultiplied_alpha: bool,
 }
 
@@ -168,6 +171,7 @@ struct InstanceBindings {
     monochrome_sprites: InstanceBinding,
     subpixel_sprites: InstanceBinding,
     polychrome_sprites: InstanceBinding,
+    glasses: InstanceBinding,
 }
 
 struct WgpuBindGroupLayouts {
@@ -204,6 +208,7 @@ struct WgpuResources {
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     instance_data: InstanceData,
+    glass: GlassResources,
 }
 
 struct CachedTextureBindGroup {
@@ -727,6 +732,7 @@ impl WgpuRendererCore {
     fn create_pipelines(
         device: &wgpu::Device,
         layouts: &WgpuBindGroupLayouts,
+        glass: &GlassResources,
         surface_format: wgpu::TextureFormat,
         alpha_mode: wgpu::CompositeAlphaMode,
         dual_source_blending: bool,
@@ -978,6 +984,19 @@ impl WgpuRendererCore {
             &layouts.surfaces,
             None,
             wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(color_target.clone())],
+            false,
+            &shader_module,
+        );
+
+        let glasses = create_pipeline(
+            "glasses",
+            "vs_glass",
+            "fs_glass",
+            &layouts.globals,
+            &layouts.instances,
+            Some(&glass.backdrop_layout),
+            wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target)],
             false,
             &shader_module,
@@ -993,6 +1012,8 @@ impl WgpuRendererCore {
             subpixel_sprites,
             poly_sprites,
             surfaces,
+            glasses,
+            blurs: glass.create_pipelines(device, &shader_module),
             premultiplied_alpha,
         }
     }
@@ -1190,9 +1211,11 @@ impl WgpuRendererCore {
         let dual_source_blending = context.supports_dual_source_blending();
         let bind_group_layouts =
             Self::create_bind_group_layouts(&device, uses_texture_instance_data);
+        let glass = GlassResources::new(&device, &context.adapter, target_format);
         let pipelines = Self::create_pipelines(
             &device,
             &bind_group_layouts,
+            &glass,
             target_format,
             alpha_mode,
             dual_source_blending,
@@ -1288,6 +1311,7 @@ impl WgpuRendererCore {
                 globals_buffer,
                 globals_bind_group,
                 instance_data,
+                glass,
             },
             atlas,
             gamma_offset,
@@ -1322,6 +1346,7 @@ impl WgpuRendererCore {
         self.resources.pipelines = Self::create_pipelines(
             &self.resources.device,
             &self.resources.bind_group_layouts,
+            &self.resources.glass,
             surface_format,
             alpha_mode,
             self.dual_source_blending,
@@ -1414,6 +1439,20 @@ impl WgpuRendererCore {
         );
         self.prepare_texture_bind_groups(scene);
         self.ensure_depth_texture(size);
+        let resources = &mut self.resources;
+        let glass_frame =
+            resources
+                .glass
+                .prepare(&resources.device, &resources.queue, &scene.glasses, size);
+        let target_view = glass_frame.as_ref().map_or(frame_view, |frame| &frame.view);
+        // Glass needs what is beneath it drawn, and nothing of what is above, so each sheet
+        // starts a new pass with the opaque quads up to the next one.
+        let quads_beneath = |glass: Option<&Glass>| match glass {
+            Some(glass) => scene
+                .quads
+                .partition_point(|quad| quad.order <= glass.order),
+            None => scene.quads.len(),
+        };
         let depth_view = &self
             .depth_texture
             .as_ref()
@@ -1431,148 +1470,228 @@ impl WgpuRendererCore {
                     label: Some("main_encoder"),
                 });
 
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("main_pass"),
-                timestamp_writes: queries
-                    .as_deref_mut()
-                    .and_then(|queries| queries.timestamp_writes()),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: frame_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            if let Some(queries) = queries.as_deref_mut() {
-                queries.pass_began(&mut pass);
-            }
-            pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+        let mut pass = self.begin_pass(
+            &mut encoder,
+            target_view,
+            depth_view,
+            wgpu::LoadOp::Clear(clear_color),
+            0..quads_beneath(scene.glasses.first()),
+            scene.quads.len(),
+            &instance_bindings,
+            queries.as_deref_mut(),
+        );
 
-            self.draw_instances(
-                &instance_bindings.quads,
-                &self.resources().pipelines.opaque_quads,
-                instance_range(0..scene.quads.len()),
-                &mut pass,
+        let viewport_width = size.width.0 as f32;
+        let viewport_height = size.height.0 as f32;
+        let mut quad_cursor: u32 = 0;
+        let mut path_tile_cursor = 0;
+        for batch in scene.batches() {
+            // Quad shaders assign each quad its own depth.
+            // In every other batch type, the depth is fixed to the position of the quad cursor.
+            let (minimum_depth, maximum_depth) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
+                (0.0, 1.0)
+            } else {
+                let depth = quad_depth(quad_cursor, depth_scale);
+                (depth, depth)
+            };
+            pass.set_viewport(
+                0.0,
+                0.0,
+                viewport_width,
+                viewport_height,
+                minimum_depth,
+                maximum_depth,
             );
 
-            let viewport_width = size.width.0 as f32;
-            let viewport_height = size.height.0 as f32;
-            let mut quad_cursor: u32 = 0;
-            let mut path_tile_cursor = 0;
-            for batch in scene.batches() {
-                // Quad shaders assign each quad its own depth.
-                // In every other batch type, the depth is fixed to the position of the quad cursor.
-                let (minimum_depth, maximum_depth) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
-                    (0.0, 1.0)
-                } else {
-                    let depth = quad_depth(quad_cursor, depth_scale);
-                    (depth, depth)
-                };
-                pass.set_viewport(
-                    0.0,
-                    0.0,
-                    viewport_width,
-                    viewport_height,
-                    minimum_depth,
-                    maximum_depth,
-                );
-
-                match batch {
-                    PrimitiveBatch::Quads(range) => {
-                        quad_cursor += range.len() as u32;
-                        self.draw_instances(
-                            &instance_bindings.quads,
-                            &self.resources().pipelines.quads,
-                            instance_range(range),
-                            &mut pass,
-                        )
-                    }
-                    PrimitiveBatch::Shadows(range) => self.draw_instances(
-                        &instance_bindings.shadows,
-                        &self.resources().pipelines.shadows,
+            match batch {
+                PrimitiveBatch::Quads(range) => {
+                    quad_cursor += range.len() as u32;
+                    self.draw_instances(
+                        &instance_bindings.quads,
+                        &self.resources().pipelines.quads,
                         instance_range(range),
                         &mut pass,
-                    ),
-                    PrimitiveBatch::Paths(range) => {
-                        let tiles_start = path_tile_cursor;
-                        path_tile_cursor += scene.paths[range]
-                            .iter()
-                            .map(PaintedPath::tile_count)
-                            .sum::<usize>();
-                        self.draw_instances(
-                            &instance_bindings.path_tiles.tiles,
-                            &self.resources().pipelines.path_tiles,
-                            instance_range(tiles_start..path_tile_cursor),
-                            &mut pass,
-                        )
-                    }
-                    PrimitiveBatch::Underlines(range) => self.draw_instances(
-                        &instance_bindings.underlines,
-                        &self.resources().pipelines.underlines,
+                    )
+                }
+                PrimitiveBatch::Shadows(range) => self.draw_instances(
+                    &instance_bindings.shadows,
+                    &self.resources().pipelines.shadows,
+                    instance_range(range),
+                    &mut pass,
+                ),
+                PrimitiveBatch::Paths(range) => {
+                    let tiles_start = path_tile_cursor;
+                    path_tile_cursor += scene.paths[range]
+                        .iter()
+                        .map(PaintedPath::tile_count)
+                        .sum::<usize>();
+                    self.draw_instances(
+                        &instance_bindings.path_tiles.tiles,
+                        &self.resources().pipelines.path_tiles,
+                        instance_range(tiles_start..path_tile_cursor),
+                        &mut pass,
+                    )
+                }
+                PrimitiveBatch::Underlines(range) => self.draw_instances(
+                    &instance_bindings.underlines,
+                    &self.resources().pipelines.underlines,
+                    instance_range(range),
+                    &mut pass,
+                ),
+                PrimitiveBatch::MonochromeSprites { texture_id, range } => {
+                    self.draw_sprites(
+                        &instance_bindings.monochrome_sprites,
+                        texture_id,
+                        &self.resources().pipelines.mono_sprites,
                         instance_range(range),
                         &mut pass,
-                    ),
-                    PrimitiveBatch::MonochromeSprites { texture_id, range } => {
-                        self.draw_sprites(
-                            &instance_bindings.monochrome_sprites,
-                            texture_id,
-                            &self.resources().pipelines.mono_sprites,
-                            instance_range(range),
-                            &mut pass,
-                        )?;
+                    )?;
+                }
+                PrimitiveBatch::SubpixelSprites { texture_id, range } => {
+                    let resources = self.resources();
+                    self.draw_sprites(
+                        &instance_bindings.subpixel_sprites,
+                        texture_id,
+                        resources
+                            .pipelines
+                            .subpixel_sprites
+                            .as_ref()
+                            .unwrap_or(&resources.pipelines.mono_sprites),
+                        instance_range(range),
+                        &mut pass,
+                    )?;
+                }
+                PrimitiveBatch::PolychromeSprites { texture_id, range } => {
+                    self.draw_sprites(
+                        &instance_bindings.polychrome_sprites,
+                        texture_id,
+                        &self.resources().pipelines.poly_sprites,
+                        instance_range(range),
+                        &mut pass,
+                    )?;
+                }
+                // Surfaces are macOS-only for video playback and are not
+                // implemented by the WGPU renderer.
+                PrimitiveBatch::Surfaces(_surfaces) => {}
+                // Native views are only composited by the Metal renderer.
+                PrimitiveBatch::NativeViews(_) => {}
+                PrimitiveBatch::Glasses(range) => {
+                    let Some(glass_frame) = &glass_frame else {
+                        continue;
+                    };
+                    for ix in range {
+                        if let Some(queries) = queries.as_deref_mut() {
+                            queries.pass_ending(&mut pass);
+                        }
+                        drop(pass);
+                        let sheet = glass_frame.sheets[ix].as_ref();
+                        if let Some(sheet) = sheet {
+                            GlassFrame::blur(
+                                sheet,
+                                &self.resources().pipelines.blurs,
+                                &mut encoder,
+                                queries.as_deref_mut(),
+                            );
+                        }
+                        pass = self.begin_pass(
+                            &mut encoder,
+                            target_view,
+                            depth_view,
+                            wgpu::LoadOp::Load,
+                            quad_cursor as usize..quads_beneath(scene.glasses.get(ix + 1)),
+                            scene.quads.len(),
+                            &instance_bindings,
+                            queries.as_deref_mut(),
+                        );
+                        if let Some(sheet) = sheet {
+                            pass.set_viewport(
+                                0.0,
+                                0.0,
+                                viewport_width,
+                                viewport_height,
+                                minimum_depth,
+                                maximum_depth,
+                            );
+                            pass.set_bind_group(2, &sheet.backdrop, &[sheet.backdrop_offset]);
+                            self.draw_instances(
+                                &instance_bindings.glasses,
+                                &self.resources().pipelines.glasses,
+                                instance_range(ix..ix + 1),
+                                &mut pass,
+                            );
+                        }
                     }
-                    PrimitiveBatch::SubpixelSprites { texture_id, range } => {
-                        let resources = self.resources();
-                        self.draw_sprites(
-                            &instance_bindings.subpixel_sprites,
-                            texture_id,
-                            resources
-                                .pipelines
-                                .subpixel_sprites
-                                .as_ref()
-                                .unwrap_or(&resources.pipelines.mono_sprites),
-                            instance_range(range),
-                            &mut pass,
-                        )?;
-                    }
-                    PrimitiveBatch::PolychromeSprites { texture_id, range } => {
-                        self.draw_sprites(
-                            &instance_bindings.polychrome_sprites,
-                            texture_id,
-                            &self.resources().pipelines.poly_sprites,
-                            instance_range(range),
-                            &mut pass,
-                        )?;
-                    }
-                    // Surfaces are macOS-only for video playback and are not
-                    // implemented by the WGPU renderer.
-                    PrimitiveBatch::Surfaces(_surfaces) => {}
-                    // Native views are only composited by the Metal renderer.
-                    PrimitiveBatch::NativeViews(_) => {}
                 }
             }
-            if let Some(queries) = queries {
-                queries.pass_ending(&mut pass);
-            }
+        }
+        if let Some(queries) = queries.as_deref_mut() {
+            queries.pass_ending(&mut pass);
+        }
+        drop(pass);
+        if let Some(glass_frame) = &glass_frame {
+            glass_frame.finish(
+                &self.resources().pipelines.blurs,
+                &mut encoder,
+                frame_view,
+                queries,
+            );
         }
 
         self.resources()
             .queue
             .submit(std::iter::once(encoder.finish()));
         Ok(())
+    }
+
+    /// Begins a pass and draws the opaque quads in `quads`, front to back.
+    fn begin_pass<'encoder>(
+        &self,
+        encoder: &'encoder mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        quads: Range<usize>,
+        quad_count: usize,
+        instance_bindings: &InstanceBindings,
+        mut queries: Option<&mut (dyn FrameQueries + 'static)>,
+    ) -> wgpu::RenderPass<'encoder> {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("main_pass"),
+            timestamp_writes: queries
+                .as_deref_mut()
+                .and_then(|queries| queries.timestamp_writes()),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        if let Some(queries) = queries {
+            queries.pass_began(&mut pass);
+        }
+        pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+
+        // The shader counts down from the last quad of the scene.
+        self.draw_instances(
+            &instance_bindings.quads,
+            &self.resources().pipelines.opaque_quads,
+            instance_range(quad_count - quads.end..quad_count - quads.start),
+            &mut pass,
+        );
+        pass
     }
 
     fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
@@ -1647,6 +1766,11 @@ impl WgpuRendererCore {
                 "polychrome_sprites_bind_group",
                 instance_offset,
                 &scene.polychrome_sprites,
+            )?,
+            glasses: self.write_instance_binding(
+                "glasses_bind_group",
+                instance_offset,
+                &scene.glasses,
             )?,
         })
     }
@@ -2793,7 +2917,7 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
 }
 
 /// GPU queries a benchmark records around each render pass of a frame.
-trait FrameQueries {
+pub(crate) trait FrameQueries {
     /// Called before each render pass begins, for the pass's timestamp writes.
     fn timestamp_writes(&mut self) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
 
@@ -2831,26 +2955,27 @@ struct RenderingParameters {
 }
 
 impl RenderingParameters {
+    /// By default text is painted with its plain coverage, as Metal and browsers on macOS do.
     fn new() -> Self {
         use std::env;
 
         let gamma = env::var("GPUI_FONTS_GAMMA")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(1.8_f32)
+            .unwrap_or(1.0_f32)
             .clamp(1.0, 2.2);
         let gamma_ratios = get_gamma_correction_ratios(gamma);
 
         let grayscale_enhanced_contrast = env::var("GPUI_FONTS_GRAYSCALE_ENHANCED_CONTRAST")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(1.0_f32)
+            .unwrap_or(0.0_f32)
             .max(0.0);
 
         let subpixel_enhanced_contrast = env::var("GPUI_FONTS_SUBPIXEL_ENHANCED_CONTRAST")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(0.5_f32)
+            .unwrap_or(0.0_f32)
             .max(0.0);
 
         Self {
@@ -2896,7 +3021,7 @@ mod tests {
             order: 0,
             border_style: BorderStyle::Solid,
             bounds,
-            content_mask: ContentMask { bounds },
+            content_mask: ContentMask::new(bounds),
             background: color.into(),
             border_color: color,
             corner_radii: Corners::default(),
@@ -2964,12 +3089,10 @@ mod tests {
         builder.line_to(gpui::point(gpui::px(16.), gpui::px(16.)));
         builder.close();
         let path = builder.build()?;
-        let content_mask = ContentMask {
-            bounds: gpui::Bounds {
-                origin: gpui::point(gpui::px(0.), gpui::px(0.)),
-                size: gpui::size(gpui::px(32.), gpui::px(32.)),
-            },
-        };
+        let content_mask = ContentMask::new(gpui::Bounds {
+            origin: gpui::point(gpui::px(0.), gpui::px(0.)),
+            size: gpui::size(gpui::px(32.), gpui::px(32.)),
+        });
         let mut path_scene = Scene::default();
         path_scene.insert_primitive(solid_quad(0.0, 0.0, 32.0, 32.0, gpui::red()));
         path_scene.insert_primitive(PaintedPath::new(
@@ -3127,15 +3250,16 @@ mod tests {
 
     #[test]
     fn webgl_record_sizes_match_shader_word_strides() {
-        assert_eq!(std::mem::size_of::<Quad>(), 40 * 4);
-        assert_eq!(std::mem::size_of::<Shadow>(), 28 * 4);
+        assert_eq!(std::mem::size_of::<Quad>(), 58 * 4);
+        assert_eq!(std::mem::size_of::<Shadow>(), 36 * 4);
         assert_eq!(std::mem::size_of::<PathTile>(), 14 * 4);
         assert_eq!(std::mem::size_of::<PathCurve>(), 10 * 4);
-        assert_eq!(std::mem::size_of::<PathPaint>(), 28 * 4);
-        assert_eq!(std::mem::size_of::<Underline>(), 16 * 4);
-        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 28 * 4);
-        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 28 * 4);
-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 24 * 4);
+        assert_eq!(std::mem::size_of::<PathPaint>(), 46 * 4);
+        assert_eq!(std::mem::size_of::<Underline>(), 24 * 4);
+        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 44 * 4);
+        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 44 * 4);
+        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 32 * 4);
+        assert_eq!(std::mem::size_of::<Glass>(), 66 * 4);
     }
 
     #[test]
@@ -3163,6 +3287,22 @@ mod tests {
                         width: 7.0.into(),
                         height: 8.0.into(),
                     },
+                },
+                rounded_bounds: Bounds {
+                    origin: Point {
+                        x: 34.0.into(),
+                        y: 35.0.into(),
+                    },
+                    size: Size {
+                        width: 36.0.into(),
+                        height: 37.0.into(),
+                    },
+                },
+                corner_radii: Corners {
+                    top_left: 38.0.into(),
+                    top_right: 39.0.into(),
+                    bottom_right: 40.0.into(),
+                    bottom_left: 41.0.into(),
                 },
             },
             background: linear_gradient(
@@ -3222,6 +3362,14 @@ mod tests {
                 6.0_f32.to_bits(),
                 7.0_f32.to_bits(),
                 8.0_f32.to_bits(),
+                34.0_f32.to_bits(),
+                35.0_f32.to_bits(),
+                36.0_f32.to_bits(),
+                37.0_f32.to_bits(),
+                38.0_f32.to_bits(),
+                39.0_f32.to_bits(),
+                40.0_f32.to_bits(),
+                41.0_f32.to_bits(),
                 1,
                 1,
                 0,
@@ -3239,7 +3387,18 @@ mod tests {
                 19.0_f32.to_bits(),
                 20.0_f32.to_bits(),
                 21.0_f32.to_bits(),
-                0,
+                // The stops left over repeat the last one.
+                17.0_f32.to_bits(),
+                18.0_f32.to_bits(),
+                19.0_f32.to_bits(),
+                20.0_f32.to_bits(),
+                21.0_f32.to_bits(),
+                17.0_f32.to_bits(),
+                18.0_f32.to_bits(),
+                19.0_f32.to_bits(),
+                20.0_f32.to_bits(),
+                21.0_f32.to_bits(),
+                2,
                 22.0_f32.to_bits(),
                 23.0_f32.to_bits(),
                 24.0_f32.to_bits(),

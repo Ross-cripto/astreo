@@ -1,6 +1,6 @@
 use anyhow::{Context as _, Ok, Result};
 use cosmic_text::{
-    Attrs, AttrsList, Ellipsize, Family, Font as CosmicTextFont,
+    Attrs, AttrsList, Ellipsize, Family, FeatureTag, Font as CosmicTextFont,
     FontFeatures as CosmicFontFeatures, FontSystem, ShapeBuffer, ShapeLine, Stretch, Style, Weight,
 };
 use gpui::{
@@ -65,8 +65,7 @@ struct LoadedFont {
     font: Arc<CosmicTextFont>,
     features: CosmicFontFeatures,
     has_color_glyphs: bool,
-    /// resolved at load time so `layout_line` shares one chain across faces.
-    /// `Arc` keeps clone cheap on the per-run hot path.
+    /// resolved at load time. `Arc` keeps clone cheap on the per-run hot path.
     user_fallback_chain: Arc<[(FontId, SharedString)]>,
 }
 
@@ -89,6 +88,42 @@ impl FontMatchProperties {
             .weight(self.weight)
             .font_features(self.features.clone())
     }
+
+    /// The fallback face keeps its own weight, style and stretch: cosmic-text skips a family
+    /// that has no face with exactly the ones it is asked for.
+    fn fallback_attributes<'a>(
+        &'a self,
+        state: &CosmicTextSystemState,
+        font_id: FontId,
+        family_name: &'a str,
+    ) -> Attrs<'a> {
+        let attributes = self.attributes(font_id, family_name);
+        let database_id = state.loaded_font(font_id).font.id();
+        match state.font_system.db().face(database_id) {
+            Some(face) => attributes
+                .stretch(face.stretch)
+                .style(face.style)
+                .weight(face.weight),
+            None => attributes,
+        }
+    }
+}
+
+/// Spaces letters by `letter_spacing` ems. As in browsers, spaced letters don't form ligatures
+/// unless the font features ask for them.
+fn space_letters(attributes: Attrs<'_>, letter_spacing: f32) -> Attrs<'_> {
+    if letter_spacing == 0.0 {
+        return attributes;
+    }
+    let mut features = CosmicFontFeatures::new();
+    features.disable(FeatureTag::STANDARD_LIGATURES);
+    features.disable(FeatureTag::CONTEXTUAL_LIGATURES);
+    features
+        .features
+        .extend(attributes.font_features.features.iter().cloned());
+    attributes
+        .font_features(features)
+        .letter_spacing(letter_spacing)
 }
 
 impl CosmicTextSystem {
@@ -279,7 +314,8 @@ impl PlatformTextSystem for CosmicTextSystem {
         _font_id: FontId,
         _font_size: Pixels,
     ) -> TextRenderingMode {
-        TextRenderingMode::Subpixel
+        // As on macOS; `App::set_text_rendering_mode` can still ask for subpixel rendering.
+        TextRenderingMode::Grayscale
     }
 }
 
@@ -319,7 +355,8 @@ impl CosmicTextSystemState {
             self.font_system.get_font_matches(&primary_attributes);
 
             for (fallback_id, fallback_name) in &*properties.fallback_chain {
-                let fallback_attributes = properties.attributes(*fallback_id, fallback_name);
+                let fallback_attributes =
+                    properties.fallback_attributes(self, *fallback_id, fallback_name);
                 self.font_system.get_font_matches(&fallback_attributes);
             }
         }
@@ -351,9 +388,9 @@ impl CosmicTextSystemState {
         // recurse with `fallbacks = None` so a fallback family cannot pull in
         // another chain. missing fallback families are dropped so a typo in
         // settings still lets the primary family load.
-        let user_fallback_chain: Arc<[(FontId, SharedString)]> = match fallbacks {
+        let fallback_families: Vec<SmallVec<[FontId; 4]>> = match fallbacks {
             Some(fallbacks) if !fallbacks.fallback_list().is_empty() => {
-                let mut chain: Vec<(FontId, SharedString)> = Vec::new();
+                let mut families = Vec::new();
                 for fallback_name in fallbacks.fallback_list() {
                     let fb_key = FontKey::new(
                         SharedString::from(fallback_name.clone()),
@@ -367,19 +404,11 @@ impl CosmicTextSystemState {
                         self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
                         loaded
                     };
-                    let Some(&fb_id) = fb_ids.first() else {
-                        continue;
-                    };
-                    let db_id = self.loaded_fonts[fb_id.0].font.id();
-                    if let Some(face) = self.font_system.db().face(db_id)
-                        && let Some(family) = face.families.first()
-                    {
-                        chain.push((fb_id, SharedString::from(family.0.clone())));
-                    }
+                    families.push(fb_ids);
                 }
-                Arc::from(chain)
+                families
             }
-            _ => Arc::from(Vec::new()),
+            _ => Vec::new(),
         };
 
         let name = gpui::font_name_with_fallbacks(name, &self.system_font_fallback);
@@ -396,12 +425,13 @@ impl CosmicTextSystemState {
 
         let mut loaded_font_ids = SmallVec::new();
         for (database_id, postscript_name) in families {
+            let user_fallback_chain = self.fallback_chain(database_id, &fallback_families);
             let key = LoadedFontKey {
                 database_id,
                 font: loaded_font_key.clone(),
             };
             if let Some(&font_id) = self.loaded_font_ids_by_key.get(&key) {
-                self.loaded_fonts[font_id.0].user_fallback_chain = Arc::clone(&user_fallback_chain);
+                self.loaded_fonts[font_id.0].user_fallback_chain = user_fallback_chain;
                 loaded_font_ids.push(font_id);
                 continue;
             }
@@ -437,12 +467,47 @@ impl CosmicTextSystemState {
                 font,
                 features: cosmic_features.clone(),
                 has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
-                user_fallback_chain: Arc::clone(&user_fallback_chain),
+                user_fallback_chain,
             });
             self.loaded_font_ids_by_key.insert(key, font_id);
         }
 
         Ok(loaded_font_ids)
+    }
+
+    /// Takes from each family the face that is closest to the one in `database_id`.
+    fn fallback_chain(
+        &self,
+        database_id: cosmic_text::fontdb::ID,
+        families: &[SmallVec<[FontId; 4]>],
+    ) -> Arc<[(FontId, SharedString)]> {
+        let db = self.font_system.db();
+        let Some(primary) = db.face(database_id) else {
+            return Arc::from(Vec::new());
+        };
+        families
+            .iter()
+            .filter_map(|font_ids| {
+                font_ids
+                    .iter()
+                    .filter_map(|&font_id| {
+                        Some((font_id, db.face(self.loaded_font(font_id).font.id())?))
+                    })
+                    .min_by_key(|(_, face)| {
+                        (
+                            face.style != primary.style,
+                            face.stretch
+                                .to_number()
+                                .abs_diff(primary.stretch.to_number()),
+                            face.weight.0.abs_diff(primary.weight.0),
+                        )
+                    })
+            })
+            .filter_map(|(font_id, face)| {
+                let family = face.families.first()?;
+                Some((font_id, SharedString::from(family.0.clone())))
+            })
+            .collect()
     }
 
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
@@ -521,16 +586,18 @@ impl CosmicTextSystemState {
         let font_ref = loaded_font.font.as_swash();
         let pixel_size = f32::from(params.font_size);
 
+        // Swash moves the outline after scaling it, so the offset is in device pixels.
         let subpixel_offset = Vector::new(
-            params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
-            params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
+            params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32,
+            params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32,
         );
 
         let mut scaler = self
             .swash_scale_context
             .builder(font_ref)
             .size(pixel_size * params.scale_factor)
-            .hint(true)
+            // Hinting moves the strokes from where macOS and the browser paint them.
+            .hint(false)
             .build();
 
         let sources: &[Source] = if params.is_emoji {
@@ -694,11 +761,20 @@ impl CosmicTextSystemState {
                 continue;
             };
 
-            let primary_attrs = properties.attributes(run.font_id, &properties.primary_family_name);
+            let letter_spacing = f32::from(run.letter_spacing) / f32::from(font_size);
+            let primary_attrs = space_letters(
+                properties.attributes(run.font_id, &properties.primary_family_name),
+                letter_spacing,
+            );
             let fallback_attrs: SmallVec<[Attrs<'_>; 4]> = properties
                 .fallback_chain
                 .iter()
-                .map(|(font_id, family_name)| properties.attributes(*font_id, family_name))
+                .map(|(font_id, family_name)| {
+                    space_letters(
+                        properties.fallback_attributes(self, *font_id, family_name),
+                        letter_spacing,
+                    )
+                })
                 .collect();
 
             let spans = if properties.fallback_chain.is_empty() {
@@ -941,6 +1017,7 @@ fn clip_font_runs(font_runs: &[FontRun], range: Range<usize>) -> SmallVec<[FontR
             clipped.push(FontRun {
                 len: end - start,
                 font_id: run.font_id,
+                letter_spacing: run.letter_spacing,
             });
         }
     }
@@ -1259,6 +1336,7 @@ mod tests {
             &[gpui::FontRun {
                 font_id: color_id,
                 len: 2,
+                letter_spacing: gpui::px(0.),
             }],
         );
         let glyphs = layout
@@ -1420,8 +1498,30 @@ mod tests {
         let runs = [FontRun {
             len: text.len(),
             font_id,
+            letter_spacing: gpui::px(0.),
         }];
         Ok(text_system.layout_line(text, gpui::px(14.0), &runs))
+    }
+
+    #[test]
+    fn letter_spacing_widens_every_character() -> Result<()> {
+        let text_system = text_system()?;
+        let font_id = text_system.font_id(&gpui::font("IBM Plex Sans"))?;
+        let width = |letter_spacing| {
+            let run = FontRun {
+                len: 4,
+                font_id,
+                letter_spacing: gpui::px(letter_spacing),
+            };
+            f32::from(
+                text_system
+                    .layout_line("mesa", gpui::px(14.0), &[run])
+                    .width,
+            )
+        };
+        assert!((width(2.) - width(0.) - 8.).abs() < 0.01);
+        assert!((width(-0.5) - width(0.) + 2.).abs() < 0.01);
+        Ok(())
     }
 
     #[test]
@@ -1515,6 +1615,7 @@ mod tests {
         let runs = [FontRun {
             len: text.len(),
             font_id,
+            letter_spacing: gpui::px(0.),
         }];
 
         let missing_glyphs = text_system
@@ -1644,10 +1745,12 @@ mod tests {
             FontRun {
                 len: "ab\u{001c}\u{05d0}".len(),
                 font_id,
+                letter_spacing: gpui::px(0.),
             },
             FontRun {
                 len: "\u{05d1}".len(),
                 font_id,
+                letter_spacing: gpui::px(0.),
             },
         ];
         let layout = text_system.layout_line(text, gpui::px(14.0), &runs);
@@ -1745,10 +1848,12 @@ mod tests {
             FontRun {
                 len: 3,
                 font_id: fid(1),
+                letter_spacing: gpui::px(0.),
             },
             FontRun {
                 len: 4,
                 font_id: fid(2),
+                letter_spacing: gpui::px(0.),
             },
         ];
 
@@ -1758,11 +1863,13 @@ mod tests {
             &[
                 FontRun {
                     len: 1,
-                    font_id: fid(1)
+                    font_id: fid(1),
+                    letter_spacing: gpui::px(0.),
                 },
                 FontRun {
                     len: 2,
-                    font_id: fid(2)
+                    font_id: fid(2),
+                    letter_spacing: gpui::px(0.),
                 },
             ]
         );
@@ -1770,7 +1877,8 @@ mod tests {
             clip_font_runs(&runs, 3..7).as_slice(),
             &[FontRun {
                 len: 4,
-                font_id: fid(2)
+                font_id: fid(2),
+                letter_spacing: gpui::px(0.),
             }]
         );
         assert!(clip_font_runs(&runs, 5..5).is_empty());
