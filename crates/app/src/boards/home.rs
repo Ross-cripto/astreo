@@ -18,10 +18,6 @@ use crate::{
 
 pub fn boards() -> Vec<Board> {
 	vec![
-		board("Fondo", |workspace, _, cx| {
-			let state = workspace.read(cx).state().clone();
-			state.update(cx, |state, cx| state.open(Screen::Home, cx));
-		}),
 		board("VacioInicio", |workspace, _, cx| {
 			let state = workspace.read(cx).state().clone();
 			state.update(cx, |state, cx| {

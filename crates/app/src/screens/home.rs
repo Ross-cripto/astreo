@@ -162,7 +162,7 @@ impl Render for HomeScreen {
 			.child(top_bar(&self.state))
 			.child(
 				panes().child(
-					pane(false, cx).flex_1().child(
+					pane(true, cx).flex_1().child(
 						div()
 							.id("home")
 							.flex_1()

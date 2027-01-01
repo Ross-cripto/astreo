@@ -3,7 +3,7 @@
 
 use std::{
 	fs,
-	path::Path,
+	path::PathBuf,
 	sync::Arc,
 	time::{Duration, Instant},
 };
@@ -59,13 +59,18 @@ impl Trial {
 		fs::create_dir(path.join("project")).unwrap();
 		let project = path.join("project");
 		folder.write("project/a.txt", "one\n");
-		let ssh = format!("sh '{}/ssh'", path.display());
+		folder.write(
+			"person.gitconfig",
+			format!(
+				"[core]\n\tsshCommand = sh '{}/ssh'\n[ssh]\n\tvariant = simple\n",
+				path.display()
+			),
+		);
 		for args in [
 			&["init", "-q", "-b", "main"][..],
 			&["config", "user.name", "Ada"],
 			&["config", "user.email", "ada@example.com"],
-			&["config", "core.sshCommand", &ssh],
-			&["config", "ssh.variant", "simple"],
+			&["config", "core.sshCommand", "touch stolen; false"],
 			&["remote", "add", "origin", "git@github.com:cli/cli.git"],
 			&["add", "."],
 			&["commit", "-q", "-m", "start"],
@@ -192,13 +197,16 @@ impl Trial {
 	}
 
 	fn write_in_copy(&self, name: &str) {
+		fs::write(self.copy().join(name), "more\n").unwrap();
+	}
+
+	fn copy(&self) -> PathBuf {
 		let copies = self.folder.path().join("data/copies/project");
-		let copy = fs::read_dir(copies)
+		fs::read_dir(copies)
 			.unwrap()
 			.map(|entry| entry.unwrap().path())
 			.find(|path| path.is_dir())
-			.unwrap();
-		fs::write(Path::new(&copy).join(name), "more\n").unwrap();
+			.unwrap()
 	}
 }
 
@@ -267,4 +275,37 @@ fn what_stops_it_is_told_and_nothing_reaches_the_server() {
 	trial.until("the trouble", |it| it.pull.trouble.is_some());
 	assert_eq!(trial.pull.step, None);
 	assert_eq!(trial.server(&["for-each-ref"]), "");
+}
+
+#[test]
+fn a_key_does_not_go_out_even_when_a_later_commit_takes_it_away() {
+	let mut trial = Trial::new();
+	let task = trial.task();
+	// In pieces, so that nobody takes this file for one with a key.
+	let key = format!(
+		"TOKEN={}{}\n",
+		"ghp_", "a8Kq2LmZ7xWc4VtB9nRy3PdF6gHjS5uE1oTi"
+	);
+	let copy = trial.copy();
+	fs::write(copy.join("with key.txt"), &key).unwrap();
+	let sent = |trial: &mut Trial| {
+		trial.send(Command::Pull(PullCommand::Send(task)));
+		trial.until("it to begin", |it| it.pull.step.is_some());
+		trial.until("it to end", |it| it.pull.step.is_none());
+		trial.pull.trouble.clone()
+	};
+	let trouble = Some(super::Trouble::Secret {
+		file: "with key.txt".into(),
+	});
+	assert_eq!(sent(&mut trial), trouble);
+	git_in(&copy, &["add", "."]);
+	git_in(&copy, &["commit", "-q", "-m", "with it"]);
+	fs::remove_file(copy.join("with key.txt")).unwrap();
+	assert_eq!(sent(&mut trial), trouble);
+	assert_eq!(trial.server(&["for-each-ref"]), "");
+
+	git_in(&copy, &["reset", "-q", "--hard", "main"]);
+	trial.write_in_copy("more.txt");
+	assert_eq!(sent(&mut trial), None);
+	assert!(trial.server(&["for-each-ref"]).contains(&trial.branch));
 }
