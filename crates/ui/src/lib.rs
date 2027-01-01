@@ -9,6 +9,7 @@ mod bot;
 mod button;
 mod code;
 mod code_look;
+mod code_view;
 mod composer;
 mod controls;
 mod field;
@@ -31,6 +32,7 @@ pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
 pub use code_look::{code_family, set_code_look};
+pub use code_view::{BarKind, CODE, CodeRow, CodeShape, CodeView, CodeViewEvent, code_keys};
 pub use composer::{Composer, composer, pill};
 pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,

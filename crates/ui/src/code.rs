@@ -40,7 +40,7 @@ impl Token {
 }
 
 /// The runs of a line of code. The tokens are in order and don't overlap.
-fn runs(text: &str, tokens: &[(Range<usize>, Token)], theme: &Theme) -> Vec<TextRun> {
+pub(crate) fn runs(text: &str, tokens: &[(Range<usize>, Token)], theme: &Theme) -> Vec<TextRun> {
 	let font = code_font();
 	let run = |len, color| TextRun {
 		len,

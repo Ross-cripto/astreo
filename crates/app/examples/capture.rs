@@ -38,7 +38,9 @@ fn capture(board: &boards::Board) -> RgbaImage {
 	// The engine answers from its own thread.
 	cx.allow_parking();
 	// The drawings say «9:00» and «2 min», and the days of a month: it is always this moment in them.
-	let now = jiff::civil::date(2026, 12, 31)
+	let now = board
+		.day
+		.unwrap_or(jiff::civil::date(2026, 12, 31))
 		.at(11, 0, 0, 0)
 		.to_zoned_datetime(jiff::tz::TimeZone::system())
 		.unwrap()

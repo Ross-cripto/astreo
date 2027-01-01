@@ -9,6 +9,7 @@ mod blocked;
 pub mod boards;
 mod chrome;
 mod keys;
+mod known_code;
 mod look;
 mod motion;
 mod screens;

@@ -15,8 +15,11 @@ use crate::{
 	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
 	keys, motion,
 	screens::{
-		self, bots::sidebar::BotsSidebar, project::tasks::ProjectTasksScreen,
-		settings::SettingsView, task::TaskScreen,
+		self,
+		bots::sidebar::BotsSidebar,
+		project::{code::CodeScreen, tasks::ProjectTasksScreen},
+		settings::SettingsView,
+		task::TaskScreen,
 	},
 	sidebar::Sidebar,
 	state::{Layer, ProjectPage, SettingsPage, Side},
@@ -117,6 +120,9 @@ impl Workspace {
 			Screen::Project(_, ProjectPage::Tasks) => self
 				.screen::<ProjectTasksScreen>(screen)
 				.map(|tasks| tasks.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Code) => self
+				.screen::<CodeScreen>(screen)
+				.map(|code| code.focus_handle(cx)),
 			_ => None,
 		};
 		if self.layer.is_none() {
