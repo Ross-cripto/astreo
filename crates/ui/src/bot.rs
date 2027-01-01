@@ -4,25 +4,20 @@
 //! when it has something for the person. They are drawn here pixel by pixel because nothing else
 //! in the app clips a wave with a cloud.
 
-use std::{
-	cell::RefCell,
-	collections::HashMap,
-	sync::Arc,
-	time::{Duration, Instant},
-};
+use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-	App, Corners, ElementId, Hsla, IntoElement, RenderImage, RenderOnce, Rgba, Task, Window,
-	canvas, div, prelude::*, px,
+	App, Bounds, Corners, ElementId, Film, Hsla, IntoElement, RenderImage, RenderOnce, Rgba,
+	Window, canvas, div, point, prelude::*, px,
 };
 use image::{Frame, RgbaImage};
-use smallvec::smallvec;
+use smallvec::SmallVec;
 use tiny_skia::{
 	Color, FillRule, GradientStop, LineCap, LinearGradient, Mask, Paint, Path, PathBuilder, Pixmap,
 	Point, Rect, Shader, SpreadMode, Stroke, Transform,
 };
 
-use crate::ActiveTheme;
+use crate::{ActiveTheme, curve};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BotShape {
@@ -63,6 +58,8 @@ pub struct Bot {
 	id: ElementId,
 	face: Face,
 	size: f32,
+	flows: bool,
+	stretched: Option<f32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,6 +67,8 @@ struct Face {
 	shape: BotShape,
 	color: BotColor,
 	mood: BotMood,
+	/// Where the eyes look, in tenths of the units a face is drawn in.
+	look: (i8, i8),
 }
 
 pub fn bot(id: impl Into<ElementId>, shape: BotShape, color: BotColor, size: f32) -> Bot {
@@ -79,8 +78,11 @@ pub fn bot(id: impl Into<ElementId>, shape: BotShape, color: BotColor, size: f32
 			shape,
 			color,
 			mood: BotMood::default(),
+			look: (0, 0),
 		},
 		size,
+		flows: false,
+		stretched: None,
 	}
 }
 
@@ -89,78 +91,107 @@ impl Bot {
 		self.face.mood = mood;
 		self
 	}
+
+	/// Moves its liquid, as in a bot at work, without moving its eyes.
+	pub fn flowing(mut self, flows: bool) -> Self {
+		self.flows = flows;
+		self
+	}
+
+	/// Turns the eyes to a side, in units of a face 32 wide.
+	pub fn look(mut self, x: f32, y: f32) -> Self {
+		self.face.look = ((x * 10.).round() as i8, (y * 10.).round() as i8);
+		self
+	}
+
+	/// Paints the same picture at another width, for the moments when it grows or shrinks.
+	pub fn stretched(mut self, width: f32) -> Self {
+		self.stretched = Some(width);
+		self
+	}
 }
 
-/// Still faces are the same picture everywhere, so each is drawn once.
-type StillFaces = HashMap<(Face, u32, bool, bool), Arc<RenderImage>>;
+/// The same face is the same picture everywhere, so each is drawn once.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Seen {
+	face: Face,
+	pixels: u32,
+	large: bool,
+	dark: bool,
+}
 
 thread_local! {
-	static STILL: RefCell<StillFaces> = RefCell::default();
+	static STILL: RefCell<HashMap<Seen, Arc<RenderImage>>> = RefCell::default();
+	static ALIVE: RefCell<HashMap<Seen, Rc<Alive>>> = RefCell::default();
 }
 
-/// A bot at work repaints itself a few times per second while it is on screen.
+/// How often a bot that moves changes, per second. Its liquid goes a pixel or two at a time.
+const FRAMES: f32 = 24.;
+
+/// The layers of a bot that moves. Each is only as tall as what is in it, and the window takes the
+/// ones that move from one frame to the next, so nothing is drawn nor rendered again for it.
 struct Alive {
-	since: Instant,
-	image: Option<Arc<RenderImage>>,
-	_ticks: Task<()>,
+	layers: Vec<Layer>,
 }
 
-const FRAME: Duration = Duration::from_millis(33);
+struct Layer {
+	/// The rows it takes, in pixels from the top of the bot.
+	rows: Range<u32>,
+	film: Film,
+}
 
 impl RenderOnce for Bot {
-	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let Self { id, face, size } = self;
-		let large = size > 40.;
-		let alive = (face.mood == BotMood::Working && !cx.reduce_motion()).then(|| {
-			window.use_keyed_state(id, cx, |_, cx| Alive {
-				since: Instant::now(),
-				image: None,
-				_ticks: cx.spawn(async move |alive, cx| {
-					loop {
-						cx.background_executor().timer(FRAME).await;
-						if alive.update(cx, |_, cx| cx.notify()).is_err() {
-							return;
-						}
-					}
-				}),
-			})
-		});
+	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+		let Self {
+			id,
+			face,
+			size,
+			flows,
+			stretched,
+		} = self;
+		let moves = (flows || face.mood == BotMood::Working) && !cx.reduce_motion();
 		let picture = canvas(
 			|_, _, _| (),
 			move |bounds, _, window, cx| {
-				let pixels = (size * window.scale_factor()).round() as u32;
+				let pixels = ((size * window.scale_factor()).round() as u32).max(1);
 				let theme = cx.theme();
-				let image = match alive {
-					Some(alive) => alive.update(cx, |alive, _| {
-						let image = draw(
-							face,
-							pixels,
-							large,
-							Some(alive.since.elapsed()),
-							theme.glass,
-							theme.eye,
-						);
-						if let Some(old) = alive.image.replace(image.clone()) {
-							// An image that was never painted is not in the atlas, and that is fine.
-							window.drop_image(old).ok();
-						}
-						image
-					}),
-					None => STILL.with_borrow_mut(|still| {
-						still
-							.entry((face, pixels, large, theme.is_dark))
-							.or_insert_with(|| {
-								draw(face, pixels, large, None, theme.glass, theme.eye)
-							})
-							.clone()
-					}),
+				let seen = Seen {
+					face,
+					pixels,
+					large: size > 40.,
+					dark: theme.is_dark,
 				};
+				let painter = || Painter::new(seen, theme.glass, theme.eye);
+				if moves {
+					let alive = ALIVE.with_borrow_mut(|alive| {
+						let alive = alive.entry(seen);
+						alive.or_insert_with(|| Rc::new(painter().alive())).clone()
+					});
+					let pixel = bounds.size.height / pixels as f32;
+					for layer in &alive.layers {
+						let rows = &layer.rows;
+						let place = Bounds::from_corners(
+							point(bounds.left(), bounds.top() + pixel * rows.start as f32),
+							point(bounds.right(), bounds.top() + pixel * rows.end as f32),
+						);
+						window.paint_film(place, &layer.film).ok();
+					}
+					return;
+				}
+				let image = STILL.with_borrow_mut(|still| {
+					let still = still.entry(seen);
+					still.or_insert_with(|| painter().still()).clone()
+				});
 				window
 					.paint_image(bounds, bounds, Corners::default(), image, 0, false)
 					.ok();
 			},
 		);
-		div().flex_none().size(px(size)).child(picture.size_full())
+		div()
+			.id(id)
+			.flex_none()
+			.size(px(stretched.unwrap_or(size)))
+			.child(picture.size_full())
 	}
 }
 
@@ -375,156 +406,301 @@ fn blend(color: [f32; 3], under: [f32; 3], share: f32) -> Color {
 const NIGHT: u32 = 0x0b0914;
 const DEPTH: u32 = 0x120a3c;
 
-fn draw(
-	face: Face,
-	pixels: u32,
-	large: bool,
-	time: Option<Duration>,
-	glass: Hsla,
-	eye: Hsla,
-) -> Arc<RenderImage> {
-	let body = body(face.shape);
-	let unit = pixels as f32 / 32.;
-	let base = Transform::from_scale(unit, unit);
-	let color = rgb(face.color.0);
-	let glass = {
-		let Rgba { r, g, b, .. } = glass.into();
-		[r, g, b]
-	};
-	let eye = {
-		let Rgba { r, g, b, .. } = eye.into();
-		[r, g, b]
-	};
-	let level = body.levels[match face.mood {
-		BotMood::Paused => 0,
-		BotMood::Calm | BotMood::Working => 1,
-		BotMood::News => 2,
-	}];
-	let (height, inner) = if large { (1.5, 0.925) } else { (1.3, 0.87) };
-	let seconds = time.map_or(0., |time| time.as_secs_f32());
-	let share = |period: f32| (seconds / period).fract();
+/// Draws a face, or some rows of it.
+struct Painter {
+	seen: Seen,
+	body: Body,
+	glass: [f32; 3],
+	eye: [f32; 3],
+	/// How high the liquid is, and how high its waves.
+	level: f32,
+	wave: f32,
+}
 
-	let mut picture = Pixmap::new(pixels.max(1), pixels.max(1)).expect("a bot has a size");
-	let mut mask = Mask::new(pixels.max(1), pixels.max(1)).expect("a bot has a size");
-	mask.fill_path(&body.outline, FillRule::Winding, true, base);
-	let solid = |color: Color| Paint {
-		shader: Shader::SolidColor(color),
-		..Default::default()
-	};
-	let mut fill = |path: &Path, paint: &Paint, transform: Transform| {
-		picture.fill_path(path, paint, FillRule::Winding, transform, Some(&mask));
-	};
-
-	let everything = PathBuilder::from_rect(Rect::from_xywh(0., 0., 32., 32.).expect("a square"));
-	fill(&everything, &solid(blend(color, glass, 0.62)), base);
-	let (cx, cy) = body.center;
-	let shrunk = base
-		.pre_translate(cx, cy)
-		.pre_scale(inner, inner)
-		.pre_translate(-cx, -cy);
-	fill(&body.outline, &solid(blend(color, glass, 0.2)), shrunk);
-	if large && let Some(slow) = wave(((level - 1.3) * 10.).round() / 10., height, -77.) {
-		let slide = if time.is_some() {
-			-32. + 32. * share(3.7)
-		} else {
-			0.
+impl Painter {
+	fn new(seen: Seen, glass: Hsla, eye: Hsla) -> Self {
+		let channels = |color: Hsla| {
+			let Rgba { r, g, b, .. } = color.into();
+			[r, g, b]
 		};
-		let mut back = blend(color, glass, 1.);
-		back.set_alpha(0.4);
-		fill(&slow, &solid(back), base.pre_translate(slide, 0.));
+		let body = body(seen.face.shape);
+		let level = body.levels[match seen.face.mood {
+			BotMood::Paused => 0,
+			BotMood::Calm | BotMood::Working => 1,
+			BotMood::News => 2,
+		}];
+		Self {
+			seen,
+			body,
+			glass: channels(glass),
+			eye: channels(eye),
+			level,
+			wave: if seen.large { 1.5 } else { 1.3 },
+		}
 	}
-	if let Some(front) = wave(level, height, -64.) {
-		let slide = if time.is_some() {
-			-32. * share(2.4)
+
+	fn look(&self) -> (f32, f32) {
+		let (x, y) = self.seen.face.look;
+		(f32::from(x) / 10., f32::from(y) / 10.)
+	}
+
+	fn still(&self) -> Arc<RenderImage> {
+		let mut sheet = self.sheet(0..self.seen.pixels);
+		self.glass(&mut sheet);
+		if self.seen.large {
+			self.back_wave(&mut sheet, 0.);
+		}
+		self.liquid(&mut sheet, 0.);
+		self.eyes(&mut sheet, self.look());
+		self.shine(&mut sheet);
+		let fade = if self.seen.face.mood == BotMood::Paused {
+			0.6
 		} else {
-			0.
+			1.
+		};
+		picture([sheet.pixmap], fade)
+	}
+
+	fn alive(&self) -> Alive {
+		let all = 0..self.seen.pixels;
+		// The liquid only changes where its waves are. Under them it is always the same.
+		let waves = self.rows(self.level - self.wave, self.level + self.wave);
+		let under = waves.end.min(all.end)..all.end;
+		let mut layers = vec![self.layer(all.clone(), 1., 1, |sheet, _| self.glass(sheet))];
+		if self.seen.large {
+			let rows = self.rows(self.back_level() - self.wave, self.level + self.wave);
+			layers.push(self.layer(rows, 3.7, steps(3.7), |sheet, share| {
+				self.back_wave(sheet, -32. + 32. * share);
+			}));
+		}
+		layers.push(self.layer(waves, 2.4, steps(2.4), |sheet, share| {
+			self.liquid(sheet, -32. * share);
+		}));
+		if !under.is_empty() {
+			layers.push(self.layer(under, 1., 1, |sheet, _| self.liquid(sheet, 0.)));
+		}
+		layers.push(self.moving_eyes());
+		if self.seen.large && self.seen.face.shape == BotShape::Ball {
+			layers.push(self.layer(all, 1., 1, |sheet, _| self.shine(sheet)));
+		}
+		Alive { layers }
+	}
+
+	/// Whole rows of pixels that hold what is between two heights.
+	fn rows(&self, top: f32, bottom: f32) -> Range<u32> {
+		let unit = self.seen.pixels as f32 / 32.;
+		let top = (top * unit).floor().max(1.) as u32 - 1;
+		let bottom = ((bottom * unit).ceil() as u32 + 1).min(self.seen.pixels);
+		top..bottom.max(top + 1)
+	}
+
+	/// A layer with `steps` pictures, each drawn with how far along it is.
+	fn layer(
+		&self,
+		rows: Range<u32>,
+		seconds: f32,
+		steps: usize,
+		draw: impl Fn(&mut Sheet, f32),
+	) -> Layer {
+		let pictures = (0..steps).map(|step| {
+			let mut sheet = self.sheet(rows.clone());
+			draw(&mut sheet, step as f32 / steps as f32);
+			sheet.pixmap
+		});
+		let image = picture(pictures, 1.);
+		Layer {
+			rows,
+			film: Film {
+				image,
+				steps: (0..steps).collect(),
+				period: Duration::from_secs_f32(seconds),
+			},
+		}
+	}
+
+	/// The eyes of a bot at work look around, and rest most of the time.
+	fn moving_eyes(&self) -> Layer {
+		const LOOKS: f32 = 2.8;
+		let (_, y) = self.body.eyes;
+		let rows = self.rows(y - 5.5, y + 5.5);
+		let count = if self.seen.face.mood == BotMood::Working {
+			steps(LOOKS)
+		} else {
+			1
+		};
+		let (mut looks, mut order) = (Vec::new(), Vec::new());
+		for step in 0..count {
+			let look = match count {
+				1 => self.look(),
+				_ => glance(step as f32 / count as f32),
+			};
+			let known = looks.iter().position(|known| *known == look);
+			order.push(known.unwrap_or_else(|| {
+				looks.push(look);
+				looks.len() - 1
+			}));
+		}
+		let pictures = looks.into_iter().map(|look| {
+			let mut sheet = self.sheet(rows.clone());
+			self.eyes(&mut sheet, look);
+			sheet.pixmap
+		});
+		let image = picture(pictures, 1.);
+		Layer {
+			rows,
+			film: Film {
+				image,
+				steps: order.into(),
+				period: Duration::from_secs_f32(LOOKS),
+			},
+		}
+	}
+
+	fn sheet(&self, rows: Range<u32>) -> Sheet {
+		let (width, height) = (self.seen.pixels, rows.len().max(1) as u32);
+		let unit = width as f32 / 32.;
+		let base = Transform::from_translate(0., -(rows.start as f32)).pre_scale(unit, unit);
+		let mut mask = Mask::new(width, height).expect("a bot has a size");
+		mask.fill_path(&self.body.outline, FillRule::Winding, true, base);
+		Sheet {
+			pixmap: Pixmap::new(width, height).expect("a bot has a size"),
+			mask,
+			base,
+		}
+	}
+
+	fn color(&self) -> [f32; 3] {
+		rgb(self.seen.face.color.0)
+	}
+
+	fn glass(&self, sheet: &mut Sheet) {
+		let everything =
+			PathBuilder::from_rect(Rect::from_xywh(0., 0., 32., 32.).expect("a square"));
+		let rim = solid(blend(self.color(), self.glass, 0.62));
+		sheet.fill(&everything, &rim, sheet.base);
+		let inner = if self.seen.large { 0.925 } else { 0.87 };
+		let (x, y) = self.body.center;
+		let shrunk = sheet
+			.base
+			.pre_translate(x, y)
+			.pre_scale(inner, inner)
+			.pre_translate(-x, -y);
+		let inside = solid(blend(self.color(), self.glass, 0.2));
+		sheet.fill(&self.body.outline, &inside, shrunk);
+	}
+
+	fn back_level(&self) -> f32 {
+		((self.level - 1.3) * 10.).round() / 10.
+	}
+
+	fn back_wave(&self, sheet: &mut Sheet, slide: f32) {
+		if let Some(wave) = wave(self.back_level(), self.wave, -77.) {
+			let mut color = blend(self.color(), self.glass, 1.);
+			color.set_alpha(0.4);
+			sheet.fill(&wave, &solid(color), sheet.base.pre_translate(slide, 0.));
+		}
+	}
+
+	fn liquid(&self, sheet: &mut Sheet, slide: f32) {
+		let Some(wave) = wave(self.level, self.wave, -64.) else {
+			return;
 		};
 		let stops = vec![
-			GradientStop::new(0., blend(color, [1.; 3], 0.8)),
-			GradientStop::new(1., blend(color, rgb(DEPTH), 0.8)),
+			GradientStop::new(0., blend(self.color(), [1.; 3], 0.8)),
+			GradientStop::new(1., blend(self.color(), rgb(DEPTH), 0.8)),
 		];
 		let liquid = LinearGradient::new(
-			Point::from_xy(0., level - 2.),
+			Point::from_xy(0., self.level - 2.),
 			Point::from_xy(0., 31.),
 			stops,
 			SpreadMode::Pad,
 			Transform::identity(),
-		)
-		.unwrap_or(Shader::SolidColor(blend(color, glass, 1.)));
-		fill(
-			&front,
-			&Paint {
-				shader: liquid,
-				..Default::default()
-			},
-			base.pre_translate(slide, 0.),
 		);
-	}
-
-	let (x, y) = body.eyes;
-	let closed = face.mood == BotMood::Paused;
-	let (width, tall, top) = if closed {
-		(3.4, 1.5, y + 0.8)
-	} else {
-		(2.8, 6.2, y - 3.1)
-	};
-	let (look_x, look_y) = if time.is_some() {
-		glance(share(2.8))
-	} else {
-		(0., 0.)
-	};
-	let color = if level < y { rgb(NIGHT) } else { eye };
-	for side in [-3.5, 3.5] {
-		let Some(pupil) = rounded_box(
-			x + side - width / 2.,
-			top,
-			width,
-			tall,
-			(tall / 2.).min(1.3),
-		) else {
-			continue;
+		let liquid = Paint {
+			shader: liquid.unwrap_or(Shader::SolidColor(blend(self.color(), self.glass, 1.))),
+			..Default::default()
 		};
-		let turned = base
-			.pre_translate(look_x, look_y)
-			.pre_concat(Transform::from_rotate_at(9., x + side, y));
-		fill(&pupil, &solid(blend(color, color, 1.)), turned);
+		sheet.fill(&wave, &liquid, sheet.base.pre_translate(slide, 0.));
 	}
 
-	if large && face.shape == BotShape::Ball {
+	fn eyes(&self, sheet: &mut Sheet, (look_x, look_y): (f32, f32)) {
+		let (x, y) = self.body.eyes;
+		let (width, tall, top): (f32, f32, f32) = if self.seen.face.mood == BotMood::Paused {
+			(3.4, 1.5, y + 0.8)
+		} else {
+			(2.8, 6.2, y - 3.1)
+		};
+		let color = if self.level < y { rgb(NIGHT) } else { self.eye };
+		for side in [-3.5, 3.5] {
+			let round = (tall / 2.).min(1.3);
+			let Some(pupil) = rounded_box(x + side - width / 2., top, width, tall, round) else {
+				continue;
+			};
+			let turned = sheet
+				.base
+				.pre_translate(look_x, look_y)
+				.pre_concat(Transform::from_rotate_at(9., x + side, y));
+			sheet.fill(&pupil, &solid(blend(color, color, 1.)), turned);
+		}
+	}
+
+	fn shine(&self, sheet: &mut Sheet) {
+		if !self.seen.large || self.seen.face.shape != BotShape::Ball {
+			return;
+		}
 		let mut shine = PathBuilder::new();
 		shine.move_to(7.5, 11.5);
 		shine.quad_to(9.1, 7.8, 12.5, 6.2);
-		let light = Paint {
-			shader: Shader::SolidColor(Color::from_rgba(1., 1., 1., 0.5).expect("a colour")),
-			..Default::default()
-		};
 		let stroke = Stroke {
 			width: 1.1,
 			line_cap: LineCap::Round,
 			..Default::default()
 		};
-		if let Some(shine) = shine.finish() {
-			picture.stroke_path(&shine, &light, &stroke, base, Some(&mask));
+		if let (Some(shine), Some(light)) = (shine.finish(), Color::from_rgba(1., 1., 1., 0.5)) {
+			let Sheet { pixmap, mask, base } = sheet;
+			pixmap.stroke_path(&shine, &solid(light), &stroke, *base, Some(mask));
 		}
 	}
+}
 
-	let fade = if closed { 0.6 } else { 1. };
-	let bytes = picture
-		.pixels()
-		.iter()
-		.flat_map(|pixel| {
+/// Some rows of a face, where only what is inside its shape is drawn.
+struct Sheet {
+	pixmap: Pixmap,
+	mask: Mask,
+	base: Transform,
+}
+
+impl Sheet {
+	fn fill(&mut self, path: &Path, paint: &Paint, transform: Transform) {
+		let Self { pixmap, mask, .. } = self;
+		pixmap.fill_path(path, paint, FillRule::Winding, transform, Some(mask));
+	}
+}
+
+fn steps(seconds: f32) -> usize {
+	(seconds * FRAMES).round() as usize
+}
+
+fn solid(color: Color) -> Paint<'static> {
+	Paint {
+		shader: Shader::SolidColor(color),
+		..Default::default()
+	}
+}
+
+/// What was drawn, as the window takes it.
+fn picture(pictures: impl IntoIterator<Item = Pixmap>, fade: f32) -> Arc<RenderImage> {
+	let frames = pictures.into_iter().map(|picture| {
+		let bytes = picture.pixels().iter().flat_map(|pixel| {
 			let pixel = pixel.demultiply();
-			[
-				pixel.blue(),
-				pixel.green(),
-				pixel.red(),
-				(pixel.alpha() as f32 * fade).round() as u8,
-			]
-		})
-		.collect();
-	let picture =
-		RgbaImage::from_raw(pixels.max(1), pixels.max(1), bytes).expect("as many bytes as pixels");
-	Arc::new(RenderImage::new(smallvec![Frame::new(picture)]))
+			let alpha = (pixel.alpha() as f32 * fade).round() as u8;
+			[pixel.blue(), pixel.green(), pixel.red(), alpha]
+		});
+		let (width, height) = (picture.width(), picture.height());
+		let picture = RgbaImage::from_raw(width, height, bytes.collect());
+		Frame::new(picture.expect("as many bytes as pixels"))
+	});
+	Arc::new(RenderImage::new(frames.collect::<SmallVec<[Frame; 1]>>()))
 }
 
 /// Where the eyes of a bot at work are along one look around.
@@ -545,26 +721,99 @@ fn glance(share: f32) -> (f32, f32) {
 		return REST;
 	};
 	let ((from_at, from), (to_at, to)) = (pair[0], pair[1]);
-	let eased = ease((share - from_at) / (to_at - from_at));
+	let eased = curve([0.6, 0., 0.2, 1.], (share - from_at) / (to_at - from_at));
 	(
 		from.0 + (to.0 - from.0) * eased,
 		from.1 + (to.1 - from.1) * eased,
 	)
 }
 
-/// `cubic-bezier(.6, 0, .2, 1)`.
-fn ease(x: f32) -> f32 {
-	let curve = |a: f32, b: f32, t: f32| {
-		3. * a * t * (1. - t).powi(2) + 3. * b * t * t * (1. - t) + t.powi(3)
-	};
-	let (mut low, mut high) = (0., 1.);
-	for _ in 0..16 {
-		let middle = (low + high) / 2.;
-		if curve(0.6, 0.2, middle) < x {
-			low = middle
-		} else {
-			high = middle
+#[cfg(test)]
+mod tests {
+	use gpui::{rgb as color, white};
+
+	use super::*;
+
+	const SHAPES: [BotShape; 8] = [
+		BotShape::Ball,
+		BotShape::Hexagon,
+		BotShape::Drop,
+		BotShape::Cloud,
+		BotShape::Capsule,
+		BotShape::Peak,
+		BotShape::Box,
+		BotShape::Egg,
+	];
+
+	fn painter(shape: BotShape, mood: BotMood, pixels: u32) -> Painter {
+		let seen = Seen {
+			face: Face {
+				shape,
+				color: BotColor::LAVENDER,
+				mood,
+				look: (0, 0),
+			},
+			pixels,
+			large: pixels > 80,
+			dark: true,
+		};
+		Painter::new(seen, color(0x202024).into(), white())
+	}
+
+	/// What the window shows of some layers at the start of their films, one over another.
+	fn together(alive: &Alive, pixels: u32) -> Vec<[f32; 4]> {
+		let mut shown = vec![[0.; 4]; (pixels * pixels) as usize];
+		for Layer { rows, film } in &alive.layers {
+			let bytes = film.image.as_bytes(film.steps[0]).unwrap();
+			let below = &mut shown[(rows.start * pixels) as usize..];
+			for (pixel, over) in below.iter_mut().zip(bytes.chunks_exact(4)) {
+				let alpha = f32::from(over[3]) / 255.;
+				for channel in 0..3 {
+					let over = f32::from(over[channel]) * alpha;
+					pixel[channel] = over + pixel[channel] * (1. - alpha);
+				}
+				pixel[3] = alpha + pixel[3] * (1. - alpha);
+			}
+		}
+		shown
+	}
+
+	#[test]
+	fn a_bot_starts_to_move_from_the_picture_of_a_still_one() {
+		for pixels in [36, 50, 60, 104, 240] {
+			for shape in SHAPES {
+				let painter = painter(shape, BotMood::Calm, pixels);
+				let still = painter.still();
+				let still = still.as_bytes(0).unwrap().chunks_exact(4);
+				let moving = together(&painter.alive(), pixels);
+				let apart = still.zip(&moving).filter(|(still, moving)| {
+					let alpha = f32::from(still[3]) / 255.;
+					(0..3).any(|channel| {
+						(f32::from(still[channel]) * alpha - moving[channel]).abs() > 20.
+					})
+				});
+				// The back wave starts a whole turn away, and where layers meet an edge is soft twice.
+				let share = apart.count() as f32 / (pixels * pixels) as f32;
+				assert!(share < 0.01, "{shape:?} at {pixels}: {share}");
+			}
 		}
 	}
-	curve(0., 1., (low + high) / 2.)
+
+	#[test]
+	fn what_moves_is_small() {
+		for pixels in [50, 60, 104] {
+			let alive = painter(BotShape::Cloud, BotMood::Working, pixels).alive();
+			let bytes: usize = alive
+				.layers
+				.iter()
+				.map(|layer| {
+					let frames = layer.film.steps.iter().max().unwrap() + 1;
+					let frame = layer.film.image.as_bytes(0).unwrap().len();
+					frames * frame
+				})
+				.sum();
+			let most = pixels as usize * pixels as usize * 4 * 24;
+			assert!(bytes < most, "{pixels}: {bytes} of {most}");
+		}
+	}
 }
