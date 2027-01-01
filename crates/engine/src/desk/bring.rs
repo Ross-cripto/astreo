@@ -5,12 +5,14 @@ use std::{
 	os::unix::fs::DirBuilderExt,
 	path::{Path, PathBuf},
 	process::Command,
+	sync::Arc,
 };
 
 use super::{Halt, shell};
 use crate::{
 	Agent, GitError, Repository, Start, TaskId, WorkCopy,
 	agent::{self, Account},
+	keys::TaskKeys,
 	sandbox::{Enclosure, HostRule, Wall, WallError},
 };
 
@@ -47,6 +49,8 @@ pub(crate) struct Job {
 	pub agent: Agent,
 	pub copy: WorkCopy,
 	pub folders: Folders,
+	/// Those of its project, for its wall.
+	pub keys: Option<Arc<TaskKeys>>,
 }
 
 /// An agent ready to start: what gives its command once the wall is at hand.
@@ -149,6 +153,7 @@ pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 	wall.writable = vec![account.to_owned()];
 	wall.readable = vec![job.folders.shells.clone()];
 	wall.path = agent::person_path();
+	wall.keys = job.keys.clone().map(|keys| keys as _);
 	if let Some((name, email)) = crate::git::identity(&job.copy.root) {
 		wall.environment = [
 			("GIT_AUTHOR_NAME", &name),
@@ -169,12 +174,18 @@ pub(super) fn private_folder(folder: &Path) -> io::Result<()> {
 		.create(folder)
 }
 
+impl Agent {
+	/// What it has to reach to work.
+	pub(crate) fn hosts(self) -> &'static [&'static str] {
+		match self {
+			Agent::Codex => &["chatgpt.com", "api.openai.com", "auth.openai.com"],
+			_ => &["api.anthropic.com", "platform.claude.com"],
+		}
+	}
+}
+
 /// What an agent has to reach to work, and where the libraries of each language come from.
 fn hosts(agent: Agent) -> Vec<HostRule> {
-	let own: &[&str] = match agent {
-		Agent::Codex => &["chatgpt.com", "api.openai.com", "auth.openai.com"],
-		_ => &["api.anthropic.com", "platform.claude.com"],
-	};
 	const LIBRARIES: &[&str] = &[
 		"registry.npmjs.org",
 		"registry.yarnpkg.com",
@@ -193,7 +204,7 @@ fn hosts(agent: Agent) -> Vec<HostRule> {
 		"repo1.maven.org",
 		"plugins.gradle.org",
 	];
-	own.iter()
+	(agent.hosts().iter())
 		.chain(LIBRARIES)
 		.map(|host| host.parse().expect("they are names of hosts"))
 		.collect()

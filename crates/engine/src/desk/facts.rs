@@ -9,6 +9,7 @@ use crate::{
 	agent::Now,
 	audit::{BadHandIn, HandIn, What, handed_in},
 	engine::State,
+	keys,
 	plan::{Plan, PlanRule, PlanState},
 };
 
@@ -31,7 +32,7 @@ impl State {
 	pub(super) fn instructions(&self, task: TaskId, private: &Path) -> String {
 		let plan = self.plan_rule(task).instructions(private);
 		let audit = HandIn::instructions(private);
-		format!("{plan}\n\n{audit}")
+		format!("{plan}\n\n{audit}\n\n{}", keys::INSTRUCTIONS.trim())
 	}
 
 	pub(crate) fn plan_rule(&self, task: TaskId) -> PlanRule {

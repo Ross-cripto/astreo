@@ -31,8 +31,8 @@ use serde::{Deserialize, Serialize};
 use terminals::Held;
 
 use crate::{
-	Agent, Cap, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository,
-	StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
+	Agent, Cap, Changes, Conversation, Entry, GitError, Need, ProjectId, QuestionId, Ready,
+	Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
 		Quota, Session, Spent, Start, Told, Trouble,
@@ -40,6 +40,7 @@ use crate::{
 	audit::What,
 	board::places,
 	engine::State,
+	keys::TaskKeys,
 	sandbox::{Enclosure, WallError},
 };
 
@@ -186,6 +187,8 @@ pub(crate) struct Place {
 	watch: Watch,
 	guard: Guard,
 	handed: HandedIn,
+	/// What its wall gives it while it is up.
+	keys: Option<Arc<TaskKeys>>,
 	desk: Arc<Desk>,
 	pub(crate) kept: Kept,
 	/// What of it is in the database.
@@ -226,6 +229,7 @@ impl Place {
 	fn leave(&mut self) -> impl FnOnce() + Send + use<> {
 		self.rise = 0;
 		self.turn = 0;
+		self.keys = None;
 		self.watch = Watch::Off;
 		self.waiting.clear();
 		let wall = mem::replace(&mut self.wall, Barrier::Down);
@@ -286,6 +290,7 @@ impl State {
 				watch: Watch::Off,
 				guard: Guard::default(),
 				handed: HandedIn::default(),
+				keys: None,
 				desk: Arc::new(desk),
 				saved: kept.clone(),
 				kept,
@@ -524,6 +529,7 @@ impl State {
 		let had_terminals = !place.terminals.is_empty();
 		let ending = place.leave();
 		self.places.end(ending);
+		self.forget_asked_keys(task);
 		if had_terminals {
 			self.tell_terminals(task);
 		}
@@ -720,10 +726,15 @@ impl State {
 			self.change_task(task, |task| task.branch = Some(branch));
 		}
 		self.watch(task);
+		let keys = Arc::new(self.task_keys(task, agent));
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.keys = Some(keys.clone());
+		}
 		let job = Job {
 			agent,
 			copy,
 			folders,
+			keys: Some(keys),
 		};
 		let Some(raise) = self.places.tools.as_ref().map(|tools| tools.raise) else {
 			return;
@@ -744,6 +755,7 @@ impl State {
 		match raised {
 			Ok(wall) => {
 				place.wall = Barrier::Up(Arc::new(wall));
+				self.renew_keys(task);
 				self.bring_agent(task);
 				self.run_terminals(task);
 				self.give_wall(task);
@@ -784,6 +796,7 @@ impl State {
 			agent: known.agent,
 			copy: copy.clone(),
 			folders: Folders::new(tools.data.clone(), task),
+			keys: None,
 		};
 		let (bring, turn, agent) = (tools.bring, place.turn, known.agent);
 		let wall = Arc::downgrade(wall);
@@ -918,6 +931,46 @@ impl State {
 			let harness = project.and_then(|project| self.harness(project).ok());
 			place.guard.change(|rules| rules.harness = harness);
 		}
+	}
+
+	/// The keys of a project are others: for its tasks with a wall, from now on.
+	pub(crate) fn give_keys(&mut self, project: ProjectId) {
+		let of_it = |task: &&TaskId| {
+			self.data
+				.world
+				.task(**task)
+				.is_some_and(|it| it.project == project)
+		};
+		let tasks: Vec<_> = self.places.of.keys().filter(of_it).copied().collect();
+		for task in tasks {
+			if let Some(keys) = self
+				.places
+				.of
+				.get(&task)
+				.and_then(|place| place.keys.clone())
+			{
+				keys.set(self.keys_of(task));
+				self.renew_keys(task);
+			}
+		}
+	}
+
+	/// Makes the wall of a task take the keys that there are now. What changes while it goes up would be
+	/// missed otherwise.
+	fn renew_keys(&self, task: TaskId) {
+		let Some(Barrier::Up(wall)) = self.places.of.get(&task).map(|place| &place.wall) else {
+			return;
+		};
+		let wall = Arc::downgrade(wall);
+		self.work(
+			"renew keys",
+			move || wall.upgrade().map_or(Ok(()), |wall| wall.renew_keys()),
+			|state, renewed| {
+				if let Err(error) = renewed {
+					state.tell(Update::Failed(StoreError::from(error).into()));
+				}
+			},
+		);
 	}
 
 	fn heard(&mut self, task: TaskId, turn: u64, live: Live) {

@@ -585,7 +585,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		folder: folder.into(),
 		boxed: true,
 		mode: Mode::Free,
-		instructions: None,
+		instructions: Some("Be kind".into()),
 		judge: None,
 		model: None,
 		effort: None,
@@ -839,7 +839,10 @@ fn a_judge_answers_before_the_person() {
 		}
 	);
 	assert!(steered[0].to_string().contains("not rm -rf build"));
-	let asked = &trial.received("session/new")[0]["params"]["_meta"]["claudeCode"]["options"];
+	let asked = &trial.received("session/new")[0]["params"];
+	assert_eq!(asked["systemPrompt"]["content"][0]["text"], "Be kind");
+	let asked = &asked["_meta"];
+	let asked = &asked["claudeCode"]["options"];
 	assert_eq!(asked["settings"]["permissions"]["ask"][0], "Bash");
 	// Nothing that the project says for Claude runs something else in its place.
 	let variables = &asked["settings"]["env"];

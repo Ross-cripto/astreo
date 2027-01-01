@@ -8,6 +8,7 @@ mod browse;
 mod english;
 mod harness;
 mod home;
+mod keys;
 mod notices;
 mod plan;
 mod project_code;
@@ -31,6 +32,7 @@ pub use browse::DrawnCode;
 pub use english::in_english;
 pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
 pub use home::{ADDED, available, empty_project, first_day, lost, others_added};
+pub use keys::keys;
 pub use notices::inbox;
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
@@ -45,7 +47,6 @@ use std::{
 	sync::Arc,
 	time::{Duration, SystemTime},
 };
-pub use web::{flights, payment, pointed, web, web_at, web_over_another};
 
 use usage::{accounts, usage};
 
@@ -56,6 +57,7 @@ use crate::{
 };
 
 pub use usage::{all_at_work, nothing_spent};
+pub use web::{flights, payment, pointed, web, web_at, web_over_another};
 pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 /// The task open in most screens.
 pub const PDF: TaskId = TaskId(1);
@@ -94,6 +96,7 @@ pub fn data(now: SystemTime) -> Data {
 		files: reach::files(),
 		at_hand: HashMap::from([(PDF, Arc::new(reach::at_hand()))]),
 		webs: HashMap::new(),
+		keys: keys(now),
 	};
 	board::add(&mut data, now);
 	data

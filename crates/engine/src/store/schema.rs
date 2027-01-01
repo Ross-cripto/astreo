@@ -171,6 +171,18 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		agent TEXT PRIMARY KEY,
 		content TEXT NOT NULL
 	) WITHOUT ROWID;",
+	// What each key is for. Its value is in the storage of the system and never here. It does not go
+	// with its project by itself: first its value has to be deleted.
+	"CREATE TABLE keys (
+		id TEXT PRIMARY KEY NOT NULL,
+		project INTEGER NOT NULL,
+		name TEXT NOT NULL,
+		hosts TEXT NOT NULL,
+		seed BLOB NOT NULL,
+		version INTEGER NOT NULL,
+		used INTEGER,
+		removed INTEGER NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

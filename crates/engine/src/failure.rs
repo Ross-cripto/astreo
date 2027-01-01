@@ -1,5 +1,6 @@
 use crate::{
-	ComputerFailure, HarnessFailure, PhotoFailure, ProjectFailure, StoreError, reach::CopyFailure,
+	ComputerFailure, HarnessFailure, KeyFailure, PhotoFailure, ProjectFailure, StoreError,
+	reach::CopyFailure,
 };
 
 /// Something that was asked for, or that the engine does by itself, did not work. The window says
@@ -12,6 +13,7 @@ pub enum Failure {
 	Computer(ComputerFailure),
 	Harness(HarnessFailure),
 	Photo(PhotoFailure),
+	Key(KeyFailure),
 }
 
 impl From<StoreError> for Failure {

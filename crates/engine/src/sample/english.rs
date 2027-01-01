@@ -10,7 +10,7 @@ use crate::{
 	limits::Name,
 };
 
-const WORDS: [(&str, &str); 101] = [
+const WORDS: [(&str, &str); 108] = [
 	("recetario", "recipes"),
 	("tienda", "shop"),
 	("agenda", "calendar"),
@@ -196,6 +196,13 @@ const WORDS: [(&str, &str); 101] = [
 		"El fallo de la librería del correo",
 		"The email library’s bug",
 	),
+	("STRIPE_CLAVE", "STRIPE_KEY"),
+	("CORREO_CLAVE", "MAIL_KEY"),
+	("MAPAS_CLAVE", "MAPS_KEY"),
+	("BIZUM_CLAVE", "BIZUM_KEY"),
+	("FOTOS_CLAVE", "PHOTOS_KEY"),
+	("DATOS_CLAVE", "DATA_KEY"),
+	("CALENDARIO_CLAVE", "CALENDAR_KEY"),
 ];
 
 pub fn in_english(mut data: Data) -> Data {
@@ -226,6 +233,12 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 		change(&mut bot.name);
 		change(&mut bot.purpose);
 		change(&mut bot.last);
+	}
+	for key in &mut data.keys.keys {
+		change(&mut key.name);
+	}
+	for asked in &mut data.keys.asked {
+		change(&mut asked.name);
 	}
 	for guardrail in data.harnesses.own.values_mut().flatten().flatten() {
 		if let Name::Own(name) = &mut guardrail.name {

@@ -9,8 +9,9 @@ use std::{
 
 use astreo_engine::{
 	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
-	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, Place, Project, ProjectId,
-	Pull, Review, Settings, Task, TaskId, Update, Usage, Welcome, World, Writer,
+	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Place,
+	Project, ProjectId, Pull, Review, Settings, Task, TaskId, Update, Usage, Welcome, World,
+	Writer,
 	bots::{BotCommand, Face, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
@@ -65,6 +66,8 @@ pub struct AppState {
 	/// What interrupts the person now.
 	pub inbox: Arc<Inbox>,
 	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
+	/// Those of every project, without what they say.
+	pub keys: Arc<Keys>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -216,6 +219,8 @@ pub enum Changed {
 	Harness,
 	/// What has been spent, or how an account is.
 	Usage,
+	/// The keys of some project, or what a task asks for.
+	Keys,
 	/// A newer version is in place.
 	Release,
 	/// The person went somewhere else.
@@ -307,6 +312,7 @@ impl AppState {
 			harnesses: Arc::default(),
 			inbox: Arc::default(),
 			harness_talks: HashMap::new(),
+			keys: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -442,6 +448,10 @@ impl AppState {
 			Update::Accounts(accounts) => {
 				self.accounts = accounts;
 				cx.emit(Changed::Usage);
+			}
+			Update::Keys(keys) => {
+				self.keys = keys;
+				cx.emit(Changed::Keys);
 			}
 			Update::Release(version) => {
 				self.release = Some(version);
@@ -887,7 +897,10 @@ impl AppState {
 
 	/// Brings back what was just closed or taken out.
 	pub fn undo_close(&mut self, cx: &mut Context<Self>) {
-		if self.closed.take().is_some() {
+		let in_keys = self.layer == Some(Layer::Settings(SettingsPage::Secrets));
+		if in_keys && self.keys.removed.is_some() {
+			self.send(Command::Key(KeyCommand::UndoRemove));
+		} else if self.closed.take().is_some() {
 			self.send(Command::UndoClose);
 			cx.emit(Changed::World);
 		} else if self.removed.take().is_some() {

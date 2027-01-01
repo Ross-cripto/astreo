@@ -347,7 +347,11 @@ impl State {
 			.map(|known| known.path.clone())
 	}
 
-	fn change_tasks_page(&mut self, project: ProjectId, change: impl FnOnce(&mut TasksPage)) {
+	pub(crate) fn change_tasks_page(
+		&mut self,
+		project: ProjectId,
+		change: impl FnOnce(&mut TasksPage),
+	) {
 		if self.data.world.project(project).is_none() {
 			return;
 		}

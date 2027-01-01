@@ -20,6 +20,7 @@ use crate::{
 	computer::Looks,
 	desk::Places,
 	harnesses::Harnesses,
+	keys::{KeyCommand, KeyState, Keys},
 	limits::{Area, GuardrailId, Proposal, Scope},
 	notices::{Inbox, NoticeCommand, Ringer},
 	project::{Closing, Pages, Period, Summary, TasksPage},
@@ -194,6 +195,7 @@ pub enum Command {
 	},
 	Terminal(TaskId, TerminalCommand),
 	Notice(NoticeCommand),
+	Key(KeyCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -241,6 +243,8 @@ pub enum Update {
 	Release(Arc<str>),
 	/// What interrupts the person now.
 	Inbox(Arc<Inbox>),
+	/// The keys of the projects, without what they say.
+	Keys(Arc<Keys>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -283,6 +287,7 @@ impl Engine {
 	) -> (Self, Receiver<Update>) {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
+		let keys = KeyState::new(store.is_some());
 		let state = State {
 			data,
 			store,
@@ -303,6 +308,7 @@ impl Engine {
 			pulls: Pulls::default(),
 			ringer: Ringer::default(),
 			accounts: Accounts::default(),
+			keys,
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -377,6 +383,7 @@ pub struct Data {
 	pub harnesses: Harnesses,
 	/// The conversations where the harness of each project is made.
 	pub harness_talks: HashMap<ProjectId, Arc<Conversation>>,
+	pub keys: Keys,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -402,6 +409,7 @@ pub(crate) struct State {
 	pub(crate) pulls: Pulls,
 	pub(crate) ringer: Ringer,
 	pub(crate) accounts: Accounts,
+	pub(crate) keys: KeyState,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -448,6 +456,10 @@ impl State {
 			self.load_board();
 			self.tell_drafts();
 			self.load_pulls();
+			self.load_keys();
+		}
+		if self.data.keys != Keys::default() {
+			self.tell_keys();
 		}
 		self.start_bots();
 		// It is let go at the end, after the database.
@@ -605,6 +617,7 @@ impl State {
 			Command::WatchReleases(releases) => self.watch_releases(releases),
 			Command::Terminal(task, command) => self.terminal_command(task, command),
 			Command::Notice(command) => self.notice_command(command),
+			Command::Key(command) => self.key_command(command),
 		}
 	}
 
