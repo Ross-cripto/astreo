@@ -175,6 +175,12 @@ impl Starter {
 		});
 	}
 
+	/// After choosing something, what follows is writing.
+	fn write_on(&self, window: &mut Window, cx: &mut Context<Self>) {
+		self.field.focus_handle(cx).focus(window, cx);
+		cx.notify();
+	}
+
 	/// The agent and the model the task would start with, or `None` when there is no agent.
 	fn agent(&self, cx: &App) -> Option<(Agent, Option<astreo_engine::agent::Model>)> {
 		let state = self.state.read(cx);
@@ -254,8 +260,12 @@ impl Starter {
 		let this = cx.weak_entity();
 		let items = world.projects.iter().map(|project| {
 			let (id, this) = (project.id, this.clone());
-			let item = menu_item(project.name.clone(), move |_, cx| {
-				this.update(cx, |this, cx| this.choose_project(id, cx)).ok();
+			let item = menu_item(project.name.clone(), move |window, cx| {
+				this.update(cx, |this, cx| {
+					this.choose_project(id, cx);
+					this.write_on(window, cx);
+				})
+				.ok();
 			})
 			.start(tile(look::tile(project.look), 16.))
 			.chosen(id == chosen.id);
@@ -296,10 +306,10 @@ impl Starter {
 			.map(|(its, its_model, name)| {
 				let this = this.clone();
 				let chosen = its == agent && its_model == model.as_ref().map(|m| m.id.clone());
-				menu_item(name, move |_, cx| {
+				menu_item(name, move |window, cx| {
 					this.update(cx, |this, cx| {
 						(this.agent, this.model) = (Some(its), its_model.clone());
-						cx.notify();
+						this.write_on(window, cx);
 					})
 					.ok();
 				})
@@ -394,10 +404,10 @@ impl Starter {
 		let this = cx.weak_entity();
 		let item = |name: &str, start: Start| {
 			let this = this.clone();
-			menu_item(name.to_owned(), move |_, cx| {
+			menu_item(name.to_owned(), move |window, cx| {
 				this.update(cx, |this, cx| {
 					this.base = start;
-					cx.notify();
+					this.write_on(window, cx);
 				})
 				.ok();
 			})

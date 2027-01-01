@@ -893,6 +893,8 @@ fn is_working(task: &Task) -> bool {
 /// What a task needs or is doing, in a few words. A finished one says nothing.
 pub fn task_note(state: &TaskState, cx: &App) -> Option<String> {
 	let note = match state {
+		// Starting, or writing what it is about to say, has nothing to tell.
+		TaskState::Working { doing } if doing.is_empty() => text::working(cx),
 		TaskState::Working { doing } => return Some(doing.clone()),
 		TaskState::Waiting(Need::Answer) => text::needs_answer(cx),
 		TaskState::Waiting(Need::Plan) => text::needs_plan(cx),

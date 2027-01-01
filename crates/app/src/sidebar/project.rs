@@ -85,7 +85,8 @@ impl Sidebar {
 				.weight(400.)
 				.text_color(theme.text_3)
 		};
-		let boxed = (project.origin == Origin::Others).then(|| {
+		// Both do not fit, and without its folder there is nothing in the box.
+		let boxed = (project.origin == Origin::Others && !project.missing).then(|| {
 			quiet()
 				.child(icon(IconName::Box).size(12.))
 				.child(text::boxed(cx))
@@ -170,7 +171,11 @@ impl Sidebar {
 			})
 			.on_mouse_down(
 				MouseButton::Right,
-				cx.listener(move |this, _, window, cx| this.open_menu(id, window, cx)),
+				cx.listener(move |this, _, window, cx| {
+					// The list would take the keyboard from the menu.
+					window.prevent_default();
+					this.open_menu(id, window, cx);
+				}),
 			)
 			.child(
 				self.stop(("project", id.0 as u64), project.name.clone(), look, cx)
