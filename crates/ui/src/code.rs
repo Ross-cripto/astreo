@@ -100,6 +100,9 @@ pub struct CodeLine {
 	text: SharedString,
 	tokens: Arc<[(Range<usize>, Token)]>,
 	words: Arc<[Range<usize>]>,
+	found: Arc<[(Range<usize>, bool)]>,
+	/// How deep a line without code is.
+	depth: usize,
 	change: LineChange,
 	lit: bool,
 	height: f32,
@@ -115,6 +118,8 @@ pub fn code_line(
 		text: text.into(),
 		tokens: tokens.into(),
 		words: Arc::default(),
+		found: Arc::default(),
+		depth: 0,
 		change: LineChange::default(),
 		lit: false,
 		height: 21.,
@@ -125,6 +130,18 @@ impl CodeLine {
 	/// What happened to the line, and which of its words are the change.
 	pub fn change(mut self, change: LineChange, words: impl Into<Arc<[Range<usize>]>>) -> Self {
 		(self.change, self.words) = (change, words.into());
+		self
+	}
+
+	/// The spaces a line without code would start with, so the guides of its block go on.
+	pub fn depth(mut self, depth: usize) -> Self {
+		self.depth = depth;
+		self
+	}
+
+	/// What is being searched for in the line, and whether each is the one the person is at.
+	pub fn found(mut self, found: impl Into<Arc<[(Range<usize>, bool)]>>) -> Self {
+		self.found = found.into();
 		self
 	}
 
@@ -168,23 +185,37 @@ impl RenderOnce for CodeLine {
 		} else {
 			(ground, gutter, number)
 		};
-		let (text, tokens, words, guide) = (self.text, self.tokens, self.words, theme.line_1);
+		let (text, tokens, guide) = (self.text, self.tokens, theme.line_1);
+		let depth = self.depth;
+		let searched = |here: bool| theme.warn.opacity(if here { 0.5 } else { 0.22 });
+		let marked: Vec<_> = self
+			.words
+			.iter()
+			.map(|word| (word.clone(), mark))
+			.chain(
+				self.found
+					.iter()
+					.map(|(word, here)| (word.clone(), searched(*here))),
+			)
+			.collect();
 		let height = px(self.height);
 		let code = canvas(
 			move |bounds, window, _| {
 				let runs = runs(&text, &tokens, theme);
-				let indent = text.len() - text.trim_start_matches(' ').len();
-				(
-					window.text_system().shape_line(text, SIZE, &runs, None),
-					indent,
-					window.text_left(bounds),
-				)
+				let indent = (text.len() - text.trim_start_matches(' ').len()).max(depth);
+				let shape = |text, runs: &[TextRun]| {
+					window.text_system().shape_line(text, SIZE, runs, None)
+				};
+				let column = shape(" ".into(), &self::runs(" ", &[], theme)).width;
+				(shape(text, &runs), column, indent, window.text_left(bounds))
 			},
-			move |bounds, (line, indent, left): (ShapedLine, usize, Pixels), window, cx| {
+			move |bounds,
+			      (line, column, indent, left): (ShapedLine, Pixels, usize, Pixels),
+			      window,
+			      cx| {
 				let origin = point(left, bounds.origin.y);
 				let scale = window.scale_factor();
 				if indent > 1 {
-					let column = line.x_for_index(1);
 					let end = column * indent as f32 - px(3.);
 					let guides = (0..)
 						.map(|step| column * (2 * step) as f32)
@@ -199,7 +230,7 @@ impl RenderOnce for CodeLine {
 				}
 				let whole = |metric: Pixels| (metric * scale).round() / scale;
 				let (ascent, descent) = (whole(line.ascent), whole(line.descent));
-				for word in words.iter() {
+				for (word, mark) in marked {
 					let (start, end) = (line.x_for_index(word.start), line.x_for_index(word.end));
 					let spare = (height - ascent - descent) / 2.;
 					let top = (spare * scale).floor() / scale - px(2.);
