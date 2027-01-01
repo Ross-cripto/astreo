@@ -505,6 +505,11 @@ impl Arrangement {
 		self.width == width && self.look.fits(look)
 	}
 
+	/// The colour does not move anything, so an arrangement serves for every one.
+	pub fn recolor(&mut self, look: &Look) {
+		self.look.color = look.color;
+	}
+
 	pub fn look(&self) -> &Look {
 		&self.look
 	}
