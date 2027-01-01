@@ -8,6 +8,7 @@
 
 mod home;
 mod terminals;
+mod usage;
 
 use std::{cell::Cell, sync::Arc, time::SystemTime};
 
@@ -68,6 +69,7 @@ pub fn all() -> Vec<Board> {
 		backgrounds(),
 		settings(),
 		terminals::boards(),
+		usage::boards(),
 		welcome(),
 	]
 	.into_iter()

@@ -386,6 +386,7 @@ fn settings_of(page: SettingsPage, state: &Entity<AppState>, cx: &App) -> Vec<Sh
 		SettingsPage::Notices => notices::settings(state, cx),
 		SettingsPage::Keys => keys::settings(cx),
 		SettingsPage::Computer => computer::settings(state, cx),
+		SettingsPage::Limits => limits::settings(state, cx),
 		_ => Vec::new(),
 	}
 }

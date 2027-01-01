@@ -1,14 +1,15 @@
 //! What is in the way of the agent of a task, in a line over the writer.
 
 use astreo_engine::{
-	Agent, Command, Desk, TaskId, WriterState,
+	Agent, Cap, Command, Desk, Halt, TaskId, WriterState,
 	agent::{Now, Trouble},
 };
 use astreo_ui::{ActiveTheme, IconName, TextExt, button, card, icon};
 use gpui::{App, Div, Entity, div, prelude::*, px};
 
 use crate::{
-	AppState, look,
+	AppState, Layer, look,
+	state::SettingsPage,
 	text::{
 		board::waits_for_place,
 		halt::{self as text, Said},
@@ -49,7 +50,11 @@ pub fn row(
 		detail,
 		again,
 	} = match (&desk.halt, &desk.now) {
-		(Some(halt), _) => text::say_halt(halt, name, cx),
+		(Some(Halt::Cap(cap)), _) => {
+			let state = state.read(cx);
+			text::say_cap(cap, name, state.settings.caps.goes_on, state.now, cx)
+		}
+		(Some(halt), _) => text::say_halt(halt, name, state.read(cx).now, cx),
 		(None, Now::Idle { trouble: Some(it) } | Now::Gone { trouble: Some(it) }) => {
 			text::say_trouble(it, name, state.read(cx).now, cx)
 		}
@@ -80,6 +85,16 @@ pub fn row(
 		_ if is_signed_out => (detail, again, Command::SignIn(agent)),
 		_ => (detail, again, Command::Retry(task)),
 	};
+	// Until it renews only the limit can be changed.
+	let by_limit = matches!(
+		&desk.halt,
+		Some(Halt::Cap(Cap::Account { used_up: false, .. }))
+	) && state.read(cx).is_stopped(agent);
+	let again = if by_limit {
+		Some(text::see_limits(cx))
+	} else {
+		again
+	};
 	let state = state.clone();
 	Some(
 		card(cx)
@@ -102,7 +117,15 @@ pub fn row(
 			.children(again.map(|again| {
 				button("again", again)
 					.height(28.)
-					.on_click(move |_, _, cx| state.read(cx).send(command.clone()))
+					.on_click(move |_, _, cx| {
+						state.update(cx, |state, cx| {
+							if by_limit {
+								state.show_layer(Some(Layer::Settings(SettingsPage::Limits)), cx);
+							} else {
+								state.send(command.clone());
+							}
+						});
+					})
 			})),
 	)
 }

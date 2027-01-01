@@ -90,6 +90,7 @@ IconName, ICONS, {
 	Panel => "icons/panel.svg",
 	PanelOpen => "icons/panel-open.svg",
 	Panes => "icons/panes.svg",
+	Pause => "icons/pause.svg",
 	Pencil => "icons/pencil.svg",
 	Person => "icons/person.svg",
 	Phone => "icons/phone.svg",

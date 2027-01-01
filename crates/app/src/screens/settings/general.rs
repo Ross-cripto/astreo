@@ -475,7 +475,7 @@ fn model_name(role: &Work, models: &[ModelChoice]) -> String {
 }
 
 /// «max» as «Max».
-fn capitalised(name: &str) -> String {
+pub(super) fn capitalised(name: &str) -> String {
 	let mut letters = name.chars();
 	letters
 		.next()
