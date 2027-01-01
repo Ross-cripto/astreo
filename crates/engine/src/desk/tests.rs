@@ -27,6 +27,10 @@ use crate::{
 	sandbox::{Enclosure, WallError},
 };
 
+/// It is seen from inside, so that it can't be written is for the wall and not for the folder not
+/// being there: in Linux each wall has a `/tmp` of its own.
+const OUTSIDE: &str = "bin/outside";
+
 /// It answers each message with the text of it, after writing it in a file of the copy. It leaves
 /// what it was asked at its side, which is the folder the account of a real agent would be in.
 const AGENT: &str = r#"
@@ -56,7 +60,7 @@ fn bring_fake(job: &Job) -> Result<Brought, Halt> {
 	wall.readable = vec![data.join("bin")];
 	wall.environment.extend([
 		("ACCOUNT".into(), account.into()),
-		("OUTSIDE".into(), data.join("outside").into()),
+		("OUTSIDE".into(), data.join(OUTSIDE).into()),
 	]);
 	let wall = Enclosure::raise(wall).map_err(Halt::Wall)?;
 	let command = wall
@@ -244,7 +248,7 @@ fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
 	trial.until_state(&REVIEW);
 	let task = trial.task();
 	assert_eq!(trial.said(), ["> imprime las recetas", "closed"]);
-	assert!(!trial.data().join("outside").exists());
+	assert!(!trial.data().join(OUTSIDE).exists());
 
 	let known = trial.seen.world.task(task).unwrap();
 	assert_eq!(known.branch.as_deref(), Some("imprimir"));
