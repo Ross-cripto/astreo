@@ -177,7 +177,7 @@ impl Connection {
 	fn close(&self) {
 		end(&self.client, Shutdown::Both);
 		if let Some(server) = &self.server {
-			end(&server, Shutdown::Both);
+			end(server, Shutdown::Both);
 		}
 	}
 }
@@ -464,12 +464,12 @@ fn exchange(
 				})
 				.is_err()
 				{
-					end(&server, Shutdown::Both);
+					end(server, Shutdown::Both);
 				}
 				sent.store(true, Ordering::Relaxed);
 			});
 		if sending.is_err() {
-			end(&server, Shutdown::Both);
+			end(server, Shutdown::Both);
 		}
 		let (mut from, mut to) = (
 			Patient {
@@ -479,10 +479,10 @@ fn exchange(
 			client,
 		);
 		if io::copy(&mut from, &mut to).is_err() {
-			end(&server, Shutdown::Both);
-			end(&client, Shutdown::Both);
+			end(server, Shutdown::Both);
+			end(client, Shutdown::Both);
 		}
-		end(&client, Shutdown::Write);
+		end(client, Shutdown::Write);
 		answered.store(true, Ordering::Relaxed);
 	});
 }
@@ -490,7 +490,7 @@ fn exchange(
 fn send_all(mut client: Patient, server: &TcpStream) -> io::Result<()> {
 	let mut to = server;
 	io::copy(&mut client, &mut to)?;
-	end(&server, Shutdown::Write);
+	end(server, Shutdown::Write);
 	Ok(())
 }
 
@@ -717,7 +717,7 @@ fn answer_no(mut client: &TcpStream, no: &No) {
 		)
 		.as_bytes(),
 	);
-	end(&client, Shutdown::Write);
+	end(client, Shutdown::Write);
 	// Closing with something unread would cut the answer before it is read.
 	let _ = client.set_read_timeout(Some(Duration::from_secs(1)));
 	let _ = io::copy(&mut client.take(LONGEST_HEAD as u64), &mut io::sink());

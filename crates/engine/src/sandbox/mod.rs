@@ -87,7 +87,7 @@ impl Wall {
 }
 
 /// Why there is no wall. Nothing has started.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WallError {
 	/// The program of the system that puts it up isn't here: `bwrap` has to be installed.
 	ToolMissing(&'static str),
@@ -107,12 +107,12 @@ pub enum WallError {
 	UnknownRepository,
 	/// There is no such program among what the wall opens.
 	NoProgram(PathBuf),
-	Io(io::Error),
+	Io(io::ErrorKind),
 }
 
 impl From<io::Error> for WallError {
 	fn from(error: io::Error) -> Self {
-		Self::Io(error)
+		Self::Io(error.kind())
 	}
 }
 
