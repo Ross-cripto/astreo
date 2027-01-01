@@ -11,6 +11,7 @@ pub mod code;
 pub mod common;
 pub mod failure;
 pub mod halt;
+pub mod harness;
 pub mod project;
 pub mod pull_request;
 pub mod sidebar;

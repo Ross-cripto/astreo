@@ -9,8 +9,9 @@
 use std::{cell::Cell, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	AgentRequest, Command, Data, Desk, ProjectId, Pull, Update,
+	AgentRequest, BotState, Command, Data, Desk, ProjectId, Pull, Update,
 	agent::{Doing, Now, Trouble},
+	limits::{Area, GuardrailId},
 	sample,
 };
 use astreo_ui::{Appearance, ShownHint};
@@ -21,7 +22,10 @@ use crate::{
 	Changed, Screen, Workspace,
 	screens::{
 		bots::market::MarketScreen,
-		project::code::{CodeScreen, FileView},
+		project::{
+			code::{CodeScreen, FileView},
+			harness::{HarnessScreen, Page},
+		},
 	},
 	state::{MarketPage, ProjectPage, Side},
 };
@@ -55,6 +59,7 @@ pub fn all() -> Vec<Board> {
 		board_screens(),
 		project(),
 		code(),
+		harness(),
 	]
 	.into_iter()
 	.flatten()
@@ -333,6 +338,60 @@ fn open_code(
 	// The window hears that it is in another screen first.
 	window.defer(cx, move |window, cx| {
 		then(&workspace.read(cx).screen(here).unwrap(), window, cx);
+	});
+}
+
+fn harness() -> Vec<Board> {
+	vec![
+		board("Harness", |workspace, _, cx| {
+			open_harness(workspace, Page::Front, cx);
+			ayudante_says(workspace, "¿Pongo 13 como mínimo?", BotState::Waiting, cx);
+		}),
+		board("HarnessTodos", |workspace, _, cx| {
+			open_harness(workspace, Page::All, cx);
+			ayudante_says(workspace, "¿Pongo 13 como mínimo?", BotState::Waiting, cx);
+		}),
+		board("HarnessRegla", |workspace, _, cx| {
+			let page = Page::Kind {
+				area: Area::Interface,
+				from: Some(GuardrailId("colors".into())),
+			};
+			open_harness(workspace, page, cx);
+			ayudante_says(workspace, "Puesto, 13 como mínimo", BotState::Calm, cx);
+			let state = workspace.read(cx).state().clone();
+			state.update(cx, |state, cx| {
+				let harnesses = sample::harnesses_after(state.now);
+				state.apply(Update::Harnesses(Arc::new(harnesses)), cx);
+				let talk = Arc::new(sample::harness_talk_after());
+				state.apply(Update::HarnessTalk(sample::RECETARIO, talk), cx);
+			});
+		}),
+	]
+}
+
+fn open_harness(workspace: &Entity<Workspace>, page: Page, cx: &mut App) {
+	let screen = Screen::Project(sample::RECETARIO, ProjectPage::Harness);
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| state.open(screen, cx));
+	// The screen is made once the workspace hears that the person went there.
+	let workspace = workspace.clone();
+	cx.defer(move |cx| {
+		if let Some(view) = workspace.read(cx).screen::<HarnessScreen>(screen) {
+			view.update(cx, |view, cx| view.go(page, cx));
+		}
+	});
+}
+
+/// The last words of Ayudante, the first of the bots.
+fn ayudante_says(workspace: &Entity<Workspace>, last: &str, bot_state: BotState, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		let mut world = (*state.world).clone();
+		let mut ayudante = (*world.bots[0]).clone();
+		(ayudante.state, ayudante.last) = (bot_state, last.into());
+		ayudante.changed_at = state.now;
+		world.bots[0] = ayudante.into();
+		state.apply(Update::World(Arc::new(world)), cx);
 	});
 }
 

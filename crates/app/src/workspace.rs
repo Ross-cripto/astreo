@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
-	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, Render, StyleRefinement,
-	Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black,
-	div, point, prelude::*, px, size,
+	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke,
+	Modifiers, Render, StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds,
+	WindowDecorations, WindowOptions, black, div, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
 	screens::{
 		self,
 		bots::sidebar::BotsSidebar,
-		project::{code::CodeScreen, tasks::ProjectTasksScreen},
+		project::{code::CodeScreen, harness::HarnessScreen, tasks::ProjectTasksScreen},
 		task::TaskScreen,
 	},
 	sidebar::Sidebar,
@@ -32,7 +32,7 @@ pub struct Workspace {
 	screens: HashMap<Screen, AnyView>,
 	layer: Option<OpenLayer>,
 	focus: FocusHandle,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 4],
 }
 
 struct OpenLayer {
@@ -63,6 +63,12 @@ impl Workspace {
 				if window.is_window_active() {
 					this.state.read(cx).send(Command::CheckFolders);
 				}
+			}),
+			// What had the keyboard is gone, like a row that led somewhere else. Without this no key
+			// would do anything until the next click.
+			cx.on_focus_lost(window, |this, window, cx| {
+				let near = window.focus_lost_restore_target(cx);
+				near.unwrap_or(this.focus.clone()).focus(window, cx);
 			}),
 		];
 		astreo_ui::system_appearance_changed(window, cx);
@@ -118,11 +124,31 @@ impl Workspace {
 			Screen::Project(_, ProjectPage::Code) => self
 				.screen::<CodeScreen>(screen)
 				.map(|code| code.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Harness) => self
+				.screen::<HarnessScreen>(screen)
+				.and_then(|harness| harness.read(cx).writer(cx)),
 			_ => None,
 		};
 		if self.layer.is_none() {
 			writes.unwrap_or(self.focus.clone()).focus(window, cx);
 		}
+	}
+
+	/// Tab goes around what can be pressed, unless what has the keyboard keeps that key for itself.
+	fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+		let Keystroke { key, modifiers, .. } = &event.keystroke;
+		if key != "tab" || self.layer.is_some() {
+			return;
+		}
+		if *modifiers == Modifiers::shift() {
+			window.focus_prev(cx);
+		} else if !modifiers.modified() {
+			window.focus_next(cx);
+		} else {
+			return;
+		}
+		// Or the field that had the keyboard would write it.
+		cx.stop_propagation();
 	}
 
 	fn change_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -246,6 +272,7 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
 				this.toggle_layer(Layer::Settings(SettingsPage::default()), cx);
 			}))
+			.on_key_down(cx.listener(Self::key_down))
 			.children(sidebar)
 			.child(
 				div()

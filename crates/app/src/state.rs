@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId, Pull,
-	Settings, Task, TaskId, Update, World,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, Harnesses,
+	ProjectId, Pull, Settings, Task, TaskId, Update, World,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 };
@@ -32,6 +32,8 @@ pub struct AppState {
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
 	pub board: Arc<Board>,
+	pub harnesses: Arc<Harnesses>,
+	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -135,6 +137,8 @@ pub enum Changed {
 	Settings,
 	Agents,
 	Board,
+	/// The guardrails of some project, or the conversation where they are made.
+	Harness,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -179,6 +183,8 @@ impl AppState {
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
+			harnesses: Arc::default(),
+			harness_talks: HashMap::new(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -239,6 +245,14 @@ impl AppState {
 				self.board = board;
 				cx.emit(Changed::Board);
 			}
+			Update::Harnesses(harnesses) => {
+				self.harnesses = harnesses;
+				cx.emit(Changed::Harness);
+			}
+			Update::HarnessTalk(project, talk) => {
+				self.harness_talks.insert(project, talk);
+				cx.emit(Changed::Harness);
+			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
 				cx.emit(Changed::Failure);
@@ -294,6 +308,11 @@ impl AppState {
 	pub fn close_code(&mut self, of: CodeOf) {
 		self.code.remove(&of);
 		self.send(Command::Code(of, CodeCommand::Close));
+	}
+
+	/// Where the harness of a project is made by talking, once Ayudante has that conversation.
+	pub fn harness_talk(&self, project: ProjectId) -> Option<Arc<Conversation>> {
+		self.harness_talks.get(&project).cloned()
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
