@@ -10,7 +10,11 @@ use gpui::{
 };
 
 use super::changes::ChangesView;
-use crate::{AppState, Changed, text::task as text};
+use crate::{
+	AppState, Changed,
+	marks::{self, Mark},
+	text::task as text,
+};
 
 /// What the panel can show. Each has its own file beside this one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,8 +206,10 @@ impl Render for Panel {
 			PanelView::Changes => Some(self.changes.clone()),
 			_ => None,
 		};
+		let mark = (self.view == PanelView::Changes).then(|| marks::mark(Mark::Changes, 0, cx));
 		pane(false, cx)
 			.size_full()
+			.children(mark.flatten())
 			.child(bar)
 			.child(div().flex_1().min_h_0().children(view))
 	}

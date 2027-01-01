@@ -22,6 +22,7 @@ use crate::{
 };
 
 use chat::Chat;
+pub use panel::PanelView;
 use panel::{Panel, PanelEvent};
 
 pub struct TaskScreen {

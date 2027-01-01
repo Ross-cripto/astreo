@@ -84,6 +84,11 @@ fn welcome() -> Vec<Board> {
 				welcome.show_devices(true, window, cx);
 			});
 		}),
+		board("Tour", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show(Welcome::Tour, window, cx);
+			});
+		}),
 	]
 }
 

@@ -34,6 +34,9 @@ use crate::{
 
 /// The task open in most screens.
 pub const PDF: TaskId = TaskId(1);
+pub const RECETARIO: ProjectId = ProjectId(1);
+pub const AYUDANTE: BotId = BotId(1);
+pub const VIGIA: BotId = BotId(3);
 
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;

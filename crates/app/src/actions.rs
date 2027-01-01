@@ -16,6 +16,9 @@ actions!(
 		PreviousFile,
 		MarkRead,
 		Continue,
+		GoForward,
+		GoBack,
+		Skip,
 		UndoClose,
 		Quit,
 	]
@@ -25,6 +28,8 @@ actions!(
 pub const CHANGES: &str = "Changes";
 /// The first time.
 pub const WELCOME: &str = "Welcome";
+/// The walk at the end of it.
+pub const TOUR: &str = "Tour";
 /// What is over the screen.
 pub const LAYER: &str = "Layer";
 
@@ -41,6 +46,9 @@ pub fn init(cx: &mut App) {
 		key("k", PreviousFile, Some(CHANGES), cx),
 		key("v", MarkRead, Some(CHANGES), cx),
 		key("enter", Continue, Some(WELCOME), cx),
+		key("right", GoForward, Some(TOUR), cx),
+		key("left", GoBack, Some(TOUR), cx),
+		key("escape", Skip, Some(TOUR), cx),
 		key("secondary-c", markdown_keys::Copy, Some(MARKDOWN), cx),
 		key("secondary-a", markdown_keys::SelectAll, Some(MARKDOWN), cx),
 		key("right", markdown_keys::NextLink, Some(MARKDOWN), cx),

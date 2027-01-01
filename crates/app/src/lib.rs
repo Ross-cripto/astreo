@@ -9,6 +9,7 @@ mod blocked;
 pub mod boards;
 mod chrome;
 mod look;
+mod marks;
 mod screens;
 mod sidebar;
 mod state;

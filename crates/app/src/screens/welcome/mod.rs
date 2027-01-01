@@ -8,12 +8,16 @@ use gpui::{
 
 use crate::{
 	AppState, Changed, Screen,
-	actions::{Continue, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose, WELCOME},
+	actions::{
+		Continue, GoBack, GoForward, NewTask, OpenSettings, Search, Skip, TOUR, ToggleSidebar,
+		UndoClose, WELCOME,
+	},
 	chrome::{is_drawing, title_bar, window_buttons},
 };
 use intro::{Begin, Intro};
 use own_agents::Permission;
 use steps::Place;
+use tour::{Seen, Tour};
 
 mod constellation;
 #[cfg(feature = "sample")]
@@ -22,6 +26,7 @@ mod intro;
 mod motion;
 mod own_agents;
 mod steps;
+mod tour;
 mod writers;
 
 pub struct WelcomeScreen {
@@ -42,6 +47,7 @@ enum Page {
 	OwnAgents(Permission),
 	#[cfg(feature = "sample")]
 	Devices(Entity<devices::Devices>, #[expect(dead_code)] Subscription),
+	Tour(Entity<Tour>, #[expect(dead_code)] Subscription),
 }
 
 impl WelcomeScreen {
@@ -93,7 +99,12 @@ impl WelcomeScreen {
 				Page::Writers
 			}
 			Welcome::OwnAgents => Page::OwnAgents(Permission::default()),
-			Welcome::Tour | Welcome::Done => {
+			Welcome::Tour => {
+				let tour = cx.new(|cx| Tour::new(&self.state, window, cx));
+				let seen = cx.subscribe(&tour, |this, _, _: &Seen, cx| this.leave(cx));
+				Page::Tour(tour, seen)
+			}
+			Welcome::Done => {
 				self.leave(cx);
 				return;
 			}
@@ -125,6 +136,7 @@ impl WelcomeScreen {
 			Page::Writers | Page::OwnAgents(_) => Welcome::Tour,
 			#[cfg(feature = "sample")]
 			Page::Devices(..) => Welcome::Tour,
+			Page::Tour(..) => Welcome::Done,
 		};
 		let state = self.state.read(cx);
 		state.change_settings(|settings| settings.welcome = next);
@@ -132,6 +144,8 @@ impl WelcomeScreen {
 	}
 
 	fn leave(&mut self, cx: &mut Context<Self>) {
+		// The tour has a whole app behind, and this view stays for a while after nobody sees it.
+		self.page = Page::Writers;
 		self.state.update(cx, |state, cx| {
 			state.change_settings(|settings| settings.welcome = Welcome::Done);
 			state.open(Screen::Home, cx);
@@ -166,6 +180,7 @@ impl WelcomeScreen {
 			Page::Devices(devices, _) if devices.read(cx).any() => self.go_on(window, cx),
 			#[cfg(feature = "sample")]
 			Page::Devices(..) => {}
+			Page::Tour(tour, _) => tour.update(cx, |tour, cx| tour.next(cx)),
 		}
 	}
 
@@ -205,9 +220,14 @@ impl Render for WelcomeScreen {
 			}
 			#[cfg(feature = "sample")]
 			Page::Devices(devices, _) => devices.clone().into_any_element(),
+			Page::Tour(tour, _) => tour.clone().into_any_element(),
+		};
+		let place = match self.page {
+			Page::Tour(..) => format!("{WELCOME} {TOUR}"),
+			_ => WELCOME.into(),
 		};
 		div()
-			.key_context(WELCOME)
+			.key_context(place.as_str())
 			.track_focus(&self.focus)
 			.size_full()
 			.relative()
@@ -219,6 +239,17 @@ impl Render for WelcomeScreen {
 					cx.propagate();
 				}
 			}))
+			.on_action(cx.listener(|this, _: &GoForward, _, cx| {
+				if let Page::Tour(tour, _) = &this.page {
+					tour.update(cx, |tour, cx| tour.next(cx));
+				}
+			}))
+			.on_action(cx.listener(|this, _: &GoBack, _, cx| {
+				if let Page::Tour(tour, _) = &this.page {
+					tour.update(cx, |tour, cx| tour.back(cx));
+				}
+			}))
+			.on_action(cx.listener(|this, _: &Skip, _, cx| this.leave(cx)))
 			// The rest of the app is not there yet.
 			.on_action(|_: &NewTask, _, _| {})
 			.on_action(|_: &Search, _, _| {})

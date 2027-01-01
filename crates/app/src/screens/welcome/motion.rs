@@ -26,22 +26,31 @@ impl Clock {
 
 /// Fast at first and soft at the end: how everything arrives in these screens.
 pub fn arrive(share: f32) -> f32 {
+	curve([0.16, 1., 0.3, 1.], share)
+}
+
+/// A little slower at the end, as things appear.
+pub fn soften(share: f32) -> f32 {
+	curve([0., 0., 0.58, 1.], share)
+}
+
+/// What CSS calls `cubic-bezier`.
+fn curve([x1, y1, x2, y2]: [f32; 4], share: f32) -> f32 {
 	let share = share.clamp(0., 1.);
-	// The curve that CSS calls cubic-bezier(.16, 1, .3, 1).
-	let across = |t: f32| {
+	let along = |one: f32, two: f32, t: f32| {
 		let left = 1. - t;
-		3. * left * left * t * 0.16 + 3. * left * t * t * 0.3 + t * t * t
+		3. * left * left * t * one + 3. * left * t * t * two + t * t * t
 	};
 	let (mut low, mut high) = (0., 1.);
 	for _ in 0..20 {
 		let middle = (low + high) / 2.;
-		if across(middle) < share {
+		if along(x1, x2, middle) < share {
 			low = middle;
 		} else {
 			high = middle;
 		}
 	}
-	1. - (1. - low).powi(3)
+	along(y1, y2, low)
 }
 
 /// A number that goes softly to where it is sent.
@@ -92,6 +101,7 @@ mod tests {
 		assert_eq!(arrive(0.), 0.);
 		assert!(arrive(0.3) > 0.8);
 		assert!((arrive(1.) - 1.).abs() < 1e-4);
+		assert!((soften(0.5) - 0.685).abs() < 2e-3, "as browsers do");
 		let mut glide = Glide::new(1., 0.2);
 		assert!(!glide.moves(0.));
 		glide.go(2., 1.);

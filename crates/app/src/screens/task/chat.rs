@@ -22,6 +22,7 @@ use gpui::{
 use super::{branch_name, changes::answers};
 use crate::{
 	AppState, Changed, look,
+	marks::{self, Mark},
 	text::{common, task as text},
 };
 
@@ -439,7 +440,8 @@ impl Chat {
 					.hint(HintSide::Above, HintAlign::Right)
 					.on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
 			);
-		self.column(div().child(writer)).pt(px(26.)).pb(px(14.))
+		let writer = div().child(writer).children(marks::mark(Mark::Composer, 0, cx));
+		self.column(writer).pt(px(26.)).pb(px(14.))
 	}
 
 	/// Where the open question is in the conversation, on a scale at the right.
@@ -490,7 +492,7 @@ fn place_in(list: &ListState, index: usize) -> f32 {
 
 impl Render for Chat {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		pane(true, cx)
+		pane(!marks::is_touring(cx), cx)
 			.size_full()
 			.child(
 				list(

@@ -43,4 +43,24 @@ texts! {
 	seen_agents(count: usize, one: &str, other: &str) = "I have seen {count}, from {one} and {other}" / "He visto {count}, de {one} y {other}";
 	brought(count: usize) = "All {count} are here" / "Ya están aquí los {count}";
 	no = "No" / "No";
+
+	tour = "A walk through Astreo" / "Un paseo por Astreo";
+	tour_step(at: usize, of: usize) = "Step {at} of {of}" / "Paso {at} de {of}";
+	skip = "Skip" / "Saltar";
+	back = "Back" / "Atrás";
+	next = "Next" / "Siguiente";
+	your_tasks = "Your tasks, by project" / "Tus tareas, por proyecto";
+	amber_ones = "In amber, the ones waiting for you." / "En ámbar, las que te esperan.";
+	ask_here = "This is where you ask" / "Aquí pides";
+	own_copy = "Each task works on its own copy." / "Cada tarea trabaja en su copia.";
+	read_changes = "Here you read what changed" / "Aquí lees lo que cambió";
+	answer_line = "Click a line and answer on it." / "Toca una línea y contesta encima.";
+	audit = "The audit sums it up" / "La auditoría lo resume";
+	unchecked_first = "At the top, what is left to check." / "Arriba, lo que falta por comprobar.";
+	bots_watch = "Bots keep watch for you" / "Los bots vigilan por ti";
+	they_write = "If something happens, they write to you." / "Si pasa algo, te escriben.";
+	guardrails = "What can’t happen" / "Lo que no puede pasar";
+	nobody_skips = "No agent gets past it." / "Ningún agente se lo salta.";
+	i_stay_here = "And this is where I stay" / "Y aquí me quedo yo";
+	ask_me = "Ask me anything." / "Pregúntame lo que sea.";
 }
