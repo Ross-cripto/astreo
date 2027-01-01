@@ -5,6 +5,7 @@
 //! once they are sent. Nothing here knows about the window, so the same engine can work behind a
 //! window, a phone or a test.
 
+pub mod agent;
 mod changes;
 mod code;
 mod conversation;
