@@ -60,7 +60,11 @@ type Side<'a> = HashMap<i64, &'a str>;
 
 impl Note {
 	/// A note about some rows of a file. There is none without a line of code in them.
-	pub fn new(file: &FileChange, rows: impl IntoIterator<Item = usize>, text: String) -> Option<Self> {
+	pub fn new(
+		file: &FileChange,
+		rows: impl IntoIterator<Item = usize>,
+		text: String,
+	) -> Option<Self> {
 		let lines: Vec<NoteLine> = rows
 			.into_iter()
 			.filter_map(|row| match file.rows.get(row)? {
@@ -94,7 +98,10 @@ impl Note {
 	pub fn span(&self) -> (u32, u32) {
 		let gone = self.standing != Standing::Here;
 		// A removed line is counted in another file, so it only says where a note is by itself.
-		let removed = !self.lines.iter().any(|line| !line.removed && (gone || line.here));
+		let removed = !self
+			.lines
+			.iter()
+			.any(|line| !line.removed && (gone || line.here));
 		let numbers = self
 			.lines
 			.iter()
@@ -223,13 +230,15 @@ impl Note {
 			return;
 		};
 		let mark = |from: i64, step: i64| {
-			(1..=AROUND as i64).map(|away| away * step).find_map(|away| {
-				let code = side.get(&(from + away)).filter(|code| tells(code))?;
-				Some(Mark {
-					away,
-					code: (*code).to_owned(),
+			(1..=AROUND as i64)
+				.map(|away| away * step)
+				.find_map(|away| {
+					let code = side.get(&(from + away)).filter(|code| tells(code))?;
+					Some(Mark {
+						away,
+						code: (*code).to_owned(),
+					})
 				})
-			})
 		};
 		(self.above, self.below) = (mark(first, -1), mark(last, 1));
 	}
@@ -265,11 +274,7 @@ fn find(wanted: &[(i64, String)], marks: &[(i64, &str)], side: &Side) -> Vec<(i6
 			.is_some_and(|there| *there == code.trim_end())
 	};
 	let told = wanted.iter().filter(|(_, code)| tells(code)).count();
-	let clues = || {
-		wanted
-			.iter()
-			.filter(|(_, code)| told == 0 || tells(code))
-	};
+	let clues = || wanted.iter().filter(|(_, code)| told == 0 || tells(code));
 	// All of it can have moved as far as any line that says the same.
 	let mut moves: Vec<i64> = side
 		.iter()

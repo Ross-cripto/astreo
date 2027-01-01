@@ -52,7 +52,11 @@ pub(super) fn message(notes: &[Arc<Note>]) -> String {
 			.collect();
 		let code = code.join("\n");
 		let fence = "`".repeat(longest_run(&code, '`').max(2) + 1);
-		let language = if removed { "diff" } else { extension(&note.path) };
+		let language = if removed {
+			"diff"
+		} else {
+			extension(&note.path)
+		};
 		let path = note.path.replace(char::is_control, "\u{fffd}");
 		let text = note.text.trim();
 		write!(

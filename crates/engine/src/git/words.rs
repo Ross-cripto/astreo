@@ -61,7 +61,7 @@ fn is_space(token: &str) -> bool {
 }
 
 /// Which removed line became which added line, in the order both are written.
-fn pairs(removed: &[&str], added: &[&str]) -> Vec<(usize, usize)> {
+pub(crate) fn pairs(removed: &[&str], added: &[&str]) -> Vec<(usize, usize)> {
 	let (rows, columns) = (removed.len(), added.len());
 	if rows * columns == 0 || rows * columns > MOST_PAIRS {
 		return Vec::new();

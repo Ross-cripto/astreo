@@ -307,7 +307,10 @@ impl State {
 				continue;
 			};
 			let changes = data.changes.get(&task.id);
-			let plan = data.reviews.get(&task.id).and_then(|review| review.plan.as_ref());
+			let plan = data
+				.reviews
+				.get(&task.id)
+				.and_then(|review| review.plan.as_ref());
 			let working = matches!(task.state, TaskState::Working { .. });
 			let known = read.get(&task.id).is_some_and(|read| {
 				Arc::ptr_eq(&read.conversation, conversation)

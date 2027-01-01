@@ -13,9 +13,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::{Ids, Settings, StoreError};
-use crate::{
-	Bot, BotId, Conversation, Project, ProjectId, Task, TaskId, World, desk::Kept,
-};
+use crate::{Bot, BotId, Conversation, Project, ProjectId, Task, TaskId, World, desk::Kept};
 
 fn to_json(value: &impl Serialize) -> String {
 	serde_json::to_string(value)

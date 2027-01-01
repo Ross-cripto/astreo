@@ -8,8 +8,8 @@ use std::{
 
 use crate::{
 	Agent, Asked, Board, BotId, BotState, BotTask, Card, Changed, Changes, ClosedTask, CodeText,
-	Context, Conversation, Data, Entry, Fate, FileChange, PlanStep, ProjectId, Question, QuestionId, SideBySide, Span, Step, Task, TaskId, TaskState, Token,
-	Work, World,
+	Context, Conversation, Data, Entry, Fate, FileChange, PlanStep, ProjectId, Question,
+	QuestionId, SideBySide, Span, Step, Task, TaskId, TaskState, Token, Work, World,
 	plan::{Delicate, Reason},
 };
 

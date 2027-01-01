@@ -133,7 +133,10 @@ fn a_note_keeps_the_lines_that_are_left() {
 
 #[test]
 fn a_note_says_when_its_lines_are_gone_and_comes_back_with_them() {
-	let gone = after(note(1..2), " import { Foto } from './Foto';\n return hojas;");
+	let gone = after(
+		note(1..2),
+		" import { Foto } from './Foto';\n return hojas;",
+	);
 	assert_eq!((gone.standing, gone.span()), (Standing::Gone, (2, 2)));
 	assert_eq!(after(gone, STEPS).standing, Standing::Here);
 	let mut other = note(1..2);
@@ -186,7 +189,10 @@ fn a_note_follows_its_file_to_another_name() {
 	};
 	let mut note = note(1..2);
 	note.follow(&changes(file));
-	assert_eq!((note.standing, note.path.as_str()), (Standing::Here, "b.ts"));
+	assert_eq!(
+		(note.standing, note.path.as_str()),
+		(Standing::Here, "b.ts")
+	);
 }
 
 #[test]
@@ -307,23 +313,28 @@ impl Open {
 
 	/// The last message of the conversation, as the person reads it and as its agent does.
 	fn sent(&self) -> (Sent, String) {
-		let mut review = Arc::default();
-		self.until(|update| match update {
-			Update::Review(_, new) => {
-				review = new;
-				None
+		let (mut review, mut last) = (Arc::<Review>::default(), None);
+		self.until(|update| {
+			match update {
+				Update::Review(_, new) => review = new,
+				Update::Conversation(_, conversation) => {
+					last = conversation.entries.last().cloned()
+				}
+				_ => return None,
 			}
-			Update::Conversation(_, conversation) => match &**conversation.entries.last()? {
+			match &**last.as_ref()? {
 				Entry::Person { text } => Some((review.sent.get(text)?.clone(), text.clone())),
 				_ => None,
-			},
-			_ => None,
+			}
 		})
 	}
 
 	fn state(&self, wanted: impl Fn(&Task) -> bool) {
 		self.until(|update| match update {
-			Update::World(world) => world.task(self.task).is_some_and(|task| wanted(task)).then_some(()),
+			Update::World(world) => world
+				.task(self.task)
+				.is_some_and(|task| wanted(task))
+				.then_some(()),
 			_ => None,
 		});
 	}
@@ -366,7 +377,10 @@ fn notes_wait_together_and_are_sent_once() {
 		state.set_changes(task, Arc::new(changes(file("a.ts", &rows))));
 	});
 	let review = open.told(|review| review.notes.len() == 1);
-	assert_eq!((review.notes[0].id, review.notes[0].span()), (first, (2, 4)));
+	assert_eq!(
+		(review.notes[0].id, review.notes[0].span()),
+		(first, (2, 4))
+	);
 	open.review(ReviewCommand::RemoveNote(first));
 	open.again();
 	open.told(|review| review.notes.is_empty());
@@ -392,7 +406,9 @@ fn what_happened_is_kept_without_what_it_made_old() {
 		assert_eq!(paths, [&edited("b.ts"), &edited("a.ts")]);
 		state.say(task, "ok".into());
 	});
-	open.until(|update| matches!(update, Update::Conversation(_, c) if !c.entries.is_empty()).then_some(()));
+	open.until(|update| {
+		matches!(update, Update::Conversation(_, c) if !c.entries.is_empty()).then_some(())
+	});
 }
 
 #[test]
@@ -444,5 +460,25 @@ fn the_ticks_are_there_to_start_looking_again() {
 		assert_eq!(state.ticks(task), Ticks::from([("a.ts".into(), 1)]));
 		state.say(task, "ok".into());
 	});
-	open.until(|update| matches!(update, Update::Conversation(_, c) if !c.entries.is_empty()).then_some(()));
+	open.until(|update| {
+		matches!(update, Update::Conversation(_, c) if !c.entries.is_empty()).then_some(())
+	});
+}
+
+#[test]
+fn a_changed_line_goes_beside_what_it_is_now() {
+	let changed = file(
+		"src/Steps.tsx",
+		"-function steps(list) {\n+const PER_SHEET = 12;\n+\n+function steps(list, from = 1) {\n \n~4\n-one\n-two\n+three",
+	);
+	let columns = [
+		(None, Some(1)),
+		(None, Some(2)),
+		(Some(0), Some(3)),
+		(Some(4), Some(4)),
+		(Some(5), Some(5)),
+		(Some(6), Some(8)),
+		(Some(7), None),
+	];
+	assert_eq!(changed.columns(), columns);
 }

@@ -10,8 +10,8 @@ use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
 	Agent, AgentRequest, Agents, Board, BoardCommand, BoardData, BotId, Changes, Conversation,
-	Desk, Entry, Failure, Need, ProjectId, QuestionId, Review, ReviewCommand, ReviewData,
-	Settings, StoreError, Task, TaskId, TaskState, World,
+	Desk, Entry, Failure, Need, ProjectId, QuestionId, Review, ReviewCommand, ReviewData, Settings,
+	StoreError, Task, TaskId, TaskState, World,
 	agent::Mode,
 	board::BoardState,
 	desk::Places,

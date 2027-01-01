@@ -9,6 +9,7 @@
 //! [`State::add_fact`]: crate::engine::State::add_fact
 //! [`State::set_plan`]: crate::engine::State::set_plan
 
+mod columns;
 mod message;
 mod note;
 mod records;
@@ -20,6 +21,7 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
+pub use columns::Columns;
 pub use note::{Note, NoteLine, Standing};
 
 use crate::{

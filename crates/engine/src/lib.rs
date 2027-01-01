@@ -50,7 +50,7 @@ pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use ids::{BotId, NoteId, ProjectId, QuestionId, TaskId};
 pub use review::{
-	Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
+	Columns, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;

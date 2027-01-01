@@ -147,7 +147,11 @@ impl State {
 				Some((Sent::Approved, message))
 			}),
 			ReviewCommand::LeavePlan { version } => {
-				let plan = self.data.reviews.get(&task).and_then(|review| review.plan.clone());
+				let plan = self
+					.data
+					.reviews
+					.get(&task)
+					.and_then(|review| review.plan.clone());
 				if let Some(mut plan) = plan
 					&& Arc::make_mut(&mut plan).leave(version).is_ok()
 				{
@@ -173,8 +177,7 @@ impl State {
 
 	/// Ticks a file as read in who looks at its copy, which tells it with the next changes.
 	pub(crate) fn tick(&self, task: TaskId, path: &str, read: bool) {
-		if let (Some(watching), Some(changes)) =
-			(self.watching(task), self.data.changes.get(&task))
+		if let (Some(watching), Some(changes)) = (self.watching(task), self.data.changes.get(&task))
 			&& let Some(file) = changes.files.iter().find(|file| file.path == path)
 		{
 			watching.tick(file, read);
@@ -194,11 +197,16 @@ impl State {
 			audit,
 			plan: data.plan.clone(),
 			sent: data.sent.clone(),
-			copy: self.watching(task).and(self.copy_folder(task)).map(Arc::from),
+			copy: self
+				.watching(task)
+				.and(self.copy_folder(task))
+				.map(Arc::from),
 		};
 		self.tell(Update::Review(task, Arc::new(review)));
 		if let Some(conversation) = self.data.conversations.get_mut(&task)
-			&& conversation.ready.is_some_and(|ready| ready.unchecked != unchecked)
+			&& conversation
+				.ready
+				.is_some_and(|ready| ready.unchecked != unchecked)
 		{
 			if let Some(ready) = &mut Arc::make_mut(conversation).ready {
 				ready.unchecked = unchecked;
@@ -226,10 +234,13 @@ impl State {
 			return facts;
 		};
 		if facts.asked.is_empty() {
-			let asked = conversation.entries.iter().find_map(|entry| match &**entry {
-				Entry::Person { text } => Some(text.clone()),
-				_ => None,
-			});
+			let asked = conversation
+				.entries
+				.iter()
+				.find_map(|entry| match &**entry {
+					Entry::Person { text } => Some(text.clone()),
+					_ => None,
+				});
 			facts.asked = asked.unwrap_or_default();
 		}
 		if facts.worked == 0 {
@@ -284,8 +295,7 @@ impl State {
 	}
 
 	fn open_fold(&self, task: TaskId, path: &str, line: u32) {
-		let (Some(watching), Some(changes)) =
-			(self.watching(task), self.data.changes.get(&task))
+		let (Some(watching), Some(changes)) = (self.watching(task), self.data.changes.get(&task))
 		else {
 			return;
 		};
@@ -305,8 +315,7 @@ impl State {
 
 	/// Brings the lines of a note out of the fold that hides them.
 	fn uncover(&self, task: TaskId, note: &Note) {
-		if let (Some(watching), Some(changes)) =
-			(self.watching(task), self.data.changes.get(&task))
+		if let (Some(watching), Some(changes)) = (self.watching(task), self.data.changes.get(&task))
 			&& let Some(file) = changes.files.iter().find(|file| file.path == note.path)
 			&& let Some(fold) = note.fold(file)
 		{
@@ -368,7 +377,9 @@ impl State {
 		for note in &pending {
 			match kept.iter().find(|kept| kept.id == note.id) {
 				Some(note) => self.keep(task, |store| records::save_note(store.db(), task, note)),
-				None => self.keep(task, |store| records::remove_note(store.db(), task, note.id)),
+				None => self.keep(task, |store| {
+					records::remove_note(store.db(), task, note.id)
+				}),
 			}
 		}
 		let sent = pending.iter().map(|note| message::sent(note)).collect();
@@ -397,11 +408,7 @@ impl State {
 	}
 
 	/// Changes the plan with what the person decided, and tells the agent.
-	fn decide(
-		&mut self,
-		task: TaskId,
-		decision: impl FnOnce(&mut Plan) -> Option<(Sent, String)>,
-	) {
+	fn decide(&mut self, task: TaskId, decision: impl FnOnce(&mut Plan) -> Option<(Sent, String)>) {
 		let plan = self
 			.data
 			.reviews
