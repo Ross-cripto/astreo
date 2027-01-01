@@ -109,7 +109,11 @@ fn open_engine() -> Result<Started, StoreError> {
 	#[cfg(feature = "sample")]
 	if sampled() {
 		let data = astreo_engine::sample::data(std::time::SystemTime::now());
-		return Ok(Engine::start(data));
+		let (engine, updates) = Engine::start(data);
+		let pause = std::time::Duration::from_millis(700);
+		let (mind, _) = astreo_engine::bots::Scripted::new(astreo_engine::sample::lines(), pause);
+		engine.set_mind(std::sync::Arc::new(mind));
+		return Ok((engine, updates));
 	}
 	let path = astreo_engine::default_database().ok_or(StoreError::Other {
 		detail: "HOME".into(),

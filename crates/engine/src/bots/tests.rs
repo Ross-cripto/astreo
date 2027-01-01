@@ -1,0 +1,711 @@
+use std::{
+	path::PathBuf,
+	sync::Arc,
+	time::{Duration, SystemTime},
+};
+
+use async_channel::Receiver;
+
+use super::*;
+use crate::{Bot, BotState, Command, Data, Engine, LineId, Project, ProjectId, Update};
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// An engine, and the last it told of each thing.
+struct Open {
+	engine: Engine,
+	updates: Receiver<Update>,
+	world: Arc<crate::World>,
+	insides: std::collections::HashMap<BotId, Arc<Inside>>,
+	talks: std::collections::HashMap<BotId, Arc<Talk>>,
+	memory: Arc<Memory>,
+}
+
+impl Open {
+	fn new((engine, updates): (Engine, Receiver<Update>)) -> Self {
+		Self {
+			engine,
+			updates,
+			world: Arc::default(),
+			insides: Default::default(),
+			talks: Default::default(),
+			memory: Arc::default(),
+		}
+	}
+
+	/// One with a bot, the first there is.
+	fn with_helper() -> Self {
+		let mut open = Self::new(Engine::start(Data::default()));
+		open.send(helper());
+		open.until(|open| open.world.bots.len() == 1);
+		open
+	}
+
+	fn send(&self, command: BotCommand) {
+		self.engine.send(Command::Bot(command));
+	}
+
+	fn mind(&self, lines: impl IntoIterator<Item = Vec<Heard>>) -> Receiver<Turn> {
+		let (mind, turns) = Scripted::new(lines, Duration::ZERO);
+		self.engine.set_mind(Arc::new(mind));
+		turns
+	}
+
+	fn until(&mut self, seen: impl Fn(&Self) -> bool) {
+		let limit = SystemTime::now() + Duration::from_secs(5);
+		while !seen(self) {
+			assert!(SystemTime::now() < limit, "it never happened");
+			match self.updates.try_recv() {
+				Ok(Update::World(world)) => self.world = world,
+				Ok(Update::Bot(bot, inside)) => drop(self.insides.insert(bot, inside)),
+				Ok(Update::Talk(bot, talk)) => drop(self.talks.insert(bot, talk)),
+				Ok(Update::Memory(memory)) => self.memory = memory,
+				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
+				Ok(Update::Started(task)) => panic!("the person was taken to {task:?}"),
+				Ok(_) => {}
+				Err(_) => std::thread::sleep(Duration::from_millis(1)),
+			}
+		}
+	}
+
+	/// Waits for the engine to have done all it was asked.
+	fn settle(&mut self) {
+		let (done, heard) = std::sync::mpsc::channel();
+		let apply = crate::engine::Message::Apply(Box::new(move |_| done.send(()).unwrap()));
+		self.engine.inbox.try_send(apply).unwrap();
+		heard.recv_timeout(Duration::from_secs(5)).unwrap();
+		let mut left = self.updates.len();
+		while left > 0 {
+			let before = self.updates.len();
+			self.until(|open| open.updates.len() < before);
+			left = left.saturating_sub(before - self.updates.len());
+		}
+	}
+
+	fn bot(&self, bot: BotId) -> &Bot {
+		self.world.bot(bot).unwrap()
+	}
+
+	fn pieces(&self, bot: BotId) -> Vec<Arc<Piece>> {
+		match self.talks.get(&bot).and_then(|talk| talk.said.last()) {
+			Some(said) => match &said.what {
+				What::Bot { pieces } => pieces.clone(),
+				What::Person { .. } => Vec::new(),
+			},
+			None => Vec::new(),
+		}
+	}
+
+	fn close(self) {
+		drop(self.engine);
+		// The channel closes once the database is free.
+		while self.updates.recv_blocking().is_ok() {}
+	}
+}
+
+const HELPER: BotId = BotId(1);
+
+fn helper() -> BotCommand {
+	BotCommand::Helper {
+		name: "Ayudante".into(),
+		purpose: "Lo que le pidas".into(),
+		hello: "¿Por dónde empezamos?".into(),
+	}
+}
+
+fn text(text: &str) -> Heard {
+	Heard::Text(text.into())
+}
+
+fn say(text: &str) -> BotCommand {
+	BotCommand::Say {
+		bot: HELPER,
+		text: text.into(),
+	}
+}
+
+fn job(name: &str, when: Schedule) -> NewJob {
+	NewJob {
+		name: name.into(),
+		what: format!("do {name}"),
+		when,
+		view: View::Sentence,
+		tells: Tells::Always,
+		runs: Vec::new(),
+	}
+}
+
+struct Temp(PathBuf);
+
+impl Temp {
+	fn new(name: &str) -> Self {
+		let folder =
+			std::env::temp_dir().join(format!("astreo-bots-{name}-{}", std::process::id()));
+		std::fs::remove_dir_all(&folder).ok();
+		std::fs::create_dir_all(&folder).unwrap();
+		Self(folder)
+	}
+
+	fn open(&self) -> Open {
+		Open::new(Engine::open(&self.0.join("astreo.db")).unwrap())
+	}
+}
+
+impl Drop for Temp {
+	fn drop(&mut self) {
+		std::fs::remove_dir_all(&self.0).ok();
+	}
+}
+
+#[test]
+fn there_is_one_bot_from_the_start_and_it_stays() {
+	let mut open = Open::with_helper();
+	open.send(helper());
+	open.send(BotCommand::Remove(HELPER));
+	open.send(BotCommand::Make {
+		name: "Vigía".into(),
+		hello: "¿De qué me encargo?".into(),
+		face: None,
+	});
+	open.until(|open| open.world.bots.len() == 2);
+	assert!(open.insides[&HELPER].helper);
+	assert_eq!(open.bot(HELPER).last, "¿Por dónde empezamos?");
+	assert!(open.insides[&BotId(2)].making);
+	assert_ne!(open.bot(BotId(2)).shape, open.bot(HELPER).shape);
+	open.send(BotCommand::Remove(BotId(2)));
+	open.until(|open| open.world.bots.len() == 1);
+}
+
+#[test]
+fn what_it_says_is_written_as_it_comes_and_ends_in_its_row() {
+	let mut open = Open::with_helper();
+	open.send(BotCommand::Open(HELPER));
+	let turns = open.mind([vec![
+		Heard::Doing("Mirando la web".into()),
+		text("Está "),
+		text("bien. Nada que hacer."),
+		Heard::Did {
+			text: "Abrir la web".into(),
+			seconds: 2.,
+			command: Some("curl -I example.com".into()),
+			good: true,
+		},
+	]]);
+	open.send(say("  ¿Cómo está la web?  "));
+	open.until(|open| open.bot(HELPER).last == "Mirando la web");
+	assert_eq!(open.bot(HELPER).state, BotState::Working);
+	open.until(|open| open.bot(HELPER).last == "Está bien");
+	// The person was looking, so it has nothing new for them.
+	assert_eq!(open.bot(HELPER).state, BotState::Calm);
+	let pieces = open.pieces(HELPER);
+	assert_eq!(*pieces[0], Piece::Text("Está bien. Nada que hacer.".into()));
+	assert!(matches!(&*pieces[1], Piece::Steps(steps) if steps.did.len() == 1));
+	assert_eq!(open.insides[&HELPER].commands.len(), 1);
+	let turn = turns.recv_blocking().unwrap();
+	assert_eq!(
+		(turn.text.as_str(), turn.why),
+		("¿Cómo está la web?", Why::Person)
+	);
+}
+
+#[test]
+fn what_it_finds_while_nobody_looks_is_news() {
+	let mut open = Open::with_helper();
+	open.mind([vec![text("Ha bajado a 62 €. Es lo más barato.")]]);
+	open.send(say("Mira los vuelos"));
+	open.until(|open| open.bot(HELPER).state == BotState::News);
+	let brings = open.insides[&HELPER].brings.clone().unwrap();
+	assert_eq!(brings.title, "Ha bajado a 62 €");
+	open.send(BotCommand::Open(HELPER));
+	open.until(|open| open.insides[&HELPER].brings.is_none());
+	open.until(|open| open.bot(HELPER).state == BotState::Calm);
+}
+
+#[test]
+fn a_bot_gets_an_ability_only_from_the_person() {
+	let project = ProjectId(1);
+	let power = Power::OpenTasks { project };
+	let world = crate::World {
+		projects: vec![Arc::new(Project {
+			id: project,
+			name: "tienda".into(),
+			path: "/tienda".into(),
+			look: crate::Look::ALL[0],
+			origin: crate::Origin::Own,
+			missing: false,
+			git: false,
+			tasks: Vec::new(),
+		})],
+		bots: Vec::new(),
+	};
+	let mut open = Open::new(Engine::start(Data {
+		world,
+		..Data::default()
+	}));
+	open.send(helper());
+	open.until(|open| open.world.bots.len() == 1);
+	open.send(BotCommand::Open(HELPER));
+	let wants = || {
+		vec![
+			text("¿Abro yo las tareas?"),
+			Heard::Wants {
+				title: "Abrir tareas en tienda".into(),
+				only: "Solo por errores de la tienda".into(),
+				power: Power::OpenTasks { project },
+				per_day: Some(3),
+				options: None,
+			},
+		]
+	};
+	open.mind([wants(), Vec::new(), wants()]);
+
+	let verdict = |open: &Open| {
+		let (done, heard) = std::sync::mpsc::channel();
+		let asked = power.clone();
+		let apply = crate::engine::Message::Apply(Box::new(move |state| {
+			done.send(state.bot_may(HELPER, &asked, SystemTime::now()))
+				.unwrap();
+		}));
+		open.engine.inbox.try_send(apply).unwrap();
+		heard.recv_timeout(Duration::from_secs(5)).unwrap()
+	};
+	let opens = |open: &Open| {
+		let (done, heard) = std::sync::mpsc::channel();
+		let apply = crate::engine::Message::Apply(Box::new(move |state| {
+			let title = "Quitar el carrito viejo";
+			done.send(state.bot_opens_task(HELPER, project, title, SystemTime::now()))
+				.unwrap();
+		}));
+		open.engine.inbox.try_send(apply).unwrap();
+		heard.recv_timeout(Duration::from_secs(5)).unwrap()
+	};
+	let give = |id, given| BotCommand::Give {
+		bot: HELPER,
+		request: QuestionId(id),
+		given,
+		per_day: Some(1),
+		answer: "Sí".into(),
+	};
+
+	open.send(say("Hola"));
+	open.until(|open| open.bot(HELPER).state == BotState::Waiting);
+	assert_eq!(open.bot(HELPER).last, "¿Abro yo las tareas?");
+	assert_eq!(verdict(&open), Verdict::No);
+	open.send(give(1, false));
+	assert_eq!(verdict(&open), Verdict::Ask);
+	// It was answered, so a second answer is nobody's.
+	open.send(give(1, true));
+	assert_eq!(verdict(&open), Verdict::Ask);
+
+	open.until(|open| open.bot(HELPER).state == BotState::Calm);
+	open.send(say("Otra vez"));
+	open.until(|open| open.bot(HELPER).state == BotState::Waiting);
+	open.send(give(2, true));
+	assert_eq!(opens(&open), Verdict::Yes);
+	assert_eq!(opens(&open), Verdict::Ask, "one a day");
+	open.settle();
+	let [task] = &open.world.project(project).unwrap().tasks[..] else {
+		panic!("there is one task");
+	};
+	assert_eq!(task.title, "Quitar el carrito viejo");
+}
+
+#[test]
+fn a_yes_is_for_one_time() {
+	let mut open = Open::with_helper();
+	let power = Power::Browse {
+		host: "example.com".into(),
+	};
+	open.engine
+		.inbox
+		.try_send(crate::engine::Message::Apply(Box::new({
+			let power = power.clone();
+			move |state| {
+				let inside = state.data.bots.insides.get_mut(&HELPER).unwrap();
+				Arc::make_mut(inside).abilities.push(Ability {
+					text: "Mirar la web".into(),
+					power: Some(power),
+					leave: Leave::Ask,
+				});
+			}
+		})))
+		.unwrap();
+	open.mind([vec![
+		text("¿Entro?"),
+		Heard::Question {
+			options: vec!["Entra".into(), "No".into()],
+			power: Some(power.clone()),
+			job: None,
+		},
+	]]);
+	open.send(say("Mira"));
+	open.until(|open| open.bot(HELPER).state == BotState::Waiting);
+	open.send(BotCommand::Answer {
+		bot: HELPER,
+		question: QuestionId(1),
+		answer: "Entra".into(),
+		job: None,
+	});
+	let (done, heard) = std::sync::mpsc::channel();
+	let apply = crate::engine::Message::Apply(Box::new(move |state| {
+		let now = SystemTime::now();
+		let both = [(); 2].map(|()| state.bot_may(HELPER, &power, now));
+		done.send(both).unwrap();
+	}));
+	open.engine.inbox.try_send(apply).unwrap();
+	let both: [Verdict; 2] = heard.recv_timeout(Duration::from_secs(5)).unwrap();
+	assert_eq!(both, [Verdict::YesOnce, Verdict::Ask]);
+}
+
+#[test]
+fn what_was_missed_while_closed_is_done_once() {
+	let temp = Temp::new("missed");
+	let mut open = temp.open();
+	open.send(helper());
+	open.send(BotCommand::AddJob {
+		bot: HELPER,
+		job: job("mirar", Schedule::Every { minutes: 10 }),
+	});
+	open.until(|open| open.insides.get(&HELPER).is_some_and(|i| i.jobs.len() == 1));
+	// As if Astreo had been closed for three days.
+	let (done, heard) = std::sync::mpsc::channel();
+	let apply = crate::engine::Message::Apply(Box::new(move |state| {
+		let inside = state.data.bots.insides.get_mut(&HELPER).unwrap();
+		let job = &mut Arc::make_mut(inside).jobs[0];
+		Arc::make_mut(job).next = Some(SystemTime::now() - 3 * DAY);
+		done.send(()).unwrap();
+	}));
+	open.engine.inbox.try_send(apply).unwrap();
+	heard.recv().unwrap();
+	open.close();
+
+	let mut open = temp.open();
+	open.until(|open| open.insides.contains_key(&HELPER));
+	let turns = open.mind([vec![text("Todo bien.")]]);
+	open.until(|open| open.insides[&HELPER].jobs[0].runs.len() == 1);
+	open.settle();
+	assert_eq!(turns.len(), 1);
+	assert!(matches!(turns.try_recv().unwrap().why, Why::Job(_)));
+	assert!(open.insides[&HELPER].jobs[0].next.unwrap() > SystemTime::now());
+	open.close();
+
+	// And it is not done again at the next start.
+	let mut open = temp.open();
+	open.until(|open| open.insides.contains_key(&HELPER));
+	let turns = open.mind([]);
+	open.settle();
+	assert!(turns.is_empty());
+	assert_eq!(open.insides[&HELPER].jobs[0].runs.len(), 1);
+}
+
+#[test]
+fn a_task_is_done_when_its_time_comes() {
+	let mut open = Open::with_helper();
+	let turns = open.mind([]);
+	open.send(BotCommand::AddJob {
+		bot: HELPER,
+		job: job(
+			"mirar",
+			Schedule::Daily {
+				at: Hour::new(3, 0),
+			},
+		),
+	});
+	let (done, heard) = std::sync::mpsc::channel();
+	let apply = crate::engine::Message::Apply(Box::new(move |state| {
+		let inside = state.data.bots.insides.get_mut(&HELPER).unwrap();
+		let job = &mut Arc::make_mut(inside).jobs[0];
+		Arc::make_mut(job).next = Some(SystemTime::now() + Duration::from_millis(30));
+		state.handle_bots(BotCommand::AddJob {
+			bot: HELPER,
+			job: super::tests::job("otra", Schedule::OnDemand),
+		});
+		done.send(()).unwrap();
+	}));
+	open.engine.inbox.try_send(apply).unwrap();
+	heard.recv().unwrap();
+	open.until(|open| {
+		open.insides[&HELPER]
+			.jobs
+			.first()
+			.is_some_and(|job| job.runs.len() == 1)
+	});
+	assert_eq!(turns.len(), 1);
+}
+
+#[test]
+fn a_task_that_is_off_is_not_done() {
+	let mut open = Open::with_helper();
+	open.send(BotCommand::AddJob {
+		bot: HELPER,
+		job: job("mirar", Schedule::Every { minutes: 10 }),
+	});
+	open.until(|open| open.insides[&HELPER].jobs.len() == 1);
+	let id = open.insides[&HELPER].jobs[0].id;
+	open.send(BotCommand::ChangeJob {
+		bot: HELPER,
+		job: id,
+		change: JobChange::On(false),
+	});
+	open.until(|open| !open.insides[&HELPER].jobs[0].on);
+	assert_eq!(open.insides[&HELPER].jobs[0].next, None);
+}
+
+#[test]
+fn a_task_calls_the_person_only_when_it_has_to() {
+	let mut open = Open::with_helper();
+	let measure = |amount| {
+		Heard::Measured(Measure {
+			amount,
+			unit: "s".into(),
+		})
+	};
+	open.mind([
+		vec![text("Como siempre."), measure(1.8)],
+		vec![text("Ha tardado 4 s."), measure(4.)],
+	]);
+	open.send(BotCommand::AddJob {
+		bot: HELPER,
+		job: NewJob {
+			view: View::Chart,
+			tells: Tells::Over(Measure {
+				amount: 3.,
+				unit: "s".into(),
+			}),
+			..job("el pago", Schedule::OnDemand)
+		},
+	});
+	open.until(|open| open.insides[&HELPER].jobs.len() == 1);
+	let run = BotCommand::RunJob {
+		bot: HELPER,
+		job: open.insides[&HELPER].jobs[0].id,
+	};
+	open.send(run.clone());
+	open.until(|open| open.bot(HELPER).last == "Como siempre");
+	assert_eq!(open.bot(HELPER).state, BotState::Calm);
+	open.send(run);
+	open.until(|open| open.bot(HELPER).state == BotState::News);
+	let pieces = open.pieces(HELPER);
+	let Some(Piece::Chart(chart)) = pieces.last().map(|piece| &**piece) else {
+		panic!("it shows a chart");
+	};
+	let amounts: Vec<_> = chart
+		.points
+		.iter()
+		.map(|point| point.value.amount)
+		.collect();
+	assert_eq!(amounts, [1.8, 4.]);
+}
+
+#[test]
+fn bots_ask_each_other_and_the_answer_comes_back() {
+	let mut open = Open::with_helper();
+	open.send(BotCommand::Make {
+		name: "Ojeador".into(),
+		hello: "Hola".into(),
+		face: None,
+	});
+	open.until(|open| open.world.bots.len() == 2);
+	let other = BotId(2);
+	open.send(BotCommand::Open(HELPER));
+	let turns = open.mind([
+		vec![
+			text("Voy a preguntar."),
+			Heard::AskBot {
+				bot: other,
+				about: "El fallo".into(),
+				text: "¿Es de la librería?".into(),
+			},
+		],
+		vec![text("Sí, ya está arreglado.")],
+		vec![text("Era de la librería.")],
+	]);
+	open.send(say("¿Qué pasa?"));
+	open.until(|open| open.bot(HELPER).last == "Era de la librería");
+	open.settle();
+	let talk = &open.talks[&HELPER];
+	let asked = talk.said.iter().find_map(|said| match &said.what {
+		What::Bot { pieces } => pieces.iter().find_map(|piece| match &**piece {
+			Piece::Asked(asked) => Some(asked.clone()),
+			_ => None,
+		}),
+		What::Person { .. } => None,
+	});
+	let said = asked.unwrap().said;
+	assert_eq!(said[1], (other, "Sí, ya está arreglado.".to_owned()));
+	assert_eq!(open.insides[&other].friends[0].bot, HELPER);
+	assert_eq!(open.bot(other).last, "Hola", "the person did not ask it");
+	let whys: Vec<_> = std::iter::from_fn(|| turns.try_recv().ok())
+		.map(|turn| turn.why)
+		.collect();
+	assert_eq!(whys, [Why::Person, Why::Bot(HELPER), Why::Answer(other)]);
+}
+
+#[test]
+fn making_one_by_talking_ends_with_a_yes() {
+	let mut open = Open::with_helper();
+	open.send(BotCommand::Make {
+		name: "Nuevo".into(),
+		hello: "¿De qué me encargo?".into(),
+		face: None,
+	});
+	let made = BotId(2);
+	let weekly = Schedule::Weekly {
+		day: Day::Friday,
+		at: Hour::new(17, 0),
+	};
+	open.mind([vec![
+		Heard::AboutMe {
+			name: "Cronista".into(),
+			purpose: "Lo que cambia".into(),
+			sentence: "Contarte cada viernes lo que ha cambiado".into(),
+		},
+		text("¿Te gusta así?"),
+		Heard::Question {
+			options: vec!["Me gusta".into(), "Más corto".into()],
+			power: None,
+			job: Some(job(
+				"resumen",
+				Schedule::Weekdays {
+					at: Hour::new(9, 0),
+				},
+			)),
+		},
+	]]);
+	open.send(BotCommand::Say {
+		bot: made,
+		text: "Cada viernes, cuéntame lo que ha cambiado".into(),
+	});
+	open.until(|open| {
+		open.world
+			.bot(made)
+			.is_some_and(|bot| bot.state == BotState::Waiting)
+	});
+	assert_eq!(open.bot(made).name, "Cronista");
+	assert!(open.insides[&made].jobs.is_empty());
+	open.send(BotCommand::Answer {
+		bot: made,
+		question: QuestionId(1),
+		answer: "Me gusta".into(),
+		job: Some(job("resumen", weekly)),
+	});
+	open.until(|open| open.insides[&made].jobs.len() == 1);
+	assert!(!open.insides[&made].making);
+	assert_eq!(open.insides[&made].jobs[0].when, weekly);
+}
+
+#[test]
+fn all_of_it_is_there_the_next_day() {
+	let temp = Temp::new("kept");
+	let mut open = temp.open();
+	open.send(helper());
+	open.mind([vec![
+		text("Anotado. "),
+		Heard::Remember("Sale de Madrid.".into()),
+		text("¿Algo más?"),
+	]]);
+	open.send(say("Salgo de Madrid"));
+	open.until(|open| {
+		open.world
+			.bots
+			.first()
+			.is_some_and(|bot| bot.last == "Anotado")
+	});
+	open.send(BotCommand::Open(HELPER));
+	open.until(|open| open.talks.contains_key(&HELPER));
+	let talk = open.talks[&HELPER].clone();
+	assert_eq!(talk.said.len(), 3);
+	open.close();
+
+	let mut open = temp.open();
+	open.send(BotCommand::Open(HELPER));
+	open.until(|open| open.talks.contains_key(&HELPER));
+	assert_eq!(open.talks[&HELPER], talk);
+	assert!(open.insides[&HELPER].helper);
+	assert_eq!(open.memory.of(Owner::Bot(HELPER)).count(), 1);
+	// A number is never given twice, or a bot would find what another one said.
+	for round in 2..4 {
+		open.send(BotCommand::Make {
+			name: "Otro".into(),
+			hello: "Hola".into(),
+			face: None,
+		});
+		open.until(|open| open.world.bot(BotId(round)).is_some());
+		open.send(BotCommand::Remove(BotId(round)));
+		open.until(|open| open.world.bots.len() == 1);
+	}
+	open.send(BotCommand::Forget(LineId(1)));
+	open.until(|open| open.memory.lines.is_empty());
+	open.close();
+}
+
+#[test]
+fn a_turn_that_was_stopped_says_nothing_more() {
+	let mut open = Open::with_helper();
+	let (mind, _turns) = Scripted::new(
+		[vec![text("uno "), text("dos "), text("tres")]],
+		Duration::from_millis(40),
+	);
+	open.engine.set_mind(Arc::new(mind));
+	open.send(BotCommand::Open(HELPER));
+	open.send(say("Cuenta"));
+	let said = |open: &Open| open.pieces(HELPER).first().map(|piece| (**piece).clone());
+	let first = Some(Piece::Text("uno ".into()));
+	open.until(|open| said(open) == first);
+	open.send(BotCommand::Stop(HELPER));
+	open.until(|open| open.bot(HELPER).state == BotState::Calm);
+	std::thread::sleep(Duration::from_millis(120));
+	open.settle();
+	assert_eq!(said(&open), first);
+}
+
+/// Writes down where the browser was sent, and shows one as soon as it has to think.
+struct Sent(async_channel::Sender<Go>);
+
+impl Mind for Sent {
+	fn think(&self, _turn: Turn, voice: Voice) {
+		voice.tell(Heard::Browser(Some(Browser {
+			host: "example.com".into(),
+			path: "/".into(),
+			picture: Picture::Bytes(Arc::from([])),
+			size: (1280, 800),
+			title: String::new(),
+			pointer: None,
+			control: Control::Bot,
+		})));
+		voice.tell(Heard::Done);
+	}
+
+	fn go(&self, _bot: BotId, to: Go) {
+		self.0.try_send(to).unwrap();
+	}
+}
+
+#[test]
+fn the_person_moves_a_browser_only_with_its_control() {
+	let mut open = Open::with_helper();
+	let (sent, moves) = async_channel::unbounded();
+	open.engine.set_mind(Arc::new(Sent(sent)));
+	open.send(BotCommand::Open(HELPER));
+	open.send(say("Mira esto"));
+	let control = |open: &Open| {
+		let inside = open.insides.get(&HELPER);
+		inside.and_then(|inside| Some(inside.browser.as_ref()?.control))
+	};
+	open.until(|open| control(open) == Some(Control::Bot));
+	let go = |to| BotCommand::Go { bot: HELPER, to };
+	let take = |control| BotCommand::Control {
+		bot: HELPER,
+		control,
+	};
+
+	open.send(go(Go::Back));
+	open.send(take(Control::Person));
+	open.send(go(Go::Reload));
+	open.send(take(Control::Bot));
+	open.send(go(Go::Forward));
+	open.settle();
+
+	assert_eq!(moves.try_recv(), Ok(Go::Reload));
+	assert!(moves.is_empty());
+}

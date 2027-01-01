@@ -5,10 +5,11 @@ use std::time::SystemTime;
 use astreo_ui::{
 	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, button, dot, icon, icon_button,
 };
-use gpui::{Context, Div, Role, Stateful, div, prelude::*, px};
+use gpui::{App, Context, Div, Entity, Role, Stateful, div, prelude::*, px};
 
 use super::Sidebar;
 use crate::{
+	AppState,
 	text::{app, common, failure, sidebar as text},
 	updates,
 };
@@ -87,9 +88,11 @@ impl Sidebar {
 		)
 	}
 
-	pub(super) fn failed_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+	/// What did not work, at the bottom of either column.
+	pub fn failed_notice(state: &Entity<AppState>, cx: &App) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
-		let (what, detail) = failure::say(self.state.read(cx).failure.as_ref()?, cx);
+		let (what, detail) = failure::say(state.read(cx).failure.as_ref()?, cx);
+		let state = state.clone();
 		Some(
 			notice("failed", Role::Alert)
 				.bg(theme.warn_soft)
@@ -111,9 +114,9 @@ impl Sidebar {
 					icon_button("forget-failure", IconName::Close, failure::close(cx))
 						.size(24., 12.)
 						.hint(HintSide::Above, HintAlign::Right)
-						.on_click(cx.listener(|this, _, _, cx| {
-							this.state.update(cx, |state, cx| state.forget_failure(cx));
-						})),
+						.on_click(move |_, _, cx| {
+							state.update(cx, |state, cx| state.forget_failure(cx));
+						}),
 				),
 		)
 	}

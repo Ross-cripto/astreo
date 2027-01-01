@@ -20,6 +20,7 @@ the same design.
 | `Window::paint_glass`: blurs and saturates what is behind, with rounded corners, a rounded hole and a gradient mask | `gpui/src/scene.rs`, `gpui/src/window.rs`, both renderers |
 | Gradients of up to four colours, with the angle and the blending of CSS (`linear_gradient_stops`) | `gpui/src/color.rs`, both renderers |
 | `Window::with_sheen`: a band of light that crosses text, which the window can move without rendering a view again (`MovingSheen`) | `gpui/src/scene.rs`, `gpui/src/window.rs`, both renderers |
+| `Window::paint_film`: a picture that moves from frame to frame without rendering a view again, and stops while the window is not in front (`Film`) | `gpui/src/scene.rs`, `gpui/src/window.rs` |
 | Rounded clipping: `overflow_hidden` follows the corners of its box (`ContentMask::rounded`) | `gpui/src/window.rs`, `gpui/src/style.rs`, both renderers |
 | `Window::paint_image_unsnapped`: an image at a fraction of a pixel, as browsers do with one that covers its box | `gpui/src/window.rs` |
 | `Window::focused_bounds`: where what has the keyboard is, to scroll to it | `gpui/src/window.rs`, `gpui/src/elements/div.rs` |
@@ -32,6 +33,9 @@ the same design.
 - Boxes are painted on whole pixels of the screen, but text keeps the fraction where layout put it, also through lists and cached views (`LostBySnapping` in `gpui/src/taffy.rs`). Before, text in the middle or at the end of a row was off by up to a pixel.
 - A space at the end of a line no longer pushes its word to the next one.
 - macOS no longer thickens the glyphs.
+- Letters that differ only in colour are kerned with each other when no ligature can come of it, as in `src/` and `main.rs`.
+- A shadow that is bigger than its box has bigger corners too, so a ring follows a round box.
+- A picture that fills the width of its box gets its height from it.
 - Quitting waits for what has to end for up to 3 seconds, not 0.2.
 - Files dragged over the window count as the mouse, so what they are over shows it also after a key was pressed.
 - `.SystemUIFont` also works as a fallback font on macOS, in every weight.

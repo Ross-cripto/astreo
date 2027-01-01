@@ -408,8 +408,9 @@ fn mix(rgb: u32, alpha: f32) -> Hsla {
 	.into()
 }
 
+/// With the blur of CSS, which is twice the one of GPUI.
 fn shadow(y: f32, blur: f32, spread: f32, color: Hsla) -> BoxShadow {
 	BoxShadow::new(px(0.), px(y), color)
-		.blur_radius(px(blur))
+		.blur_radius(px(blur / 2.))
 		.spread_radius(px(spread))
 }

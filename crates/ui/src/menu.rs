@@ -2,8 +2,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui::{
 	Animation, AnimationExt, AnyElement, App, Context, ElementId, Entity, FocusHandle, IntoElement,
-	KeyBinding, KeyDownEvent, MouseButton, RenderOnce, Role, ScrollHandle, SharedString, Window,
-	actions, anchored, deferred, div, prelude::*, px,
+	KeyBinding, KeyDownEvent, MouseButton, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+	Window, actions, anchored, deferred, div, prelude::*, px,
 };
 
 use crate::{
@@ -200,6 +200,8 @@ struct Open {
 	focus: FocusHandle,
 	before: Option<FocusHandle>,
 	scroll: ScrollHandle,
+	/// Where what opens the list is in the window, from top to bottom.
+	trigger: (Pixels, Pixels),
 	/// The press that closed it is not over, so if it ends on the trigger it does not open it again.
 	pressed_out: bool,
 }
@@ -211,6 +213,7 @@ impl Open {
 			focus: cx.focus_handle(),
 			before: None,
 			scroll: ScrollHandle::new(),
+			trigger: Default::default(),
 			pressed_out: false,
 		}
 	}
@@ -259,6 +262,7 @@ impl RenderOnce for Menu {
 				.collect();
 			let marked = self.items.iter().any(|item| item.chosen);
 			let count = self.items.len();
+			let lines = self.items.iter().filter(|item| item.apart).count();
 			let rows = self.items.into_iter().enumerate().map(|(ix, item)| {
 				let (open, over, act) = (open.clone(), open.clone(), item.on_click);
 				let ink = if item.danger {
@@ -381,7 +385,17 @@ impl RenderOnce for Menu {
 						cx.notify();
 					});
 				});
-			let (below, corner) = (self.side == HintSide::Below, self.align);
+			let row = if roomy { 32. } else { 29. };
+			let height = (11. + row * count as f32 + 11. * lines as f32).min(420.) + 5. + 8.;
+			let (top, bottom) = open.read(cx).trigger;
+			let over = f32::from(top) - height;
+			let under = f32::from(window.viewport_size().height - bottom) - height;
+			// On the other side if it only fits there, so it never covers what opens it.
+			let below = match self.side == HintSide::Below {
+				true => under >= 0. || over < 0.,
+				false => over < 0. && under >= 0.,
+			};
+			let corner = self.align;
 			let anchor = match (below, corner) {
 				(true, HintAlign::Left) => gpui::Anchor::TopLeft,
 				(true, HintAlign::Center) => gpui::Anchor::TopCenter,
@@ -421,8 +435,16 @@ impl RenderOnce for Menu {
 			)
 		});
 		let has_items = at.is_some();
+		let (keyed, placed) = (open.clone(), open.clone());
 		let released = open.clone();
 		div()
+			.on_children_prepainted(move |bounds, _, cx| {
+				if let Some(trigger) = bounds.first() {
+					placed.update(cx, |open, _| {
+						open.trigger = (trigger.top(), trigger.bottom())
+					});
+				}
+			})
 			.id(self.id)
 			.relative()
 			.flex_none()
@@ -449,16 +471,15 @@ impl RenderOnce for Menu {
 			.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
 				released.update(cx, |open, _| open.pressed_out = false);
 			})
-			.on_key_down({
-				// The keyboard is on the trigger, which does nothing by itself.
-				let open = open.clone();
-				move |event: &KeyDownEvent, window, cx| {
-					if matches!(event.keystroke.key.as_str(), "enter" | "space")
-						&& open.read(cx).at.is_none()
-					{
-						cx.stop_propagation();
-						Open::open(&open, chosen, window, cx);
-					}
+			// A click with the keys is only for what has the focus, which is inside the trigger.
+			.on_key_down(move |event: &KeyDownEvent, window, cx| {
+				let stroke = &event.keystroke;
+				if !has_items
+					&& !stroke.modifiers.modified()
+					&& matches!(stroke.key.as_str(), "enter" | "space" | "down")
+				{
+					cx.stop_propagation();
+					Open::open(&keyed, chosen, window, cx);
 				}
 			})
 			.on_click(move |_, window, cx| {

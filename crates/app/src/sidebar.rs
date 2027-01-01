@@ -29,6 +29,7 @@ use crate::{
 	chrome::{title_bar, window_buttons},
 	keys, look,
 	marks::{self, Mark},
+	screens::bots::make_new_bot,
 	state::{ProjectPage, Side},
 	text::{common, sidebar as text},
 };
@@ -434,7 +435,10 @@ impl Sidebar {
 				.child(
 					icon_button("new-bot", IconName::Plus, text::new_bot(cx))
 						.size(22., 13.)
-						.hint(HintSide::Below, HintAlign::Right),
+						.hint(HintSide::Below, HintAlign::Right)
+						.on_click(cx.listener(|this, _, _, cx| {
+							make_new_bot(&this.state, cx);
+						})),
 				)
 				.into_any_element(),
 			Row::Bot(bot) => self.bot_row(bot, now, look, cx).into_any_element(),
@@ -812,9 +816,10 @@ impl Sidebar {
 			.child(text::add_first(cx))
 	}
 
-	fn settings_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+	/// The way in to the settings, at the bottom of either column.
+	pub fn settings_row(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
 		let theme = cx.theme();
-		let state = self.state.read(cx);
+		let state = state.read(cx);
 		// What goes behind the window is one of the settings.
 		let lit = matches!(state.layer, Some(Layer::Settings(_)))
 			|| state.behind.is_choosing()
@@ -896,11 +901,11 @@ impl Render for Sidebar {
 					.on_drop::<Dragged>(cx.listener(Self::on_drop))
 					.child(rows.flex_1().min_h_0()),
 			)
-			.children(self.failed_notice(cx))
+			.children(Self::failed_notice(&self.state, cx))
 			.children(self.undo_notice(cx))
 			.children(self.silent_notice(cx))
 			.children(self.release_notice(cx))
-			.child(self.settings_row(cx))
+			.child(Self::settings_row(&self.state, cx))
 	}
 }
 

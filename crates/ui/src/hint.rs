@@ -42,6 +42,7 @@ pub struct Hint {
 	count: Option<(SharedString, Hsla)>,
 	side: HintSide,
 	align: HintAlign,
+	column: Option<f32>,
 	children: SmallVec<[AnyElement; 1]>,
 }
 
@@ -54,6 +55,7 @@ pub fn hint(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Hint {
 		count: None,
 		side: HintSide::default(),
 		align: HintAlign::default(),
+		column: None,
 		children: SmallVec::new(),
 	}
 }
@@ -83,6 +85,13 @@ impl Hint {
 
 	pub fn align(mut self, align: HintAlign) -> Self {
 		self.align = align;
+		self
+	}
+
+	/// It wraps a column of a chart, filled up to this height. It takes its part of the row, and
+	/// its name stands over what is filled.
+	pub fn column(mut self, filled: f32) -> Self {
+		self.column = Some(filled);
 		self
 	}
 }
@@ -130,9 +139,10 @@ impl RenderOnce for Hint {
 				}));
 			// A box without width, so a label wider than what it names stays centred on it.
 			let place = div().absolute().flex().w_0();
-			let place = match self.side {
-				HintSide::Above => place.bottom_full().mb(px(6.)),
-				HintSide::Below => place.top_full().mt(px(6.)),
+			let place = match (self.column, self.side) {
+				(Some(filled), _) => place.bottom(px(filled + 6.)),
+				(None, HintSide::Above) => place.bottom_full().mb(px(6.)),
+				(None, HintSide::Below) => place.top_full().mt(px(6.)),
 			};
 			let place = match self.align {
 				HintAlign::Left => place.left_0().justify_start(),
@@ -144,7 +154,10 @@ impl RenderOnce for Hint {
 		div()
 			.id(self.id)
 			.relative()
-			.flex_none()
+			.map(|hint| match self.column {
+				Some(_) => hint.flex_1().min_w_0().h_full(),
+				None => hint.flex_none(),
+			})
 			.on_hover(move |over, _, cx| {
 				hovered.update(cx, |hovered, cx| {
 					*hovered = *over;

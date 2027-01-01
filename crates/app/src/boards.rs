@@ -9,13 +9,18 @@
 mod home;
 mod terminals;
 
-use std::{cell::Cell, path::Path, sync::Arc, time::SystemTime};
+use std::{
+	cell::Cell,
+	path::Path,
+	sync::Arc,
+	time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use astreo_engine::{
-	AgentRequest, BotState, Command, Data, Desk, ProjectId, Pull, Review, Update, Welcome,
+	AgentRequest, BotId, BotState, Command, Data, Desk, ProjectId, Pull, Review, Update, Welcome,
 	agent::{Doing, Now, Trouble},
 	limits::{Area, GuardrailId},
-	sample,
+	sample::{self, BotScene},
 };
 use astreo_ui::{ActiveTheme, Appearance, ShownHint, TextExt};
 use gpui::{
@@ -27,7 +32,10 @@ use jiff::civil::{Date, date};
 use crate::{
 	Changed, Layer, Screen, SettingsPage, Workspace,
 	screens::{
-		bots::market::MarketScreen,
+		bots::{
+			chat::{BotScreen, Tab},
+			market::MarketScreen,
+		},
 		project::{
 			code::{CodeScreen, FileView},
 			harness::{HarnessScreen, Page},
@@ -62,6 +70,7 @@ const WINDOW: (f32, f32) = (1440., 900.);
 pub fn all() -> Vec<Board> {
 	[
 		task(),
+		bots(),
 		home::boards(),
 		pull_request(),
 		agents(),
@@ -175,6 +184,59 @@ fn task() -> Vec<Board> {
 				cx,
 			);
 			cx.set_global(ShownHint("stop".into()));
+		}),
+	]
+}
+
+fn bots() -> Vec<Board> {
+	vec![
+		board("Bots", |workspace, _, cx| {
+			show_scene(workspace, BotScene::Today, |_| Screen::Today, cx);
+		}),
+		board("VacioBots", |workspace, _, cx| {
+			show_scene(workspace, BotScene::First, |_| Screen::Today, cx);
+		}),
+		board("Bot", |workspace, window, cx| {
+			// This one alone is at the hour of the projects, whose sidebar it has.
+			let now = workspace.read(cx).state().read(cx).now;
+			show_scene_at(now, workspace, BotScene::Trouble, Screen::Bot, cx);
+			let state = workspace.read(cx).state().clone();
+			state.update(cx, |state, cx| state.show_side(Side::Projects, cx));
+			on_bot(workspace, window, cx, |bot, _, cx| {
+				bot.talk().update(cx, |talk, cx| talk.toggle((3, 2), cx));
+			});
+		}),
+		board("BotAlLado", |workspace, window, cx| {
+			show_scene(workspace, BotScene::Beside, Screen::Bot, cx);
+			on_bot(workspace, window, cx, |bot, _, cx| {
+				bot.show(Tab::Browser, cx)
+			});
+		}),
+		board("BotCrece", |workspace, window, cx| {
+			show_scene(workspace, BotScene::Grows, Screen::Bot, cx);
+			on_bot(workspace, window, cx, |bot, _, cx| {
+				bot.show(Tab::Profile, cx)
+			});
+		}),
+		board("BotLibre", |workspace, window, cx| {
+			show_scene(workspace, BotScene::Free, Screen::Bot, cx);
+			on_bot(workspace, window, cx, |bot, _, cx| {
+				bot.show(Tab::Profile, cx)
+			});
+		}),
+		board("BotNavegador", |workspace, _, cx| {
+			show_scene(workspace, BotScene::Browser, Screen::Bot, cx);
+		}),
+		board("BotTareas", |workspace, window, cx| {
+			show_scene(workspace, BotScene::Jobs, Screen::Bot, cx);
+			on_bot(workspace, window, cx, |bot, window, cx| {
+				bot.show(Tab::Jobs, cx);
+				bot.panel()
+					.update(cx, |panel, cx| panel.open_first_job(window, cx));
+			});
+		}),
+		board("BotNuevo", |workspace, _, cx| {
+			show_scene(workspace, BotScene::Making, Screen::Bot, cx);
 		}),
 	]
 }
@@ -295,6 +357,37 @@ fn agents() -> Vec<Board> {
 	]
 }
 
+/// The bots of a drawing, on the morning all of them are about.
+fn show_scene(
+	workspace: &Entity<Workspace>,
+	scene: BotScene,
+	screen: fn(BotId) -> Screen,
+	cx: &mut App,
+) {
+	let now = jiff::civil::date(2026, 12, 31).at(9, 40, 0, 0);
+	let now = now.to_zoned_datetime(jiff::tz::TimeZone::system());
+	let now = now.expect("a morning like any other").timestamp();
+	let now = UNIX_EPOCH + Duration::from_secs(now.as_second().unsigned_abs());
+	show_scene_at(now, workspace, scene, screen, cx);
+}
+
+fn show_scene_at(
+	now: SystemTime,
+	workspace: &Entity<Workspace>,
+	scene: BotScene,
+	screen: fn(BotId) -> Screen,
+	cx: &mut App,
+) {
+	let (data, bot) = sample::bot_scene(scene, now);
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.show(data);
+		state.set_now(now, cx);
+		state.show_side(Side::Bots, cx);
+		state.open(screen(bot), cx);
+	});
+}
+
 /// Opens a page of the settings over the task most boards start from.
 fn open_settings(page: SettingsPage, workspace: &Entity<Workspace>, cx: &mut App) {
 	let state = workspace.read(cx).state().clone();
@@ -323,6 +416,22 @@ fn on_market(
 	cx.defer(move |cx| {
 		if let Some(market) = workspace.read(cx).screen::<MarketScreen>(screen) {
 			market.update(cx, set);
+		}
+	});
+}
+
+/// Does something in the conversation with a bot, which is there from the next frame.
+fn on_bot(
+	workspace: &Entity<Workspace>,
+	window: &mut Window,
+	cx: &mut App,
+	set: fn(&mut BotScreen, &mut Window, &mut gpui::Context<BotScreen>),
+) {
+	let workspace = workspace.clone();
+	let screen = workspace.read(cx).state().read(cx).screen;
+	window.defer(cx, move |window, cx| {
+		if let Some(bot) = workspace.read(cx).screen::<BotScreen>(screen) {
+			bot.update(cx, |bot, cx| set(bot, window, cx));
 		}
 	});
 }

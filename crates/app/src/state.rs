@@ -11,13 +11,14 @@ use astreo_engine::{
 	Agents, Available, Bases, Board, BotId, Changes, Command, Computer, Conversation, Desk, Engine,
 	Failure, GitError, Harnesses, Place, Project, ProjectId, Pull, Review, Settings, Task, TaskId,
 	Update, Welcome, World, Writer,
+	bots::{BotCommand, Face, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 	terminal::Session,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
-use crate::{backgrounds::Behind, known_code::KnownCode, screens::adding::Adding};
+use crate::{backgrounds::Behind, known_code::KnownCode, screens::adding::Adding, text};
 
 /// The one place the views read from. A view subscribes to it and redraws only for the
 /// [`Changed`] that touches what it shows.
@@ -26,6 +27,15 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	insides: HashMap<BotId, Arc<Inside>>,
+	talks: HashMap<BotId, Arc<Talk>>,
+	/// What is remembered of the person, of each project and by each bot.
+	pub memory: Arc<Memory>,
+	/// A bot was asked for and is not there yet.
+	expected_bot: Option<ExpectedBot>,
+	/// What is waiting to be written in the field of a bot.
+	bot_drafts: HashMap<BotId, String>,
+	helper_started: bool,
 	summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
@@ -72,6 +82,11 @@ pub struct AppState {
 	pub now: SystemTime,
 	/// The picture behind the window.
 	pub behind: Behind,
+}
+
+struct ExpectedBot {
+	after: BotId,
+	draft: Option<String>,
 }
 
 /// What the main area shows. A new screen is a variant here, a file in `screens` and its arm in
@@ -156,6 +171,11 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	/// What a bot is, may do and has for the person.
+	Bot(BotId),
+	/// What was said with a bot.
+	Talk(BotId),
+	Memory,
 	/// How a project is going.
 	Summary(ProjectId),
 	/// What the list of tasks of a project shows besides the open ones.
@@ -240,6 +260,12 @@ impl AppState {
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			insides: HashMap::new(),
+			talks: HashMap::new(),
+			memory: Arc::default(),
+			expected_bot: None,
+			bot_drafts: HashMap::new(),
+			helper_started: false,
 			summaries: HashMap::new(),
 			tasks_pages: HashMap::new(),
 			desks: HashMap::new(),
@@ -280,6 +306,9 @@ impl AppState {
 				self.told = world;
 				self.ready = true;
 				self.show_world(cx);
+				self.keep_known_bots();
+				self.open_expected_bot(cx);
+				self.start_helper(cx);
 			}
 			Update::Conversation(task, conversation) => {
 				self.conversations.insert(task, conversation);
@@ -288,6 +317,18 @@ impl AppState {
 			Update::Changes(task, changes) => {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
+			}
+			Update::Bot(bot, inside) => {
+				self.insides.insert(bot, inside);
+				cx.emit(Changed::Bot(bot));
+			}
+			Update::Talk(bot, talk) => {
+				self.talks.insert(bot, talk);
+				cx.emit(Changed::Talk(bot));
+			}
+			Update::Memory(memory) => {
+				self.memory = memory;
+				cx.emit(Changed::Memory);
 			}
 			Update::Summary(project, summary) => {
 				self.summaries.insert((project, summary.period), summary);
@@ -331,6 +372,9 @@ impl AppState {
 				let screen = screen_of(place);
 				// The person may already be somewhere by the time it arrives.
 				if self.screen == Screen::default() && self.exists(screen) {
+					if matches!(screen, Screen::Today | Screen::Bot(_)) {
+						self.show_side(Side::Bots, cx);
+					}
 					self.open(screen, cx);
 				}
 			}
@@ -479,6 +523,86 @@ impl AppState {
 		self.changes.get(&task).cloned().unwrap_or_default()
 	}
 
+	pub fn inside(&self, bot: BotId) -> Arc<Inside> {
+		self.insides.get(&bot).cloned().unwrap_or_default()
+	}
+
+	pub fn talk(&self, bot: BotId) -> Arc<Talk> {
+		self.talks.get(&bot).cloned().unwrap_or_default()
+	}
+
+	pub fn send_bots(&self, command: BotCommand) {
+		self.send(Command::Bot(command));
+	}
+
+	/// Makes a bot and goes to talk with it. `draft` is left written, for the person to send.
+	pub fn make_bot(
+		&mut self,
+		name: String,
+		hello: String,
+		face: Option<Face>,
+		draft: Option<String>,
+	) {
+		let last = self
+			.world
+			.bots
+			.iter()
+			.map(|bot| bot.id)
+			.max_by_key(|id| id.0);
+		self.expected_bot = Some(ExpectedBot {
+			after: last.unwrap_or(BotId(0)),
+			draft,
+		});
+		self.send_bots(BotCommand::Make { name, hello, face });
+	}
+
+	/// What was known of the bots that are gone goes with them.
+	fn keep_known_bots(&mut self) {
+		let world = &self.world;
+		self.insides.retain(|bot, _| world.bot(*bot).is_some());
+		self.talks.retain(|bot, _| world.bot(*bot).is_some());
+		self.bot_drafts.retain(|bot, _| world.bot(*bot).is_some());
+	}
+
+	/// The bot that is there from the start speaks the language of the person, so its words go from
+	/// here. The engine makes it once in the life of the app.
+	fn start_helper(&mut self, cx: &mut Context<Self>) {
+		if !std::mem::replace(&mut self.helper_started, true) {
+			self.send_bots(BotCommand::Helper {
+				name: text::bots::helper_name(cx).into(),
+				purpose: text::bots::helper_purpose(cx).into(),
+				hello: text::bots::helper_hello(cx).into(),
+			});
+		}
+	}
+
+	fn open_expected_bot(&mut self, cx: &mut Context<Self>) {
+		let Some(expected) = &self.expected_bot else {
+			return;
+		};
+		let made = self.world.bots.iter().map(|bot| bot.id);
+		if let Some(bot) = made
+			.filter(|bot| bot.0 > expected.after.0)
+			.max_by_key(|id| id.0)
+		{
+			if let Some(draft) = self.expected_bot.take().and_then(|expected| expected.draft) {
+				self.bot_drafts.insert(bot, draft);
+			}
+			self.show_side(Side::Bots, cx);
+			self.open(Screen::Bot(bot), cx);
+		}
+	}
+
+	pub fn take_draft(&mut self, bot: BotId) -> Option<String> {
+		self.bot_drafts.remove(&bot)
+	}
+
+	/// The engine with other data, for the drawings that don't start from the same.
+	#[cfg(feature = "sample")]
+	pub(crate) fn show(&mut self, data: astreo_engine::Data) {
+		self.engine.show(data);
+	}
+
 	/// None until the engine has read it once.
 	pub fn summary(&self, project: ProjectId, period: Period) -> Option<Arc<Summary>> {
 		self.summaries.get(&(project, period)).cloned()
@@ -519,6 +643,11 @@ impl AppState {
 		}
 		if let Screen::Task(task) = screen {
 			self.send(Command::OpenTask(task));
+		}
+		match screen {
+			Screen::Bot(bot) => self.send_bots(BotCommand::Open(bot)),
+			_ if matches!(self.screen, Screen::Bot(_)) => self.send_bots(BotCommand::Leave),
+			_ => {}
 		}
 		if screen == Screen::Home
 			&& let Some(project) = self.project_in_sight()

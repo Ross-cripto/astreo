@@ -15,6 +15,7 @@ use crate::{
 	TaskId, TaskState, World, Writer,
 	agent::Mode,
 	board::BoardState,
+	bots::{self, BotCommand, Bots, Mind},
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
 	computer::Looks,
 	desk::Places,
@@ -115,6 +116,7 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	Bot(BotCommand),
 	/// Find out who is signed in and what is installed.
 	LookAtComputer,
 	/// Measure how busy the computer is, once.
@@ -189,6 +191,9 @@ pub enum Update {
 	Desk(TaskId, Arc<Desk>),
 	Review(TaskId, Arc<Review>),
 	Settings(Arc<Settings>),
+	Bot(BotId, Arc<bots::Inside>),
+	Talk(BotId, Arc<bots::Talk>),
+	Memory(Arc<bots::Memory>),
 	Computer(Arc<Computer>),
 	/// Where the person was the last time. It comes once, when they want to go back there.
 	Place(Place),
@@ -264,6 +269,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			bots: Bots::default(),
 			looks: Looks::default(),
 			pages: Pages::default(),
 			board: BoardState::default(),
@@ -283,6 +289,25 @@ impl Engine {
 		self.inbox.try_send(Message::Command(command)).ok();
 	}
 
+	/// Goes on from `data`, as if it had started with it.
+	#[cfg(feature = "sample")]
+	pub fn show(&self, data: Data) {
+		let show = Message::Apply(Box::new(move |state| {
+			state.data = data;
+			state.bots = Bots::default();
+			state.tell_world();
+			state.start_bots();
+		}));
+		self.inbox.try_send(show).ok();
+	}
+
+	/// Gives the bots who thinks for them. Until then they hear the person and say nothing, and
+	/// their tasks wait.
+	pub fn set_mind(&self, mind: Arc<dyn Mind>) {
+		let set = Message::Apply(Box::new(move |state| state.set_mind(mind)));
+		self.inbox.try_send(set).ok();
+	}
+
 	/// Ends the engine, for everyone that has it, and waits until no agent runs and all is saved.
 	pub fn close(&self) -> impl Future<Output = ()> + use<> {
 		let (closing, closed) = async_channel::bounded(1);
@@ -300,6 +325,7 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub bots: bots::Kept,
 	pub computer: Arc<Computer>,
 	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
@@ -329,6 +355,7 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) bots: Bots,
 	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
@@ -378,6 +405,7 @@ impl State {
 			self.tell_drafts();
 			self.load_pulls();
 		}
+		self.start_bots();
 		// It is let go at the end, after the database.
 		let mut _closing = None;
 		while let Ok(message) = messages.recv_blocking() {
@@ -390,6 +418,7 @@ impl State {
 				}
 			}
 			self.save();
+			self.save_bots();
 			self.keep_awake();
 			self.read_wanted_pages();
 			self.tell_board();
@@ -497,6 +526,7 @@ impl State {
 			Command::RememberPlace(place) => self.remember_place(place),
 			Command::OpenSummary { project, period } => self.open_summary(project, period),
 			Command::OpenTasks(project) => self.open_tasks(project),
+			Command::Bot(command) => self.handle_bots(command),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::FindWriters => self.find_writers(),

@@ -7,7 +7,7 @@ use rusqlite::params;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-	Agent, Entry, Failure, GitError, ProjectId, Repository, Start, Task, TaskState, Update,
+	Agent, Entry, Failure, GitError, ProjectId, Repository, Start, Task, TaskId, TaskState, Update,
 	engine::State,
 };
 
@@ -30,14 +30,26 @@ impl State {
 		model: Option<Arc<str>>,
 		base: Start,
 	) {
+		if let Some(id) = self.add_task(project, text, agent) {
+			self.set_draft(project, "");
+			self.tell(Update::Started(id));
+			self.start_agent_from(id, base, model);
+		}
+	}
+
+	/// A task that has what was asked and has not begun.
+	pub(crate) fn add_task(
+		&mut self,
+		project: ProjectId,
+		text: &str,
+		agent: Agent,
+	) -> Option<TaskId> {
 		let text = text.trim();
 		if text.is_empty() {
-			return;
+			return None;
 		}
 		let id = self.ids.next_task(&self.data.world);
-		let Some(known) = self.project_mut(project) else {
-			return;
-		};
+		let known = self.project_mut(project)?;
 		let task = Task {
 			id,
 			project,
@@ -52,11 +64,9 @@ impl State {
 		conversation
 			.entries
 			.push(Arc::new(Entry::Person { text: text.into() }));
-		self.set_draft(project, "");
 		self.tell_world();
 		self.tell_conversation(id);
-		self.tell(Update::Started(id));
-		self.start_agent_from(id, base, model);
+		Some(id)
 	}
 
 	/// A task where nothing was said, so nothing starts, at the end of its project.
