@@ -359,6 +359,34 @@ fn it_works_as_a_browser() {
 }
 
 #[test]
+fn nothing_is_left_of_a_browser_that_never_answers() {
+	let folder = tempfile::tempdir().unwrap();
+	let program = folder.path().join("stuck");
+	// Written by another program: one that this one has open to write can't be started.
+	let write = r#"printf '#!/bin/sh\nsleep 600 &\necho $! > "${0%%/*}/child"\nwait\n' > "$0"; chmod +x "$0""#;
+	let written = Command::new("sh")
+		.args(["-c", write])
+		.arg(&program)
+		.status();
+	assert!(written.unwrap().success());
+	let options = Options {
+		program,
+		profile: folder.path().join("browser"),
+		way_out: ([127, 0, 0, 1], 1).into(),
+		scale: 1.,
+		view: VIEW,
+		hands: Hands::Person,
+	};
+	let opened = Browser::start(&options, Duration::from_secs(2));
+	assert_eq!(opened.err(), Some(OpenError::Broken));
+	let child = std::fs::read_to_string(folder.path().join("child")).unwrap();
+	eventually("what it had started ends", || {
+		let asked = Command::new("ps").args(["-p", child.trim()]).output();
+		(!asked.unwrap().status.success()).then_some(())
+	});
+}
+
+#[test]
 fn only_the_person_writes_in_their_clipboard() {
 	let web = Web::with(&[("http://site.test/", FORM)]);
 	let Some(scene) = open(web.address) else {
@@ -500,7 +528,8 @@ fn a_page_goes_out_only_through_the_proxy() {
 	let hears = line.clone();
 	let hears = thread::spawn(move || ear.listen(&hears, |_| {}));
 	let target = json!({"url": "http://localhost:4321/"});
-	line.call("", "Target.createTarget", target, START).unwrap();
+	line.call("", "Target.createTarget", target, STARTS[1])
+		.unwrap();
 	let mut hits: Vec<String> = Vec::new();
 	let mut missing = vec!["/img", "/fetch", "/socket", "/beacon", "/worker", "udp"];
 	let until = Instant::now() + Duration::from_secs(20);
@@ -534,8 +563,8 @@ fn a_page_goes_out_only_through_the_proxy() {
 	for address in ["file:///etc/hosts", "chrome://version"] {
 		assert_eq!(scene.page().go(address), Err(NotAPage));
 	}
-	let asked = web.asked.lock().unwrap();
-	for known in asked.iter() {
+	let asked = web.asked.lock().unwrap().clone();
+	for known in asked {
 		let ours = ["localhost", "127.0.0.1"]
 			.iter()
 			.any(|host| known.contains(host));

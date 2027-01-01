@@ -1,11 +1,10 @@
 use std::{env, path::PathBuf};
 
-const APPS: [(&str, &str); 7] = [
+const APPS: [(&str, &str); 6] = [
 	("Google Chrome", "Google Chrome"),
 	("Brave", "Brave Browser"),
 	("Microsoft Edge", "Microsoft Edge"),
 	("Chromium", "Chromium"),
-	("Vivaldi", "Vivaldi"),
 	("Helium", "Helium"),
 	("Google Chrome for Testing", "Google Chrome for Testing"),
 ];

@@ -91,8 +91,15 @@ pub(super) fn prepare(profile: &Path) -> io::Result<()> {
 	if settings.exists() {
 		return Ok(());
 	}
+	// Brave counts who uses it, and brings its advertisements.
+	let quiet = json!({"brave": {
+		"p3a": {"enabled": false, "notice_acknowledged": true},
+		"stats": {"reporting_enabled": false},
+	}});
+	fs::write(profile.join("Local State"), quiet.to_string())?;
 	const BLOCK: u8 = 2;
 	let content = json!({
+		"brave": {"new_tab_page": {"show_branded_background_image": false}},
 		"credentials_enable_service": false,
 		"net": {"network_prediction_options": 2},
 		"safebrowsing": {"enabled": false, "enhanced": false},

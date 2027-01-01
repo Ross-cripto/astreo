@@ -245,6 +245,24 @@ pub(super) fn start(mut command: Command) -> io::Result<(Child, Line, Ear)> {
 	Ok((child, line, ear))
 }
 
+/// Whether it has ended. It still keeps its number, so nobody else can have it.
+pub(super) fn has_ended(child: &Child) -> bool {
+	// SAFETY: it is a plain structure of numbers, and the call only writes in it.
+	unsafe {
+		let mut about: libc::siginfo_t = std::mem::zeroed();
+		let how = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+		let asked = libc::waitid(libc::P_PID, child.id(), &mut about, how);
+		asked == -1 || about.si_pid() != 0
+	}
+}
+
+/// Ends the browser and all that it started, which has to be before anybody waits for it.
+pub(super) fn kill_group(child: &Child) {
+	// SAFETY: a signal to the group that the browser began, whose number is its own until it is waited
+	// for.
+	unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
+}
+
 /// What reads and what writes, closed in any other program that is started.
 fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 	let mut ends = [-1; 2];

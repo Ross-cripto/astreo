@@ -40,8 +40,10 @@ pub use page::{
 };
 pub use point::{Kind, Pointed, Source};
 
-/// The first time, the system checks a browser before it lets it start.
-const START: Duration = Duration::from_secs(40);
+/// Chrome forks as it starts on macOS, and once in many times, in a busy computer, stays there for
+/// ever. Then another is started. The second waits longer because the first time of all the system
+/// checks a browser before it lets it start.
+const STARTS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(40)];
 const ANSWER: Duration = Duration::from_secs(10);
 const GOODBYE: Duration = Duration::from_secs(4);
 
@@ -75,11 +77,21 @@ pub struct Browser {
 	child: Child,
 	threads: Vec<JoinHandle<()>>,
 	downloads: PathBuf,
+	/// How long it has to close by itself.
+	goodbye: Duration,
 }
 
 impl Browser {
 	/// Starts the browser with a blank page. It can take seconds.
 	pub fn open(options: Options) -> Result<Self, OpenError> {
+		let [first, second] = STARTS;
+		match Self::start(&options, first) {
+			Err(OpenError::Broken) => Self::start(&options, second),
+			other => other,
+		}
+	}
+
+	fn start(options: &Options, wait: Duration) -> Result<Self, OpenError> {
 		let folder = |error: io::Error| OpenError::Folder(error.kind());
 		launch::prepare(&options.profile).map_err(folder)?;
 		let downloads = options.profile.join("Downloads");
@@ -109,6 +121,7 @@ impl Browser {
 			child,
 			threads: Vec::new(),
 			downloads,
+			goodbye: Duration::ZERO,
 		};
 		let hears = page.clone();
 		let hears = thread::Builder::new()
@@ -122,18 +135,19 @@ impl Browser {
 			.name("browser pictures".into())
 			.spawn(move || Page::draw(&page, &pictures));
 		browser.threads.push(draws.map_err(started)?);
-		browser.begin()?;
+		browser.begin(wait)?;
+		browser.goodbye = GOODBYE;
 		Ok(browser)
 	}
 
-	fn begin(&self) -> Result<(), OpenError> {
+	fn begin(&self, wait: Duration) -> Result<(), OpenError> {
 		let call = |method: &str, params, wait| {
 			self.page
 				.line
 				.call("", method, params, wait)
 				.map_err(|_| OpenError::Broken)
 		};
-		call("Browser.getVersion", json!({}), START)?;
+		call("Browser.getVersion", json!({}), wait)?;
 		let downloads = json!({
 			"behavior": "allowAndName",
 			"downloadPath": self.downloads,
@@ -161,19 +175,24 @@ impl Browser {
 impl Drop for Browser {
 	fn drop(&mut self) {
 		self.page.line.send("", "Browser.close", json!({}));
-		let until = Instant::now() + GOODBYE;
-		while matches!(self.child.try_wait(), Ok(None)) {
-			if Instant::now() > until {
-				// What it saves is in files that stand being cut.
-				let _ = self.child.kill();
-				let _ = self.child.wait();
-				break;
-			}
+		let until = Instant::now() + self.goodbye;
+		while !pipe::has_ended(&self.child) && Instant::now() < until {
 			thread::sleep(Duration::from_millis(10));
 		}
+		// What it saves is in files that stand being cut.
+		pipe::kill_group(&self.child);
+		let _ = self.child.wait();
 		self.page.close_pictures();
+		// A program that was started at the same time as the browser can have its pipe too, and then
+		// who listens hears nothing of the end.
+		let until = Instant::now() + GOODBYE;
 		for thread in self.threads.drain(..) {
-			let _ = thread.join();
+			while !thread.is_finished() && Instant::now() < until {
+				thread::sleep(Duration::from_millis(5));
+			}
+			if thread.is_finished() {
+				let _ = thread.join();
+			}
 		}
 		let _ = std::fs::remove_dir_all(&self.downloads);
 	}
