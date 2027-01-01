@@ -70,6 +70,11 @@ pub fn thousands(count: u64) -> String {
 	}
 }
 
+/// The day a time fell on: «12 dic».
+pub fn on(at: SystemTime, cx: &App) -> String {
+	local(at).map_or_else(String::new, |at| day(&at, cx))
+}
+
 fn local(time: SystemTime) -> Option<ZonedDateTime> {
 	let time = Timestamp::try_from(time).ok()?;
 	Some(time.to_zoned_datetime(TimeZone::system()))
