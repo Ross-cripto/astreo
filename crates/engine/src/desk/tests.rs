@@ -9,7 +9,7 @@ use std::{
 	sync::Arc,
 	task::{Context, Waker},
 	thread,
-	time::{Duration, Instant, SystemTime},
+	time::{Duration, Instant},
 };
 
 use async_channel::Receiver;
@@ -499,7 +499,7 @@ fn another_day_it_goes_on_in_the_same_copy_and_session() {
 }
 
 #[test]
-fn a_task_closed_days_ago_leaves_the_disk_and_comes_back() {
+fn a_closed_task_leaves_the_disk_and_comes_back() {
 	let mut trial = Trial::new(raise_fake);
 	trial.say("uno");
 	trial.until_state(&REVIEW);
@@ -529,29 +529,12 @@ fn a_task_closed_days_ago_leaves_the_disk_and_comes_back() {
 			.tasks()
 			.any(|other| other.id != task && other.state == REVIEW)
 	});
-	let old = |days: u64| {
-		let closed_at = SystemTime::now() - Duration::from_secs(days * 24 * 3600);
-		let since = closed_at.duration_since(SystemTime::UNIX_EPOCH).unwrap();
-		let store = rusqlite::Connection::open(trial.data().join("astreo.db")).unwrap();
-		let update = "UPDATE tasks SET closed_at = ?1 WHERE closed_at IS NOT NULL";
-		assert_eq!(store.execute(update, [since.as_nanos() as i64]).unwrap(), 1);
-	};
-	let put_away = || Message::Apply(Box::new(|state: &mut State| state.put_old_away()));
-	for (days, left) in [(1, 2), (4, 1)] {
-		old(days);
-		trial
-			.engine
-			.as_ref()
-			.unwrap()
-			.inbox
-			.try_send(put_away())
-			.unwrap();
-		let end = Instant::now() + Duration::from_secs(10);
-		while copies(&folders) != left && Instant::now() < end {
-			thread::sleep(Duration::from_millis(20));
-		}
-		assert_eq!(copies(&folders), left, "{days} days");
+	trial.send(Command::DeleteClosedCopies);
+	let end = Instant::now() + Duration::from_secs(10);
+	while folders.private.exists() && Instant::now() < end {
+		thread::sleep(Duration::from_millis(20));
 	}
+	assert_eq!((copies(&folders), folders.private.exists()), (1, false));
 
 	trial.send(Command::Board(BoardCommand::Reopen(task)));
 	trial.send(Command::OpenTask(task));
