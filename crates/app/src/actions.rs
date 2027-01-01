@@ -33,6 +33,7 @@ pub fn init(cx: &mut App) {
 		key("escape", CloseLayer, Some(LAYER), cx),
 		key("secondary-b", ToggleSidebar, None, cx),
 		key("secondary-alt-b", TogglePanel, None, cx),
+		key("secondary-z", UndoClose, None, cx),
 		key("secondary-q", Quit, None, cx),
 		key("j", NextFile, Some(CHANGES), cx),
 		key("k", PreviousFile, Some(CHANGES), cx),

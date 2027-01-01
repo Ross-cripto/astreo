@@ -5,19 +5,25 @@ use std::collections::HashMap;
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
-	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, Render, StyleRefinement,
-	Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black,
-	div, point, prelude::*, px, size,
+	AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, Render,
+	StyleRefinement, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+	WindowOptions, black, div, point, prelude::*, px, size,
 };
 
 use crate::{
 	AppState, Changed, Screen,
 	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
-	screens::{self, bots::sidebar::BotsSidebar, task::TaskScreen},
+	screens::{
+		self, bots::sidebar::BotsSidebar, home::HomeScreen, project::tasks::ProjectTasksScreen,
+		task::TaskScreen,
+	},
 	sidebar::Sidebar,
-	state::{Layer, SettingsPage, Side},
+	state::{Layer, ProjectPage, SettingsPage, Side},
 	text,
 };
+
+/// The group of the whole window, where folders are dropped.
+const WINDOW: &str = "window";
 
 pub struct Workspace {
 	state: Entity<AppState>,
@@ -27,6 +33,8 @@ pub struct Workspace {
 	screens: HashMap<Screen, AnyView>,
 	layer: Option<OpenLayer>,
 	focus: FocusHandle,
+	/// The engine has not told what there is, so nobody knows where the keyboard goes.
+	waits: bool,
 	_subscriptions: [Subscription; 3],
 }
 
@@ -46,7 +54,13 @@ impl Workspace {
 				}
 				Changed::Layer => this.change_layer(window, cx),
 				Changed::Layout => cx.notify(),
-				Changed::World => this.forget_closed(cx),
+				Changed::World => {
+					this.forget_closed(cx);
+					if this.waits && this.state.read(cx).is_ready() {
+						this.waits = false;
+						this.focus_screen(window, cx);
+					}
+				}
 				Changed::Settings => this.follow_settings(window, cx),
 				_ => {}
 			}),
@@ -64,12 +78,13 @@ impl Workspace {
 		let focus = cx.focus_handle();
 		focus.focus(window, cx);
 		let mut this = Self {
-			sidebar: cx.new(|cx| Sidebar::new(state.clone(), cx)),
+			sidebar: cx.new(|cx| Sidebar::new(state.clone(), window, cx)),
 			bots_sidebar: cx.new(|cx| BotsSidebar::new(state.clone(), cx)),
 			screens: HashMap::new(),
 			layer: None,
 			state,
 			focus,
+			waits: true,
 			_subscriptions: subscriptions,
 		};
 		this.prepare_screen(window, cx);
@@ -104,9 +119,24 @@ impl Workspace {
 			let view = screens::build(screen, &self.state, window, cx);
 			self.screens.insert(screen, view);
 		}
+		self.focus_screen(window, cx);
+	}
+
+	fn focus_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let screen = self.state.read(cx).screen;
+		let world = &self.state.read(cx).world;
 		// Where a screen has one place to write, the person can write at once.
 		let writes = match screen {
 			Screen::Task(id) => self.task(id).map(|task| task.focus_handle(cx)),
+			Screen::Home if !world.projects.is_empty() => self
+				.screen::<HomeScreen>(screen)
+				.map(|home| home.focus_handle(cx)),
+			Screen::Project(id, ProjectPage::Tasks) => {
+				let empty = world.project(id).is_some_and(|p| p.tasks.is_empty());
+				self.screen::<ProjectTasksScreen>(screen)
+					.filter(|_| empty)
+					.map(|tasks| tasks.focus_handle(cx))
+			}
 			_ => None,
 		};
 		if self.layer.is_none() {
@@ -143,10 +173,9 @@ impl Workspace {
 
 	fn forget_closed(&mut self, cx: &mut Context<Self>) {
 		let state = self.state.read(cx);
-		// A closed task can still come back, with what was being written in it.
-		let closed = state.closed.as_ref().map(|task| Screen::Task(task.id));
+		// What was closed can still come back, with what was being written in it.
 		self.screens
-			.retain(|screen, _| state.exists(*screen) || closed == Some(*screen));
+			.retain(|screen, _| state.may_come_back(*screen));
 	}
 
 	fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
@@ -235,6 +264,12 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
 				this.toggle_layer(Layer::Settings(SettingsPage::default()), cx);
 			}))
+			.group(WINDOW)
+			.on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
+				let paths = dropped.paths().to_vec();
+				this.state
+					.update(cx, |state, cx| state.add_dropped(paths, cx));
+			}))
 			.children(sidebar)
 			.child(
 				div()
@@ -244,6 +279,16 @@ impl Render for Workspace {
 					.children(screen.map(|screen| screen.cached(fill))),
 			)
 			.children(layer)
+			.child(
+				div()
+					.invisible()
+					.group_drag_over::<ExternalPaths>(WINDOW, |over| over.visible())
+					.absolute()
+					.inset_0()
+					.border_2()
+					.border_color(theme.accent)
+					.bg(theme.accent_soft),
+			)
 	}
 }
 

@@ -24,6 +24,7 @@ texts! {
 	not_a_folder = "That is not a folder" / "Eso no es una carpeta";
 	unreadable = "Astreo can't read that folder" / "Astreo no puede leer esa carpeta";
 	empty_name = "A project needs a name" / "Un proyecto necesita un nombre";
+	taken = "That folder is already another project" / "Esa carpeta ya es otro proyecto";
 }
 
 /// What happened, in one line, and a second one with what to do or what the system said.
@@ -36,6 +37,7 @@ pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
 				ProjectFailure::NotAFolder { path } => (not_a_folder(cx), Some(path)),
 				ProjectFailure::Unreadable { path } => (unreadable(cx), Some(path)),
 				ProjectFailure::EmptyName => (empty_name(cx), None),
+				ProjectFailure::Taken { path } => (taken(cx), Some(path)),
 			};
 			(what, path.map(|path| path.display().to_string()))
 		}
