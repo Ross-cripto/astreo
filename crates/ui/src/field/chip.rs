@@ -1,10 +1,12 @@
-use gpui::{AnyElement, App, FontWeight, Pixels, div, prelude::*, px};
+use gpui::{
+	AnyElement, App, Div, FontWeight, Pixels, Point, Window, div, point, prelude::*, px, size,
+};
 
 use super::{content::Mention, shape::Shaper};
 use crate::{ActiveTheme, TextExt};
 
 pub(super) const CHIP_HEIGHT: Pixels = px(22.);
-pub(super) const CHIP_MARGIN: Pixels = px(1.);
+const CHIP_MARGIN: Pixels = px(1.);
 const GAP: Pixels = px(5.);
 const RIGHT: Pixels = px(7.);
 const TEXT_SIZE: Pixels = px(13.);
@@ -28,14 +30,26 @@ pub(super) fn chip_width(mention: &Mention, shaper: &Shaper) -> Pixels {
 	CHIP_MARGIN * 2. + left_of(mention) + mark + label + detail + RIGHT
 }
 
-/// `is_cut` when the mention is wider than the room there is for it.
-pub(super) fn chip(
+/// Puts a mention in its place, from the left of what is being prepainted. `width` is the room there
+/// is for it, and it is cut when it needs more.
+pub(super) fn prepaint_chip(
 	mention: &Mention,
+	origin: Point<Pixels>,
 	width: Pixels,
-	is_cut: bool,
 	is_dimmed: bool,
-	cx: &App,
+	shaper: &Shaper,
+	window: &mut Window,
+	cx: &mut App,
 ) -> AnyElement {
+	let is_cut = chip_width(mention, shaper) > width + px(0.5);
+	let width = width - CHIP_MARGIN * 2.;
+	let mut chip = chip(mention, width, is_cut, is_dimmed, cx).into_any_element();
+	let room = size(width.into(), CHIP_HEIGHT.into());
+	chip.prepaint_as_root(origin + point(CHIP_MARGIN, px(0.)), room, window, cx);
+	chip
+}
+
+fn chip(mention: &Mention, width: Pixels, is_cut: bool, is_dimmed: bool, cx: &App) -> Div {
 	let theme = cx.theme();
 	div()
 		.flex()
@@ -76,5 +90,4 @@ pub(super) fn chip(
 				.clone()
 				.map(|detail| div().weight(400.).text_color(theme.text_2).child(detail)),
 		)
-		.into_any_element()
 }

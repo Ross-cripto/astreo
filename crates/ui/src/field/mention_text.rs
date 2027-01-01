@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::{
-	chip::{CHIP_HEIGHT, CHIP_MARGIN, chip, chip_width},
+	chip::{CHIP_HEIGHT, chip_width, prepaint_chip},
 	content::{Content, Piece},
 	element::paint_row,
 	layout::{Form, Layout, RowIx},
@@ -145,13 +145,9 @@ impl Element for MentionText {
 			for (at, mention) in self.content.mentions_in(&layout.range(*row)) {
 				let after = at + super::MENTION.len_utf8();
 				for span in layout.spans(*row, &(*at..after)) {
-					let room = span.end - span.start;
-					let is_cut = chip_width(mention, &shaper) > room + px(0.5);
-					let width = room - CHIP_MARGIN * 2.;
-					let mut chip = chip(mention, width, is_cut, false, cx);
-					let inside = point(span.start + CHIP_MARGIN, *y + above);
-					let room = size(width.into(), CHIP_HEIGHT.into());
-					chip.prepaint_as_root(origin + inside, room, window, cx);
+					let origin = bounds.origin + point(span.start, *y + above);
+					let width = span.end - span.start;
+					let chip = prepaint_chip(mention, origin, width, false, &shaper, window, cx);
 					chips.push(chip);
 				}
 			}
