@@ -9,7 +9,8 @@ use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, TextExt, agent_mark, icon, icon_button, tile,
 };
 use gpui::{
-	App, Context, Div, Entity, Render, StyleRefinement, Subscription, Window, div, prelude::*, px,
+	App, Context, Div, Entity, FocusHandle, Focusable, Render, StyleRefinement, Subscription,
+	Window, div, prelude::*, px,
 };
 
 use crate::{
@@ -32,6 +33,12 @@ pub struct TaskScreen {
 	_subscriptions: [Subscription; 2],
 }
 
+impl Focusable for TaskScreen {
+	fn focus_handle(&self, cx: &App) -> FocusHandle {
+		self.chat.focus_handle(cx)
+	}
+}
+
 impl TaskScreen {
 	pub fn new(
 		task: TaskId,
@@ -39,7 +46,7 @@ impl TaskScreen {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
-		let chat = cx.new(|cx| Chat::new(task, state.clone(), cx));
+		let chat = cx.new(|cx| Chat::new(task, state.clone(), window, cx));
 		let panel = cx.new(|cx| Panel::new(task, state.clone(), window, cx));
 		let subscriptions = [
 			cx.subscribe(&state, move |this, _, event, cx| match event {

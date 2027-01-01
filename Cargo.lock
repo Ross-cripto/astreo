@@ -344,9 +344,13 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_platform_macos",
+ "icu_segmenter",
  "image",
+ "log",
  "smallvec",
  "tiny-skia",
+ "unicode-bidi",
+ "unicode-segmentation",
 ]
 
 [[package]]

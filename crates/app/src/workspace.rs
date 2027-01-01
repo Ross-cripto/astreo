@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
-	AnyView, App, Bounds, Context, Entity, FocusHandle, Render, StyleRefinement, Subscription,
-	TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black, div, point,
-	prelude::*, px, size,
+	AnyView, App, Bounds, Context, Entity, FocusHandle, Focusable, Render, StyleRefinement,
+	Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black,
+	div, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -103,6 +103,14 @@ impl Workspace {
 		if !self.screens.contains_key(&screen) {
 			let view = screens::build(screen, &self.state, window, cx);
 			self.screens.insert(screen, view);
+		}
+		// Where a screen has one place to write, the person can write at once.
+		let writes = match screen {
+			Screen::Task(id) => self.task(id).map(|task| task.focus_handle(cx)),
+			_ => None,
+		};
+		if self.layer.is_none() {
+			writes.unwrap_or(self.focus.clone()).focus(window, cx);
 		}
 	}
 

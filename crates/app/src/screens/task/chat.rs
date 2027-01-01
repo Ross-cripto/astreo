@@ -2,16 +2,17 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use astreo_engine::{Conversation, Entry, Preview, Question, Ready, Step, TaskId, Work};
+use astreo_engine::{Command, Conversation, Entry, Preview, Question, Ready, Step, TaskId, Work};
 use astreo_ui::{
-	ActiveTheme, Button, ButtonKind, HintAlign, HintSide, IconName, MONO, TextExt, Tone,
-	agent_mark, button, card, chip, code_text, composer, counts, done_ring, file_path, icon,
-	icon_button, inline_code, pane, pill,
+	ActiveTheme, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, MONO,
+	TextExt, Tone, agent_mark, button, card, chip, code_text, composer, counts, done_ring,
+	file_path, icon, icon_button, inline_code, pane, pill,
 };
 use gpui::{
-	AnyElement, App, Background, Bounds, Context, Div, Entity, ListAlignment, ListState, Pixels,
-	Render, Role, Stateful, Subscription, Window, canvas, div, fill, img, linear_color_stop,
-	linear_gradient, list, point, prelude::*, px, relative, rgb, size,
+	AnyElement, App, Background, Bounds, Context, Div, Entity, FocusHandle, Focusable,
+	ListAlignment, ListState, Pixels, Render, Role, Stateful, Subscription, Window, canvas, div,
+	fill, img, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative, rgb,
+	size,
 };
 
 use super::{branch_name, changes::answers};
@@ -31,16 +32,50 @@ pub struct Chat {
 	alone: bool,
 	/// The open question is answered in the panel, under its line.
 	question_in_panel: bool,
-	_subscription: Subscription,
+	/// What the person is writing. It stays there while they look at another task.
+	field: Entity<Field>,
+	_subscriptions: [Subscription; 2],
+}
+
+impl Focusable for Chat {
+	fn focus_handle(&self, cx: &App) -> FocusHandle {
+		self.field.focus_handle(cx)
+	}
 }
 
 impl Chat {
-	pub fn new(task: TaskId, state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-		let subscription = cx.subscribe(&state, move |this, _, event, cx| match event {
-			Changed::Conversation(id) if *id == task => this.load(cx),
-			Changed::World | Changed::Changes(_) => cx.notify(),
-			_ => {}
+	pub fn new(
+		task: TaskId,
+		state: Entity<AppState>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let field = cx.new(|cx| {
+			Field::new(window, cx)
+				.placeholder(text::placeholder(cx))
+				.label(text::placeholder(cx))
+				.type_size(14., 20.)
+				.rows(1, 10)
+				.enter_sends()
+				.triggers("@/")
 		});
+		let subscriptions = [
+			cx.subscribe(&state, move |this: &mut Self, _, event, cx| match event {
+				Changed::Conversation(id) if *id == task => this.load(cx),
+				Changed::World | Changed::Changes(_) => cx.notify(),
+				Changed::Settings => {
+					let placeholder = text::placeholder(cx);
+					this.field
+						.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+				}
+				_ => {}
+			}),
+			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
+				FieldEvent::Sent => this.say(window, cx),
+				FieldEvent::Changed => cx.notify(),
+				_ => {}
+			}),
+		];
 		let mut this = Self {
 			task,
 			state,
@@ -49,7 +84,8 @@ impl Chat {
 			opened: HashSet::new(),
 			alone: false,
 			question_in_panel: false,
-			_subscription: subscription,
+			field,
+			_subscriptions: subscriptions,
 		};
 		this.load(cx);
 		this
@@ -66,6 +102,17 @@ impl Chat {
 		self.list.splice(same..old.len(), new.entries.len() - same);
 		self.conversation = new;
 		cx.notify();
+	}
+
+	fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let text = self.field.read(cx).text().trim().to_owned();
+		if text.is_empty() {
+			return;
+		}
+		let task = self.task;
+		self.state.read(cx).send(Command::Say { task, text });
+		self.field.update(cx, |field, cx| field.clear(window, cx));
+		self.list.scroll_to_end();
 	}
 
 	pub fn set_place(&mut self, alone: bool, question_in_panel: bool, cx: &mut Context<Self>) {
@@ -313,7 +360,9 @@ impl Chat {
 		});
 		let mark = agent_mark(look::mark(agent), 13., false, cx).into_any_element();
 		let model = self.conversation.model.clone();
+		let field = self.field.clone();
 		let writer = composer(text::placeholder(cx))
+			.field(&self.field)
 			.when(context.total > 0, |composer| {
 				composer.context(context.share(), common::thousands(context.total))
 			})
@@ -325,7 +374,11 @@ impl Chat {
 				icon_button("bring", IconName::Mention, text::bring(cx))
 					.size(30., 14.)
 					.key("@")
-					.hint(HintSide::Above, HintAlign::Right),
+					.hint(HintSide::Above, HintAlign::Right)
+					.on_click(move |_, window, cx| {
+						field.update(cx, |field, cx| field.insert_text("@", window, cx));
+						field.focus_handle(cx).focus(window, cx);
+					}),
 			)
 			.action(
 				icon_button("dictate", IconName::Microphone, text::dictate(cx))
@@ -338,7 +391,8 @@ impl Chat {
 					.radius(15.)
 					.background(theme.fill_3)
 					.color(theme.text_1)
-					.hint(HintSide::Above, HintAlign::Right),
+					.hint(HintSide::Above, HintAlign::Right)
+					.on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
 			);
 		self.column(div().child(writer)).pt(px(26.)).pb(px(14.))
 	}

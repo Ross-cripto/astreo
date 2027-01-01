@@ -9,14 +9,18 @@ publish.workspace = true
 
 [dependencies]
 gpui.workspace = true
+icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 image.workspace = true
+log = "0.4"
 smallvec.workspace = true
 tiny-skia.workspace = true
+unicode-bidi = "0.3"
+unicode-segmentation = "1.10"
 
 [dev-dependencies]
 astreo-engine.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
-gpui_platform.workspace = true
+gpui_platform = { workspace = true, features = ["test-support"] }
 
 # Without it a macOS window can't render to a picture, which the examples do.
 [target.'cfg(target_os = "macos")'.dev-dependencies]

@@ -9,6 +9,7 @@ mod button;
 mod code;
 mod composer;
 mod controls;
+mod field;
 mod hint;
 mod icon;
 mod menu;
@@ -26,6 +27,10 @@ pub use composer::{Composer, composer, pill};
 pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,
 };
+pub use field::{
+	Field, FieldEvent, Mention, MenuKey, Piece as FieldPiece, Query, actions as field_actions,
+	field_area,
+};
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use menu::{Menu, MenuItem, menu, menu_item};
@@ -40,10 +45,11 @@ pub use theme::{ActiveTheme, Appearance, Theme, set_appearance, system_appearanc
 
 use gpui::App;
 
-/// Loads the fonts. Call it once, before the first window.
+/// Loads the fonts and binds the keys of the fields. Call it once, before the first window.
 pub fn init(cx: &mut App) {
 	let fonts = assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec();
 	cx.text_system()
 		.add_fonts(fonts)
 		.expect("the bundled fonts are valid");
+	field::actions::bind_keys(cx);
 }
