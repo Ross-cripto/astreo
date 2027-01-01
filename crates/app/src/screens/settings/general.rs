@@ -6,7 +6,7 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, AgentMark, HintAlign, HintSide, IconName, ServiceMark, TextExt, agent_mark,
-	choice, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu, menu_item, section,
+	choice, dashes, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu, menu_item, section,
 	service_mark, stepper,
 };
 use gpui::{
@@ -168,13 +168,12 @@ impl GeneralPage {
 				.items_center()
 				.justify_center()
 				.size(px(92.))
+				.relative()
 				.rounded(px(10.))
-				.border_1()
-				.border_dashed()
-				.border_color(theme.line_3)
 				.text_color(if open { theme.text_1 } else { theme.text_2 })
 				.when(open, |face| face.bg(theme.fill_1))
 				.hover(|style| style.bg(theme.fill_1).text_color(theme.text_1))
+				.child(dashes(10., theme.line_3))
 				.child(icon(IconName::Plus).size(18.))
 		};
 		let items = others.iter().map(|other| {
@@ -340,8 +339,7 @@ impl GeneralPage {
 		// The person can have given it other keys in their page, and then it is neither.
 		let sends_with = match settings.keys.get(SEND) {
 			None => Some(false),
-			Some(keys) if keys == SEND_HELD => Some(true),
-			Some(_) => None,
+			Some(keys) => keys::alike(keys, SEND_HELD, cx).then_some(true),
 		};
 		let send = choice(
 			"send-with",

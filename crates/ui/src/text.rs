@@ -5,6 +5,8 @@ use gpui::{
 	SharedString, Styled, StyledText, Window, font, px, rems,
 };
 
+use crate::code_look::code_family;
+
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Ioskeley Mono Term";
 
@@ -40,7 +42,7 @@ pub trait TextExt: Styled + Sized {
 
 	/// Code and paths.
 	fn mono(self) -> Self {
-		self.font_family(MONO)
+		self.font_family(code_family())
 	}
 
 	/// Digits of the same width, for what changes in place or lines up.

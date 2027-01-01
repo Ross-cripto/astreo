@@ -7,6 +7,7 @@ mod assets;
 mod bot;
 mod button;
 mod code;
+mod code_look;
 mod composer;
 mod controls;
 mod field;
@@ -24,6 +25,7 @@ mod theme;
 pub use assets::{AgentMark, Assets, IconName, ServiceMark, TileName};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
+pub use code_look::{code_family, set_code_look};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
 pub use composer::{Composer, composer, pill};
 pub use controls::{
@@ -41,7 +43,7 @@ pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, service_mark, tile};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
-pub use shape::{card, edge, float, pane};
+pub use shape::{card, dashes, edge, float, pane, ring};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,

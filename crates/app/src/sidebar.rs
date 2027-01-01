@@ -14,9 +14,9 @@ use gpui::{
 
 use crate::{
 	AppState, Changed, Layer, Screen,
-	actions::{NewTask, OpenSettings, Search},
-	chrome::{key_name, title_bar, window_buttons},
-	look,
+	actions::{NewTask, OpenSettings, Search, ToggleSidebar},
+	chrome::{title_bar, window_buttons},
+	keys, look,
 	state::{ProjectPage, Side},
 	text::{common, failure, sidebar as text},
 };
@@ -88,7 +88,7 @@ impl Sidebar {
 			.child(
 				div().ml_auto().child(
 					icon_button("hide-sidebar", IconName::Sidebar, text::hide(cx))
-						.key(key_name("B"))
+						.key(keys::name(&ToggleSidebar, cx))
 						.hint(HintSide::Below, HintAlign::Right)
 						.on_click(cx.listener(|this, _, _, cx| {
 							this.state.update(cx, |state, cx| state.toggle_sidebar(cx));
@@ -122,7 +122,7 @@ impl Sidebar {
 					.hover(|style| style.bg(theme.fill_3))
 					.child(icon(IconName::Plus))
 					.child(text::new_task(cx))
-					.child(kbd(key_name("N"), cx).ml_auto())
+					.child(kbd(keys::name(&NewTask, cx), cx).ml_auto())
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(NewTask), cx)),
 			)
 			.child(
@@ -130,7 +130,7 @@ impl Sidebar {
 					.size(30., 14.)
 					.radius(8.)
 					.background(theme.fill_2)
-					.key(key_name("K"))
+					.key(keys::name(&Search, cx))
 					.hint(HintSide::Below, HintAlign::Right)
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(Search), cx)),
 			)
@@ -642,7 +642,7 @@ impl Sidebar {
 					})
 					.child(icon(IconName::Settings).color(theme.text_3))
 					.child(text::settings(cx))
-					.child(kbd(key_name(","), cx).ml_auto())
+					.child(kbd(keys::name(&OpenSettings, cx), cx).ml_auto())
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
 			)
 	}

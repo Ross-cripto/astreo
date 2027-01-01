@@ -3,10 +3,10 @@
 use astreo_engine::{Appearance, Motion, Settings};
 use astreo_ui::{
 	ActiveTheme, IconName, LineChange, TextExt, Theme, Token, code_line, edge, form_box, form_row,
-	icon, menu_item, section, select, stepper,
+	icon, menu_item, ring, section, select, stepper,
 };
 use gpui::{
-	App, BoxShadow, Context, Div, Entity, Render, Role, SharedString, Subscription, Window, div,
+	App, BoxShadow, Context, Div, Entity, Hsla, Render, Role, SharedString, Subscription, Window, div,
 	prelude::*, px, relative,
 };
 
@@ -155,7 +155,13 @@ impl LookPage {
 					.h(px(128.))
 					.mb(px(11.))
 					.rounded(px(10.))
-					.shadow(around(chosen, cx))
+					.map(|picture| {
+						if chosen {
+							picture.child(ring(10., theme.accent))
+						} else {
+							picture.shadow(outline(theme.line_2))
+						}
+					})
 					.child(
 						div()
 							.absolute()
@@ -204,8 +210,9 @@ impl LookPage {
 			.flex()
 			.items_center()
 			.justify_center()
+			.relative()
 			.bg(theme.page)
-			.shadow(around(true, cx))
+			.child(ring(8., theme.accent))
 			.child(icon(IconName::Close).size(14.).color(theme.text_3));
 		div()
 			.child(
@@ -346,16 +353,9 @@ pub(super) fn settings(cx: &App) -> Vec<SharedString> {
 	.to_vec()
 }
 
-/// The edge of something to choose by its picture.
-fn around(chosen: bool, cx: &App) -> Vec<BoxShadow> {
-	let theme = cx.theme();
-	let ring = |width, color| BoxShadow::new(px(0.), px(0.), color).spread_radius(px(width));
-	if chosen {
-		// Each one is painted over the one before it.
-		vec![ring(4., theme.accent), ring(2., theme.pane)]
-	} else {
-		vec![ring(1., theme.line_2)]
-	}
+/// A line outside a picture, that takes nothing from it.
+fn outline(color: Hsla) -> Vec<BoxShadow> {
+	vec![BoxShadow::new(px(0.), px(0.), color).spread_radius(px(1.))]
 }
 
 /// The window in small, in the colours of a theme.

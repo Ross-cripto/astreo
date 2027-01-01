@@ -7,7 +7,7 @@ use gpui::{
 };
 use smallvec::SmallVec;
 
-use crate::{AppState, text};
+use crate::{AppState, actions::ToggleSidebar, keys, text};
 
 /// The height of the bars on top of the sidebar and of the main area.
 pub const BAR: f32 = 40.;
@@ -127,7 +127,7 @@ impl RenderOnce for TopBar {
 				.child(window_buttons(cx))
 				.child(
 					icon_button("show-sidebar", IconName::Sidebar, text::sidebar::show(cx))
-						.key(key_name("B"))
+						.key(keys::name(&ToggleSidebar, cx))
 						.on_click(move |_, _, cx| {
 							state.update(cx, |state, cx| state.toggle_sidebar(cx));
 						}),

@@ -38,6 +38,8 @@ pub fn follow(chosen: &BTreeMap<String, String>, cx: &mut App) {
 	cx.clear_key_bindings();
 	astreo_ui::bind_keys(cx);
 	bind(cx);
+	// The keys are beside the name of what they do all over the window.
+	cx.refresh_windows();
 }
 
 fn bind(cx: &mut App) {
@@ -134,6 +136,11 @@ pub fn choose(action: &str, keys: &Keystroke, cx: &App) -> Result<Option<String>
 	}
 }
 
+/// Whether two ways of writing some keys are the same keys: «secondary-k» is «cmd-k» on a Mac.
+pub fn alike(one: &str, other: &str, cx: &App) -> bool {
+	matches!((read(one, cx), read(other, cx)), (Some(one), Some(other)) if same(&one, &other))
+}
+
 fn same(one: &Keystroke, other: &Keystroke) -> bool {
 	one.key == other.key && one.modifiers == other.modifiers
 }
@@ -179,6 +186,11 @@ pub fn caps(keys: &Keystroke) -> Vec<SharedString> {
 /// The keys in one piece, for the name of a button: «⌘N» or «Ctrl+N».
 pub fn joined(keys: &Keystroke) -> String {
 	caps(keys).join(if cfg!(target_os = "macos") { "" } else { "+" })
+}
+
+/// The keys an action has now, to put beside its name.
+pub fn name(action: &impl Action, cx: &App) -> SharedString {
+	of(action.name(), cx).map_or_else(SharedString::default, |keys| joined(&keys).into())
 }
 
 /// The key that makes another a shortcut: «⌘» or «Ctrl».

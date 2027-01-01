@@ -8,7 +8,7 @@ use std::{
 
 use astreo_engine::{Command, Conversation, Entry, Preview, Question, Ready, Step, TaskId, Work};
 use astreo_ui::{
-	ActiveTheme, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, MONO,
+	ActiveTheme, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName,
 	Markdown, TextExt, Tone, agent_mark, button, card, chip, code_text, composer, counts,
 	done_ring, file_path, icon, icon_button, inline_code, pane, pill,
 };
@@ -290,7 +290,7 @@ impl Chat {
 						.flex()
 						.gap(px(12.))
 						.mt(px(5.))
-						.font_family(MONO)
+						.mono()
 						.type_size(12.5, 20.)
 						.whitespace_nowrap()
 						.overflow_hidden()

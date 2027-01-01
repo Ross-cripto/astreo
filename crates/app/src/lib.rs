@@ -10,6 +10,7 @@ pub mod boards;
 mod chrome;
 mod keys;
 mod look;
+mod motion;
 mod screens;
 mod sidebar;
 mod state;

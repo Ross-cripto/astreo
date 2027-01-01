@@ -333,6 +333,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "jiff 1.2.0",
+ "objc2-app-kit 0.3.2",
  "smallvec",
  "sys-locale",
 ]

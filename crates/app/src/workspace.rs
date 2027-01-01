@@ -13,6 +13,7 @@ use gpui::{
 use crate::{
 	AppState, Changed, Screen,
 	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
+	keys, motion,
 	screens::{self, bots::sidebar::BotsSidebar, settings::SettingsView, task::TaskScreen},
 	sidebar::Sidebar,
 	state::{Layer, SettingsPage, Side},
@@ -59,6 +60,7 @@ impl Workspace {
 					let state = this.state.read(cx);
 					state.send(Command::CheckFolders);
 					state.send(Command::LookAtComputer);
+					motion::follow(state.settings.motion, cx);
 				}
 			}),
 		];
@@ -148,6 +150,10 @@ impl Workspace {
 		};
 		astreo_ui::set_appearance(appearance, window, cx);
 		text::set_language(settings.language.into(), cx);
+		astreo_ui::set_text_size(settings.text_size, window);
+		astreo_ui::set_code_look(settings.code_font.as_deref(), settings.code_size, cx);
+		motion::follow(settings.motion, cx);
+		keys::follow(&settings.keys, cx);
 	}
 
 	fn forget_closed(&mut self, cx: &mut Context<Self>) {
