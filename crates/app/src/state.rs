@@ -8,7 +8,7 @@ use std::{
 
 use astreo_engine::{
 	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Settings, Task, TaskId,
-	Update, World,
+	Update, Welcome, World, Writer,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -20,6 +20,8 @@ pub struct AppState {
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
 	pub settings: Arc<Settings>,
+	/// Who can write the code. Empty until someone asks.
+	pub writers: Arc<Vec<Writer>>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -111,6 +113,7 @@ pub enum Changed {
 	Conversation(TaskId),
 	Changes(TaskId),
 	Settings,
+	Writers,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -146,6 +149,7 @@ impl AppState {
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
 			settings: Arc::default(),
+			writers: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -177,6 +181,10 @@ impl AppState {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
 			}
+			Update::Writers(writers) => {
+				self.writers = writers;
+				cx.emit(Changed::Writers);
+			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
 				cx.emit(Changed::Failure);
@@ -190,6 +198,7 @@ impl AppState {
 			Screen::Task(task) => self.world.task(task).is_some(),
 			Screen::Project(project, _) => self.world.project(project).is_some(),
 			Screen::Bot(bot) => self.world.bots.iter().any(|known| known.id == bot),
+			Screen::Welcome => self.settings.welcome != Welcome::Done,
 			_ => true,
 		}
 	}

@@ -13,7 +13,7 @@ use gpui::{
 use crate::{
 	AppState, Changed, Screen,
 	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
-	screens::{self, bots::sidebar::BotsSidebar, task::TaskScreen},
+	screens::{self, bots::sidebar::BotsSidebar, task::TaskScreen, welcome::WelcomeScreen},
 	sidebar::Sidebar,
 	state::{Layer, SettingsPage, Side},
 	text,
@@ -93,6 +93,10 @@ impl Workspace {
 		self.screen(Screen::Task(task))
 	}
 
+	pub fn welcome(&self) -> Option<Entity<WelcomeScreen>> {
+		self.screen(Screen::Welcome)
+	}
+
 	/// The view of what is over the screen.
 	pub fn layer<V: 'static>(&self) -> Option<Entity<V>> {
 		self.layer.as_ref()?.view.clone().downcast().ok()
@@ -107,6 +111,7 @@ impl Workspace {
 		// Where a screen has one place to write, the person can write at once.
 		let writes = match screen {
 			Screen::Task(id) => self.task(id).map(|task| task.focus_handle(cx)),
+			Screen::Welcome => self.welcome().map(|welcome| welcome.focus_handle(cx)),
 			_ => None,
 		};
 		if self.layer.is_none() {

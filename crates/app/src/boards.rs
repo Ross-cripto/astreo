@@ -6,11 +6,11 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
-use astreo_engine::sample;
+use astreo_engine::{Update, Welcome, sample};
 use astreo_ui::{Appearance, ShownHint};
-use gpui::{App, AppContext, Entity, Global, Window};
+use gpui::{App, AppContext, Context, Entity, Global, Window};
 
-use crate::{Screen, Workspace};
+use crate::{Screen, Workspace, screens::welcome::WelcomeScreen};
 
 /// There while a board is being captured, for the little that is not the same as in a real window.
 pub struct Drawing;
@@ -60,9 +60,51 @@ fn task() -> Vec<Board> {
 }
 
 fn welcome() -> Vec<Board> {
-	vec![board("Intro", |workspace, _, cx| {
-		open(workspace, Screen::Welcome, cx)
-	})]
+	vec![
+		board("Intro", |workspace, _, cx| {
+			open(workspace, Screen::Welcome, cx)
+		}),
+		board("Instalar", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show(Welcome::Writers, window, cx);
+			});
+		}),
+		board("Permiso", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show(Welcome::OwnAgents, window, cx);
+			});
+		}),
+		board("Dispositivos", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show_devices(false, window, cx);
+			});
+		}),
+		board("DispositivoMac", |workspace, window, cx| {
+			welcome_at(workspace, window, cx, |welcome, window, cx| {
+				welcome.show_devices(true, window, cx);
+			});
+		}),
+	]
+}
+
+fn welcome_at(
+	workspace: &Entity<Workspace>,
+	window: &mut Window,
+	cx: &mut App,
+	show: fn(&mut WelcomeScreen, &mut Window, &mut Context<WelcomeScreen>),
+) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.apply(Update::Writers(sample::writers().into()), cx);
+	});
+	open(workspace, Screen::Welcome, cx);
+	// The screen is made once what was just said is heard.
+	let workspace = workspace.clone();
+	window.defer(cx, move |window, cx| {
+		if let Some(welcome) = workspace.read(cx).welcome() {
+			welcome.update(cx, |welcome, cx| show(welcome, window, cx));
+		}
+	});
 }
 
 fn open(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
