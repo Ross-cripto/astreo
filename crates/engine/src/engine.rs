@@ -320,6 +320,7 @@ impl State {
 			self.read_wanted_pages();
 			self.load_board();
 			self.load_pulls();
+			self.put_old_away();
 		}
 		// It is let go at the end, after the database.
 		let mut _closing = None;
