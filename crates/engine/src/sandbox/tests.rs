@@ -139,6 +139,17 @@ fn it_reads_its_copy_and_nothing_of_the_person() {
 }
 
 #[test]
+fn the_rest_of_its_project_is_not_there() {
+	let scene = Scene::new();
+	let wall = scene.raise();
+	let tried = run(&scene, &wall, "LC_ALL=C cat \"$1/project/a.txt\"");
+	assert!(!tried.status.success());
+	let error = String::from_utf8_lossy(&tried.stderr);
+	assert!(error.contains("No such file"), "{error}");
+	works(&scene, &wall, "git log -1 && cat a.txt");
+}
+
+#[test]
 fn it_writes_in_its_copy_and_nowhere_else() {
 	let scene = Scene::new();
 	let wall = scene.raise();
