@@ -6,12 +6,13 @@ use astreo_engine::{
 	Fate, FileChange, LineChange, Note, Question, ReviewCommand, Row, RowLine, Standing, Unshown,
 };
 use astreo_ui::{
-	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, agent_mark, button, code_line,
-	counts, file_path, float, hint, icon, icon_button, inline_code, note, piece, rich, tick,
+	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, agent_mark, button,
+	code_letter, code_line, counts, file_path, float, hint, icon, icon_button, inline_code, note,
+	piece, rich, tick,
 };
 use gpui::{
-	AnyElement, App, Context, Div, ElementId, MouseButton, Render, Role, Window, div, list,
-	prelude::*, px,
+	AnyElement, App, Context, Div, ElementId, MouseButton, Render, Role, ScrollEvent, Window, div,
+	list, prelude::*, px,
 };
 
 use super::{ChangesView, Place, answers, page::Item};
@@ -28,6 +29,8 @@ use crate::{
 
 /// How much wider the column of now is than the one of before.
 const NOW: f32 = 1.15;
+/// What a line has before its code.
+const MARGIN: f32 = 72.;
 
 impl ChangesView {
 	fn bar(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -227,13 +230,17 @@ impl ChangesView {
 		cx: &mut Context<Self>,
 	) -> Div {
 		let theme = cx.theme();
-		let (code, tokens) = look::code(&line.code);
+		let (mut code, tokens) = look::code(&line.code);
 		let change = match line.change {
 			LineChange::Same => astreo_ui::LineChange::Same,
 			LineChange::Added => astreo_ui::LineChange::Added,
 			LineChange::Removed => astreo_ui::LineChange::Removed,
 		};
 		let found = self.found_in(place, &line.code.text, cx);
+		let is_marked = !(tokens.is_empty() && line.words.is_empty() && found.is_empty());
+		if !is_marked && code.trim().is_empty() {
+			code = depth(file, place.1).into();
+		}
 		// It is written on where it is shown as it is now.
 		let is_now = old.is_none();
 		let pointed = self.pointed == Some(place) && is_now;
@@ -263,7 +270,7 @@ impl ChangesView {
 				code_line(old.unwrap_or(line.number), code, tokens)
 					.change(change, line.words.clone())
 					.found(found)
-					.depth(depth(file, place.1))
+					.slid(self.slide.by())
 					.lit(is_now && self.is_lit(place, file))
 					.height(if self.is_split() { 20. } else { 21. }),
 			)
@@ -506,9 +513,18 @@ impl ChangesView {
 }
 
 impl Render for ChangesView {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let empty = self.items.is_empty() && self.changes.files.is_empty();
 		self.leave_room_below();
+		let width = self.list.viewport_bounds().size.width;
+		// The same for the two columns, as they move together.
+		let column = if self.is_split() {
+			width / (1. + NOW)
+		} else {
+			width
+		};
+		self.slide
+			.fit(code_letter(window, cx), column - px(MARGIN + 12.));
 		let page = div()
 			.relative()
 			.flex_1()
@@ -534,11 +550,18 @@ impl Render for ChangesView {
 						)
 						.size_full(),
 					)
+					.on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+						let moved = event.delta.pixel_delta(px(20.));
+						if moved.x.abs() > moved.y.abs() {
+							this.slide.to(this.slide.by() - moved.x);
+							cx.notify();
+						}
+					}))
 					.when(empty, |page| {
 						page.child(
 							div()
 								.absolute()
-								.size_full()
+								.inset_0()
 								.flex()
 								.items_center()
 								.justify_center()
@@ -618,26 +641,28 @@ fn columns(before: Div, now: Div, cx: &App) -> Div {
 		)
 }
 
-/// How deep a line without code is: as the shallowest of the lines around it.
-fn depth(file: &FileChange, row: usize) -> usize {
+/// What a line without code would start with: as the shallowest of the lines around it, so the
+/// guides of its block go on.
+fn depth(file: &FileChange, row: usize) -> String {
 	let code = |row: &Row| match row {
 		Row::Line(line) => Some(line.code.text.clone()),
 		Row::Fold { .. } => None,
 	};
-	// Only what has code says how deep it is.
 	let deep = |code: Arc<str>| {
-		let said = code.trim_start_matches(' ');
-		(!said.trim().is_empty()).then(|| code.len() - said.len())
+		let said = code.trim_start();
+		(!said.is_empty()).then(|| code[..code.len() - said.len()].to_owned())
 	};
-	let is_blank = |row: &Row| code(row).is_some_and(|code| deep(code).is_none());
-	if !file.rows.get(row).is_some_and(is_blank) {
-		return 0;
-	}
 	let before = file.rows[..row].iter().rev().map_while(code).find_map(deep);
 	let after = file.rows[row + 1..].iter().map_while(code).find_map(deep);
 	before
 		.zip(after)
-		.map_or(0, |(before, after)| before.min(after))
+		.map_or_else(String::new, |(before, after)| {
+			if before.len() < after.len() {
+				before
+			} else {
+				after
+			}
+		})
 }
 
 /// What there is to say of a file besides its lines.

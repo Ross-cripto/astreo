@@ -5,6 +5,7 @@ mod draw;
 mod files;
 mod page;
 mod search;
+mod slide;
 #[cfg(all(test, feature = "sample"))]
 mod tests;
 mod tree;
@@ -26,6 +27,7 @@ use crate::{AppState, Changed, text::review as text};
 
 use page::{Item, Page, is_asked};
 use search::Search;
+use slide::Slide;
 
 pub enum ChangesEvent {
 	/// Back to the conversation.
@@ -48,6 +50,7 @@ pub struct ChangesView {
 	items: Vec<Item>,
 	list: ListState,
 	room_below: Pixels,
+	slide: Slide,
 	wide: bool,
 	/// On the whole screen, what was there before goes beside what is there now.
 	split: bool,
@@ -118,6 +121,7 @@ impl ChangesView {
 			items: Vec::new(),
 			list,
 			room_below: px(0.),
+			slide: Slide::default(),
 			wide: false,
 			split: true,
 			closed_folders: HashSet::new(),
@@ -145,6 +149,11 @@ impl ChangesView {
 			}
 			self.numbers = changes.files.iter().map(|file| file.numbers()).collect();
 			self.changes = changes;
+			let rows = self.changes.files.iter().flat_map(|file| &file.rows);
+			self.slide.set_lines(rows.filter_map(|row| match row {
+				Row::Line(line) => Some(&*line.code.text),
+				Row::Fold { .. } => None,
+			}));
 			self.lay_out(cx);
 			self.find(cx);
 		} else {
@@ -251,6 +260,7 @@ impl ChangesView {
 			item_ix,
 			offset_in_item: px(0.),
 		});
+		self.slide.to(px(0.));
 		cx.notify();
 	}
 

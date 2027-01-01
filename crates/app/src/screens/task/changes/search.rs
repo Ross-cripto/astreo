@@ -88,10 +88,13 @@ impl ChangesView {
 		};
 		let count = search.found.len() as isize;
 		search.at = (search.at as isize + step).rem_euclid(count) as usize;
-		let (file, row) = search.found[search.at].0;
+		let ((file, row), letters) = search.found[search.at].clone();
 		let shows = |item: &super::Item| item.file() == Some(file) && item.rows().any(|r| r == row);
 		if let Some(index) = self.items.iter().position(shows) {
 			self.list.scroll_to_reveal_item(index);
+		}
+		if let Some(Row::Line(line)) = self.changes.files[file].rows.get(row) {
+			self.slide.reveal(&line.code.text, &letters);
 		}
 		cx.notify();
 	}
