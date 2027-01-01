@@ -1,5 +1,13 @@
 //! What may interrupt the person, and when.
 
+mod facts;
+mod inbox;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use inbox::Ringer;
+pub use inbox::{About, Alert, Inbox, Missed, NoticeCommand, Say, Stuck};
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -100,7 +108,7 @@ impl Notices {
 
 	/// Whether to tell it now: `at` is the time of the day where the person is.
 	///
-	/// What did not interrupt because of the hour is not told later: the window shows what waits.
+	/// What the hour holds back is not lost: [`Inbox`] tells it together once the quiet ends.
 	pub fn interrupts(
 		&self,
 		quiet: &Quiet,
@@ -144,7 +152,7 @@ impl Quiet {
 }
 
 /// An hour and a minute of any day, as the person's clock says them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct TimeOfDay(u16);
 
@@ -191,7 +199,7 @@ impl TryFrom<String> for TimeOfDay {
 }
 
 #[cfg(test)]
-mod tests {
+mod hours {
 	use super::*;
 
 	fn at(text: &str) -> TimeOfDay {
