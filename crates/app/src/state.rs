@@ -7,7 +7,7 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId, Pull,
 	Settings, Task, TaskId, Update, World,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
@@ -20,6 +20,7 @@ pub struct AppState {
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
+	pulls: HashMap<TaskId, Arc<Pull>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
@@ -116,6 +117,8 @@ pub enum Changed {
 	Changes(TaskId),
 	/// Its agent is not as it was.
 	Desk(TaskId),
+	/// Its pull request is not as it was.
+	Pull(TaskId),
 	Settings,
 	Agents,
 	Board,
@@ -156,6 +159,7 @@ impl AppState {
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
 			desks: HashMap::new(),
+			pulls: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
@@ -189,6 +193,10 @@ impl AppState {
 			Update::Desk(task, desk) => {
 				self.desks.insert(task, desk);
 				cx.emit(Changed::Desk(task));
+			}
+			Update::Pull(task, pull) => {
+				self.pulls.insert(task, pull);
+				cx.emit(Changed::Pull(task));
 			}
 			Update::Settings(settings) => {
 				self.settings = settings;
@@ -229,6 +237,10 @@ impl AppState {
 
 	pub fn desk(&self, task: TaskId) -> Arc<Desk> {
 		self.desks.get(&task).cloned().unwrap_or_default()
+	}
+
+	pub fn pull(&self, task: TaskId) -> Arc<Pull> {
+		self.pulls.get(&task).cloned().unwrap_or_default()
 	}
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {

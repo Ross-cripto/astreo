@@ -5,6 +5,7 @@ pub(crate) mod chat;
 mod halt;
 mod live;
 mod panel;
+mod pull_request;
 
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{
