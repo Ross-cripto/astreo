@@ -4,6 +4,7 @@ pub mod agents;
 mod audit;
 mod board;
 mod browse;
+mod english;
 mod harness;
 mod plan;
 mod project_code;
@@ -14,10 +15,12 @@ pub mod pulls;
 mod reach;
 #[cfg(test)]
 mod tests;
+mod welcome;
 
 pub use audit::{audit, facts};
 pub use board::empty_board;
 pub use browse::DrawnCode;
+pub use english::in_english;
 pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
@@ -25,6 +28,7 @@ pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
 pub use reach::{calling, looking_for};
+pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 
 use std::{
 	collections::HashMap,
@@ -40,6 +44,8 @@ use crate::{
 
 /// The task open in most screens.
 pub const PDF: TaskId = TaskId(1);
+pub const AYUDANTE: BotId = BotId(1);
+pub const VIGIA: BotId = BotId(3);
 
 /// Its project.
 pub const RECETARIO: ProjectId = ProjectId(1);

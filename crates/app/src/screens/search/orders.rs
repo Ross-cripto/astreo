@@ -8,7 +8,7 @@ use crate::{
 	AppState, Screen,
 	actions::{
 		About, AddProject, ChooseBackground, MarkRead, NewTask, NextFile, OpenHelp, OpenSettings,
-		OpenTerminal, PreviousFile, Quit, ReportProblem, ShowNotices, TogglePanel, ToggleSidebar,
+		PreviousFile, Quit, ReportProblem, ShowNotices, ShowTerminal, TogglePanel, ToggleSidebar,
 		UndoClose,
 	},
 	chrome::keys_of,
@@ -68,10 +68,10 @@ pub fn orders(
 		});
 	};
 	if let Some(project) = in_sight.and_then(named)
-		&& can(|| Box::new(OpenTerminal))
+		&& can(|| Box::new(ShowTerminal))
 	{
 		let name = text::terminal_in(&project, cx);
-		dispatch(IconName::Terminal, name, || Box::new(OpenTerminal));
+		dispatch(IconName::Terminal, name, || Box::new(ShowTerminal));
 	}
 	let of_the_screen: [(IconName, &str, fn() -> Box<dyn Action>); 4] = [
 		(IconName::Panel, text::toggle_panel(cx), || {

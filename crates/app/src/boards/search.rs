@@ -19,7 +19,7 @@ use gpui::{
 use super::{Board, board};
 use crate::{
 	AppState, Changed,
-	actions::OpenTerminal,
+	actions::{ShowTerminal, TASK},
 	bring::mention,
 	screens::{search::Search, task::chat::Chat},
 };
@@ -78,6 +78,7 @@ impl Render for Alone {
 		let (sides, ends) = self.margin;
 		div()
 			.track_focus(&self.focus)
+			.key_context(TASK)
 			.size_full()
 			.px(px(sides))
 			.py(px(ends))
@@ -167,7 +168,7 @@ fn search(text: &str, width: f32, now: SystemTime, window: &mut Window, cx: &mut
 			.collect();
 	}
 	// In the window something takes this action, and here there is no window.
-	cx.on_action(|_: &OpenTerminal, _| {});
+	cx.on_action(|_: &ShowTerminal, _| {});
 	let text = text.to_owned();
 	alone(
 		data,

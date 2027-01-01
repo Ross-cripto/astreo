@@ -1,7 +1,7 @@
 //! What the keyboard does. A screen adds its actions and keys here and handles them in its view.
 
 use astreo_ui::{CODE, MARKDOWN, code_keys, markdown_keys};
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, NoAction, actions};
 
 actions!(
 	astreo,
@@ -12,11 +12,20 @@ actions!(
 		CloseLayer,
 		ToggleSidebar,
 		TogglePanel,
+		ShowChanges,
+		ShowAudit,
+		ShowFiles,
+		ShowPreview,
+		ShowTerminal,
 		StopAgent,
 		ChooseBackground,
 		NextFile,
 		PreviousFile,
 		MarkRead,
+		Continue,
+		GoForward,
+		GoBack,
+		Skip,
 		UndoClose,
 		PreviousRow,
 		NextRow,
@@ -27,7 +36,6 @@ actions!(
 		ChooseRow,
 		CloseFile,
 		Quit,
-		OpenTerminal,
 		About,
 		ShowNotices,
 		AddProject,
@@ -46,10 +54,16 @@ actions!(
 pub const CHANGES: &str = "Changes";
 /// A task, where Escape stops its agent if nothing nearer wants it.
 pub const TASK: &str = "Task";
+/// The first time.
+pub const WELCOME: &str = "Welcome";
+/// The walk at the end of it.
+pub const TOUR: &str = "Tour";
 /// A list that the arrows go through: the files of a project, its history.
 pub const ROWS: &str = "Rows";
 /// The open files of a project.
 pub const FILES: &str = "Files";
+/// A terminal with the keyboard, as its view calls itself: what is written there is for its program.
+pub const TERMINAL: &str = "Terminal";
 /// What is over the screen.
 pub const LAYER: &str = "Layer";
 
@@ -63,11 +77,20 @@ pub fn init(cx: &mut App) {
 		key("secondary-alt-b", TogglePanel, None, cx),
 		key("escape", StopAgent, Some(TASK), cx),
 		key("secondary-shift-b", ChooseBackground, None, cx),
+		key("secondary-1", ShowChanges, Some(TASK), cx),
+		key("secondary-2", ShowAudit, Some(TASK), cx),
+		key("secondary-3", ShowFiles, Some(TASK), cx),
+		key("secondary-4", ShowPreview, Some(TASK), cx),
+		key("secondary-t", ShowTerminal, Some(TASK), cx),
+		key("escape", NoAction, Some(TERMINAL), cx),
 		key("secondary-q", Quit, None, cx),
-		key("secondary-t", OpenTerminal, None, cx),
 		key("j", NextFile, Some(CHANGES), cx),
 		key("k", PreviousFile, Some(CHANGES), cx),
 		key("v", MarkRead, Some(CHANGES), cx),
+		key("enter", Continue, Some(WELCOME), cx),
+		key("right", GoForward, Some(TOUR), cx),
+		key("left", GoBack, Some(TOUR), cx),
+		key("escape", Skip, Some(TOUR), cx),
 		key("secondary-c", markdown_keys::Copy, Some(MARKDOWN), cx),
 		key("secondary-a", markdown_keys::SelectAll, Some(MARKDOWN), cx),
 		key("right", markdown_keys::NextLink, Some(MARKDOWN), cx),
@@ -106,6 +129,11 @@ pub fn init(cx: &mut App) {
 	} else {
 		// There is no menu bar to find it in.
 		cx.bind_keys([key("f1", About, None, cx)]);
+	}
+	// Where the keys of the app are with Ctrl, the same ones are of the shell.
+	if !cfg!(target_os = "macos") {
+		let of_the_shell = ["ctrl-n", "ctrl-k", "ctrl-b", "ctrl-t", "ctrl-q"];
+		cx.bind_keys(of_the_shell.map(|keys| key(keys, NoAction, Some(TERMINAL), cx)));
 	}
 	cx.on_action(|_: &Quit, cx| cx.quit());
 }

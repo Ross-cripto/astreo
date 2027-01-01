@@ -33,6 +33,7 @@ pub mod sandbox;
 mod store;
 mod syntax;
 pub mod terminal;
+mod welcome;
 mod world;
 
 pub use agents::{
@@ -61,6 +62,7 @@ pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use reach::{Brought, Part, Reach, Reached, Written};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;
+pub use welcome::{Welcome, Writer, WriterState};
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,
 };

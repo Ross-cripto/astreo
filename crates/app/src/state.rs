@@ -8,9 +8,10 @@ use std::{
 
 use astreo_engine::{
 	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, Harnesses,
-	ProjectId, Pull, Settings, Task, TaskId, Update, World,
+	ProjectId, Pull, Settings, Task, TaskId, Update, Welcome, World, Writer,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
+	terminal::Session,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -32,10 +33,13 @@ pub struct AppState {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	code: HashMap<CodeOf, KnownCode>,
 	pulls: HashMap<TaskId, Arc<Pull>>,
+	terminals: HashMap<TaskId, Arc<[Session]>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
 	pub board: Arc<Board>,
+	/// Who can write the code. Empty until someone asks.
+	pub writers: Arc<Vec<Writer>>,
 	pub harnesses: Arc<Harnesses>,
 	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 	pub screen: Screen,
@@ -149,9 +153,12 @@ pub enum Changed {
 	Code(CodeOf),
 	/// Its pull request is not as it was.
 	Pull(TaskId),
+	/// It has one more or one less, or one of them is not as it was.
+	Terminals(TaskId),
 	Settings,
 	Agents,
 	Board,
+	Writers,
 	/// The guardrails of some project, or the conversation where they are made.
 	Harness,
 	/// A newer version is in place.
@@ -201,9 +208,11 @@ impl AppState {
 			desks: HashMap::new(),
 			code: HashMap::new(),
 			pulls: HashMap::new(),
+			terminals: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
+			writers: Arc::default(),
 			harnesses: Arc::default(),
 			harness_talks: HashMap::new(),
 			screen: Screen::default(),
@@ -259,6 +268,10 @@ impl AppState {
 				self.pulls.insert(task, pull);
 				cx.emit(Changed::Pull(task));
 			}
+			Update::Terminals(task, terminals) => {
+				self.terminals.insert(task, terminals);
+				cx.emit(Changed::Terminals(task));
+			}
 			Update::Settings(settings) => {
 				self.behind.hear_settings(&self.settings, &settings);
 				self.settings = settings;
@@ -273,6 +286,10 @@ impl AppState {
 				cx.emit(Changed::Board);
 			}
 			Update::Reached(reached) => self.apply_reached(reached, cx),
+			Update::Writers(writers) => {
+				self.writers = writers;
+				cx.emit(Changed::Writers);
+			}
 			Update::Harnesses(harnesses) => {
 				self.harnesses = harnesses;
 				cx.emit(Changed::Harness);
@@ -299,6 +316,7 @@ impl AppState {
 			Screen::Task(task) => self.world.task(task).is_some(),
 			Screen::Project(project, _) => self.world.project(project).is_some(),
 			Screen::Bot(bot) => self.world.bots.iter().any(|known| known.id == bot),
+			Screen::Welcome => self.settings.welcome != Welcome::Done,
 			_ => true,
 		}
 	}
@@ -317,6 +335,10 @@ impl AppState {
 
 	pub fn pull(&self, task: TaskId) -> Arc<Pull> {
 		self.pulls.get(&task).cloned().unwrap_or_default()
+	}
+
+	pub fn terminals(&self, task: TaskId) -> Arc<[Session]> {
+		self.terminals.get(&task).cloned().unwrap_or_default()
 	}
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
@@ -346,6 +368,11 @@ impl AppState {
 	/// Where the harness of a project is made by talking, once Ayudante has that conversation.
 	pub fn harness_talk(&self, project: ProjectId) -> Option<Arc<Conversation>> {
 		self.harness_talks.get(&project).cloned()
+	}
+
+	/// Nothing until the engine has looked at what the task changed.
+	pub fn known_changes(&self, task: TaskId) -> Option<&Arc<Changes>> {
+		self.changes.get(&task)
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {

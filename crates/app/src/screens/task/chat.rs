@@ -32,6 +32,7 @@ use crate::{
 	AppState, Changed,
 	bring::{self, Bring, mention},
 	look,
+	marks::{self, Mark},
 	screens::project::harness::pieces::made,
 	text::{board as words, common, task as text},
 };
@@ -644,9 +645,10 @@ impl Chat {
 			(false, true) => (8., 22.),
 			(false, false) => (26., 14.),
 		};
-		self.column(bring::lit_by_files(div(), cx).child(writer))
-			.pt(px(above))
-			.pb(px(below))
+		let writer = bring::lit_by_files(div(), cx)
+			.child(writer)
+			.children(marks::mark(Mark::Composer, 0, cx));
+		self.column(writer).pt(px(above)).pb(px(below))
 	}
 
 	/// What is over the conversation when it is on its own.
@@ -746,7 +748,7 @@ impl Render for Chat {
 		let root = if self.beside {
 			div().size_full().min_h_0().flex().flex_col()
 		} else {
-			pane(true, cx).size_full()
+			pane(!marks::is_touring(cx), cx).size_full()
 		};
 		let writes = !self.beside || self.asks().is_none();
 		let menu = self
