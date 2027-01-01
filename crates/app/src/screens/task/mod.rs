@@ -10,6 +10,7 @@ mod live;
 pub(crate) mod panel;
 mod plan;
 mod pull_request;
+mod remembered;
 mod terminal;
 mod write;
 

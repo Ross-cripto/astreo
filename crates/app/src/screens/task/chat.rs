@@ -31,6 +31,7 @@ use super::{
 	live,
 	plan::PlanCard,
 	pull_request,
+	remembered::remembered,
 };
 use crate::{
 	AppState, Changed, Layer,
@@ -134,6 +135,10 @@ impl Chat {
 				Changed::Desk(id) | Changed::Review(id) if *id == task => cx.notify(),
 				Changed::Pull(id) if *id == task => cx.notify(),
 				Changed::Writers => cx.notify(),
+				Changed::Memory => {
+					this.list.remeasure();
+					cx.notify();
+				}
 				Changed::Settings => this.name_field(cx),
 				_ => {}
 			}),
@@ -355,6 +360,9 @@ impl Chat {
 			Entry::Question(question) => self.question(question, cx).into_any_element(),
 			Entry::Guardrail { area, name, tried } => {
 				made(*area, name, *tried, cx).into_any_element()
+			}
+			Entry::Remembered { line, text } => {
+				remembered(index, *line, text, &self.state, cx).into_any_element()
 			}
 		};
 		let last = index + 1 == self.conversation.entries.len() + usize::from(plan_ends);

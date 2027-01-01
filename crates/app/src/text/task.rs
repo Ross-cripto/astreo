@@ -30,6 +30,7 @@ texts! {
 	send = "Send" / "Enviar";
 	stop = "Stop" / "Parar";
 	copy_code = "Copy the code" / "Copiar el código";
+	wants_to_remember = "Wants to remember" / "Quiere recordar";
 
 	changes = "Changes" / "Cambios";
 	audit = "Audit" / "Auditoría";
