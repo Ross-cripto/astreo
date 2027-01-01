@@ -1,5 +1,6 @@
 //! A task: the conversation with its agent and, beside it, a panel with what came of it.
 
+mod audit;
 mod changes;
 mod chat;
 mod panel;
@@ -21,8 +22,9 @@ use crate::{
 	text::task as text,
 };
 
-use chat::Chat;
-use panel::{Panel, PanelEvent};
+use chat::{Chat, ChatEvent};
+use panel::PanelEvent;
+pub use panel::{Panel, PanelView};
 
 pub struct TaskScreen {
 	task: TaskId,
@@ -30,7 +32,7 @@ pub struct TaskScreen {
 	chat: Entity<Chat>,
 	panel: Entity<Panel>,
 	panel_open: bool,
-	_subscriptions: [Subscription; 2],
+	_subscriptions: [Subscription; 3],
 }
 
 impl Focusable for TaskScreen {
@@ -61,6 +63,13 @@ impl TaskScreen {
 					this.place_question(cx);
 					cx.notify();
 				}
+			}),
+			cx.subscribe(&chat, |this, _, event, cx| {
+				this.set_panel_open(true, cx);
+				this.panel.update(cx, |panel, cx| match event {
+					ChatEvent::ReadChanges(path) => panel.read(path.as_deref(), cx),
+					ChatEvent::ReadAudit => panel.show(PanelView::Audit, cx),
+				});
 			}),
 		];
 		let mut this = Self {

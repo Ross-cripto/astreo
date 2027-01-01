@@ -6,14 +6,16 @@ use std::{
 	sync::Arc,
 };
 
-use astreo_engine::{Command, Conversation, Entry, Preview, Question, Ready, Step, TaskId, Work};
+use astreo_engine::{
+	Asked, Command, Conversation, Entry, Preview, Question, Ready, Step, TaskId, Work,
+};
 use astreo_ui::{
 	ActiveTheme, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, MONO,
 	Markdown, TextExt, Tone, agent_mark, button, card, chip, code_text, composer, counts,
 	done_ring, file_path, icon, icon_button, inline_code, pane, pill,
 };
 use gpui::{
-	AnyElement, App, Background, Bounds, Context, Div, Entity, FocusHandle, Focusable,
+	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
 	ListAlignment, ListState, Pixels, Render, Role, Stateful, Subscription, Window, canvas, div,
 	fill, img, linear_color_stop, linear_gradient, list, point, prelude::*, px, relative, rgb,
 	size,
@@ -22,8 +24,14 @@ use gpui::{
 use super::{branch_name, changes::answers};
 use crate::{
 	AppState, Changed, look,
-	text::{common, task as text},
+	text::{self as words, common, task as text},
 };
+
+pub enum ChatEvent {
+	/// The person wants to read the changes: all, or one file.
+	ReadChanges(Option<String>),
+	ReadAudit,
+}
 
 pub struct Chat {
 	task: TaskId,
@@ -50,6 +58,8 @@ impl Focusable for Chat {
 	}
 }
 
+impl EventEmitter<ChatEvent> for Chat {}
+
 impl Chat {
 	pub fn new(
 		task: TaskId,
@@ -69,7 +79,7 @@ impl Chat {
 		let subscriptions = [
 			cx.subscribe(&state, move |this: &mut Self, _, event, cx| match event {
 				Changed::Conversation(id) if *id == task => this.load(cx),
-				Changed::World | Changed::Changes(_) => cx.notify(),
+				Changed::World | Changed::Changes(_) | Changed::Review(_) => cx.notify(),
 				Changed::Settings => {
 					let placeholder = text::placeholder(cx);
 					this.field
@@ -159,6 +169,7 @@ impl Chat {
 		};
 		let content = match &*entry {
 			Entry::Person { text } => bubble(text, cx).into_any_element(),
+			Entry::Asked { asked, .. } => self.asked(index, asked, cx).into_any_element(),
 			Entry::Files { paths } => attached(paths, cx).into_any_element(),
 			Entry::Agent { text } => self.said(index, text, cx).into_any_element(),
 			Entry::Work(work) => self.work(index, work, cx),
@@ -177,6 +188,54 @@ impl Chat {
 				.child(content)
 				.into_any_element()
 		}
+	}
+
+	/// What the person sent from the review, shorter than what its agent gets.
+	fn asked(&self, index: usize, asked: &Asked, cx: &mut Context<Self>) -> Div {
+		let theme = cx.theme();
+		let quiet = || div().type_size(12., 18.).text_color(theme.text_2);
+		let content = match asked {
+			Asked::Approved => bubble_of(cx).child(words::review::plan_approved(cx)),
+			Asked::Check(names) if names.is_empty() => {
+				bubble_of(cx).child(words::review::check_this(cx))
+			}
+			Asked::Check(names) => bubble_of(cx)
+				.child(quiet().child(words::review::check_these(cx)))
+				.children(names.clone()),
+			Asked::Plan { part, text } => bubble_of(cx)
+				.children(part.clone().map(|part| quiet().child(part)))
+				.child(text.clone()),
+			Asked::Notes(notes) => {
+				bubble_of(cx)
+					.flex()
+					.flex_col()
+					.gap(px(8.))
+					.children(notes.iter().enumerate().map(|(note, sent)| {
+						let (path, (first, last)) = (sent.path.clone(), sent.lines);
+						let name = path.rsplit('/').next().unwrap_or(&path);
+						let lines = if first == last {
+							format!("{name}:{first}")
+						} else {
+							format!("{name}:{first}-{last}")
+						};
+						let link = quiet()
+							.id(("sent-note", index * 1000 + note))
+							.role(Role::Link)
+							.aria_label(path.clone())
+							.tab_index(0)
+							.mono()
+							.truncate()
+							.hover(|style| style.text_color(theme.text_1))
+							.focus_visible(|style| style.text_color(theme.text_1))
+							.child(lines)
+							.on_click(cx.listener(move |_, _, _, cx| {
+								cx.emit(ChatEvent::ReadChanges(Some(path.clone())));
+							}));
+						div().child(link).child(sent.text.clone())
+					}))
+			}
+		};
+		at_the_right(content)
 	}
 
 	fn said(&mut self, index: usize, text: &str, cx: &mut Context<Self>) -> Div {
@@ -336,6 +395,7 @@ impl Chat {
 	/// The end of the work: what there is to read and the step that follows.
 	fn ready(&self, ready: Ready, cx: &mut Context<Self>) -> impl IntoElement + use<> {
 		let theme = cx.theme();
+		let unchecked = self.state.read(cx).unchecked(self.task);
 		let fact = |id: &'static str| {
 			div()
 				.id(id)
@@ -363,15 +423,17 @@ impl Chat {
 				.pr(px(8.))
 				.child(
 					fact("ready-files")
+						.on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ReadChanges(None))))
 						.child(icon(IconName::Diff).color(theme.text_3))
 						.child(text::files(ready.files, cx))
 						.child(counts(ready.added, ready.removed, cx)),
 				)
-				.when(ready.unchecked > 0, |bar| {
+				.when(unchecked > 0, |bar| {
 					bar.child(
 						fact("ready-unchecked")
+							.on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ReadAudit)))
 							.child(icon(IconName::Warning).color(theme.warn_ink))
-							.child(text::unchecked(ready.unchecked, cx)),
+							.child(text::unchecked(unchecked, cx)),
 					)
 				})
 				.child(div().ml_auto().child(pull_request)),
@@ -512,20 +574,25 @@ impl Render for Chat {
 }
 
 fn bubble(text: &str, cx: &App) -> Div {
-	div().flex().justify_end().child(
-		div()
-			.max_w(px(440.))
-			.mt(px(8.))
-			.mb(px(4.))
-			.px(px(16.))
-			.py(px(10.))
-			.rounded(px(18.))
-			.rounded_br(px(6.))
-			.bg(cx.theme().bubble)
-			.type_size(14., 20.)
-			.text_pretty()
-			.child(text.to_owned()),
-	)
+	at_the_right(bubble_of(cx).child(text.to_owned()))
+}
+
+fn at_the_right(bubble: Div) -> Div {
+	div().flex().justify_end().child(bubble)
+}
+
+fn bubble_of(cx: &App) -> Div {
+	div()
+		.max_w(px(440.))
+		.mt(px(8.))
+		.mb(px(4.))
+		.px(px(16.))
+		.py(px(10.))
+		.rounded(px(18.))
+		.rounded_br(px(6.))
+		.bg(cx.theme().bubble)
+		.type_size(14., 20.)
+		.text_pretty()
 }
 
 /// What the person sent with their message, under it.
@@ -729,26 +796,7 @@ fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
 		.flex()
 		.items_end()
 		.gap(px(8.))
-		.children(previews.iter().map(|preview| {
-			let sheet = || {
-				div()
-					.flex_none()
-					.w(px(74.))
-					.h(px(104.))
-					.rounded(px(4.))
-					.bg(theme.paper)
-					.shadow(vec![
-						gpui::BoxShadow::new(px(0.), px(0.), theme.line_2).spread_radius(px(1.)),
-					])
-			};
-			match preview {
-				Preview::Image(path) => sheet()
-					.overflow_hidden()
-					.child(img(path.clone()).size_full())
-					.into_any_element(),
-				Preview::Page { photo, lines } => page(sheet(), *photo, lines, cx),
-			}
-		}))
+		.children(previews.iter().map(|sheet| preview(sheet, cx)))
 		.child(
 			div()
 				.pb(px(1.))
@@ -756,6 +804,27 @@ fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
 				.text_color(theme.text_3)
 				.child(name.to_owned()),
 		)
+}
+
+/// Something an agent made, small and on paper.
+pub fn preview(preview: &Preview, cx: &App) -> AnyElement {
+	let theme = cx.theme();
+	let sheet = div()
+		.flex_none()
+		.w(px(74.))
+		.h(px(104.))
+		.rounded(px(4.))
+		.bg(theme.paper)
+		.shadow(vec![
+			gpui::BoxShadow::new(px(0.), px(0.), theme.line_2).spread_radius(px(1.)),
+		]);
+	match preview {
+		Preview::Image(path) => sheet
+			.overflow_hidden()
+			.child(img(path.clone()).size_full())
+			.into_any_element(),
+		Preview::Page { photo, lines } => page(sheet, *photo, lines, cx),
+	}
 }
 
 fn page(sheet: Div, photo: bool, lines: &[u8], cx: &App) -> AnyElement {

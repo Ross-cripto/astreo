@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Settings, Task, TaskId,
-	Update, World,
+	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Review, Settings, Task,
+	TaskId, Update, World,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -19,6 +19,7 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	reviews: HashMap<TaskId, Arc<Review>>,
 	pub settings: Arc<Settings>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
@@ -110,6 +111,7 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	Review(TaskId),
 	Settings,
 	/// The person went somewhere else.
 	Screen,
@@ -145,6 +147,7 @@ impl AppState {
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			reviews: HashMap::new(),
 			settings: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
@@ -172,6 +175,10 @@ impl AppState {
 			Update::Changes(task, changes) => {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
+			}
+			Update::Review(task, review) => {
+				self.reviews.insert(task, review);
+				cx.emit(Changed::Review(task));
 			}
 			Update::Settings(settings) => {
 				self.settings = settings;
@@ -204,6 +211,21 @@ impl AppState {
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
+	}
+
+	pub fn review(&self, task: TaskId) -> Arc<Review> {
+		self.reviews.get(&task).cloned().unwrap_or_default()
+	}
+
+	/// How many things of a task nobody has seen work.
+	pub fn unchecked(&self, task: TaskId) -> usize {
+		match &self.review(task).audit {
+			Some(audit) => audit.unchecked.len(),
+			None => self
+				.conversation(task)
+				.ready
+				.map_or(0, |ready| ready.unchecked),
+		}
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {

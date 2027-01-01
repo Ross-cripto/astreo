@@ -12,6 +12,10 @@ texts! {
 	days(count: i32) = "{count} days" / "{count} días";
 	hours_and_minutes(hours: u64, minutes: u64) = "{hours} h {minutes} min" / "{hours} h {minutes} min";
 	hours(count: u64) = "{count} h" / "{count} h";
+	just_now = "just now" / "ahora mismo";
+	time_ago(time: &str) = "{time} ago" / "hace {time}";
+	at_time(time: &str) = "at {time}" / "a las {time}";
+	on_day(day: &str) = "on {day}" / "el {day}";
 }
 
 /// How long ago, in the fewest words: «2 min», «9:00», «ayer», «3 días», «12 dic».
@@ -35,6 +39,23 @@ pub fn ago(at: SystemTime, now: SystemTime, cx: &App) -> String {
 		1 => yesterday(cx).to_owned(),
 		2..=6 => days(passed, cx),
 		_ => day(&at, cx),
+	}
+}
+
+/// The same inside a sentence: «hace 2 min», «a las 9:00», «ayer», «el 12 dic».
+pub fn since(at: SystemTime, now: SystemTime, cx: &App) -> String {
+	let word = ago(at, now, cx);
+	let seconds = now.duration_since(at).unwrap_or_default().as_secs();
+	let days = local(at)
+		.zip(local(now))
+		.and_then(|(at, now)| now.date().since(at.date()).ok())
+		.map_or(0, |span| span.get_days());
+	match (seconds, days) {
+		(0..60, _) => just_now(cx).to_owned(),
+		(60..3600, _) | (_, 2..=6) => time_ago(&word, cx),
+		(_, 0) => at_time(&word, cx),
+		(_, 1) => word,
+		_ => on_day(&word, cx),
 	}
 }
 

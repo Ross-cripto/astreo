@@ -9,7 +9,10 @@ use gpui::{
 	px,
 };
 
-use super::changes::ChangesView;
+use super::{
+	audit::{AuditEvent, AuditView},
+	changes::ChangesView,
+};
 use crate::{AppState, Changed, text::task as text};
 
 /// What the panel can show. Each has its own file beside this one.
@@ -64,7 +67,8 @@ pub struct Panel {
 	view: PanelView,
 	expanded: bool,
 	changes: Entity<ChangesView>,
-	_subscription: Subscription,
+	audit: Entity<AuditView>,
+	_subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<PanelEvent> for Panel {}
@@ -76,17 +80,29 @@ impl Panel {
 		_: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
-		let subscription = cx.subscribe(&state, move |_, _, event, cx| match event {
-			Changed::Conversation(id) | Changed::Changes(id) if *id == task => cx.notify(),
-			_ => {}
-		});
+		let audit = cx.new(|cx| AuditView::new(task, state.clone(), cx));
+		let subscriptions = [
+			cx.subscribe(&state, move |_, _, event, cx| match event {
+				Changed::Conversation(id) | Changed::Changes(id) | Changed::Review(id)
+					if *id == task =>
+				{
+					cx.notify();
+				}
+				_ => {}
+			}),
+			cx.subscribe(&audit, |this: &mut Self, _, event, cx| {
+				let AuditEvent::Read(path) = event;
+				this.read(path.as_deref(), cx);
+			}),
+		];
 		Self {
 			changes: cx.new(|cx| ChangesView::new(task, state.clone(), cx)),
+			audit,
 			task,
 			state,
 			view: PanelView::default(),
 			expanded: false,
-			_subscription: subscription,
+			_subscriptions: subscriptions,
 		}
 	}
 
@@ -97,6 +113,19 @@ impl Panel {
 		}
 		cx.emit(PanelEvent::Moved);
 		cx.notify();
+	}
+
+	/// Shows the changes, from a file on if there is one.
+	pub fn read(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
+		if let Some(path) = path {
+			self.changes.update(cx, |changes, cx| changes.show(path, cx));
+		}
+		self.show(PanelView::Changes, cx);
+	}
+
+	#[cfg(feature = "sample")]
+	pub fn audit(&self) -> &Entity<AuditView> {
+		&self.audit
 	}
 
 	pub fn is_expanded(&self) -> bool {
@@ -115,10 +144,7 @@ impl Panel {
 		} else {
 			HintAlign::Center
 		};
-		let unchecked = || {
-			let ready = self.state.read(cx).conversation(self.task).ready;
-			ready.is_some_and(|ready| ready.unchecked > 0)
-		};
+		let unchecked = || self.state.read(cx).unchecked(self.task) > 0;
 		let attention = view == PanelView::Audit && !on && unchecked();
 		div()
 			.relative()
@@ -199,7 +225,8 @@ impl Render for Panel {
 			.children(tabs)
 			.child(div().ml_auto().children(self.tools(cx)));
 		let view = match self.view {
-			PanelView::Changes => Some(self.changes.clone()),
+			PanelView::Changes => Some(self.changes.clone().into_any_element()),
+			PanelView::Audit => Some(self.audit.clone().into_any_element()),
 			_ => None,
 		};
 		pane(false, cx)

@@ -113,6 +113,14 @@ impl ChangesView {
 		cx.notify();
 	}
 
+	/// Goes to a file by its path.
+	pub fn show(&mut self, path: &str, cx: &mut Context<Self>) {
+		let file = self.changes.files.iter().position(|file| file.path == path);
+		if let Some(file) = file {
+			self.go_to(file, cx);
+		}
+	}
+
 	fn toggle_read(&mut self, file: usize, cx: &mut Context<Self>) {
 		if let Some(file) = self.changes.files.get(file) {
 			self.state.read(cx).send(Command::MarkRead {
