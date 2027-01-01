@@ -74,7 +74,8 @@ pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App) ->
 		.pr(px(12.))
 		.type_size(14., 20.)
 		.hover(|style| style.bg(theme.fill_1))
-		.focus_visible(|style| style.shadow(edge(theme.accent, 2.)))
+		// As round as the box, which would cut the corners of the first and the last.
+		.focus_visible(|style| style.rounded(px(14.)).shadow(edge(theme.accent, 2.)))
 }
 
 /// The place of what starts a row.

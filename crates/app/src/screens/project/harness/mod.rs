@@ -66,6 +66,9 @@ pub struct HarnessScreen {
 	front_scroll: ScrollHandle,
 	all_scroll: ScrollHandle,
 	kind_scroll: ScrollHandle,
+	/// Of what is beside the conversation: the keyboard stays there when a page takes the place of
+	/// another.
+	focus: FocusHandle,
 	_subscription: Subscription,
 }
 
@@ -105,6 +108,7 @@ impl HarnessScreen {
 			front_scroll: ScrollHandle::new(),
 			all_scroll: ScrollHandle::new(),
 			kind_scroll: ScrollHandle::new(),
+			focus: cx.focus_handle(),
 			_subscription: subscription,
 		};
 		this.find_talk(window, cx);
@@ -304,6 +308,7 @@ impl Render for HarnessScreen {
 		};
 		let fill = StyleRefinement::default().size_full();
 		let content = self.harness(harness, width, cx);
+		let rules = pane(false, cx).track_focus(&self.focus).child(content);
 		div()
 			.size_full()
 			.flex()
@@ -323,8 +328,8 @@ impl Render for HarnessScreen {
 							.h_full()
 							.child(talk.clone().cached(fill)),
 					)
-					.child(pane(false, cx).flex_none().w(px(width)).child(content)),
-				None => panes().child(pane(false, cx).flex_1().child(content)),
+					.child(rules.flex_none().w(px(width))),
+				None => panes().child(rules.flex_1()),
 			})
 	}
 }
