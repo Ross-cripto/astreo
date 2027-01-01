@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Agent, Conversation, QuestionId};
 
-use super::{Attachment, Trouble};
+use super::{Attachment, Judge, Trouble};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +148,9 @@ pub struct Start {
 	/// Whether the command closes the agent in. Only then it works without asking.
 	pub boxed: bool,
 	pub mode: Mode,
+	/// With it, whatever the mode, nothing is done before it says so. Codex only asks it for what it
+	/// would ask the person.
+	pub judge: Option<Judge>,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,
 	/// [`Live::session`] of the last time, to go on with it.

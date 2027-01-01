@@ -454,6 +454,7 @@ impl State {
 				agent,
 				folder: folder.clone(),
 				boxed: true,
+				judge: None,
 				mode: place.kept.mode,
 				model: place.kept.model.clone(),
 				session: place.kept.session.clone(),
