@@ -16,7 +16,7 @@ if [ "${1:-}" = --remove ]; then
 fi
 
 mkdir -p "$program" "$HOME/.local/bin" "$data/applications" "$data/metainfo"
-cp "$from/LICENSE" "$from/notices.txt" "$program/"
+cp "$from/LICENSE" "$from/notices.txt" "$from/bwrap.apparmor" "$program/"
 # Renamed into place: an Astreo that is running can't be written over.
 cp "$from/astreo" "$program/astreo.new"
 mv -f "$program/astreo.new" "$program/astreo"
@@ -28,5 +28,11 @@ sed "s|^Exec=astreo\$|Exec=\"$program/astreo\"|" "$from/share/applications/astre
 cp "$from/share/metainfo/astreo.metainfo.xml" "$data/metainfo/"
 cp -R "$from/share/icons" "$data/"
 echo "Astreo is installed: it is in your applications, and as $command."
-command -v bwrap >/dev/null ||
+if ! command -v bwrap >/dev/null; then
 	echo "Install bubblewrap with your package manager: without it no task can be fenced in."
+elif ! bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
+	echo "Your system does not let bubblewrap make namespaces, so no task can be fenced in."
+	echo "On Ubuntu, this allows it:"
+	echo "  sudo install -m 644 \"$program/bwrap.apparmor\" /etc/apparmor.d/astreo-bwrap &&"
+	echo "    sudo apparmor_parser --replace /etc/apparmor.d/astreo-bwrap"
+fi

@@ -41,7 +41,8 @@ describe() {
 
 tarball=$work/tarball/astreo
 mkdir -p "$tarball"
-cp "$binary" LICENSE "$work/notices.txt" packaging/linux/install.sh "$tarball/"
+cp "$binary" LICENSE "$work/notices.txt" packaging/linux/install.sh \
+	packaging/linux/bwrap.apparmor "$tarball/"
 chmod 755 "$tarball/astreo" "$tarball/install.sh"
 # This file is what lets a copy replace itself.
 : >"$tarball/self-update"
@@ -49,7 +50,10 @@ describe "$tarball/share"
 tar -czf "$out/astreo-$version-linux-$arch.tar.gz" -C "$work/tarball" astreo
 
 deb=$work/deb
-mkdir -p "$deb/DEBIAN" "$deb/usr/bin" "$deb/usr/share/doc/astreo"
+mkdir -p "$deb/DEBIAN" "$deb/usr/bin" "$deb/usr/share/doc/astreo" "$deb/usr/share/astreo"
+cp packaging/linux/bwrap.apparmor "$deb/usr/share/astreo/"
+cp packaging/linux/postinst packaging/linux/prerm "$deb/DEBIAN/"
+chmod 755 "$deb/DEBIAN/postinst" "$deb/DEBIAN/prerm"
 cp "$binary" "$deb/usr/bin/astreo"
 chmod 755 "$deb/usr/bin/astreo"
 cp "$work/notices.txt" "$deb/usr/share/doc/astreo/copyright"
@@ -62,7 +66,7 @@ Maintainer: The Astreo authors
 Section: devel
 Priority: optional
 Homepage: https://github.com/Ross-cripto/astreo
-Depends: bubblewrap, curl, git, libc6, libfontconfig1, libvulkan1, libwayland-client0, libx11-xcb1, libxcb1, libxkbcommon0, libxkbcommon-x11-0
+Depends: bubblewrap (>= 0.8), util-linux, curl, git, libc6, libfontconfig1, libvulkan1, libwayland-client0, libx11-xcb1, libxcb1, libxkbcommon0, libxkbcommon-x11-0
 Recommends: mesa-vulkan-drivers
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Description: work with coding agents
