@@ -6,7 +6,7 @@ use std::{
 
 use super::*;
 use crate::{
-	Changes, FileChange,
+	Changes, Fate, FileChange,
 	limits::{Act, Deed, GuardrailId, Hit, Place, tests::Computer},
 };
 
@@ -249,6 +249,9 @@ fn changes(files: &[&str]) -> Changes {
 			removed: 2,
 			read: false,
 			rows: Vec::new(),
+			fate: Fate::Modified,
+			unshown: None,
+			version: 0,
 		})
 	};
 	Changes {
