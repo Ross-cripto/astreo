@@ -1,6 +1,6 @@
 //! What is answered when someone looks at the code of `recetario`, which is in no disk.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::SystemTime};
 
 use super::{BRANCH, OPEN, PDF, bars, blame, changes, history, marks, tree};
 use crate::{
@@ -20,8 +20,8 @@ pub struct DrawnCode {
 	list: Arc<CommitList>,
 }
 
-pub(super) fn code() -> HashMap<CodeOf, DrawnCode> {
-	let drawn = DrawnCode::new();
+pub(super) fn code(now: SystemTime) -> HashMap<CodeOf, DrawnCode> {
+	let drawn = DrawnCode::new(now);
 	HashMap::from([
 		(CodeOf::Project(ProjectId(1)), drawn.clone()),
 		(CodeOf::Task(PDF), drawn),
@@ -29,7 +29,7 @@ pub(super) fn code() -> HashMap<CodeOf, DrawnCode> {
 }
 
 impl DrawnCode {
-	fn new() -> Self {
+	fn new(now: SystemTime) -> Self {
 		let marks = marks().into_iter().map(|(path, change)| {
 			let mark = match change {
 				LineChange::Added => Mark::New,
@@ -58,7 +58,7 @@ impl DrawnCode {
 				.map(|(line, is_new)| (line, if is_new { Mark::New } else { Mark::Changed }))
 				.collect(),
 		};
-		let (page, tasks) = history();
+		let (page, tasks) = history(now);
 		// A task that is not in the list any more is known by its title only.
 		let author = |id: &str| match tasks.get(id) {
 			Some((title, agent)) => Author {
@@ -87,7 +87,7 @@ impl DrawnCode {
 			commits: commits.collect(),
 			more: false,
 		};
-		let blame = blame();
+		let blame = blame(now);
 		let parts = blame.commits.iter().map(|commit| {
 			Arc::new(Written {
 				commit: commit.id.clone(),
@@ -165,7 +165,7 @@ mod tests {
 
 	#[test]
 	fn the_bars_of_the_drawing_come_from_its_rows() {
-		let drawn = DrawnCode::new();
+		let drawn = DrawnCode::new(SystemTime::now());
 		assert_eq!(bars(&drawn.file.rows), drawn.file.bars);
 		let fold = drawn.file.rows.len() - 1;
 		let behind = drawn.file.behind(&drawn.file.rows, fold);

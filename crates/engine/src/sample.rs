@@ -46,7 +46,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
-		code: browse::code(),
+		code: browse::code(now),
 	}
 }
 
