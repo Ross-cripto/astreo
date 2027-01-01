@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use gpui::{App, BoxShadow, Global, Hsla, Rgba, Window, WindowAppearance, px};
 
 /// Every colour a screen may use.
+#[derive(Clone)]
 pub struct Theme {
 	pub is_dark: bool,
 	/// Behind everything.
@@ -79,6 +80,7 @@ pub struct Theme {
 }
 
 /// The colours of code.
+#[derive(Clone)]
 pub struct Syntax {
 	pub text: Hsla,
 	pub attribute: Hsla,
@@ -219,6 +221,64 @@ static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
 	],
 });
 
+/// The same over a picture, where greys have to be stronger to be read and lines to be seen. The
+/// pane in use loses its lavender: the picture brings the colour.
+static DARK_OVER: LazyLock<Theme> = LazyLock::new(|| Theme {
+	card: hex(0x18181b),
+	float: hex(0x2a2a2d),
+	bubble: mix(0xffffff, 0.105),
+	fill_1: mix(0xffffff, 0.055),
+	fill_2: mix(0xffffff, 0.09),
+	fill_3: mix(0xffffff, 0.145),
+	line_1: mix(0xffffff, 0.1),
+	line_2: mix(0xffffff, 0.14),
+	line_3: mix(0xffffff, 0.3),
+	text_1: hex(0xf3f3f4),
+	text_2: hex(0xcdcdd2),
+	text_3: hex(0xb9b9c1),
+	number: hex(0xb2b2ba),
+	focus_ring: mix(0xffffff, 0.16),
+	ok_ink: hex(0x4fdb9e),
+	bad_ink: hex(0xff8d90),
+	warn_ink: hex(0xfbbb5b),
+	syntax: Syntax {
+		attribute: hex(0x6fd0ff),
+		punctuation: hex(0xc8cbd3),
+		comment: hex(0xa9acb5),
+		keyword: hex(0x5ccbff),
+		type_: hex(0x6fd0ff),
+		..DARK.syntax.clone()
+	},
+	shadow: [
+		shadow(0.0, 0.0, 1.0, mix(0xffffff, 0.11)),
+		shadow(12.0, 32.0, 0.0, mix(0x000000, 0.45)),
+	],
+	..DARK.clone()
+});
+
+static LIGHT_OVER: LazyLock<Theme> = LazyLock::new(|| Theme {
+	fill_1: mix(0x1b1c20, 0.05),
+	fill_2: mix(0x1b1c20, 0.08),
+	fill_3: mix(0x1b1c20, 0.13),
+	line_1: mix(0x1b1c20, 0.11),
+	line_2: mix(0x1b1c20, 0.15),
+	line_3: mix(0x1b1c20, 0.28),
+	text_2: hex(0x3f4148),
+	text_3: hex(0x4b4d54),
+	number: hex(0x5b5d65),
+	focus_ring: mix(0x1b1c20, 0.2),
+	ok_ink: hex(0x0f5f3a),
+	bad_ink: hex(0xa31d25),
+	warn_ink: hex(0x744300),
+	syntax: Syntax {
+		punctuation: hex(0x4b4d54),
+		comment: hex(0x5b5d65),
+		string: hex(0x185a3c),
+		..LIGHT.syntax.clone()
+	},
+	..LIGHT.clone()
+});
+
 /// How the person wants the app: like the system, or always one of the two.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Appearance {
@@ -231,6 +291,7 @@ pub enum Appearance {
 struct Current {
 	theme: &'static Theme,
 	appearance: Appearance,
+	over_picture: bool,
 }
 
 impl Global for Current {}
@@ -255,6 +316,11 @@ impl Theme {
 	pub fn light() -> &'static Self {
 		&LIGHT
 	}
+
+	/// The colours that are read over a picture.
+	pub fn over_picture(dark: bool) -> &'static Self {
+		if dark { &DARK_OVER } else { &LIGHT_OVER }
+	}
 }
 
 /// Chooses how the app looks and repaints every window.
@@ -270,7 +336,39 @@ pub fn system_appearance_changed(window: &Window, cx: &mut App) {
 	apply(appearance, window.appearance(), cx);
 }
 
+/// Changes to the colours that are read over a picture, or back.
+pub fn set_over_picture(over_picture: bool, cx: &mut App) {
+	let (dark, appearance, before) =
+		cx.try_global::<Current>()
+			.map_or((true, Appearance::System, false), |current| {
+				(
+					current.theme.is_dark,
+					current.appearance,
+					current.over_picture,
+				)
+			});
+	if over_picture != before {
+		cx.set_global(Current {
+			theme: theme(dark, over_picture),
+			appearance,
+			over_picture,
+		});
+		cx.refresh_windows();
+	}
+}
+
+fn theme(dark: bool, over_picture: bool) -> &'static Theme {
+	match (dark, over_picture) {
+		(true, false) => Theme::dark(),
+		(false, false) => Theme::light(),
+		(dark, true) => Theme::over_picture(dark),
+	}
+}
+
 fn apply(appearance: Appearance, system: WindowAppearance, cx: &mut App) {
+	let over_picture = cx
+		.try_global::<Current>()
+		.is_some_and(|current| current.over_picture);
 	let dark = match appearance {
 		Appearance::System => matches!(
 			system,
@@ -279,8 +377,11 @@ fn apply(appearance: Appearance, system: WindowAppearance, cx: &mut App) {
 		Appearance::Dark => true,
 		Appearance::Light => false,
 	};
-	let theme = if dark { Theme::dark() } else { Theme::light() };
-	cx.set_global(Current { theme, appearance });
+	cx.set_global(Current {
+		theme: theme(dark, over_picture),
+		appearance,
+		over_picture,
+	});
 	cx.refresh_windows();
 }
 
