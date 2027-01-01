@@ -26,6 +26,16 @@ use crate::{
 	syntax,
 };
 
+/// Where a message is being written, which says what files are beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Beside {
+	Task(TaskId),
+	/// A task that has not started.
+	Project(ProjectId),
+	/// What is said to a bot.
+	Nothing,
+}
+
 /// What the window asks of this part.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reach {
@@ -34,10 +44,10 @@ pub enum Reach {
 	/// Tell what a message of a task can bring.
 	FromTask(TaskId),
 	/// Tell the lines of a file, to choose some.
-	Lines { task: TaskId, path: String },
-	/// Keep what was pasted or dropped on a message of a task. `ticket` comes back with the answer.
+	Lines { beside: Beside, path: String },
+	/// Keep what was pasted or dropped on a message. `ticket` comes back with the answer.
 	Copy {
-		task: TaskId,
+		beside: Beside,
 		ticket: u64,
 		what: Dropped,
 	},
@@ -57,7 +67,7 @@ pub enum Reached {
 	AtHand(TaskId, Arc<AtHand>),
 	/// There are none when the file is not text or it is gone.
 	Lines {
-		task: TaskId,
+		beside: Beside,
 		path: String,
 		lines: Option<Arc<[CodeText]>>,
 	},
@@ -111,8 +121,8 @@ impl State {
 				}
 				self.gather(task);
 			}
-			Reach::Lines { task, path } => {
-				let Some(folder) = self.folder_of(task) else {
+			Reach::Lines { beside, path } => {
+				let Some(folder) = self.folder_beside(beside) else {
 					return;
 				};
 				self.work(
@@ -124,17 +134,25 @@ impl State {
 							}
 							_ => None,
 						};
-						Reached::Lines { task, path, lines }
+						Reached::Lines {
+							beside,
+							path,
+							lines,
+						}
 					},
 					|state, lines| state.tell_reached(lines),
 				);
 			}
-			Reach::Copy { task, ticket, what } => {
-				let project = self.folder_of(task).unwrap_or_default();
+			Reach::Copy {
+				beside,
+				ticket,
+				what,
+			} => {
+				let project = self.folder_beside(beside);
 				let copies = self.copies();
 				self.work(
 					"keep a copy",
-					move || copies::bring(&what, &project, &copies),
+					move || copies::bring(&what, project.as_deref(), &copies),
 					move |state, kept| {
 						let brought = match kept {
 							Ok(brought) => Some(brought),
@@ -270,6 +288,14 @@ impl State {
 				state.tell_reached(Reached::AtHand(task, at_hand));
 			},
 		);
+	}
+
+	fn folder_beside(&self, beside: Beside) -> Option<PathBuf> {
+		match beside {
+			Beside::Task(task) => self.folder_of(task),
+			Beside::Project(project) => Some(self.data.world.project(project)?.path.clone()),
+			Beside::Nothing => None,
+		}
 	}
 
 	/// Where the files of a task are.

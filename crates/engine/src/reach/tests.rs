@@ -196,7 +196,7 @@ fn what_is_dropped_is_kept_next_to_the_database_and_reaches_the_agent() {
 		text: "make the button green".into(),
 	});
 	open.ask(Reach::Copy {
-		task: ONE,
+		beside: Beside::Task(ONE),
 		ticket: 7,
 		what: Dropped::File(other.path().join("photo.png")),
 	});
@@ -239,7 +239,7 @@ fn what_is_dropped_is_kept_next_to_the_database_and_reaches_the_agent() {
 
 	let gone: PathBuf = other.path().join("gone");
 	open.ask(Reach::Copy {
-		task: ONE,
+		beside: Beside::Task(ONE),
 		ticket: 8,
 		what: Dropped::File(gone.clone()),
 	});

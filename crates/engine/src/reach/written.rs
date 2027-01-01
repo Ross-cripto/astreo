@@ -68,6 +68,18 @@ pub enum Brought {
 	},
 }
 
+impl Brought {
+	/// A name for it that says all it is, for whoever keeps only texts.
+	pub fn id(&self) -> String {
+		serde_json::to_string(self).unwrap_or_default()
+	}
+
+	/// What [`id`](Self::id) names.
+	pub fn from_id(id: &str) -> Option<Self> {
+		serde_json::from_str(id).ok()
+	}
+}
+
 /// A message that is only text is kept as that text, which is also how they were kept before there
 /// was anything to bring.
 #[derive(Serialize, Deserialize)]

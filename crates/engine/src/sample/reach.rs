@@ -1,10 +1,6 @@
 //! What there is to look for in `recetario`, and the two conversations where something is brought.
 
-use std::{
-	collections::HashMap,
-	sync::Arc,
-	time::SystemTime,
-};
+use std::{collections::HashMap, sync::Arc, time::SystemTime};
 
 use crate::{
 	BotShape, Brought, Called, Conversation, Entry, Part, Preview, ProjectId, Said, Task,

@@ -46,7 +46,11 @@ const BIGGEST: u64 = 100 * 1024 * 1024;
 
 /// A file that is in the project is named where it is. Any other is copied into a folder of its own
 /// in `copies`, so two with the same name don't meet.
-pub(super) fn bring(what: &Dropped, project: &Path, copies: &Path) -> Result<Brought, CopyFailure> {
+pub(super) fn bring(
+	what: &Dropped,
+	project: Option<&Path>,
+	copies: &Path,
+) -> Result<Brought, CopyFailure> {
 	match what {
 		Dropped::Picture { name, bytes } => {
 			let path = place(copies, name)?;
@@ -66,8 +70,7 @@ pub(super) fn bring(what: &Dropped, project: &Path, copies: &Path) -> Result<Bro
 			let real = path.canonicalize().map_err(missing)?;
 			let about = fs::metadata(&real).map_err(missing)?;
 			let inside = project
-				.canonicalize()
-				.ok()
+				.and_then(|project| project.canonicalize().ok())
 				.and_then(|root| real.strip_prefix(root).ok()?.to_str().map(str::to_owned))
 				.filter(|path| !path.is_empty() && !path.split('/').any(|part| part == ".git"));
 			if let Some(path) = inside {
@@ -134,7 +137,7 @@ mod tests {
 		project.write("src/a.rs", "x");
 		other.write("photo.png", "one");
 		let copies = copies.path().join("brought");
-		let file = |path: PathBuf| bring(&Dropped::File(path), project.path(), &copies);
+		let file = |path: PathBuf| bring(&Dropped::File(path), Some(project.path()), &copies);
 
 		assert_eq!(
 			file(project.path().join("src/../src/a.rs")),
@@ -173,7 +176,7 @@ mod tests {
 			name: "../../out.png".into(),
 			bytes: Arc::from(*b"png"),
 		};
-		let Ok(Brought::Copy { path, .. }) = bring(&picture, copies.path(), copies.path()) else {
+		let Ok(Brought::Copy { path, .. }) = bring(&picture, None, copies.path()) else {
 			panic!("not a copy");
 		};
 		assert_eq!(path.parent().unwrap().parent(), Some(copies.path()));
