@@ -167,6 +167,7 @@ pub(crate) struct Place {
 	/// What the agent has spent that is already noted in the task.
 	noted: Spent,
 	terminals: Vec<Held>,
+	waiting: Vec<Waiting>,
 	watch: Watch,
 	guard: Guard,
 	handed: HandedIn,
@@ -175,6 +176,9 @@ pub(crate) struct Place {
 	/// What of it is in the database.
 	pub(crate) saved: Kept,
 }
+
+/// What waits for the wall, and is neither the agent nor a terminal.
+type Waiting = Box<dyn FnOnce(&mut State, Result<Arc<Enclosure>, Halt>) + Send>;
 
 enum Stage {
 	Off,
@@ -187,7 +191,8 @@ enum Stage {
 enum Barrier {
 	Down,
 	Rising,
-	/// Who starts something behind it has it only for that moment, so that the task can end it.
+	/// Who starts something behind it has it only for that moment, so that the task can end it. The web
+	/// keeps it, and is left before the place is.
 	Up(Arc<Enclosure>),
 }
 
@@ -203,6 +208,7 @@ impl Place {
 		self.rise = 0;
 		self.turn = 0;
 		self.watch = Watch::Off;
+		self.waiting.clear();
 		let wall = mem::replace(&mut self.wall, Barrier::Down);
 		let stage = mem::replace(&mut self.stage, Stage::Off);
 		let terminals = mem::take(&mut self.terminals);
@@ -251,6 +257,7 @@ impl State {
 				stage: Stage::Off,
 				noted: Spent::default(),
 				terminals: Vec::new(),
+				waiting: Vec::new(),
 				watch: Watch::Off,
 				guard: Guard::default(),
 				handed: HandedIn::default(),
@@ -579,6 +586,35 @@ impl State {
 		}
 	}
 
+	/// Does `then` with the wall of the task when it is up, or with what was in the way. It is not done
+	/// if the place is left before.
+	pub(crate) fn with_wall(
+		&mut self,
+		task: TaskId,
+		then: impl FnOnce(&mut State, Result<Arc<Enclosure>, Halt>) + Send + 'static,
+	) {
+		let Some(place) = self.place(task) else {
+			return;
+		};
+		place.waiting.push(Box::new(then));
+		self.raise_wall(task);
+		self.give_wall(task);
+	}
+
+	/// Does nothing while the wall is not up.
+	fn give_wall(&mut self, task: TaskId) {
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		let Barrier::Up(wall) = &place.wall else {
+			return;
+		};
+		let wall = wall.clone();
+		for then in mem::take(&mut place.waiting) {
+			then(self, Ok(wall.clone()));
+		}
+	}
+
 	/// Brings the copy of the task and puts its wall up, if it is not there nor coming. What waits for
 	/// it starts then.
 	fn raise_wall(&mut self, task: TaskId) {
@@ -669,6 +705,7 @@ impl State {
 				place.wall = Barrier::Up(Arc::new(wall));
 				self.bring_agent(task);
 				self.run_terminals(task);
+				self.give_wall(task);
 			}
 			Err(halt) => self.no_wall(task, halt),
 		}
@@ -681,7 +718,11 @@ impl State {
 		place.wall = Barrier::Down;
 		place.rise = 0;
 		let agent_waits = matches!(place.stage, Stage::Starting);
+		let waiting = mem::take(&mut place.waiting);
 		self.fail_terminals(task, &halt);
+		for then in waiting {
+			then(self, Err(halt.clone()));
+		}
 		if agent_waits {
 			self.halt(task, halt);
 		}

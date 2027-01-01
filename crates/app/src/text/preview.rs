@@ -2,11 +2,7 @@
 
 use std::io::ErrorKind;
 
-use astreo_engine::{
-	Halt,
-	browser::OpenError,
-	web::{NoGround, WebTrouble},
-};
+use astreo_engine::{browser::OpenError, web::WebTrouble};
 use gpui::App;
 
 use super::{halt, texts};
@@ -26,7 +22,6 @@ texts! {
 	browser_gone = "The browser closed by itself" / "El navegador se ha cerrado";
 	open_again = "Open it again" / "Abrirlo otra vez";
 
-	not_begun = "This task has no code yet" / "Esta tarea aún no tiene código";
 	no_browser = "There is no browser to see it with" / "Falta un navegador con el que verla";
 	no_browser_do = "Install Chrome, Brave, Edge or Chromium." / "Instala Chrome, Brave, Edge o Chromium.";
 	browser_failed = "The browser did not open" / "El navegador no se ha abierto";
@@ -37,18 +32,14 @@ texts! {
 	ended = "The web turned off by itself" / "La web se ha apagado sola";
 }
 
-/// The place of the task is the one of its agent.
-fn place(halt: Halt, cx: &App) -> (String, Option<String>) {
-	let said = halt::say_halt(&halt, "", cx);
-	(said.what, said.detail)
-}
-
 /// What happened, and what to do about it or what the system said.
 pub fn say(trouble: &WebTrouble, cx: &App) -> (String, Option<String>) {
 	match trouble {
-		WebTrouble::Ground(NoGround::NotBegun) => (not_begun(cx).into(), None),
-		WebTrouble::Ground(NoGround::Copy(error)) => place(Halt::Copy(error.clone()), cx),
-		WebTrouble::Ground(NoGround::Wall(error)) => place(Halt::Wall(error.clone()), cx),
+		// The place of the task is the one of its agent.
+		WebTrouble::Ground(halt) => {
+			let said = halt::say_halt(halt, "", cx);
+			(said.what, said.detail)
+		}
 		WebTrouble::NoBrowser => (no_browser(cx).into(), Some(no_browser_do(cx).into())),
 		WebTrouble::Browser(error) => {
 			let detail = match error {

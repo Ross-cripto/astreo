@@ -1,7 +1,7 @@
 //! The whole way, with a real wall, a server behind it and a browser of this computer.
 
 use std::{
-	net::TcpStream,
+	net::{TcpListener, TcpStream},
 	process::Command as Process,
 	time::{Duration, Instant},
 };
@@ -9,7 +9,7 @@ use std::{
 use async_channel::Receiver;
 
 use super::*;
-use crate::{Agent, Brought, Command, Engine, Repository, Start, browser::Spot, engine::Message};
+use crate::{Agent, Brought, Command, Engine, browser::Spot, engine::Message};
 
 const VIEW: Viewport = Viewport {
 	width: 300,
@@ -79,15 +79,6 @@ impl Scene {
 			.unwrap();
 		let task = world(&|world| world.tasks().next().is_some());
 		let task = task.tasks().next().unwrap().id;
-		let copies = Repository::open(&project, &data.join("copies")).unwrap();
-		let copy = copies.create("Cart", Start::CheckedOut).unwrap();
-		let change = move |state: &mut State| {
-			state.change_task(task, |task| task.branch = Some(copy.branch));
-		};
-		engine
-			.inbox
-			.try_send(Message::Apply(Box::new(change)))
-			.unwrap();
 		Self {
 			engine,
 			updates,
@@ -219,4 +210,50 @@ fn the_web_of_a_task_goes_on_and_off() {
 	while scene.updates.recv_blocking().is_ok() {}
 	drop(closing);
 	drop(scene.folder);
+}
+
+#[test]
+fn the_web_is_the_one_that_a_terminal_has_on() {
+	if browser::installed().is_empty() {
+		return;
+	}
+	let scene = Scene::new();
+	let task = scene.task;
+	let free = TcpListener::bind("127.0.0.1:0").unwrap();
+	let port = free.local_addr().unwrap().port();
+	drop(free);
+	let line = ["env", &format!("PORT={port}"), "perl", "server.pl"];
+	let line = line.map(Into::into).to_vec();
+	let (give, wall) = mpsc::channel();
+	scene.run(move |state| {
+		state.open_terminal(task, None, line);
+		state.with_wall(task, move |_, wall| give.send(wall.unwrap()).unwrap());
+	});
+	let wall = wall.recv_timeout(Duration::from_secs(60)).unwrap();
+	let until = Instant::now() + Duration::from_secs(20);
+	while !wall.servers().contains(&port) {
+		assert!(Instant::now() < until, "the terminal has nothing on");
+		thread::sleep(Duration::from_millis(50));
+	}
+	drop(wall);
+
+	scene.start(Some("perl server.pl"));
+	let web = scene.web(|web| failed(web) || matches!(web.stage, WebStage::On(_)));
+	let WebStage::On(served) = &web.stage else {
+		panic!("it is not on: {web:?}");
+	};
+	assert_eq!(served.address, format!("http://localhost:{port}"));
+	scene.ask(WebCommand::Stop);
+	scene.web(|web| web.stage == WebStage::Off);
+	let outside = served.outside.as_deref().unwrap();
+	let outside = outside.strip_prefix("http://").unwrap();
+	assert!(TcpStream::connect(outside).is_ok());
+
+	// Closing the task ends it, and nothing waits for a wall that the web still has.
+	scene.start(Some("perl server.pl"));
+	scene.web(|web| matches!(web.stage, WebStage::On(_)));
+	let closing = scene.engine.close();
+	while scene.updates.recv_blocking().is_ok() {}
+	drop(closing);
+	assert!(TcpStream::connect(outside).is_err());
 }

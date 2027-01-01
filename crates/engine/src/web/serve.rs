@@ -207,7 +207,7 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 				WallError::NoProgram(program) => {
 					WebTrouble::NoProgram(program.to_string_lossy().into_owned())
 				}
-				other => WebTrouble::Ground(super::NoGround::Wall(other)),
+				other => WebTrouble::Ground(crate::Halt::Wall(other)),
 			})
 		})?;
 		command.current_dir(&folder);

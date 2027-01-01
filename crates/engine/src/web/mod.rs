@@ -21,14 +21,13 @@ use std::{
 };
 
 use crate::{
-	Part, ProjectId, StoreError, TaskId, Update, Written,
+	Halt, Part, ProjectId, StoreError, TaskId, Update, Written,
 	browser::{self, Hands, OpenError, Options, Page, Pointed, Viewport},
 	engine::State,
 	reach::{Dropped, keep},
 };
 
 use ground::Ground;
-pub use ground::NoGround;
 pub use run::Run;
 use serve::{Job, Note};
 
@@ -68,7 +67,8 @@ pub struct Served {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WebTrouble {
-	Ground(NoGround),
+	/// The place where the task works is not there.
+	Ground(Halt),
 	/// There is none of those that can show it in this computer.
 	NoBrowser,
 	Browser(OpenError),
@@ -286,7 +286,7 @@ impl State {
 						way_out: match ground.wall.way_out() {
 							Ok(way_out) => way_out,
 							Err(error) => {
-								let error = NoGround::Wall(error.into());
+								let error = Halt::Wall(error.into());
 								return state.fail_web(task, WebTrouble::Ground(error));
 							}
 						},
