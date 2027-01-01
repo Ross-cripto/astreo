@@ -6,6 +6,7 @@
 //! window, a phone or a test.
 
 pub mod agent;
+pub mod bots;
 mod changes;
 mod code;
 mod conversation;
@@ -27,7 +28,7 @@ pub use conversation::{
 };
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
-pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+pub use ids::{BotId, JobId, LineId, ProjectId, QuestionId, TaskId};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,

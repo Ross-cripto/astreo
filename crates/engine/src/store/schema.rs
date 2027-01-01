@@ -62,6 +62,22 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	) WITHOUT ROWID;",
+	// A bot's row is replaced each time it changes, so these do not hang from it: the cascade would
+	// empty them.
+	"CREATE TABLE bot_insides (
+		bot INTEGER PRIMARY KEY,
+		content TEXT NOT NULL
+	);
+	CREATE TABLE bot_talk (
+		bot INTEGER NOT NULL,
+		position INTEGER NOT NULL,
+		content TEXT NOT NULL,
+		PRIMARY KEY (bot, position)
+	) WITHOUT ROWID;
+	CREATE TABLE memory (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		content TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

@@ -212,6 +212,7 @@ impl State {
 			self.data.changes.remove(&task.id);
 		}
 		self.forget_closed(id);
+		self.forget_project(id);
 		self.tell_world();
 	}
 

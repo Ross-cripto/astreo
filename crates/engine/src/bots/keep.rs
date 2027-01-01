@@ -1,0 +1,242 @@
+//! What is kept of the bots in the database, and how the engine keeps up with it.
+//!
+//! Each thing is written again only when it is no longer the same `Arc` as the last time.
+
+use std::{
+	collections::{HashMap, HashSet},
+	sync::Arc,
+};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Serialize, de::DeserializeOwned};
+
+use super::{Inside, Memory, Said, Talk};
+use crate::{BotId, StoreError, Update, engine::State};
+
+/// What there is of the bots besides their rows in the sidebar.
+#[derive(Clone, Debug, Default)]
+pub struct Kept {
+	pub insides: HashMap<BotId, Arc<Inside>>,
+	/// Only of those somebody has opened or that have said something.
+	pub talks: HashMap<BotId, Arc<Talk>>,
+	pub memory: Arc<Memory>,
+	/// The last id given to a bot.
+	pub(super) last: i64,
+}
+
+/// What was last written.
+#[derive(Default)]
+pub(super) struct Saved {
+	insides: HashMap<BotId, Arc<Inside>>,
+	talks: HashMap<BotId, Arc<Talk>>,
+	memory: Option<Arc<Memory>>,
+	/// What could not be read, which nothing may write over.
+	unreadable: HashSet<BotId>,
+	memory_unreadable: bool,
+	/// The last save failed and the window was told.
+	failing: bool,
+}
+
+fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
+	serde_json::from_str(text).map_err(|error| StoreError::Damaged {
+		detail: error.to_string(),
+	})
+}
+
+fn to_json(value: &impl Serialize) -> String {
+	serde_json::to_string(value)
+		.expect("what the engine holds has no map with other than text keys")
+}
+
+fn read_talk(db: &Connection, bot: BotId) -> Result<Vec<Arc<Said>>, StoreError> {
+	db.prepare_cached("SELECT content FROM bot_talk WHERE bot = ?1 ORDER BY position")?
+		.query_map([bot.0], |row| row.get::<_, String>(0))?
+		.map(|text| from_json(&text?).map(Arc::new))
+		.collect()
+}
+
+impl State {
+	pub(super) fn load_bots(&mut self) {
+		let Some(store) = &self.store else {
+			return;
+		};
+		let db = store.db();
+		let saved = &mut self.bots.saved;
+		let kept = &mut self.data.bots;
+		let mut failed = None;
+		let read = (|| -> Result<(), StoreError> {
+			let last: Option<i64> = db
+				.query_row(
+					"SELECT seq FROM sqlite_sequence WHERE name = 'bots'",
+					[],
+					|row| row.get(0),
+				)
+				.optional()?;
+			kept.last = last.unwrap_or(0);
+			let mut query = db.prepare("SELECT bot, content FROM bot_insides")?;
+			let mut rows = query.query([])?;
+			while let Some(row) = rows.next()? {
+				let bot = BotId(row.get(0)?);
+				match from_json::<Inside>(&row.get::<_, String>(1)?) {
+					Ok(inside) => {
+						let inside = Arc::new(inside);
+						saved.insides.insert(bot, inside.clone());
+						kept.insides.insert(bot, inside);
+					}
+					Err(error) => {
+						saved.unreadable.insert(bot);
+						failed = Some(error);
+					}
+				}
+			}
+			let memory: Option<String> = db
+				.query_row("SELECT content FROM memory", [], |row| row.get(0))
+				.optional()?;
+			match memory.map(|text| from_json::<Memory>(&text)) {
+				Some(Ok(memory)) => kept.memory = Arc::new(memory),
+				Some(Err(error)) => {
+					saved.memory_unreadable = true;
+					failed = Some(error);
+				}
+				None => {}
+			}
+			saved.memory = Some(kept.memory.clone());
+			Ok(())
+		})();
+		if let Some(error) = read.err().or(failed) {
+			self.tell(Update::Failed(error.into()));
+		}
+	}
+
+	/// Brings what was said with a bot from the disk, if it is not here yet. False when it can't be
+	/// read.
+	pub(super) fn load_talk(&mut self, bot: BotId) -> bool {
+		if self.data.bots.talks.contains_key(&bot) {
+			return true;
+		}
+		let Some(store) = &self.store else {
+			return true;
+		};
+		match read_talk(store.db(), bot) {
+			Ok(said) => {
+				let talk = Arc::new(Talk { said });
+				self.bots.saved.talks.insert(bot, talk.clone());
+				self.data.bots.talks.insert(bot, talk);
+				true
+			}
+			Err(error) => {
+				self.tell(Update::Failed(error.into()));
+				false
+			}
+		}
+	}
+
+	/// Writes down what changed since the last time. The engine calls it after each message.
+	pub(crate) fn save_bots(&mut self) {
+		let Some(store) = &self.store else {
+			return;
+		};
+		let kept = &self.data.bots;
+		let saved = &self.bots.saved;
+		let same_insides = kept.insides.len() == saved.insides.len()
+			&& kept.insides.iter().all(|(bot, inside)| {
+				saved
+					.insides
+					.get(bot)
+					.is_some_and(|old| Arc::ptr_eq(old, inside))
+			});
+		let same_talks = kept.talks.iter().all(|(bot, talk)| {
+			saved
+				.talks
+				.get(bot)
+				.is_some_and(|old| Arc::ptr_eq(old, talk))
+		});
+		let same_memory = saved
+			.memory
+			.as_ref()
+			.is_some_and(|old| Arc::ptr_eq(old, &kept.memory));
+		if same_insides && same_talks && same_memory {
+			return;
+		}
+		let mut talks = saved.talks.clone();
+		let written = (|| -> Result<(), StoreError> {
+			let db = store.db().unchecked_transaction()?;
+			for bot in saved.insides.keys() {
+				if !kept.insides.contains_key(bot) {
+					db.execute("DELETE FROM bot_insides WHERE bot = ?1", [bot.0])?;
+					db.execute("DELETE FROM bot_talk WHERE bot = ?1", [bot.0])?;
+					talks.remove(bot);
+				}
+			}
+			for (bot, inside) in &kept.insides {
+				let old = saved.insides.get(bot);
+				if old.is_some_and(|old| Arc::ptr_eq(old, inside)) || saved.unreadable.contains(bot)
+				{
+					continue;
+				}
+				db.prepare_cached(
+					"INSERT OR REPLACE INTO bot_insides (bot, content) VALUES (?1, ?2)",
+				)?
+				.execute(params![bot.0, to_json(&**inside)])?;
+			}
+			for (bot, talk) in &kept.talks {
+				let old = saved.talks.get(bot);
+				if old.is_some_and(|old| Arc::ptr_eq(old, talk)) {
+					continue;
+				}
+				let before = old.map_or(&[][..], |old| &old.said);
+				let unfinished = self.bots.unfinished(*bot);
+				let mut done = talk.said.clone();
+				for (place, said) in talk.said.iter().enumerate() {
+					let known = before.get(place);
+					if known.is_some_and(|known| Arc::ptr_eq(known, said)) {
+						continue;
+					}
+					if unfinished == Some(place) && known.is_some() {
+						// What is on the disk is what was there, so it is written when it ends.
+						done[place] = before[place].clone();
+						continue;
+					}
+					db.prepare_cached(
+						"INSERT OR REPLACE INTO bot_talk (bot, position, content)
+						VALUES (?1, ?2, ?3)",
+					)?
+					.execute(params![
+						bot.0,
+						place as i64,
+						to_json(&**said)
+					])?;
+				}
+				let talk = if unfinished.is_some() {
+					Arc::new(Talk { said: done })
+				} else {
+					talk.clone()
+				};
+				talks.insert(*bot, talk);
+			}
+			if !same_memory && !saved.memory_unreadable {
+				db.execute(
+					"INSERT OR REPLACE INTO memory (id, content) VALUES (1, ?1)",
+					[to_json(&*kept.memory)],
+				)?;
+			}
+			db.commit()?;
+			Ok(())
+		})();
+		let saved = &mut self.bots.saved;
+		match written {
+			Ok(()) => {
+				saved.insides.clone_from(&self.data.bots.insides);
+				saved.talks = talks;
+				saved.memory = Some(self.data.bots.memory.clone());
+				saved.failing = false;
+			}
+			// It is tried again after the next message, and told once.
+			Err(error) => {
+				if !std::mem::replace(&mut saved.failing, true) {
+					self.tell(Update::Failed(error.into()));
+				}
+			}
+		}
+	}
+}
