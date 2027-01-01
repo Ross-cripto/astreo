@@ -346,7 +346,9 @@ impl LiveBot {
 		let front = surface(level, self.phase);
 
 		let ball = Bounds::new(at(2., 2.), size(px(28. * unit), px(28. * unit)));
-		let mask = ContentMask::rounded(ball, Corners::all(px(14. * unit)));
+		// The edge is soft, and where the ball ends inside a pixel part of it is out of its box.
+		let mask = ContentMask::rounded(ball, Corners::all(px(14. * unit)))
+			.with_bounds(ball.dilate(px(1.)));
 		window.with_content_mask(Some(mask), |window| {
 			window.paint_quad(fill(
 				ball.dilate(px(1.)),
