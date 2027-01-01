@@ -111,7 +111,13 @@ impl GeneralPage {
 					.flex()
 					.items_baseline()
 					.gap(px(7.))
-					.child(div().weight(600.).child(name))
+					.child(
+						div()
+							.weight(600.)
+							// Beside smaller letters, browsers round its line up.
+							.when(plan.is_some(), |name| name.relative().top(px(-0.5)))
+							.child(name),
+					)
 					.children(plan),
 			)
 			.into_any_element()
