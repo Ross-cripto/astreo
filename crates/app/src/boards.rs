@@ -283,6 +283,9 @@ fn settings() -> Vec<Board> {
 		board("AjustesAtajos", |workspace, _, cx| {
 			open_settings(SettingsPage::Keys, workspace, cx);
 		}),
+		board("AjustesMemoria", |workspace, _, cx| {
+			open_settings(SettingsPage::Memory, workspace, cx);
+		}),
 		board("AjustesPC", |workspace, _, cx| {
 			open_settings(SettingsPage::Computer, workspace, cx);
 		}),

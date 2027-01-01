@@ -323,6 +323,16 @@ impl Memory {
 		self.fitting(owner, line, text).map(drop)
 	}
 
+	/// Whether a yes is enough to keep it, or why it is not.
+	pub fn can_take(&self, proposal: &Proposal) -> Result<(), NotKept> {
+		let line = proposal.line.filter(|line| self.line(*line).is_some());
+		match self.check(proposal.owner, line, &proposal.text) {
+			// It says already what it was going to say.
+			Err(NotKept::Known) => Ok(()),
+			checked => checked,
+		}
+	}
+
 	/// Writes a new line, or changes `line`. What the person writes is theirs from then on.
 	pub fn write(
 		&mut self,
