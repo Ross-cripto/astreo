@@ -5,13 +5,13 @@
 //! whole for their colours.
 
 mod commit;
-mod compare;
+pub(crate) mod compare;
 mod copies;
 mod files;
 mod live;
 mod reader;
 mod renames;
-mod run;
+pub(crate) mod run;
 mod snapshots;
 mod words;
 

@@ -1,6 +1,7 @@
 //! The projects, bots and tasks drawn in the design.
 
 mod audit;
+mod browse;
 mod harness;
 mod plan;
 mod project_code;
@@ -11,6 +12,7 @@ mod project_tasks;
 mod tests;
 
 pub use audit::{audit, facts};
+pub use browse::DrawnCode;
 pub use harness::harness;
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
@@ -44,6 +46,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		code: browse::code(),
 	}
 }
 

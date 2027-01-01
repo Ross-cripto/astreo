@@ -10,8 +10,10 @@ use super::{
 	cli::{checked_revision, git},
 };
 
-/// A larger file is not read.
-pub const MOST_BYTES: u64 = 2 * 1024 * 1024;
+/// A larger file is not read: nobody would, and its lines would fill the memory.
+pub const MOST_BYTES: u64 = 8 * 1024 * 1024;
+/// A photo is larger than any text, and it is one thing to keep.
+const MOST_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// What a file has, to be read and never edited.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +21,10 @@ pub enum Content {
 	Text {
 		text: Arc<str>,
 		encoding: Encoding,
+	},
+	/// A picture that can be shown. Nobody has looked yet whether it is whole.
+	Image {
+		bytes: Arc<[u8]>,
 	},
 	Binary {
 		size: u64,
@@ -86,12 +92,13 @@ fn read_present(folder: &Path, path: &str) -> Result<Content, Error> {
 	if !about.is_file() {
 		return Err(Error::NotFound);
 	}
-	if about.len() > MOST_BYTES {
+	let most = most_bytes(path);
+	if about.len() > most {
 		return Ok(Content::TooBig { size: about.len() });
 	}
 	let mut bytes = Vec::new();
 	File::open(&full)
-		.and_then(|file| file.take(MOST_BYTES + 1).read_to_end(&mut bytes))
+		.and_then(|file| file.take(most + 1).read_to_end(&mut bytes))
 		.map_err(|error| Error::Failed(error.to_string()))?;
 	Ok(decode(bytes))
 }
@@ -122,7 +129,7 @@ fn read_committed(folder: &Path, revision: &str, path: &str) -> Result<Content, 
 		return Ok(Content::Submodule);
 	}
 	let size: u64 = size.parse().map_err(|_| Error::NotFound)?;
-	if size > MOST_BYTES {
+	if size > most_bytes(path) {
 		return Ok(Content::TooBig { size });
 	}
 	let bytes = git(folder, &["cat-file", "blob", id])?;
@@ -134,8 +141,41 @@ fn read_committed(folder: &Path, revision: &str, path: &str) -> Result<Content, 
 	Ok(decode(bytes))
 }
 
+fn most_bytes(path: &str) -> u64 {
+	let end = path.rsplit_once('.').map(|(_, end)| end.to_lowercase());
+	let is_image = end.is_some_and(|end| IMAGE_ENDS.contains(&end.as_str()));
+	if is_image {
+		MOST_IMAGE_BYTES
+	} else {
+		MOST_BYTES
+	}
+}
+
+const IMAGE_ENDS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff"];
+
+/// By how it starts, whatever its name says.
+fn is_image(bytes: &[u8]) -> bool {
+	let starts: [&[u8]; 8] = [
+		b"\x89PNG\r\n\x1a\n",
+		b"\xff\xd8\xff",
+		b"GIF87a",
+		b"GIF89a",
+		b"\0\0\x01\0",
+		b"II*\0",
+		b"MM\0*",
+		b"BM",
+	];
+	let is_webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+	is_webp || bytes.contains(&0) && starts.iter().any(|start| bytes.starts_with(start))
+}
+
 fn decode(bytes: Vec<u8>) -> Content {
 	let size = bytes.len() as u64;
+	if is_image(&bytes) {
+		return Content::Image {
+			bytes: bytes.into(),
+		};
+	}
 	if size > MOST_BYTES {
 		return Content::TooBig { size };
 	}
@@ -197,6 +237,7 @@ mod tests {
 		project.write("bom", [0xef, 0xbb, 0xbf, b'a']);
 		project.write("wide", [0xff, 0xfe, b'a', 0]);
 		project.write("latin", [b'a', 0xf1]);
+		project.write("picture", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
 		project.write("image", [0x89, b'P', 0, 1]);
 		project.write("huge", vec![b'a'; MOST_BYTES as usize + 1]);
 		std::os::unix::fs::symlink("/etc/hosts", project.path().join("link")).unwrap();
@@ -207,6 +248,7 @@ mod tests {
 			assert_eq!(read("bom"), text("a", Encoding::Utf8));
 			assert_eq!(read("wide"), text("a", Encoding::Utf16));
 			assert_eq!(read("latin"), text("añ", Encoding::Latin1));
+			assert!(matches!(read("picture"), Content::Image { bytes } if bytes.len() == 16));
 			assert_eq!(read("image"), Content::Binary { size: 4 });
 			assert_eq!(
 				read("huge"),

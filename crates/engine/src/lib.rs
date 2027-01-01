@@ -7,6 +7,7 @@
 
 pub mod agent;
 pub mod audit;
+pub mod browse;
 mod changes;
 mod code;
 mod conversation;
