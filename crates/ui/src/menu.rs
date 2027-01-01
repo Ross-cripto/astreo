@@ -2,8 +2,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui::{
 	Animation, AnimationExt, AnyElement, App, ElementId, Entity, FocusHandle, IntoElement,
-	KeyDownEvent, MouseButton, RenderOnce, Role, SharedString, Window, anchored, deferred, div,
-	prelude::*, px,
+	KeyBinding, KeyDownEvent, MouseButton, RenderOnce, Role, SharedString, Window, actions,
+	anchored, deferred, div, prelude::*, px,
 };
 
 use crate::{
@@ -11,6 +11,14 @@ use crate::{
 };
 
 const OPENS: Duration = Duration::from_millis(120);
+const MENU: &str = "Menu";
+
+actions!(menu, [CloseMenu]);
+
+/// Escape is a binding because the ones of what is behind would come before a listener of keys.
+pub(crate) fn bind_keys(cx: &mut App) {
+	cx.bind_keys([KeyBinding::new("escape", CloseMenu, Some(MENU))]);
+}
 
 type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -294,6 +302,11 @@ impl RenderOnce for Menu {
 					out.update(cx, |open, _| open.pressed_out = true);
 					Open::close(&out, window, cx);
 				})
+				.key_context(MENU)
+				.on_action({
+					let open = open.clone();
+					move |_: &CloseMenu, window, cx| Open::close(&open, window, cx)
+				})
 				.on_key_down(move |event: &KeyDownEvent, window, cx| {
 					let to = match event.keystroke.key.as_str() {
 						"down" => (at + 1) % count,
@@ -306,7 +319,7 @@ impl RenderOnce for Menu {
 							actions[at](window, cx);
 							return;
 						}
-						"escape" | "tab" => {
+						"tab" => {
 							cx.stop_propagation();
 							Open::close(&keys, window, cx);
 							return;
@@ -400,5 +413,49 @@ impl RenderOnce for Menu {
 					Open::open(&open, chosen, window, cx);
 				}
 			})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gpui::{Context, Modifiers, Render, TestAppContext, point};
+
+	use super::*;
+
+	actions!(test, [Leave]);
+
+	struct Behind {
+		focus: FocusHandle,
+		left: usize,
+	}
+
+	impl Render for Behind {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let list = menu("menu", "Menu", div().size(px(40.)));
+			div()
+				.size_full()
+				.key_context("Behind")
+				.track_focus(&self.focus)
+				.on_action(cx.listener(|this, _: &Leave, _, _| this.left += 1))
+				.child(list.item(menu_item("One", |_, _| {})))
+		}
+	}
+
+	#[gpui::test]
+	fn escape_closes_the_list_before_what_is_behind(cx: &mut TestAppContext) {
+		cx.update(|cx| {
+			bind_keys(cx);
+			cx.bind_keys([KeyBinding::new("escape", Leave, Some("Behind"))]);
+		});
+		let (view, cx) = cx.add_window_view(|window, cx| {
+			let focus = cx.focus_handle();
+			focus.focus(window, cx);
+			Behind { focus, left: 0 }
+		});
+		cx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+		cx.simulate_keystrokes("escape");
+		assert_eq!(view.read_with(cx, |view, _| view.left), 0);
+		cx.simulate_keystrokes("escape");
+		assert_eq!(view.read_with(cx, |view, _| view.left), 1);
 	}
 }

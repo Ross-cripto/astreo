@@ -72,4 +72,5 @@ pub fn init(cx: &mut App) {
 /// Binds the keys of the fields and the menus, again after the app clears every key.
 pub fn bind_keys(cx: &mut App) {
 	field::actions::bind_keys(cx);
+	menu::bind_keys(cx);
 }
