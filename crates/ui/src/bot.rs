@@ -820,7 +820,7 @@ mod tests {
 		for Layer { rows, film } in &alive.layers {
 			let bytes = film.image.as_bytes(film.steps[0]).unwrap();
 			let below = &mut shown[(rows.start * pixels) as usize..];
-			for (pixel, over) in below.iter_mut().zip(bytes.chunks_exact(4)) {
+			for (pixel, over) in below.iter_mut().zip(bytes.as_chunks::<4>().0) {
 				let alpha = f32::from(over[3]) / 255.;
 				for channel in 0..3 {
 					let over = f32::from(over[channel]) * alpha;
@@ -838,7 +838,7 @@ mod tests {
 			for shape in SHAPES {
 				let painter = painter(shape, BotMood::Calm, pixels);
 				let still = painter.still();
-				let still = still.as_bytes(0).unwrap().chunks_exact(4);
+				let still = still.as_bytes(0).unwrap().as_chunks::<4>().0.iter();
 				let moving = together(&painter.alive(), pixels);
 				let apart = still.zip(&moving).filter(|(still, moving)| {
 					let alpha = f32::from(still[3]) / 255.;
