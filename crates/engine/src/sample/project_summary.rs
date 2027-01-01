@@ -1,10 +1,14 @@
 //! The summary of `recetario` for the 30 days the drawing shows.
 
-use std::time::Duration;
+use std::{
+	collections::HashMap,
+	sync::Arc,
+	time::{Duration, SystemTime},
+};
 
 use crate::{
-	Agent, TaskId,
-	project::{AgentTokens, Day, DayTotals, Period, Summary, TaskTokens},
+	Agent, Bot, BotId, BotShape, BotState, Data, Look, Origin, Project, ProjectId, TaskId, World,
+	project::{AgentTokens, Day, DayTotals, Period, Summary, TaskTokens, day_of, summarize},
 };
 
 /// Of each day of December: thousands of tokens of Claude and of Codex in hundreds, and lines
@@ -81,5 +85,99 @@ pub fn summary() -> Summary {
 				tokens: tokens * 100_000,
 			})
 			.collect(),
+		started: true,
+		no_lines: None,
+	}
+}
+
+/// The same days as a shorter or a longer period shows them. Nothing of it is drawn.
+pub fn summary_of(period: Period) -> Summary {
+	let month = summary();
+	let days: Vec<DayTotals> = match period {
+		Period::Month => return month,
+		Period::Week => month.days[month.days.len() - 7..].to_vec(),
+		Period::All => {
+			let before = month.days[5..17].iter().map(|day| DayTotals {
+				day: day.day - chrono::Days::new(17),
+				..day.clone()
+			});
+			before.chain(month.days.iter().cloned()).collect()
+		}
+	};
+	let spent = |agent| {
+		let used = days.iter().flat_map(|day| &day.tokens);
+		used.filter(|used| used.agent == agent)
+			.map(|used| used.tokens)
+			.sum()
+	};
+	let tokens: Vec<AgentTokens> = [Agent::Claude, Agent::Codex]
+		.map(|agent| AgentTokens {
+			agent,
+			tokens: spent(agent),
+		})
+		.to_vec();
+	let all: u64 = tokens.iter().map(|used| used.tokens).sum();
+	let of = |part: u64| part * all / month.total_tokens();
+	let shown = if period == Period::Week {
+		5
+	} else {
+		month.by_task.len()
+	};
+	let shown = &month.by_task[..shown];
+	let of_shown: u64 = shown.iter().map(|task| task.tokens).sum();
+	let by_task = shown.iter().map(|task| TaskTokens {
+		tokens: task.tokens * all / of_shown,
+		..task.clone()
+	});
+	Summary {
+		period,
+		from: days[0].day,
+		to: month.to,
+		previous_tokens: (period == Period::Week).then_some(all * 9 / 10),
+		finished: of(month.finished as u64) as usize,
+		finished_without_changes: of(month.finished_without_changes as u64) as usize,
+		worked: Duration::from_secs(of(month.worked.as_secs()) / 3600 * 3600),
+		added: days.iter().map(|day| day.added).sum(),
+		removed: days.iter().map(|day| day.removed).sum(),
+		files: of(month.files as u64) as usize,
+		by_task: by_task.collect(),
+		tokens,
+		days,
+		..month
+	}
+}
+
+/// A person who has just brought their first project, in which nothing has happened.
+pub fn new_project(now: SystemTime) -> Data {
+	let id = ProjectId(1);
+	let project = Project {
+		id,
+		name: "riego".into(),
+		path: "/home/ana/riego".into(),
+		look: Look::ALL[5],
+		origin: Origin::Own,
+		missing: false,
+		git: true,
+		tasks: Vec::new(),
+	};
+	let helper = Bot {
+		id: BotId(1),
+		name: "Ayudante".into(),
+		purpose: "Lo que le pidas, en cualquier proyecto".into(),
+		shape: BotShape::Ball,
+		color: 0x8b78ff,
+		state: BotState::Calm,
+		last: "riego ya está listo".into(),
+		changed_at: now,
+		pinned: true,
+	};
+	let nothing = summarize(&[], &[], Period::Month, day_of(now));
+	Data {
+		world: World {
+			projects: vec![Arc::new(project)],
+			bots: vec![Arc::new(helper)],
+		},
+		summaries: HashMap::from([((id, Period::Month), Arc::new(nothing))]),
+		..Data::default()
 	}
 }

@@ -14,7 +14,10 @@ use crate::{
 	AppState, Changed, Screen,
 	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
 	screens::{
-		self, bots::sidebar::BotsSidebar, project::harness::HarnessScreen, task::TaskScreen,
+		self,
+		bots::sidebar::BotsSidebar,
+		project::{harness::HarnessScreen, tasks::ProjectTasksScreen},
+		task::TaskScreen,
 	},
 	sidebar::Sidebar,
 	state::{Layer, ProjectPage, SettingsPage, Side},
@@ -115,6 +118,9 @@ impl Workspace {
 		// Where a screen has one place to write, the person can write at once.
 		let writes = match screen {
 			Screen::Task(id) => self.task(id).map(|task| task.focus_handle(cx)),
+			Screen::Project(_, ProjectPage::Tasks) => self
+				.screen::<ProjectTasksScreen>(screen)
+				.map(|tasks| tasks.focus_handle(cx)),
 			Screen::Project(_, ProjectPage::Harness) => self
 				.screen::<HarnessScreen>(screen)
 				.and_then(|harness| harness.read(cx).writer(cx)),

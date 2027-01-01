@@ -19,6 +19,7 @@ use tempfile::TempDir;
 use super::{session::Limits, *};
 use crate::{
 	Agent, Context, Conversation, Entry, Outcome, PlanStep, Question, QuestionId, Step, Work,
+	limits::Attempt,
 };
 
 const SCRIPT: &str = "ASTREO_FAKE_AGENT";
@@ -236,6 +237,10 @@ fn play_work(fake: &mut Fake) {
 		{ "content": "Try it", "priority": "medium", "status": "completed" },
 	]}));
 	fake.tell(json!({ "sessionUpdate": "usage_update", "used": 50, "size": 200 }));
+	for tokens in [1_000, 250] {
+		let usage = json!({ "totalTokens": tokens, "outputTokens": 50 });
+		fake.tell(json!({ "sessionUpdate": "token_usage", "model": "opus", "usage": usage }));
+	}
 	fake.tell(json!({ "sessionUpdate": "something_of_the_future", "x": 1 }));
 	fake.says("m2", "Done.");
 	fake.end(&prompt);
@@ -426,6 +431,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		folder: folder.into(),
 		boxed: true,
 		mode: Mode::Free,
+		judge: None,
 		model: None,
 		session: session.map(Arc::from),
 		conversation: Arc::default(),
@@ -603,6 +609,8 @@ fn what_it_does_becomes_the_conversation() {
 	);
 	assert_eq!(live.conversation.model, "Opus");
 	assert_eq!(live.session.as_deref(), Some("s1"));
+	assert_eq!(live.spent.tokens, 1_250);
+	assert!(live.spent.worked >= Duration::from_millis(1_500));
 }
 
 #[test]
@@ -632,6 +640,48 @@ fn a_message_that_grows_is_told_without_haste_and_copies_only_itself() {
 			&last.conversation.entries[0]
 		));
 	}
+}
+
+#[test]
+fn a_judge_answers_before_the_person() {
+	let judge = Judge::new(|action, _| match action {
+		Action::Try(Attempt::Run(line)) if line == "npm install" => Ruling::Go,
+		Action::Try(Attempt::Run(line)) => Ruling::Stop {
+			why: format!("not {line}"),
+		},
+		other => panic!("{other:?}"),
+	});
+	let trial = open_with("permission", |start| start.judge = Some(judge), limits());
+	trial.say("Install it");
+	trial.rested();
+	trial.say("Clean it");
+	// The reason goes to the agent by itself, and the person is not shown it.
+	let live = trial.until(|live| live.now == WELL && steps(live).len() == 2);
+	let end = Instant::now() + Duration::from_secs(20);
+	let steered = loop {
+		let steered = trial.received("_session/steering");
+		if !steered.is_empty() || Instant::now() > end {
+			break steered;
+		}
+		thread::sleep(Duration::from_millis(20));
+	};
+	assert_eq!(live.unsent, 0);
+	let said = entries(&live);
+	assert_eq!(
+		said.iter()
+			.filter(|it| matches!(it, Entry::Person { .. }))
+			.count(),
+		2
+	);
+	assert_eq!(
+		steps(&live)[1],
+		Step::Stopped {
+			line: "rm -rf build".into()
+		}
+	);
+	assert!(steered[0].to_string().contains("not rm -rf build"));
+	let asked = &trial.received("session/new")[0]["params"]["_meta"]["claudeCode"]["options"];
+	assert_eq!(asked["settings"]["permissions"]["ask"][0], "Bash");
 }
 
 #[test]

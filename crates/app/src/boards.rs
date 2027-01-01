@@ -7,12 +7,12 @@
 //! Each drawing is `design/<name>.png`, at twice its size.
 
 use astreo_engine::{
-	AgentRequest, BotState, Command, Desk, Update,
+	AgentRequest, BotState, Command, Data, Desk, Update,
 	agent::{Doing, Now, Trouble},
 	limits::{Area, GuardrailId},
 	sample,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::SystemTime};
 
 use astreo_ui::{Appearance, ShownHint};
 use gpui::{App, AppContext, Entity, Global, Window};
@@ -36,6 +36,8 @@ pub struct Board {
 	pub name: &'static str,
 	pub size: (f32, f32),
 	pub appearance: Appearance,
+	/// What there is in the app, at the time of the drawing.
+	pub data: fn(SystemTime) -> Data,
 	/// Leaves the window as it is in the drawing. It runs once what it opens has arrived.
 	pub set: fn(&Entity<Workspace>, &mut Window, &mut App),
 }
@@ -44,7 +46,7 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task(), agents(), board_screens(), harness()]
+	[task(), agents(), board_screens(), project(), harness()]
 		.into_iter()
 		.flatten()
 		.collect()
@@ -55,6 +57,7 @@ fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App))
 		name,
 		size: WINDOW,
 		appearance: Appearance::Dark,
+		data: sample::data,
 		set,
 	}
 }
@@ -109,6 +112,32 @@ fn task() -> Vec<Board> {
 			);
 			cx.set_global(ShownHint("stop".into()));
 		}),
+	]
+}
+
+fn project() -> Vec<Board> {
+	fn show(page: ProjectPage, workspace: &Entity<Workspace>, cx: &mut App) {
+		open(workspace, Screen::Project(sample::RECETARIO, page), cx);
+	}
+	vec![
+		board("Proyecto", |workspace, _, cx| {
+			show(ProjectPage::Summary, workspace, cx);
+		}),
+		board("BarraA", |workspace, _, cx| {
+			show(ProjectPage::Summary, workspace, cx);
+			cx.set_global(ShownHint(
+				("project-page", ProjectPage::Tasks as usize).into(),
+			));
+		}),
+		board("ProyectoTareas", |workspace, _, cx| {
+			show(ProjectPage::Tasks, workspace, cx);
+		}),
+		Board {
+			data: sample::new_project,
+			..board("VacioResumen", |workspace, _, cx| {
+				show(ProjectPage::Summary, workspace, cx);
+			})
+		},
 	]
 }
 
@@ -253,6 +282,9 @@ fn ayudante_says(workspace: &Entity<Workspace>, last: &str, bot_state: BotState,
 pub fn open_sample_task(workspace: &Entity<Workspace>, cx: &mut App) {
 	let state = workspace.read(cx).state().clone();
 	cx.update_entity(&state, |state, cx| {
-		state.open(Screen::Task(sample::PDF), cx)
+		let task = Screen::Task(sample::PDF);
+		if state.exists(task) {
+			state.open(task, cx);
+		}
 	});
 }

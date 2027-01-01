@@ -4,18 +4,15 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use super::{DAY, MINUTE};
+use super::{DAY, MINUTE, RECETARIO};
 use crate::{
-	BotShape, CodeText, Conversation, Entry, Harnesses, ProjectId,
+	BotShape, CodeText, Conversation, Entry, Harnesses,
 	audit::CheckKind,
 	limits::{
 		Act, Area, Check, Guardrail, GuardrailId, Harness, Limit, Name, PathUse, Reviewer, Scope,
 		Script, Show, Swatch, Watch,
 	},
 };
-
-/// The project that has a harness of its own.
-pub const RECETARIO: ProjectId = ProjectId(1);
 
 /// What holds in each project, with «recetario» as the one that has its own.
 pub fn harnesses(now: SystemTime) -> Harnesses {
