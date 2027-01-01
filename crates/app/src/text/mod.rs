@@ -18,6 +18,7 @@ pub mod project;
 pub mod pull_request;
 pub mod sidebar;
 pub mod task;
+pub mod terminal;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {
 	#[default]

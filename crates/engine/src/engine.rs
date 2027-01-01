@@ -21,6 +21,7 @@ use crate::{
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
 	store::{Ids, Store},
+	terminal::{Session, TerminalCommand},
 };
 
 /// What the window asks for.
@@ -136,6 +137,7 @@ pub enum Command {
 	TakePhoto {
 		path: PathBuf,
 	},
+	Terminal(TaskId, TerminalCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -150,6 +152,8 @@ pub enum Update {
 	Board(Arc<Board>),
 	Code(CodeOf, CodeUpdate),
 	Pull(TaskId, Arc<crate::Pull>),
+	/// The terminals of a task, in order. What is on their screens comes straight from each one.
+	Terminals(TaskId, Arc<[Session]>),
 	Failed(Failure),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
@@ -433,6 +437,7 @@ impl State {
 			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
+			Command::Terminal(task, command) => self.terminal_command(task, command),
 		}
 	}
 

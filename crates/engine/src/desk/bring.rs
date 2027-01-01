@@ -7,7 +7,7 @@ use std::{
 	process::Command,
 };
 
-use super::Halt;
+use super::{Halt, shell};
 use crate::{
 	Agent, GitError, Repository, Start, TaskId, WorkCopy, agent,
 	sandbox::{Enclosure, HostRule, Wall, WallError},
@@ -25,6 +25,8 @@ pub(crate) struct Folders {
 	accounts: PathBuf,
 	/// The folder of Astreo, where the adapters go.
 	data: PathBuf,
+	/// How the shells of the terminals begin.
+	pub shells: PathBuf,
 }
 
 impl Folders {
@@ -33,6 +35,7 @@ impl Folders {
 			copies: data.join("copies"),
 			private: data.join("tasks").join(task.0.to_string()),
 			accounts: data.join("accounts"),
+			shells: data.join("shells"),
 			data,
 		}
 	}
@@ -49,11 +52,10 @@ pub(crate) struct Job {
 	pub folders: Folders,
 }
 
-/// An agent ready to start, and the wall it starts behind.
-pub(crate) struct Brought {
-	pub command: Command,
-	pub wall: Enclosure,
-}
+/// An agent ready to start: what gives its command once the wall is at hand.
+///
+/// To bring one can take minutes, and who waits for it can't hold the wall: closing the task ends it.
+pub(crate) type Brought = Box<dyn FnOnce(&Enclosure) -> Result<Command, WallError> + Send>;
 
 /// The copy the task had, brought back if it was deleted, or a new one.
 pub(super) fn copy(
@@ -74,35 +76,43 @@ pub(super) fn copy(
 	repository.create(title, Start::CheckedOut)
 }
 
-/// Finds the agent and puts the wall up around the copy.
-pub(crate) fn bring(job: &Job) -> Result<Brought, Halt> {
-	let installed = agent::find(job.agent).map_err(Halt::Agent)?;
-	let adapter = agent::prepare(&installed, &job.folders.data).map_err(Halt::Adapter)?;
+/// Puts the wall up around the copy, with the place of its agent ready inside.
+pub(crate) fn raise(job: &Job) -> Result<Enclosure, Halt> {
 	let (name, variable) = match job.agent {
 		Agent::Codex => ("codex", "CODEX_HOME"),
 		_ => ("claude", "CLAUDE_CONFIG_DIR"),
 	};
 	let account = job.folders.accounts.join(name);
+	let adapters = job.folders.data.join("adapters");
+	private_folder(&adapters).map_err(|error| Halt::Wall(error.into()))?;
 	let mut wall = wall(job, &account)?;
 	wall.hosts = hosts(job.agent);
-	wall.readable = adapter.reads().map(Path::to_owned).into();
+	wall.readable.push(adapters);
 	wall.environment.push((variable.into(), account.into()));
-	let wall = Enclosure::raise(wall).map_err(Halt::Wall)?;
-	let mut command = wall
-		.command(adapter.program(), [""; 0])
-		.map_err(Halt::Wall)?;
-	adapter.fill(&mut command);
-	Ok(Brought { command, wall })
+	Enclosure::raise(wall).map_err(Halt::Wall)
 }
 
-/// What every task has inside: its copy, its home and the account of its agent.
+/// Finds the agent, and brings what it needs to work with Astreo.
+pub(crate) fn bring(job: &Job) -> Result<Brought, Halt> {
+	let installed = agent::find(job.agent).map_err(Halt::Agent)?;
+	let adapter = agent::prepare(&installed, &job.folders.data).map_err(Halt::Adapter)?;
+	Ok(Box::new(move |wall| {
+		let mut command = wall.command(adapter.program(), [""; 0])?;
+		adapter.fill(&mut command);
+		Ok(command)
+	}))
+}
+
+/// What every task has inside: its copy, its home, the account of its agent and how its shells begin.
 pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 	for folder in [&*job.folders.private, account] {
-		private_folder(folder).map_err(|error| Halt::Wall(WallError::from(error)))?;
+		private_folder(folder).map_err(|error| Halt::Wall(error.into()))?;
 	}
+	shell::write(&job.folders.shells).map_err(|error| Halt::Wall(error.into()))?;
 	let mut wall = Wall::new(&job.copy.root, &job.folders.private);
 	wall.branch = Some(job.copy.branch.clone());
 	wall.writable = vec![account.to_owned()];
+	wall.readable = vec![job.folders.shells.clone()];
 	wall.path = agent::person_path();
 	if let Some((name, email)) = crate::git::identity(&job.copy.root) {
 		wall.environment = [
@@ -117,7 +127,7 @@ pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 	Ok(wall)
 }
 
-fn private_folder(folder: &Path) -> io::Result<()> {
+pub(super) fn private_folder(folder: &Path) -> io::Result<()> {
 	fs::DirBuilder::new()
 		.recursive(true)
 		.mode(0o700)

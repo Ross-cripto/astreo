@@ -11,6 +11,7 @@ use astreo_engine::{
 	ProjectId, Pull, Settings, Task, TaskId, Update, World,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
+	terminal::Session,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -28,6 +29,7 @@ pub struct AppState {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	code: HashMap<CodeOf, KnownCode>,
 	pulls: HashMap<TaskId, Arc<Pull>>,
+	terminals: HashMap<TaskId, Arc<[Session]>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
@@ -141,6 +143,8 @@ pub enum Changed {
 	Code(CodeOf),
 	/// Its pull request is not as it was.
 	Pull(TaskId),
+	/// It has one more or one less, or one of them is not as it was.
+	Terminals(TaskId),
 	Settings,
 	Agents,
 	Board,
@@ -191,6 +195,7 @@ impl AppState {
 			desks: HashMap::new(),
 			code: HashMap::new(),
 			pulls: HashMap::new(),
+			terminals: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
@@ -245,6 +250,10 @@ impl AppState {
 			Update::Pull(task, pull) => {
 				self.pulls.insert(task, pull);
 				cx.emit(Changed::Pull(task));
+			}
+			Update::Terminals(task, terminals) => {
+				self.terminals.insert(task, terminals);
+				cx.emit(Changed::Terminals(task));
 			}
 			Update::Settings(settings) => {
 				self.behind.hear_settings(&self.settings, &settings);
@@ -305,6 +314,10 @@ impl AppState {
 		self.pulls.get(&task).cloned().unwrap_or_default()
 	}
 
+	pub fn terminals(&self, task: TaskId) -> Arc<[Session]> {
+		self.terminals.get(&task).cloned().unwrap_or_default()
+	}
+
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
 	}
@@ -332,6 +345,11 @@ impl AppState {
 	/// Where the harness of a project is made by talking, once Ayudante has that conversation.
 	pub fn harness_talk(&self, project: ProjectId) -> Option<Arc<Conversation>> {
 		self.harness_talks.get(&project).cloned()
+	}
+
+	/// Nothing until the engine has looked at what the task changed.
+	pub fn known_changes(&self, task: TaskId) -> Option<&Arc<Changes>> {
+		self.changes.get(&task)
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {

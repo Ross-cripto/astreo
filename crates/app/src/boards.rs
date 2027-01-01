@@ -6,6 +6,8 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
+mod terminals;
+
 use std::{cell::Cell, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
@@ -61,6 +63,7 @@ pub fn all() -> Vec<Board> {
 		code(),
 		harness(),
 		backgrounds(),
+		terminals::boards(),
 	]
 	.into_iter()
 	.flatten()
