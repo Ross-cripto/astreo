@@ -546,7 +546,7 @@ impl Render for PageView {
 			.flex()
 			.items_center()
 			.justify_center()
-			.py(px(16.))
+			.p(px(16.))
 			.child(
 				page.w(px(PHONE.width))
 					.max_w_full()

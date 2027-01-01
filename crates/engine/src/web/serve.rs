@@ -49,7 +49,7 @@ pub(super) struct Job {
 	pub notes: Receiver<Note>,
 	/// To hear from the threads of this one.
 	pub tell: Sender<Note>,
-	/// The one before this, which has the folder of the browser until it ends.
+	/// It has the folder of the browser until it ends.
 	pub before: Option<JoinHandle<()>>,
 }
 

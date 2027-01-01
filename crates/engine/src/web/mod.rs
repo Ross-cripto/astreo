@@ -108,7 +108,7 @@ pub(crate) struct Webs {
 	data: Option<PathBuf>,
 	of: HashMap<TaskId, Place>,
 	turns: u64,
-	/// What is still ending, which goes before the engine does.
+	/// Of the tasks that are no longer there, and goes before the engine does.
 	ending: Vec<JoinHandle<()>>,
 }
 
@@ -119,6 +119,16 @@ struct Place {
 	turn: u64,
 	private: Option<PathBuf>,
 	running: Option<Running>,
+	/// The last that was told to stop, which has the folder of the browser until it ends.
+	before: Option<JoinHandle<()>>,
+}
+
+impl Place {
+	fn stop(&mut self) {
+		if let Some(running) = self.running.take() {
+			self.before = Some(running.stop());
+		}
+	}
 }
 
 struct Running {
@@ -251,7 +261,7 @@ impl State {
 				.unwrap_or_default(),
 			said: String::new(),
 		};
-		let before = place.running.take().map(Running::stop);
+		place.stop();
 		self.tell_web(task);
 		// What its files say can have changed since it was looked at, and now there is a copy.
 		self.ground(task, move |state, ground| {
@@ -265,7 +275,6 @@ impl State {
 				.get(&task)
 				.map(|place| (place.turn, place.web.runs.first()));
 			let Some((_, first)) = current.filter(|(now, _)| *now == turn) else {
-				state.webs.ending.extend(before);
 				return;
 			};
 			let run = run.or_else(|| first.cloned());
@@ -285,26 +294,18 @@ impl State {
 						view,
 						hands: Hands::Person,
 					};
-					return state.run_web(task, turn, ground, run, browser, before);
+					return state.run_web(task, turn, ground, run, browser);
 				}
 				(Err(error), _) => WebTrouble::Ground(error),
 				(_, None) => WebTrouble::NothingToRun,
 			};
-			state.webs.ending.extend(before);
 			state.fail_web(task, trouble);
 		});
 	}
 
-	fn run_web(
-		&mut self,
-		task: TaskId,
-		turn: u64,
-		ground: Ground,
-		run: Run,
-		browser: Options,
-		before: Option<JoinHandle<()>>,
-	) {
+	fn run_web(&mut self, task: TaskId, turn: u64, ground: Ground, run: Run, browser: Options) {
 		let (tell, notes) = mpsc::channel();
+		let before = self.webs.of.entry(task).or_default().before.take();
 		let private = ground.private.clone();
 		let job = Job {
 			ground,
@@ -353,22 +354,19 @@ impl State {
 		place.turn = 0;
 		place.web.stage = WebStage::Off;
 		place.web.page = None;
-		if let Some(running) = place.running.take() {
-			self.webs.ending.retain(|thread| !thread.is_finished());
-			self.webs.ending.push(running.stop());
-		}
+		place.stop();
 		self.tell_web(task);
 	}
 
 	/// What the pages of a task saved goes with it.
 	pub(crate) fn forget_web(&mut self, task: TaskId) {
 		self.leave_web(task);
-		self.webs.of.remove(&task);
+		let last = self.webs.of.remove(&task).and_then(|place| place.before);
 		let Some(data) = &self.webs.data else {
 			return;
 		};
 		let folder = data.join("browsers").join(task.0.to_string());
-		let last = self.webs.ending.pop();
+		self.webs.ending.retain(|thread| !thread.is_finished());
 		self.webs.ending.push(thread::spawn(move || {
 			if let Some(last) = last {
 				let _ = last.join();
@@ -380,8 +378,13 @@ impl State {
 
 	/// Waits until no server nor browser of any task runs.
 	pub(crate) fn leave_webs(&mut self) {
-		let running = self.webs.of.drain().filter_map(|(_, place)| place.running);
-		let stopped: Vec<_> = running.map(Running::stop).collect();
+		let places = self.webs.of.drain();
+		let stopped: Vec<_> = places
+			.filter_map(|(_, mut place)| {
+				place.stop();
+				place.before
+			})
+			.collect();
 		for thread in self.webs.ending.drain(..).chain(stopped) {
 			// One that failed has ended too.
 			let _ = thread.join();

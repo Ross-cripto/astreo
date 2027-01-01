@@ -43,13 +43,14 @@
 
 	const tidy = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
 	const labelled = element.getAttribute('aria-labelledby');
+	const said = tag === 'select' ? element.selectedOptions[0]?.textContent : element.innerText;
 	const name =
 		tidy(element.getAttribute('aria-label')) ||
 		tidy(labelled && element.getRootNode().getElementById?.(labelled)?.textContent) ||
 		tidy(element.getAttribute('alt')) ||
 		tidy(element.labels?.[0]?.textContent) ||
 		tidy(element.getAttribute('placeholder')) ||
-		tidy(tag === 'svg' ? element.querySelector('title')?.textContent : element.innerText) ||
+		tidy(tag === 'svg' ? element.querySelector('title')?.textContent : said) ||
 		tidy(element.getAttribute('title'));
 
 	const root = element.getRootNode();
