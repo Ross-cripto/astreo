@@ -344,6 +344,18 @@ impl RenderOnce for Menu {
 			.aria_expanded(has_items)
 			.child(self.trigger)
 			.children(list)
+			.on_key_down({
+				// The keyboard is on the trigger, which does nothing by itself.
+				let open = open.clone();
+				move |event: &KeyDownEvent, window, cx| {
+					if matches!(event.keystroke.key.as_str(), "enter" | "space")
+						&& open.read(cx).at.is_none()
+					{
+						cx.stop_propagation();
+						Open::open(&open, chosen, window, cx);
+					}
+				}
+			})
 			.on_click(move |_, window, cx| {
 				cx.stop_propagation();
 				if open.read(cx).at.is_none() {

@@ -19,11 +19,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, Task,
-	TaskId, TaskState, Ticks, Update, Watching, WorkCopy,
+	Agent, Changes, Conversation, Entry, GitError, Need, QuestionId, Ready, Repository, StoreError,
+	Task, TaskId, TaskState, Ticks, Update, Watching, WorkCopy,
 	agent::{
 		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
-		Start,
+		Spent, Start,
 	},
 	engine::State,
 	sandbox::{Enclosure, WallError},
@@ -145,6 +145,8 @@ enum Stage {
 /// They end in this order: the agent is asked to, and then the wall ends all that is left.
 struct Running {
 	session: Session,
+	/// What of it is already noted in the task.
+	noted: Spent,
 	_wall: Enclosure,
 }
 
@@ -317,6 +319,14 @@ impl State {
 		}
 	}
 
+	/// The copy of a task, also when it is closed.
+	pub(crate) fn copy_of(&self, task: TaskId) -> Result<Option<WorkCopy>, StoreError> {
+		Ok(match self.places.of.get(&task) {
+			Some(place) => place.kept.copy.clone(),
+			None => self.stored_place(task)?.copy,
+		})
+	}
+
 	pub(crate) fn forget_place(&mut self, task: TaskId) {
 		self.leave_place(task);
 		self.places.of.remove(&task);
@@ -462,6 +472,7 @@ impl State {
 				agent,
 				folder: folder.clone(),
 				boxed: true,
+				judge: None,
 				mode: place.kept.mode,
 				model: place.kept.model.clone(),
 				session: place.kept.session.clone(),
@@ -473,6 +484,7 @@ impl State {
 		);
 		place.stage = Stage::On(Running {
 			session,
+			noted: Spent::default(),
 			_wall: wall,
 		});
 	}
@@ -510,6 +522,28 @@ impl State {
 			self.tell_conversation(task);
 		}
 		self.follow_agent(task);
+		self.note_spent(task, live.spent);
+	}
+
+	/// Notes what was spent since the last time: the tokens as they come, and the time with them or
+	/// once the agent rests.
+	fn note_spent(&mut self, task: TaskId, spent: Spent) {
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		let rests = !matches!(place.desk.now, Now::Working { .. } | Now::Stopping);
+		let Stage::On(running) = &mut place.stage else {
+			return;
+		};
+		let tokens = spent.tokens.saturating_sub(running.noted.tokens);
+		let worked = spent.worked.saturating_sub(running.noted.worked);
+		if tokens > 0 || (rests && !worked.is_zero()) {
+			running.noted = spent;
+			self.record_use(task, tokens, worked);
+			if rests {
+				self.refresh_page();
+			}
+		}
 	}
 
 	/// Looks at what the task changes, from now until it is closed.

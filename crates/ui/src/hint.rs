@@ -1,5 +1,5 @@
 use gpui::{
-	AnyElement, App, ElementId, Global, IntoElement, ParentElement, RenderOnce, SharedString,
+	AnyElement, App, ElementId, Global, Hsla, IntoElement, ParentElement, RenderOnce, SharedString,
 	Window, deferred, div, prelude::*, px,
 };
 use smallvec::SmallVec;
@@ -39,6 +39,7 @@ pub struct Hint {
 	name: SharedString,
 	key: Option<SharedString>,
 	note: Option<SharedString>,
+	count: Option<(SharedString, Hsla)>,
 	side: HintSide,
 	align: HintAlign,
 	children: SmallVec<[AnyElement; 1]>,
@@ -50,6 +51,7 @@ pub fn hint(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Hint {
 		name: name.into(),
 		key: None,
 		note: None,
+		count: None,
 		side: HintSide::default(),
 		align: HintAlign::default(),
 		children: SmallVec::new(),
@@ -65,6 +67,12 @@ impl Hint {
 	/// A few quiet words after the name.
 	pub fn note(mut self, note: impl Into<SharedString>) -> Self {
 		self.note = Some(note.into());
+		self
+	}
+
+	/// How many things wait there, in its colour.
+	pub fn count(mut self, count: impl Into<SharedString>, color: Hsla) -> Self {
+		self.count = Some((count.into(), color));
 		self
 	}
 
@@ -116,6 +124,9 @@ impl RenderOnce for Hint {
 						.weight(400.)
 						.text_color(theme.text_3)
 						.child(key)
+				}))
+				.children(self.count.map(|(count, color)| {
+					div().ml(px(7.)).weight(400.).text_color(color).child(count)
 				}));
 			// A box without width, so a label wider than what it names stays centred on it.
 			let place = div().absolute().flex().w_0();

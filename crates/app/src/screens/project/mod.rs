@@ -2,6 +2,7 @@
 
 pub mod code;
 pub mod harness;
+mod settings;
 pub mod summary;
 pub mod tasks;
 
@@ -48,7 +49,7 @@ pub fn project_bar(
 			.filter(|task| matches!(task.state, TaskState::Waiting(_)))
 			.count()
 	});
-	let settings = text::settings_of(known.map_or("", |project| &project.name), cx);
+	let waiting = waiting + state.read(cx).tasks_page(project).missing_keys.len();
 	let pages = PAGES.map(|(to, glyph)| {
 		let (state, name) = (state.clone(), name(to, cx));
 		if to == page {
@@ -56,12 +57,26 @@ pub fn project_bar(
 		}
 		let waits = to == ProjectPage::Tasks && waiting > 0;
 		let button = icon_button(("project-page", to as usize), glyph, name)
-			.size(28., 15.)
+			.size(28., 16.)
 			.width(34.)
-			.hint(HintSide::Below, HintAlign::Center)
+			.hint(
+				HintSide::Below,
+				// Centred, the first one would leave the pane.
+				if to == ProjectPage::Summary {
+					HintAlign::Left
+				} else {
+					HintAlign::Center
+				},
+			)
 			.on_click(move |_, _, cx| {
 				state.update(cx, |state, cx| state.open(Screen::Project(project, to), cx));
 			});
+		let button = if waits {
+			let said = text::tasks_waiting(waiting, cx);
+			button.count(waiting.to_string(), cx.theme().warn, said)
+		} else {
+			button
+		};
 		div()
 			.relative()
 			.flex_none()
@@ -85,10 +100,7 @@ pub fn project_bar(
 				.ml(px(-10.))
 				.children(pages),
 		)
-		.action(
-			icon_button("project-settings", IconName::Settings, settings)
-				.hint(HintSide::Below, HintAlign::Right),
-		)
+		.action(settings::project_settings(state, project))
 }
 
 fn current(glyph: IconName, name: &'static str, cx: &App) -> impl IntoElement + use<> {
@@ -108,6 +120,6 @@ fn current(glyph: IconName, name: &'static str, cx: &App) -> impl IntoElement + 
 		.bg(theme.fill_3)
 		.text_color(theme.text_1)
 		.weight(500.)
-		.child(icon(glyph).size(15.))
+		.child(icon(glyph).size(16.))
 		.child(name)
 }

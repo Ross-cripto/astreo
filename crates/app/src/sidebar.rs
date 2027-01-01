@@ -836,6 +836,8 @@ impl Render for Sidebar {
 			self.list.clone(),
 			cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
 		);
+		// A project that starts has nothing to choose among.
+		let filters = self.filter != Filter::All || self.world.tasks().next().is_some();
 		div()
 			.size_full()
 			.flex()
@@ -845,9 +847,7 @@ impl Render for Sidebar {
 			.pb(px(6.))
 			.child(self.head(window, cx))
 			.child(self.start_row(cx))
-			.when(self.world.tasks().next().is_some(), |bar| {
-				bar.child(self.filters(cx))
-			})
+			.when(filters, |bar| bar.child(self.filters(cx)))
 			.child(
 				div()
 					.id("rows")

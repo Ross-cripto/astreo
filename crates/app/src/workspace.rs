@@ -134,12 +134,9 @@ impl Workspace {
 			Screen::Home if !world.projects.is_empty() => self
 				.screen::<HomeScreen>(screen)
 				.map(|home| home.focus_handle(cx)),
-			Screen::Project(id, ProjectPage::Tasks) => {
-				let empty = world.project(id).is_some_and(|p| p.tasks.is_empty());
-				self.screen::<ProjectTasksScreen>(screen)
-					.filter(|_| empty)
-					.map(|tasks| tasks.focus_handle(cx))
-			}
+			Screen::Project(_, ProjectPage::Tasks) => self
+				.screen::<ProjectTasksScreen>(screen)
+				.map(|tasks| tasks.focus_handle(cx)),
 			_ => None,
 		};
 		if self.layer.is_none() {

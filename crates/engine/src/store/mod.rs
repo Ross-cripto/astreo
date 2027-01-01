@@ -13,6 +13,7 @@ mod settings;
 mod state;
 #[cfg(test)]
 mod tests;
+mod usage;
 
 use std::{
 	collections::{HashMap, HashSet},
