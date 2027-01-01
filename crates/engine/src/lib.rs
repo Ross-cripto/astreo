@@ -36,6 +36,7 @@ pub mod sandbox;
 mod store;
 mod syntax;
 pub mod terminal;
+mod welcome;
 mod world;
 
 pub use agents::{
@@ -72,6 +73,7 @@ pub use store::{
 	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,
 };
 pub use syntax::color;
+pub use welcome::{Welcome, Writer, WriterState};
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,
 };

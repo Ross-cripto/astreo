@@ -3,6 +3,7 @@
 
 use std::{
 	io::{BufRead, BufReader, Read},
+	os::unix::process::CommandExt,
 	path::{Path, PathBuf},
 	process::{Child, Stdio},
 	sync::{
@@ -183,17 +184,18 @@ impl Drop for SigningIn {
 	fn drop(&mut self) {
 		self.stopped.store(true, Ordering::Relaxed);
 		if let Ok(mut child) = self.child.lock() {
+			agent::stop_group(&mut child);
 			child.kill().ok();
 		}
 	}
 }
 
 impl State {
-	pub(crate) fn sign_in(&mut self, service: Service) {
+	pub(crate) fn connect(&mut self, service: Service) {
 		if self.store.is_none() {
 			return;
 		}
-		self.cancel_sign_in();
+		self.stop_connecting();
 		self.change_computer(|computer| {
 			computer.signing_in = Some(Signing {
 				service,
@@ -224,6 +226,7 @@ impl State {
 			return;
 		};
 		if !wanted || self.looks.signing_in.is_some() {
+			agent::stop_group(&mut child);
 			child.kill().ok();
 			thread::spawn(move || child.wait());
 			return;
@@ -281,19 +284,19 @@ impl State {
 	}
 
 	fn end_sign_in(&mut self, service: Service, worked: bool) {
-		self.cancel_sign_in();
+		self.stop_connecting();
 		if !worked {
 			self.tell(Update::Failed(ComputerFailure::SignIn(service).into()));
 		}
 		self.look_again();
 	}
 
-	pub(crate) fn cancel_sign_in(&mut self) {
+	pub(crate) fn stop_connecting(&mut self) {
 		self.looks.signing_in = None;
 		self.change_computer(|computer| computer.signing_in = None);
 	}
 
-	pub(crate) fn sign_out(&mut self, service: Service) {
+	pub(crate) fn disconnect(&mut self, service: Service) {
 		if self.store.is_none() {
 			self.change_computer(|computer| {
 				computer
@@ -325,9 +328,11 @@ impl State {
 fn start(program: &Path, arguments: &[&str]) -> Option<Child> {
 	agent::ask(program)
 		.args(arguments)
-		.stdin(Stdio::null())
+		// Closed, the one of Claude would give up instead of waiting for the browser.
+		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
+		.process_group(0)
 		.spawn()
 		.ok()
 }
@@ -344,6 +349,7 @@ fn wait(child: &Mutex<Child>, patience: Duration) -> bool {
 			Ok(Some(status)) => return status.success(),
 			Ok(None) if Instant::now() < end => {}
 			_ => {
+				agent::stop_group(&mut child);
 				child.kill().ok();
 				child.wait().ok();
 				return false;

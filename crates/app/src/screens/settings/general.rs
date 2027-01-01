@@ -86,7 +86,13 @@ impl GeneralPage {
 			.roomy()
 			.width(0.)
 			.place(HintSide::Below, HintAlign::Right)
-			.item(menu_item(out, sends(&self.state, move || Command::SignOut(service))).danger());
+			.item(
+				menu_item(
+					out,
+					sends(&self.state, move || Command::Disconnect(service)),
+				)
+				.danger(),
+			);
 		let plan = account.plan.as_deref().map(|plan| {
 			div()
 				.small()
@@ -126,7 +132,7 @@ impl GeneralPage {
 	/// An account that waits for the person to finish in the browser.
 	fn signing(&self, signing: &Signing, cx: &App) -> AnyElement {
 		let theme = cx.theme();
-		let cancel = sends(&self.state, || Command::CancelSignIn);
+		let cancel = sends(&self.state, || Command::StopConnecting);
 		let cancel = icon_button("cancel-sign-in", IconName::Close, words::cancel(cx))
 			.size(28., 13.)
 			.hint(HintSide::Below, HintAlign::Right)
@@ -188,7 +194,7 @@ impl GeneralPage {
 			let installed = other.installed;
 			let item = menu_item(service.name(), move |_, cx| {
 				if installed {
-					state.read(cx).send(Command::SignIn(service));
+					state.read(cx).send(Command::Connect(service));
 				} else {
 					cx.open_url(service.page());
 				}

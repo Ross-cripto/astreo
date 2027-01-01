@@ -11,7 +11,7 @@ use async_channel::{Receiver, Sender, WeakSender};
 use crate::{
 	Agent, AgentRequest, Agents, Board, BoardCommand, BoardData, BotId, Changes, Computer,
 	Conversation, Desk, DeviceId, Entry, Failure, Need, Place, ProjectId, QuestionId, Service,
-	Settings, StoreError, Task, TaskId, TaskState, World,
+	Settings, StoreError, Task, TaskId, TaskState, World, Writer,
 	agent::Mode,
 	board::BoardState,
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
@@ -22,6 +22,8 @@ use crate::{
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
 	store::{Ids, Store},
+	terminal::{Session, TerminalCommand},
+	welcome::Writers,
 };
 
 /// What the window asks for.
@@ -96,10 +98,10 @@ pub enum Command {
 	MeasureCopies,
 	/// Delete the copies of the tasks that were closed.
 	DeleteClosedCopies,
-	/// Open the browser for the person to sign in.
-	SignIn(Service),
-	CancelSignIn,
-	SignOut(Service),
+	/// Open the browser for the person to sign in to a service.
+	Connect(Service),
+	StopConnecting,
+	Disconnect(Service),
 	StartWithComputer(bool),
 	ForgetDevice(DeviceId),
 	/// Where the person is, to open there the next time.
@@ -119,6 +121,11 @@ pub enum Command {
 	},
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	/// Look for the agents that write code, and whether the person is signed in to them.
+	FindWriters,
+	/// Open an agent's own page to sign in, because the person asked for it.
+	SignIn(Agent),
+	StopSigningIn(Agent),
 	/// Look at the code of a project or of a task.
 	Code(CodeOf, CodeCommand),
 	Pull(PullCommand),
@@ -152,6 +159,7 @@ pub enum Command {
 	TakePhoto {
 		path: PathBuf,
 	},
+	Terminal(TaskId, TerminalCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -167,8 +175,11 @@ pub enum Update {
 	Place(Place),
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
+	Writers(Arc<Vec<Writer>>),
 	Code(CodeOf, CodeUpdate),
 	Pull(TaskId, Arc<crate::Pull>),
+	/// The terminals of a task, in order. What is on their screens comes straight from each one.
+	Terminals(TaskId, Arc<[Session]>),
 	Failed(Failure),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
@@ -229,6 +240,7 @@ impl Engine {
 			looks: Looks::default(),
 			pages: Pages::default(),
 			board: BoardState::default(),
+			writers: Writers::default(),
 			pulls: Pulls::default(),
 		};
 		thread::Builder::new()
@@ -290,6 +302,7 @@ pub(crate) struct State {
 	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
+	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
 }
 
@@ -435,9 +448,9 @@ impl State {
 			Command::MeasureComputer => self.measure_computer(),
 			Command::MeasureCopies => self.measure_copies(),
 			Command::DeleteClosedCopies => self.delete_closed_copies(),
-			Command::SignIn(service) => self.sign_in(service),
-			Command::CancelSignIn => self.cancel_sign_in(),
-			Command::SignOut(service) => self.sign_out(service),
+			Command::Connect(service) => self.connect(service),
+			Command::StopConnecting => self.stop_connecting(),
+			Command::Disconnect(service) => self.disconnect(service),
 			Command::StartWithComputer(on) => self.start_with_computer(on),
 			Command::ForgetDevice(device) => self.forget_device(device),
 			Command::RememberPlace(place) => self.remember_place(place),
@@ -450,6 +463,9 @@ impl State {
 			} => self.start_task(project, text, agent),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::FindWriters => self.find_writers(),
+			Command::SignIn(agent) => self.sign_in(agent),
+			Command::StopSigningIn(agent) => self.stop_signing_in(agent),
 			Command::Code(of, command) => self.browse(of, command),
 			Command::Pull(command) => self.pull_command(command),
 			Command::KeepGuardrail {
@@ -470,6 +486,7 @@ impl State {
 			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
+			Command::Terminal(task, command) => self.terminal_command(task, command),
 		}
 	}
 

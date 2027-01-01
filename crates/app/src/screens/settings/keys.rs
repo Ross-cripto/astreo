@@ -46,6 +46,11 @@ const LEFT: &[Group] = &[
 			line("astreo::Search", words::search, "secondary-k"),
 			line("astreo::ToggleSidebar", words::hide_sidebar, "secondary-b"),
 			line("astreo::OpenSettings", words::settings, "secondary-,"),
+			Line {
+				action: "astreo::ChooseBackground",
+				name: words::background,
+				drawn: None,
+			},
 		],
 	},
 	Group {
@@ -70,7 +75,7 @@ const RIGHT: &[Group] = &[
 			},
 			line("astreo::ShowChanges", words::changes, "secondary-1"),
 			line("astreo::ShowAudit", words::audit, "secondary-2"),
-			line("astreo::ShowCode", words::code, "secondary-3"),
+			line("astreo::ShowFiles", words::code, "secondary-3"),
 			line("astreo::ShowPreview", words::preview, "secondary-4"),
 			line("astreo::ShowTerminal", words::terminal, "secondary-t"),
 		],

@@ -38,6 +38,7 @@ pub struct Menu {
 	open_trigger: Option<AnyElement>,
 	roomy: bool,
 	shift: (f32, f32),
+	by_keyboard: bool,
 }
 
 pub fn menu(
@@ -56,6 +57,7 @@ pub fn menu(
 		open_trigger: None,
 		roomy: false,
 		shift: (0., 0.),
+		by_keyboard: false,
 	}
 }
 
@@ -129,6 +131,12 @@ impl Menu {
 	/// Where the list opens. Without it, below and from the left edge.
 	pub fn place(mut self, side: HintSide, align: HintAlign) -> Self {
 		(self.side, self.align) = (side, align);
+		self
+	}
+
+	/// For a trigger that is not a button: the keyboard reaches it and opens the list.
+	pub fn by_keyboard(mut self) -> Self {
+		self.by_keyboard = true;
 		self
 	}
 
@@ -384,6 +392,12 @@ impl RenderOnce for Menu {
 				trigger
 					.tab_index(0)
 					.rounded(px(7.))
+					.focus_visible(|style| style.shadow(focus_ring(theme.accent)))
+			})
+			.when(self.by_keyboard, |trigger| {
+				trigger
+					.tab_index(0)
+					.rounded(px(6.))
 					.focus_visible(|style| style.shadow(focus_ring(theme.accent)))
 			})
 			.child(match self.open_trigger {

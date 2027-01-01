@@ -6,7 +6,10 @@ use std::{
 };
 
 use astreo_ui::field_actions;
-use gpui::{Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, SharedString};
+use gpui::{
+	Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, SharedString,
+	is_no_action,
+};
 
 use crate::actions;
 
@@ -127,7 +130,8 @@ pub fn choose(action: &str, keys: &Keystroke, cx: &App) -> Result<Option<String>
 	let taken = map.bindings().find(|other| {
 		let here =
 			predicate.is_none() || other.predicate().is_none() || other.predicate() == predicate;
-		here && other.action().name() != action
+		here && !is_no_action(other.action())
+			&& other.action().name() != action
 			&& matches!(other.keystrokes(), [one] if same(one.inner(), keys))
 	});
 	match taken {

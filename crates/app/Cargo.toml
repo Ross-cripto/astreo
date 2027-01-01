@@ -12,7 +12,8 @@ publish.workspace = true
 sample = ["astreo-engine/sample"]
 
 [dependencies]
-astreo-engine.workspace = true
+# The tour walks through the app with the example of the design.
+astreo-engine = { workspace = true, features = ["sample"] }
 astreo-ui.workspace = true
 async-channel.workspace = true
 gpui.workspace = true

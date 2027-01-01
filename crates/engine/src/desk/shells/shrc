@@ -1,0 +1,2 @@
+# The shell of a terminal of Astreo.
+PS1='$ASTREO_BRANCH $ '
