@@ -129,6 +129,47 @@ fn everyday_work_goes_on() {
 }
 
 #[test]
+fn a_line_that_only_looks_is_known() {
+	let computer = Computer::new();
+	let place = computer.place();
+	let looks = |line: &str| only_looks(line, &place);
+	for line in [
+		"ls -la src",
+		"cat a.ts | head -20",
+		"cd src && grep -rn price . 2>/dev/null | wc -l",
+		"find . -name '*.ts'",
+		"git status --short; git log --oneline -5",
+		"git diff HEAD -- src/a.ts",
+		"rg -n price src",
+	] {
+		assert!(looks(line), "{line}");
+	}
+	for line in [
+		"",
+		"npm test",
+		"cat a.ts > b.ts",
+		"echo $(rm a.ts)",
+		"find . -delete",
+		"find . -exec rm {} +",
+		"find . $MORE",
+		"git diff --output=a.ts",
+		"git -c core.pager=touch log",
+		"GIT_PAGER=touch git log",
+		"GIT_EXTERNAL_DIFF=./x git diff",
+		"PATH=. ls",
+		"env PATH=. ls",
+		"export PATH=.; ls",
+		"git branch -D main",
+		"rg --pre ./x price",
+		"ls | sh",
+		"./ls",
+		"ls &&",
+	] {
+		assert!(!looks(line), "{line}");
+	}
+}
+
+#[test]
 fn a_protected_branch_is_never_written() {
 	let computer = Computer::new();
 	let place = computer.place();

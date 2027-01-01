@@ -154,7 +154,8 @@ pub fn line_changes(
 	if let Some(from) = &from {
 		args.push(from);
 	}
-	args.extend(["--end-of-options", &tip, "--"]);
+	// In a repository with many projects, only what is of this one.
+	args.extend(["--end-of-options", &tip, "--", "."]);
 	let commits = parse(&git(folder, &args)?);
 	Ok(commits
 		.into_iter()

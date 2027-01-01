@@ -9,6 +9,7 @@ use std::{
 use astreo_engine::{
 	Agents, Board, BotId, Changes, Command, Computer, Conversation, Desk, Engine, Failure, Place,
 	ProjectId, Settings, Task, TaskId, Update, World,
+	project::{Period, Summary, TasksPage},
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -19,6 +20,8 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
+	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
 	pub settings: Arc<Settings>,
 	pub computer: Arc<Computer>,
@@ -115,6 +118,10 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	/// How a project is going.
+	Summary(ProjectId),
+	/// What the list of tasks of a project shows besides the open ones.
+	TasksPage(ProjectId),
 	/// Its agent is not as it was.
 	Desk(TaskId),
 	Settings,
@@ -158,6 +165,8 @@ impl AppState {
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			summaries: HashMap::new(),
+			tasks_pages: HashMap::new(),
 			desks: HashMap::new(),
 			settings: Arc::default(),
 			computer: Arc::default(),
@@ -189,6 +198,14 @@ impl AppState {
 			Update::Changes(task, changes) => {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
+			}
+			Update::Summary(project, summary) => {
+				self.summaries.insert((project, summary.period), summary);
+				cx.emit(Changed::Summary(project));
+			}
+			Update::TasksPage(project, page) => {
+				self.tasks_pages.insert(project, page);
+				cx.emit(Changed::TasksPage(project));
 			}
 			Update::Desk(task, desk) => {
 				self.desks.insert(task, desk);
@@ -248,6 +265,15 @@ impl AppState {
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
+	}
+
+	/// None until the engine has read it once.
+	pub fn summary(&self, project: ProjectId, period: Period) -> Option<Arc<Summary>> {
+		self.summaries.get(&(project, period)).cloned()
+	}
+
+	pub fn tasks_page(&self, project: ProjectId) -> Arc<TasksPage> {
+		self.tasks_pages.get(&project).cloned().unwrap_or_default()
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {

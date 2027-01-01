@@ -1,0 +1,12 @@
+# Ubuntu, since 24.04, lets a program without a profile make no namespaces, and the wall around an
+# agent is made of them. This gives that to bubblewrap and to nothing else.
+# It goes in /etc/apparmor.d/astreo-bwrap.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile astreo-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/astreo-bwrap>
+}

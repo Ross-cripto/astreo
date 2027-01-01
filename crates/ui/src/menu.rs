@@ -381,6 +381,18 @@ impl RenderOnce for Menu {
 			.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
 				released.update(cx, |open, _| open.pressed_out = false);
 			})
+			.on_key_down({
+				// The keyboard is on the trigger, which does nothing by itself.
+				let open = open.clone();
+				move |event: &KeyDownEvent, window, cx| {
+					if matches!(event.keystroke.key.as_str(), "enter" | "space")
+						&& open.read(cx).at.is_none()
+					{
+						cx.stop_propagation();
+						Open::open(&open, chosen, window, cx);
+					}
+				}
+			})
 			.on_click(move |_, window, cx| {
 				cx.stop_propagation();
 				let closed = open.update(cx, |open, _| std::mem::take(&mut open.pressed_out));

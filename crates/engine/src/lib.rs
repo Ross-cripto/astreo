@@ -31,7 +31,6 @@ pub mod sandbox;
 mod store;
 mod syntax;
 pub mod terminal;
-mod tidy;
 mod world;
 
 pub use agents::{

@@ -16,6 +16,7 @@ use crate::{
 	board::BoardState,
 	computer::Looks,
 	desk::Places,
+	project::{Closing, Pages, Period, Summary, TasksPage},
 	store::{Ids, Store},
 };
 
@@ -99,6 +100,19 @@ pub enum Command {
 	ForgetDevice(DeviceId),
 	/// Where the person is, to open there the next time.
 	RememberPlace(Place),
+	/// Send how a project is going, and again when something of it changes.
+	OpenSummary {
+		project: ProjectId,
+		period: Period,
+	},
+	/// Send the tasks of a project with their pull requests, and again when something of it changes.
+	OpenTasks(ProjectId),
+	/// Make a task of what the person wrote, which is also the first thing said in it.
+	StartTask {
+		project: ProjectId,
+		text: String,
+		agent: Agent,
+	},
 	Agents(AgentRequest),
 	Board(BoardCommand),
 }
@@ -117,6 +131,8 @@ pub enum Update {
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Failed(Failure),
+	Summary(ProjectId, Arc<Summary>),
+	TasksPage(ProjectId, Arc<TasksPage>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -166,6 +182,7 @@ impl Engine {
 			inbox: inbox.downgrade(),
 			closed: None,
 			looks: Looks::default(),
+			pages: Pages::default(),
 			board: BoardState::default(),
 		};
 		thread::Builder::new()
@@ -199,6 +216,8 @@ pub struct Data {
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
 	pub computer: Arc<Computer>,
+	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
+	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	pub agents: Agents,
 	pub board: BoardData,
 }
@@ -216,6 +235,7 @@ pub(crate) struct State {
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
 	pub(crate) looks: Looks,
+	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
 }
 
@@ -251,8 +271,9 @@ impl State {
 		}
 		if self.store.is_some() {
 			self.tell_place();
-			self.close_finished(SystemTime::now());
 			self.check_folders();
+			self.look_for_merged();
+			self.read_wanted_pages();
 			self.load_board();
 		}
 		// It is let go at the end, after the database.
@@ -268,6 +289,7 @@ impl State {
 			}
 			self.save();
 			self.keep_awake();
+			self.read_wanted_pages();
 			self.tell_board();
 		}
 		// What is said from now on is for nobody.
@@ -306,7 +328,7 @@ impl State {
 				self.tell_changes(task);
 				self.open_place(task);
 			}
-			Command::CloseTask(task) => self.close(task),
+			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
 			Command::UndoClose => self.undo_close(),
 			Command::Say { task, text } => self.say(task, text),
 			Command::Stop(task) => self.stop_agent(task),
@@ -342,7 +364,8 @@ impl State {
 			} => self.new_task(project, &title, agent),
 			Command::CheckFolders => {
 				self.check_folders();
-				self.close_finished(SystemTime::now());
+				self.look_for_merged();
+				self.refresh_page();
 			}
 			Command::SetSettings(settings) => self.set_settings(settings),
 			Command::LookAtComputer => self.look_at_computer(),
@@ -355,24 +378,32 @@ impl State {
 			Command::StartWithComputer(on) => self.start_with_computer(on),
 			Command::ForgetDevice(device) => self.forget_device(device),
 			Command::RememberPlace(place) => self.remember_place(place),
+			Command::OpenSummary { project, period } => self.open_summary(project, period),
+			Command::OpenTasks(project) => self.open_tasks(project),
+			Command::StartTask {
+				project,
+				text,
+				agent,
+			} => self.start_task(project, text, agent),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 		}
 	}
 
-	fn close(&mut self, id: TaskId) {
+	pub(crate) fn close(&mut self, id: TaskId, how: Closing) {
 		self.leave_place(id);
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
-				let id = known.id;
+				let project = known.id;
 				self.keep_closed(&task);
 				self.closed = Some(Closed {
-					project: id,
+					project,
 					position,
 					task,
 				});
 				self.tell_world();
+				self.note_closing(id, how);
 				return;
 			}
 		}
@@ -394,6 +425,7 @@ impl State {
 			tasks.insert(position.min(tasks.len()), task);
 			self.forget_kept(id);
 			self.tell_world();
+			self.refresh_page();
 		}
 	}
 
@@ -411,7 +443,11 @@ impl State {
 	}
 
 	pub(crate) fn say(&mut self, task: TaskId, text: String) {
-		if !self.load_conversation(task) || self.say_at_work(task, &text) {
+		if !self.load_conversation(task) {
+			return;
+		}
+		self.note_changes_asked(task);
+		if self.say_at_work(task, &text) {
 			return;
 		}
 		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());

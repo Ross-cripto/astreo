@@ -4,12 +4,13 @@
 //!
 //! Without a message it only opens the session, which spends nothing. It answers every question
 //! with its first option. With a message it prints the session, and `TALK_SESSION` goes on with it.
+//! With `TALK_STOP` it tells each thing before it is done, and stops those that have that word.
 
 use std::{env, error::Error, path::PathBuf, sync::mpsc::channel, time::Instant};
 
 use astreo_engine::{
 	Agent,
-	agent::{Mode, Now, Session, Start, find, prepare},
+	agent::{Judge, Mode, Now, Ruling, Session, Start, find, prepare},
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -36,6 +37,17 @@ fn main() -> Result<(), Box<dyn Error>> {
 		// The person who runs this says that the folder can be written.
 		boxed: env::var_os("TALK_FREE").is_some(),
 		mode: Mode::Free,
+		judge: env::var("TALK_STOP").ok().map(|word| {
+			Judge::new(move |action, _| {
+				println!("{:.1?} judged {action:?}", began.elapsed());
+				match format!("{action:?}").contains(&word) {
+					true => Ruling::Stop {
+						why: format!("Stopped: it has {word}. Go on without it."),
+					},
+					false => Ruling::Go,
+				}
+			})
+		}),
 		model: env::var("TALK_MODEL").ok().map(Into::into),
 		effort: None,
 		session: env::var("TALK_SESSION").ok().map(Into::into),

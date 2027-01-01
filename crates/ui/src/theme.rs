@@ -73,6 +73,9 @@ pub struct Theme {
 	pub eye: Hsla,
 	/// Claude's mark.
 	pub clay: Hsla,
+	/// What each agent spent, in the charts.
+	pub claude: Hsla,
+	pub codex: Hsla,
 	pub syntax: Syntax,
 	/// The edge and the shadow of what floats.
 	pub shadow: [BoxShadow; 2],
@@ -138,6 +141,8 @@ static DARK: LazyLock<Theme> = LazyLock::new(|| Theme {
 	glass: hex(0x0d0d10),
 	eye: hex(0xffffff),
 	clay: hex(0xe08a68),
+	claude: hex(0xd97757),
+	codex: hex(0x5a8cff),
 	syntax: Syntax {
 		text: hex(0xdcdfe6),
 		attribute: hex(0xdcdfe6),
@@ -202,6 +207,8 @@ static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
 	glass: hex(0xffffff),
 	eye: hex(0x0b0914),
 	clay: hex(0xc05f3c),
+	claude: hex(0xc05f3c),
+	codex: hex(0x3d6fff),
 	syntax: Syntax {
 		text: hex(0x26272c),
 		attribute: hex(0x26272c),

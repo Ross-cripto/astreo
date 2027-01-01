@@ -4,6 +4,7 @@
 //! projects, tasks or agents, so a screen gives it plain values.
 
 mod assets;
+mod bar_chart;
 mod bot;
 mod button;
 mod code;
@@ -18,12 +19,14 @@ mod markdown;
 mod menu;
 mod search_field;
 mod shape;
+mod share_bar;
 mod sheen;
 mod terminal;
 mod text;
 mod theme;
 
 pub use assets::{AgentMark, Assets, IconName, ServiceMark, TileName};
+pub use bar_chart::{BarChart, ChartBar, bar_chart, chart_step};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
@@ -46,6 +49,7 @@ pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use search_field::{SearchField, Searched};
 pub use shape::{card, dashes, edge, float, pane, ring};
+pub use share_bar::{legend, share_bar};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,
@@ -56,7 +60,7 @@ pub use theme::{ActiveTheme, Appearance, Theme, set_appearance, system_appearanc
 
 use gpui::App;
 
-/// Loads the fonts and binds the keys of the fields. Call it once, before the first window.
+/// Loads the fonts and binds the keys of the pieces. Call it once, before the first window.
 pub fn init(cx: &mut App) {
 	let fonts = assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec();
 	cx.text_system()
@@ -65,7 +69,7 @@ pub fn init(cx: &mut App) {
 	bind_keys(cx);
 }
 
-/// Binds the keys of the fields, again after the app clears every key.
+/// Binds the keys of the fields and the menus, again after the app clears every key.
 pub fn bind_keys(cx: &mut App) {
 	field::actions::bind_keys(cx);
 }

@@ -54,3 +54,36 @@ impl State {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{Command, Engine, Settings};
+
+	#[test]
+	fn opens_where_the_person_was_if_they_want_to() {
+		let folder = tempfile::tempdir().unwrap();
+		let database = folder.path().join("astreo.db");
+		let opened = |change: &dyn Fn(&Engine)| {
+			let (engine, updates) = Engine::open(&database).unwrap();
+			change(&engine);
+			drop(engine);
+			let mut place = None;
+			while let Ok(update) = updates.recv_blocking() {
+				if let Update::Place(told) = update {
+					place = Some(told);
+				}
+			}
+			place
+		};
+		let go = |engine: &Engine| engine.send(Command::RememberPlace(Place::Board));
+		assert_eq!(opened(&go), None);
+		assert_eq!(opened(&|_| {}), Some(Place::Board));
+		let home = Settings {
+			opens: Opens::Home,
+			..Settings::default()
+		};
+		opened(&|engine| engine.send(Command::SetSettings(home.clone())));
+		assert_eq!(opened(&|_| {}), None);
+	}
+}

@@ -1,10 +1,10 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{Agent, Conversation, Effort, QuestionId};
 
-use super::{Attachment, Trouble};
+use super::{Attachment, Judge, Trouble};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +22,16 @@ pub struct Live {
 	pub models: Arc<[Model]>,
 	/// How many messages the person wrote and the agent has not received.
 	pub unsent: usize,
+	pub spent: Spent,
+}
+
+/// What a session has spent since it was opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+	/// All that went in and out of the model, also what it had already read.
+	pub tokens: u64,
+	/// Without the time it waited for the person.
+	pub worked: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,6 +148,9 @@ pub struct Start {
 	/// Whether the command closes the agent in. Only then it works without asking.
 	pub boxed: bool,
 	pub mode: Mode,
+	/// With it, whatever the mode, nothing is done before it says so. Codex only asks it for what it
+	/// would ask the person.
+	pub judge: Option<Judge>,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,
 	/// How much it thinks, if it is not for the agent to say.
