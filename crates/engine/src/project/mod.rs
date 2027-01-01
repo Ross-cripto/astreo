@@ -17,7 +17,7 @@ mod tree;
 pub(crate) mod testing;
 
 pub use blame::{Blame, BlameCommit, blame};
-pub use chrono::NaiveDate as Day;
+pub use chrono::{Datelike, NaiveDate as Day};
 pub use content::{Content, Encoding, MOST_BYTES, read_file};
 use history::last_commit;
 pub use history::{Commit, Cursor, FileStat, History, Page, branches, history, line_changes};
