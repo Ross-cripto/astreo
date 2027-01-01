@@ -28,7 +28,7 @@ use rusqlite::{Connection, ErrorCode, config::DbConfig};
 
 pub(crate) use projects::Ids;
 pub use projects::ProjectFailure;
-pub use settings::{Appearance, Language, Settings};
+pub use settings::{Appearance, Language, Motion, Opens, Settings};
 
 use crate::{Changes, Conversation, Data, TaskId, World};
 
@@ -122,9 +122,13 @@ struct Saved {
 
 impl Store {
 	/// For the parts that keep tables of their own, added as migrations in `schema.rs`.
-	#[allow(dead_code)]
 	pub(crate) fn db(&self) -> &Connection {
 		&self.db
+	}
+
+	/// Where the database is, which is where everything of Astreo is.
+	pub(crate) fn folder(&self) -> Option<&Path> {
+		Path::new(self.db.path()?).parent()
 	}
 
 	pub(crate) fn open(path: &Path) -> Result<(Self, Data, Settings, Ids), StoreError> {

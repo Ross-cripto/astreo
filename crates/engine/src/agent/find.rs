@@ -95,7 +95,7 @@ pub fn find(agent: Agent) -> Result<Installed, FindError> {
 ///
 /// An app opened from the desktop does not get the `PATH` of the person's terminal, so the folders
 /// where the installers leave things are looked at too.
-pub(super) fn places(name: &str) -> Vec<PathBuf> {
+pub(crate) fn places(name: &str) -> Vec<PathBuf> {
 	let mut found = Vec::new();
 	for folder in folders() {
 		let program = folder.join(name);
@@ -192,7 +192,7 @@ pub(super) fn numbers(version: &str) -> [u32; 3] {
 }
 
 /// A program installed with npm is a script of the `node` that is next to it.
-fn ask(program: &Path) -> Command {
+pub(crate) fn ask(program: &Path) -> Command {
 	let mut command = Command::new(program);
 	command.env("PATH", path_with(program.parent()));
 	command

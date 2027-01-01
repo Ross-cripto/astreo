@@ -6,7 +6,7 @@ use std::{
 };
 
 /// Runs a short program to its end, or stops it when it takes longer than `limit`.
-pub(super) fn run(command: &mut Command, limit: Duration) -> io::Result<Output> {
+pub(crate) fn run(command: &mut Command, limit: Duration) -> io::Result<Output> {
 	let mut child = command
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())

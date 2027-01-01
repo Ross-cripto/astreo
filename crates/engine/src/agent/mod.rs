@@ -23,6 +23,8 @@ mod trouble;
 pub use adapter::{Adapter, AdapterError, prepare};
 pub use attachment::{Attachment, AttachmentError};
 pub use find::{FindError, Installed, SignIn, find};
+pub(crate) use find::{ask, places};
 pub use live::{Ask, AskKind, Choice, Doing, Live, Mode, Model, Now, Start};
+pub(crate) use run::run;
 pub use session::Session;
 pub use trouble::Trouble;

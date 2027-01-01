@@ -1,0 +1,56 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{BotId, Opens, ProjectId, TaskId, Update, engine::State, store::StoreError};
+
+/// Where the person is in the window, to come back to it the next time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+	#[default]
+	Home,
+	Task(TaskId),
+	Tasks,
+	Board,
+	Project(ProjectId),
+	Today,
+	Agents,
+	Market,
+	Bot(BotId),
+}
+
+const KEY: &str = "last_place";
+
+impl State {
+	pub(crate) fn remember_place(&mut self, place: Place) {
+		let Some(store) = &self.store else {
+			return;
+		};
+		let value = serde_json::to_string(&place).expect("a place is plain data");
+		let kept = store.db().execute(
+			"INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+			(KEY, value),
+		);
+		if let Err(error) = kept {
+			self.tell(Update::Failed(StoreError::from(error).into()));
+		}
+	}
+
+	/// Told once, when Astreo opens, after the world that says whether the place is still there.
+	pub(crate) fn tell_place(&self) {
+		if self.settings.opens != Opens::LastPlace {
+			return;
+		}
+		let Some(store) = &self.store else {
+			return;
+		};
+		let kept: Option<String> = store
+			.db()
+			.query_row("SELECT value FROM settings WHERE key = ?1", [KEY], |row| {
+				row.get(0)
+			})
+			.ok();
+		if let Some(place) = kept.and_then(|kept| serde_json::from_str(&kept).ok()) {
+			self.tell(Update::Place(place));
+		}
+	}
+}

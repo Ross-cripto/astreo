@@ -1,6 +1,6 @@
 //! How the engine's state and the store keep up with each other.
 
-use std::{collections::hash_map::Entry, sync::Arc};
+use std::{collections::hash_map::Entry, sync::Arc, time::SystemTime};
 
 use super::{Settings, Store, StoreError, records};
 use crate::{TaskId, Update, engine::State};
@@ -190,6 +190,7 @@ impl State {
 		}
 		self.settings = settings;
 		self.tell_settings();
+		self.close_finished(SystemTime::now());
 	}
 
 	pub(crate) fn tell_settings(&self) {

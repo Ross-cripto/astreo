@@ -4,11 +4,13 @@ mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
+mod settings;
 
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::summary;
 pub use project_tasks::{pull_request, tasks_page};
+pub use settings::{computer, settings};
 
 use std::{
 	collections::HashMap,
@@ -37,6 +39,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		computer: Arc::new(computer(now)),
 	}
 }
 

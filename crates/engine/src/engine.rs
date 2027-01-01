@@ -9,8 +9,9 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	Agent, BotId, Changes, Computer, Conversation, DeviceId, Entry, Failure, Need, Place,
+	ProjectId, QuestionId, Service, Settings, StoreError, Task, TaskId, TaskState, World,
+	computer::Looks,
 	store::{Ids, Store},
 };
 
@@ -66,6 +67,21 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Find out who is signed in and what is installed.
+	LookAtComputer,
+	/// Measure how busy the computer is, once.
+	MeasureComputer,
+	MeasureCopies,
+	/// Delete the copies of the tasks that were closed.
+	DeleteClosedCopies,
+	/// Open the browser for the person to sign in.
+	SignIn(Service),
+	CancelSignIn,
+	SignOut(Service),
+	StartWithComputer(bool),
+	ForgetDevice(DeviceId),
+	/// Where the person is, to open there the next time.
+	RememberPlace(Place),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -75,6 +91,9 @@ pub enum Update {
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
 	Settings(Arc<Settings>),
+	Computer(Arc<Computer>),
+	/// Where the person was the last time. It comes once, when they want to go back there.
+	Place(Place),
 	Failed(Failure),
 }
 
@@ -118,6 +137,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			looks: Looks::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -139,6 +159,7 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub computer: Arc<Computer>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -152,6 +173,7 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) looks: Looks,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -180,7 +202,12 @@ impl State {
 			self.tell_settings();
 		}
 		self.tell_world();
+		if *self.data.computer != Computer::default() {
+			self.tell_computer();
+		}
 		if self.store.is_some() {
+			self.tell_place();
+			self.close_finished(SystemTime::now());
 			self.check_folders();
 		}
 		while let Ok(message) = messages.recv_blocking() {
@@ -189,6 +216,7 @@ impl State {
 				Message::Apply(change) => change(&mut self),
 			}
 			self.save();
+			self.keep_awake();
 		}
 	}
 
@@ -251,8 +279,21 @@ impl State {
 				title,
 				agent,
 			} => self.new_task(project, &title, agent),
-			Command::CheckFolders => self.check_folders(),
+			Command::CheckFolders => {
+				self.check_folders();
+				self.close_finished(SystemTime::now());
+			}
 			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::LookAtComputer => self.look_at_computer(),
+			Command::MeasureComputer => self.measure_computer(),
+			Command::MeasureCopies => self.measure_copies(),
+			Command::DeleteClosedCopies => self.delete_closed_copies(),
+			Command::SignIn(service) => self.sign_in(service),
+			Command::CancelSignIn => self.cancel_sign_in(),
+			Command::SignOut(service) => self.sign_out(service),
+			Command::StartWithComputer(on) => self.start_with_computer(on),
+			Command::ForgetDevice(device) => self.forget_device(device),
+			Command::RememberPlace(place) => self.remember_place(place),
 		}
 	}
 
@@ -286,6 +327,10 @@ impl State {
 			tasks.insert(position.min(tasks.len()), task);
 			self.tell_world();
 		}
+	}
+
+	pub(crate) fn closing_task(&self) -> Option<&Task> {
+		self.closed.as_ref().map(|closed| &*closed.task)
 	}
 
 	/// The closed task of a project that is gone has nowhere to come back to.

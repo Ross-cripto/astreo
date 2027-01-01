@@ -12,8 +12,9 @@ use rusqlite::Connection;
 
 use super::{schema, *};
 use crate::{
-	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, FileChange,
-	Look, Project, Question, QuestionId, TaskState, Update, engine::Message, engine::State,
+	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
+	FileChange, Look, Project, Question, QuestionId, TaskState, Update, engine::Message,
+	engine::State,
 };
 
 /// A folder that goes away with the test.
@@ -207,6 +208,7 @@ fn everything_is_the_same_the_next_time() {
 	open.send(Command::SetSettings(Settings {
 		appearance: Appearance::Light,
 		language: Language::Es,
+		..Settings::default()
 	}));
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
 	let before = open.world(|world| world.tasks().count() == 2);
@@ -417,6 +419,9 @@ fn a_tick_lasts_while_the_file_stays_as_it_was_read() {
 				removed: 0,
 				read: false,
 				rows: Vec::new(),
+				fate: Fate::default(),
+				unshown: None,
+				version: 0,
 			};
 			let changes = Changes {
 				files: vec![Arc::new(file)],

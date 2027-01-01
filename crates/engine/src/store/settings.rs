@@ -1,13 +1,55 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+
+use crate::{Notices, Quiet, Roles};
 
 /// What the person chose for the whole app.
 ///
 /// Every field has a default, so what was saved before a field existed still reads.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
 	pub appearance: Appearance,
 	pub language: Language,
+	/// In pixels, as the two after it.
+	pub text_size: f32,
+	pub code_size: f32,
+	/// The name of a font of the computer. Without it, Astreo's own.
+	pub code_font: Option<String>,
+	pub motion: Motion,
+	pub roles: Roles,
+	pub opens: Opens,
+	/// How long a finished task stays in the list.
+	pub close_after_days: u32,
+	pub notices: Notices,
+	pub quiet: Quiet,
+	pub sound: bool,
+	/// The computer does not go to sleep while an agent works.
+	pub keep_awake: bool,
+	/// The keys the person changed: the name of an action and its keys. Empty keys are none.
+	pub keys: BTreeMap<String, String>,
+}
+
+impl Default for Settings {
+	fn default() -> Self {
+		Self {
+			appearance: Appearance::default(),
+			language: Language::default(),
+			text_size: 13.,
+			code_size: 12.5,
+			code_font: None,
+			motion: Motion::default(),
+			roles: Roles::default(),
+			opens: Opens::default(),
+			close_after_days: 3,
+			notices: Notices::default(),
+			quiet: Quiet::default(),
+			sound: false,
+			keep_awake: true,
+			keys: BTreeMap::new(),
+		}
+	}
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,4 +70,24 @@ pub enum Language {
 	System,
 	Es,
 	En,
+}
+
+/// Whether things move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Motion {
+	/// As the computer is.
+	#[default]
+	System,
+	Always,
+	Never,
+}
+
+/// What is there when Astreo opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Opens {
+	#[default]
+	LastPlace,
+	Home,
 }
