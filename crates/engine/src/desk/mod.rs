@@ -188,6 +188,11 @@ enum Barrier {
 }
 
 impl Place {
+	/// How its agent is right now.
+	pub(crate) fn desk(&self) -> &Desk {
+		&self.desk
+	}
+
 	/// Leaves the place with nothing running. What is given ends it, and waits until it has ended: the
 	/// agent and the terminals are asked to, and then the wall ends all that is left.
 	fn leave(&mut self) -> impl FnOnce() + Send + use<> {

@@ -9,8 +9,8 @@ use std::{
 
 use astreo_engine::{
 	Agents, Available, Bases, Board, BotId, Changes, Command, Computer, Conversation, Desk, Engine,
-	Failure, GitError, Harnesses, Place, Project, ProjectId, Pull, Settings, Task, TaskId, Update,
-	Welcome, World, Writer,
+	Failure, GitError, Harnesses, Inbox, Place, Project, ProjectId, Pull, Settings, Task, TaskId,
+	Update, Welcome, World, Writer,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 	terminal::Session,
@@ -40,6 +40,8 @@ pub struct AppState {
 	/// Who can write the code. Empty until someone asks.
 	pub writers: Arc<Vec<Writer>>,
 	pub harnesses: Arc<Harnesses>,
+	/// What interrupts the person now.
+	pub inbox: Arc<Inbox>,
 	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
@@ -192,6 +194,8 @@ pub enum Changed {
 	Start,
 	/// What is behind the window, or the small gallery to choose it.
 	Background,
+	/// What interrupts the person.
+	Inbox,
 }
 
 impl EventEmitter<Changed> for AppState {}
@@ -250,6 +254,7 @@ impl AppState {
 			board: Arc::default(),
 			writers: Arc::default(),
 			harnesses: Arc::default(),
+			inbox: Arc::default(),
 			harness_talks: HashMap::new(),
 			screen: Screen::default(),
 			layer: None,
@@ -347,6 +352,10 @@ impl AppState {
 			Update::HarnessTalk(project, talk) => {
 				self.harness_talks.insert(project, talk);
 				cx.emit(Changed::Harness);
+			}
+			Update::Inbox(inbox) => {
+				self.inbox = inbox;
+				cx.emit(Changed::Inbox);
 			}
 			Update::Release(version) => {
 				self.release = Some(version);
