@@ -24,10 +24,10 @@ use self::{
 	rows::{Line, Row},
 };
 use crate::{
-	AppState, Changed, Screen,
-	actions::{NewTask, OpenSettings, Search},
-	chrome::{key_name, title_bar, window_buttons},
-	look,
+	AppState, Changed, Layer, Screen,
+	actions::{NewTask, OpenSettings, Search, ToggleSidebar},
+	chrome::{title_bar, window_buttons},
+	keys, look,
 	marks::{self, Mark},
 	screens::bots::make_new_bot,
 	state::{ProjectPage, Side},
@@ -324,7 +324,7 @@ impl Sidebar {
 			.child(
 				div().ml_auto().child(
 					icon_button("hide-sidebar", IconName::Sidebar, text::hide(cx))
-						.key(key_name("B"))
+						.key(keys::name(&ToggleSidebar, cx))
 						.hint(HintSide::Below, HintAlign::Right)
 						.on_click(cx.listener(|this, _, _, cx| {
 							this.state.update(cx, |state, cx| state.toggle_sidebar(cx));
@@ -359,7 +359,7 @@ impl Sidebar {
 					.hover(|style| style.bg(theme.fill_3))
 					.child(icon(IconName::Plus))
 					.child(text::new_task(cx))
-					.child(kbd(key_name("N"), cx).ml_auto())
+					.child(kbd(keys::name(&NewTask, cx), cx).ml_auto())
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(NewTask), cx)),
 			)
 			.child(
@@ -367,7 +367,7 @@ impl Sidebar {
 					.size(30., 14.)
 					.radius(8.)
 					.background(theme.fill_2)
-					.key(key_name("K"))
+					.key(keys::name(&Search, cx))
 					.hint(HintSide::Below, HintAlign::Right)
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(Search), cx)),
 			)
@@ -594,7 +594,7 @@ impl Sidebar {
 							.flex()
 							.justify_between()
 							.mt(px(1.))
-							.text_size(px(12.))
+							.small()
 							.child(if bot.state == BotState::Working {
 								sheen(last).into_any_element()
 							} else {
@@ -627,13 +627,7 @@ impl Sidebar {
 			theme.text_1
 		};
 		let note = task_note(&task.state, cx).map(|note| {
-			let line = |color| {
-				div()
-					.mt(px(1.))
-					.truncate()
-					.text_size(px(12.))
-					.text_color(color)
-			};
+			let line = |color| div().mt(px(1.)).truncate().small().text_color(color);
 			match task.state {
 				TaskState::Working { .. } => div()
 					.flex()
@@ -774,7 +768,7 @@ impl Sidebar {
 			(count, _) => Some(
 				div()
 					.tabular()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.warn_ink)
 					.child(count.to_string()),
 			),
@@ -827,7 +821,9 @@ impl Sidebar {
 		let theme = cx.theme();
 		let state = state.read(cx);
 		// What goes behind the window is one of the settings.
-		let lit = state.behind.is_choosing() || state.screen == Screen::Backgrounds;
+		let lit = matches!(state.layer, Some(Layer::Settings(_)))
+			|| state.behind.is_choosing()
+			|| state.screen == Screen::Backgrounds;
 		div()
 			.flex_none()
 			.mt(px(6.))
@@ -856,7 +852,7 @@ impl Sidebar {
 					})
 					.child(icon(IconName::Settings).color(theme.text_3))
 					.child(text::settings(cx))
-					.child(kbd(key_name(","), cx).ml_auto())
+					.child(kbd(keys::name(&OpenSettings, cx), cx).ml_auto())
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
 			)
 	}
@@ -953,7 +949,7 @@ fn time(text: String, cx: &App) -> Div {
 	div()
 		.flex_none()
 		.tabular()
-		.text_size(px(12.))
+		.small()
 		.text_color(cx.theme().text_3)
 		.child(text)
 }

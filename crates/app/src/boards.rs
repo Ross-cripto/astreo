@@ -26,7 +26,7 @@ use gpui::{App, AppContext, Context, Entity, Focusable, Global, Window};
 use jiff::civil::{Date, date};
 
 use crate::{
-	Changed, Screen, Workspace,
+	Changed, Layer, Screen, SettingsPage, Workspace,
 	screens::{
 		bots::{
 			chat::{BotScreen, Tab},
@@ -74,6 +74,7 @@ pub fn all() -> Vec<Board> {
 		code(),
 		harness(),
 		backgrounds(),
+		settings(),
 		terminals::boards(),
 		welcome(),
 	]
@@ -260,6 +261,29 @@ fn project() -> Vec<Board> {
 	]
 }
 
+fn settings() -> Vec<Board> {
+	vec![
+		board("AjustesGeneral", |workspace, _, cx| {
+			open_settings(SettingsPage::General, workspace, cx);
+		}),
+		board("AjustesAspecto", |workspace, _, cx| {
+			open_settings(SettingsPage::Look, workspace, cx);
+		}),
+		board("AjustesAvisos", |workspace, _, cx| {
+			open_settings(SettingsPage::Notices, workspace, cx);
+		}),
+		board("AjustesAtajos", |workspace, _, cx| {
+			open_settings(SettingsPage::Keys, workspace, cx);
+		}),
+		board("AjustesPC", |workspace, _, cx| {
+			open_settings(SettingsPage::Computer, workspace, cx);
+		}),
+		board("AjustesDispositivos", |workspace, _, cx| {
+			open_settings(SettingsPage::Devices, workspace, cx);
+		}),
+	]
+}
+
 fn code() -> Vec<Board> {
 	// A Thursday: what was done on Monday is of this week.
 	const DAY: Date = date(2026, 12, 31);
@@ -355,6 +379,15 @@ fn show_scene_at(
 		state.set_now(now, cx);
 		state.show_side(Side::Bots, cx);
 		state.open(screen(bot), cx);
+	});
+}
+
+/// Opens a page of the settings over the task most boards start from.
+fn open_settings(page: SettingsPage, workspace: &Entity<Workspace>, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.change_settings(|settings| *settings = astreo_engine::sample::settings());
+		state.show_layer(Some(Layer::Settings(page)), cx);
 	});
 }
 

@@ -9,6 +9,7 @@ use crate::{
 		OpenSettings, Quit, ReportProblem, Search, ShowAll, ShowNotices, TogglePanel,
 		ToggleSidebar, Zoom,
 	},
+	keys::Keys,
 	text::{self, Language, app as words},
 	window,
 };
@@ -25,6 +26,8 @@ pub fn init(cx: &mut App) {
 		cx.open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"));
 	});
 	cx.observe_global::<Language>(set).detach();
+	// Each item says its keys, which the person can change.
+	cx.observe_global::<Keys>(set).detach();
 	set(cx);
 }
 

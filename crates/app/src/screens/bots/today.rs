@@ -102,9 +102,9 @@ impl TodayScreen {
 			.child(
 				div()
 					.flex()
-					.h(px(18.5))
+					.min_h(px(18.5))
 					.gap(px(8.))
-					.line_height(px(18.))
+					.type_size(13., 18.)
 					.text_color(theme.text_3)
 					.child(
 						div()
@@ -123,12 +123,7 @@ impl TodayScreen {
 					)
 					.child(
 						// On the same line as the name, which is bigger.
-						div()
-							.flex_none()
-							.mt(px(0.5))
-							.text_size(px(12.))
-							.tabular()
-							.child(time),
+						div().flex_none().mt(px(0.5)).small().tabular().child(time),
 					),
 			)
 			.child(
@@ -142,7 +137,7 @@ impl TodayScreen {
 				words.child(
 					div()
 						.mt(px(2.))
-						.line_height(px(18.))
+						.type_size(13., 18.)
 						.text_color(theme.text_2)
 						.child(brings.detail.clone()),
 				)
@@ -263,7 +258,9 @@ impl TodayScreen {
 						div()
 							.flex_none()
 							.w(px(84.))
-							.type_size(14., 40.)
+							// The rows do not grow with the text, so this line does not either.
+							.text_px(14.)
+							.line_height(px(40.))
 							.weight(600.)
 							.child(text::coming_day(day[0].2, now, cx)),
 					)
@@ -337,7 +334,7 @@ impl TodayScreen {
 							.flex_none()
 							.w(px(52.))
 							.text_right()
-							.text_size(px(14.))
+							.text_px(14.)
 							.tabular()
 							.text_color(theme.text_2)
 							.child(text::clock(*next)),
@@ -360,7 +357,7 @@ impl TodayScreen {
 						div()
 							.ml_auto()
 							.flex_none()
-							.text_size(px(12.))
+							.small()
 							.tabular()
 							.text_color(theme.text_3)
 							.when(shows, |note| note.opacity(0.))

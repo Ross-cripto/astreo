@@ -23,6 +23,7 @@ the same design.
 | `Window::paint_film`: a picture that moves from frame to frame without rendering a view again, and stops while the window is not in front (`Film`) | `gpui/src/scene.rs`, `gpui/src/window.rs` |
 | Rounded clipping: `overflow_hidden` follows the corners of its box (`ContentMask::rounded`) | `gpui/src/window.rs`, `gpui/src/style.rs`, both renderers |
 | `Window::paint_image_unsnapped`: an image at a fraction of a pixel, as browsers do with one that covers its box | `gpui/src/window.rs` |
+| `Window::focused_bounds`: where what has the keyboard is, to scroll to it | `gpui/src/window.rs`, `gpui/src/elements/div.rs` |
 | `letter_spacing` | `gpui/src/text_system*`, the text system of each platform |
 | `text_balance` and `text_pretty`: line breaks for headings and paragraphs | `gpui/src/text_system/line_layout.rs` |
 
@@ -37,7 +38,7 @@ the same design.
 - A picture that fills the width of its box gets its height from it.
 - Quitting waits for what has to end for up to 3 seconds, not 0.2.
 - Files dragged over the window count as the mouse, so what they are over shows it also after a key was pressed.
-- `.SystemUIFont` also works as a fallback font on macOS.
+- `.SystemUIFont` also works as a fallback font on macOS, in every weight.
 - Gradients take up to four stops, sheets of glass blur what is behind them, letters can be spaced, a light can cross a text, and round corners clip what is inside. Both renderers have all of it.
 - On Linux, glyphs sit at their exact position on screens of 2x, and by default text has no hinting, no added contrast and gray edges, as on macOS.
 

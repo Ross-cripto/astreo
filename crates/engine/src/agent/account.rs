@@ -15,7 +15,10 @@ use std::{env, ffi::OsString};
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
-use super::find::path_with;
+use super::{
+	find::{ANSWER, path_with},
+	run::run,
+};
 use crate::Agent;
 
 /// How long the person has to finish in their browser.
@@ -80,6 +83,23 @@ impl Account {
 			.spawn()?;
 		wait(child, stop, PATIENCE)
 	}
+
+	/// Runs the agent's own sign-out. True when the agent says it went well.
+	///
+	/// Only for when the person asks for it, and never on the engine's thread.
+	pub fn sign_out(&self, program: &Path) -> bool {
+		let steps: &[&str] = match self.agent {
+			Agent::Claude => &["auth", "logout"],
+			Agent::Codex => &["logout"],
+			Agent::Cursor => return false,
+		};
+		let mut command = without_keychain(program);
+		command
+			.args(steps)
+			.env("PATH", path_with(program.parent()))
+			.envs([self.variable()]);
+		run(&mut command, ANSWER).is_ok_and(|output| output.status.success())
+	}
 }
 
 /// On macOS an agent would put its sign-in in the Keychain, which no task can open: letting one in
@@ -105,7 +125,9 @@ fn without_keychain(program: &Path) -> Command {
 	Command::new(program)
 }
 
-fn wait(mut child: Child, stop: &AtomicBool, patience: Duration) -> io::Result<bool> {
+/// Waits for a program that is the first of its process group. True when it ended well before `stop`
+/// was set and the time was up.
+pub(crate) fn wait(mut child: Child, stop: &AtomicBool, patience: Duration) -> io::Result<bool> {
 	let end = Instant::now() + patience;
 	loop {
 		if let Some(status) = child.try_wait()? {
@@ -150,6 +172,21 @@ mod tests {
 		assert!(account(Agent::Claude).sign_in(&claude, &go).unwrap());
 		assert!(folder.path().join("accounts/claude/signed").exists());
 		assert!(!account(Agent::Codex).sign_in(&claude, &go).unwrap());
+	}
+
+	#[test]
+	fn signing_out_is_only_of_the_account_of_astreo() {
+		let folder = tempfile::tempdir().unwrap();
+		let claude = program(
+			folder.path(),
+			"test \"$1 $2\" = 'auth logout' && rm \"$CLAUDE_CONFIG_DIR/signed\"",
+		);
+		let account = Account::of(Agent::Claude, folder.path());
+		assert!(!account.sign_out(&claude));
+		fs::create_dir_all(&account.folder).unwrap();
+		fs::write(account.folder.join("signed"), "").unwrap();
+		assert!(account.sign_out(&claude));
+		assert!(!account.folder.join("signed").exists());
 	}
 
 	#[cfg(target_os = "macos")]

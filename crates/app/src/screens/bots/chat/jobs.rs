@@ -12,7 +12,7 @@ use astreo_ui::{
 };
 use gpui::{
 	App, Context, Div, ElementId, Entity, Focusable, Render, Role, Stateful, Subscription, Window,
-	div, prelude::*, px,
+	div, prelude::*, px, rems,
 };
 
 use super::inner_line;
@@ -252,7 +252,9 @@ impl Jobs {
 			)
 			.on_click(cx.listener(move |this, _, window, cx| this.toggle(id, window, cx)));
 		let this = cx.entity().downgrade();
-		let on = switch("on", job.name.clone(), job.on).on_change(move |on, _, cx| {
+		let on = switch("on", job.name.clone(), job.on, move |on, _, cx| {
+			// It is over the row, which opens with a click.
+			cx.stop_propagation();
 			this.update(cx, |this, cx| this.change(id, JobChange::On(on), cx))
 				.ok();
 		});
@@ -280,7 +282,7 @@ impl Jobs {
 				.child(
 					div()
 						.flex_none()
-						.w(px(84.))
+						.w(rems(84. / 16.))
 						.text_color(theme.text_3)
 						.child(name),
 				)

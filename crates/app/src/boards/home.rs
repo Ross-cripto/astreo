@@ -259,7 +259,7 @@ impl Render for Stage {
 				.child(
 					div()
 						.pl(px(8.))
-						.text_size(px(12.))
+						.small()
 						.text_color(theme.text_3)
 						.child(*name),
 				)

@@ -6,7 +6,7 @@ use gpui::{
 	App, Bounds, ContentMask, CursorStyle, DispatchPhase, Element, ElementId, Entity,
 	GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseButton,
 	MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ShapedLine,
-	SharedString, Style, TextAlign, TextRun, Window, fill, font, point, px, relative, size,
+	SharedString, Style, TextAlign, TextRun, Window, fill, point, px, relative, size,
 };
 
 use super::{
@@ -14,7 +14,8 @@ use super::{
 	line::{Piece, Shown},
 };
 use crate::{
-	ActiveTheme, LineChange, MONO, Theme, code,
+	ActiveTheme, LineChange, Theme, code,
+	code_look::code_font,
 	markdown::select::{self, Place, Selection},
 };
 
@@ -68,7 +69,7 @@ fn opacity(change: LineChange) -> f32 {
 fn run(len: usize, color: Hsla) -> TextRun {
 	TextRun {
 		len,
-		font: font(MONO),
+		font: code_font(),
 		color,
 		..Default::default()
 	}
@@ -369,10 +370,7 @@ impl CodeView {
 			(at(range.start)..at(range.end), goes_on)
 		});
 		let is_lit = selected.is_some();
-		let small = match self.shape {
-			CodeShape::File => px(11.5),
-			CodeShape::Change => self.shape.size() - px(1.),
-		};
+		let small = CodeShape::number_size();
 		let color = match (self.shape, shown.change) {
 			(CodeShape::File, _) if is_lit => theme.text_1,
 			(_, LineChange::Same) => theme.number,
@@ -543,6 +541,7 @@ impl Element for CodeElement {
 				// What goes among the lines was placed for the size before.
 				cx.notify();
 			}
+			view.follow_letters(cx);
 			view.follow_pointer(window, cx);
 			let (_, code) = view.columns();
 			let width = f64::from(bounds.size.width - code);

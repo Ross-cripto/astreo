@@ -36,7 +36,7 @@ impl Sidebar {
 						.child(
 							div()
 								.mt(px(1.))
-								.text_size(px(12.))
+								.small()
 								.text_color(theme.text_3)
 								.child(what),
 						),
@@ -74,7 +74,7 @@ impl Sidebar {
 							div()
 								.mt(px(1.))
 								.truncate()
-								.text_size(px(12.))
+								.small()
 								.text_color(theme.text_3)
 								.child(app::ready_when(cx)),
 						),
@@ -105,7 +105,7 @@ impl Sidebar {
 						.children(detail.map(|detail| {
 							div()
 								.mt(px(1.))
-								.text_size(px(12.))
+								.small()
 								.text_color(theme.text_2)
 								.child(detail)
 						})),
@@ -139,7 +139,7 @@ impl Sidebar {
 						.child(
 							div()
 								.mt(px(1.))
-								.text_size(px(12.))
+								.small()
 								.text_color(theme.text_2)
 								.child(text::for_a_while(&passed, cx)),
 						),

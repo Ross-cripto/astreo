@@ -11,7 +11,7 @@ use astreo_engine::{
 	Work,
 };
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, MONO, Markdown, TextExt, Tone,
+	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt, Tone,
 	agent_mark, card, chip, code_text, composer, counts, done_ring, file_path, icon, icon_button,
 	inline_code, pane, pill,
 };
@@ -29,7 +29,7 @@ use super::{
 	live, pull_request,
 };
 use crate::{
-	AppState, Changed, look,
+	AppState, Changed, Layer, look,
 	marks::{self, Mark},
 	screens::project::harness::pieces::made,
 	text::{board as words, common, task as text},
@@ -418,7 +418,7 @@ impl Chat {
 						.flex()
 						.items_center()
 						.gap(px(6.))
-						.text_size(px(12.))
+						.small()
 						.text_color(theme.text_2)
 						.child(icon(IconName::File).size(13.).color(theme.text_3))
 						.child(name.to_owned())
@@ -433,7 +433,7 @@ impl Chat {
 						.flex()
 						.gap(px(12.))
 						.mt(px(5.))
-						.font_family(MONO)
+						.mono()
 						.type_size(12.5, 20.)
 						.whitespace_nowrap()
 						.overflow_hidden()
@@ -628,12 +628,13 @@ fn place_in(list: &ListState, index: usize) -> f32 {
 
 impl Render for Chat {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let settings = matches!(self.state.read(cx).layer, Some(Layer::Settings(_)));
 		// Side by side, the pane and its bar are of the screen that holds it, and what the person
 		// is asked takes the place of the writer.
 		let root = if self.beside {
 			div().size_full().min_h_0().flex().flex_col()
 		} else {
-			pane(!marks::is_touring(cx), cx).size_full()
+			pane(!settings && !marks::is_touring(cx), cx).size_full()
 		};
 		root.child(
 			list(
@@ -693,7 +694,7 @@ fn attached(paths: &[PathBuf], cx: &App) -> Div {
 				.px(px(8.))
 				.rounded(px(7.))
 				.bg(theme.bubble)
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_2)
 				.child(icon(IconName::File).size(13.).color(theme.text_3))
 				.child(
@@ -726,7 +727,7 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 			.items_center()
 			.gap(px(8.))
 			.tabular()
-			.text_size(px(12.))
+			.small()
 			.text_color(theme.text_3)
 	};
 	match step {
@@ -954,7 +955,7 @@ fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
 		.child(
 			div()
 				.pb(px(1.))
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_3)
 				.child(name.to_owned()),
 		)

@@ -50,7 +50,7 @@ pub enum FindError {
 const OLDEST_CLAUDE: &str = "2.1.327";
 const OLDEST_CODEX: &str = "0.166.0";
 
-const ANSWER: Duration = Duration::from_secs(10);
+pub(super) const ANSWER: Duration = Duration::from_secs(10);
 
 /// Looks for the agent and asks it who it is. It runs programs: never on the engine's thread.
 pub fn find(agent: Agent) -> Result<Installed, FindError> {
@@ -99,7 +99,7 @@ pub(crate) fn is_there(agent: Agent) -> bool {
 ///
 /// An app opened from the desktop does not get the `PATH` of the person's terminal, so the folders
 /// where the installers leave things are looked at too.
-pub(super) fn places(name: &str) -> Vec<PathBuf> {
+pub(crate) fn places(name: &str) -> Vec<PathBuf> {
 	let mut found = Vec::new();
 	for folder in folders() {
 		let program = folder.join(name);
@@ -205,7 +205,7 @@ pub(super) fn numbers(version: &str) -> [u32; 3] {
 }
 
 /// A program installed with npm is a script of the `node` that is next to it.
-pub(super) fn ask(program: &Path) -> Command {
+pub(crate) fn ask(program: &Path) -> Command {
 	let mut command = Command::new(program);
 	command.env("PATH", path_with(program.parent()));
 	command

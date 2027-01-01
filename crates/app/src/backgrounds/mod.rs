@@ -20,8 +20,8 @@ use gpui::{
 
 pub use behind::{GALLERY, behind, sheet};
 pub use catalog::GROUPS;
-pub use menu::BackgroundMenu;
-pub use tile::{Choice, Thumbs, add_tile};
+pub use menu::{BackgroundMenu, choices};
+pub use tile::{Choice, Thumbs, add_tile, reveal};
 
 use crate::{AppState, Changed, Screen};
 use develop::{Developed, Source};

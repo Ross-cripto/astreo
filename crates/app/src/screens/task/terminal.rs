@@ -12,8 +12,8 @@ use astreo_engine::{
 	terminal::{Exit, Opened, Screen, Session, SessionId, Size, Stage, TerminalCommand},
 };
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, MONO, TerminalInput,
-	TerminalView, TextExt, button, field_area, icon_button, menu, menu_item, sheen,
+	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, TerminalInput, TerminalView,
+	TextExt, button, field_area, icon_button, menu, menu_item, sheen,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, Hsla, Render, Role,
@@ -589,7 +589,7 @@ impl Render for TerminalsView {
 							.absolute()
 							.top(px(12.))
 							.left(px(16.))
-							.font_family(MONO)
+							.mono()
 							.type_size(12.5, 19.)
 							.child(sheen(
 								div().text_color(theme.text_3).child(text::opening(cx)),

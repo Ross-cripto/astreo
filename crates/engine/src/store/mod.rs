@@ -29,7 +29,7 @@ use rusqlite::{Connection, ErrorCode, config::DbConfig};
 
 pub(crate) use projects::Ids;
 pub use projects::ProjectFailure;
-pub use settings::{Appearance, Language, Settings};
+pub use settings::{Appearance, Language, Motion, Opens, Settings};
 
 use crate::{Changes, Conversation, Data, TaskId, World};
 

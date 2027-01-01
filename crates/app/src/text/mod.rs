@@ -18,6 +18,7 @@ pub mod harness;
 pub mod home;
 pub mod project;
 pub mod pull_request;
+pub mod settings;
 pub mod sidebar;
 pub mod task;
 pub mod terminal;

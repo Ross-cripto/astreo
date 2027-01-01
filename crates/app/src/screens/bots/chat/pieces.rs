@@ -14,7 +14,9 @@ use astreo_ui::{
 	button, card, chip, code_line, hint, icon, icon_button, menu_item, piece, rich, select, sheen,
 	tile,
 };
-use gpui::{AnyElement, App, Context, Div, ImageSource, Role, Stateful, div, img, prelude::*, px};
+use gpui::{
+	AnyElement, App, Context, Div, ImageSource, Role, Stateful, div, img, prelude::*, px, rems,
+};
 
 use super::{
 	browser::{address, control, image, live_dot},
@@ -850,7 +852,7 @@ fn note(says: &'static str, glyph: IconName, what: &str, cx: &App) -> Div {
 				.child(
 					div()
 						.flex_none()
-						.h(px(18.))
+						.h(rems(18. / 16.))
 						.flex()
 						.items_center()
 						.child(icon(glyph).size(13.)),

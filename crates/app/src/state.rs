@@ -8,9 +8,9 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, Available, Bases, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure,
-	GitError, Harnesses, Project, ProjectId, Pull, Settings, Task, TaskId, Update, Welcome, World,
-	Writer,
+	Agents, Available, Bases, Board, BotId, Changes, Command, Computer, Conversation, Desk, Engine,
+	Failure, GitError, Harnesses, Place, Project, ProjectId, Pull, Settings, Task, TaskId, Update,
+	Welcome, World, Writer,
 	bots::{BotCommand, Face, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
@@ -43,6 +43,7 @@ pub struct AppState {
 	pulls: HashMap<TaskId, Arc<Pull>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
 	pub settings: Arc<Settings>,
+	pub computer: Arc<Computer>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
 	pub board: Arc<Board>,
@@ -187,6 +188,8 @@ pub enum Changed {
 	/// It has one more or one less, or one of them is not as it was.
 	Terminals(TaskId),
 	Settings,
+	/// What is in this computer, or how much of it is in use.
+	Computer,
 	Agents,
 	Board,
 	Writers,
@@ -268,6 +271,7 @@ impl AppState {
 			pulls: HashMap::new(),
 			terminals: HashMap::new(),
 			settings: Arc::default(),
+			computer: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
 			writers: Arc::default(),
@@ -353,6 +357,20 @@ impl AppState {
 				self.behind.hear_settings(&self.settings, &settings);
 				self.settings = settings;
 				cx.emit(Changed::Settings);
+			}
+			Update::Computer(computer) => {
+				self.computer = computer;
+				cx.emit(Changed::Computer);
+			}
+			Update::Place(place) => {
+				let screen = screen_of(place);
+				// The person may already be somewhere by the time it arrives.
+				if self.screen == Screen::default() && self.exists(screen) {
+					if matches!(screen, Screen::Today | Screen::Bot(_)) {
+						self.show_side(Side::Bots, cx);
+					}
+					self.open(screen, cx);
+				}
 			}
 			Update::Agents(agents) => {
 				self.agents = agents;
@@ -626,6 +644,9 @@ impl AppState {
 		{
 			self.home_project = Some(project);
 		}
+		if let Some(place) = place_of(screen) {
+			self.send(Command::RememberPlace(place));
+		}
 		if screen == Screen::Backgrounds {
 			self.behind.came_from = self.screen;
 		}
@@ -838,5 +859,35 @@ impl AppState {
 	pub fn set_now(&mut self, now: SystemTime, cx: &mut Context<Self>) {
 		self.now = now;
 		cx.emit(Changed::Time);
+	}
+}
+
+/// The screen the engine keeps as the last place, if it is one to come back to.
+fn place_of(screen: Screen) -> Option<Place> {
+	Some(match screen {
+		Screen::Home => Place::Home,
+		Screen::Task(task) => Place::Task(task),
+		Screen::Tasks => Place::Tasks,
+		Screen::Board => Place::Board,
+		Screen::Project(project, _) => Place::Project(project),
+		Screen::Today => Place::Today,
+		Screen::Agents => Place::Agents,
+		Screen::Market(_) => Place::Market,
+		Screen::Bot(bot) => Place::Bot(bot),
+		Screen::AddProject | Screen::Backgrounds | Screen::Welcome => return None,
+	})
+}
+
+fn screen_of(place: Place) -> Screen {
+	match place {
+		Place::Home => Screen::Home,
+		Place::Task(task) => Screen::Task(task),
+		Place::Tasks => Screen::Tasks,
+		Place::Board => Screen::Board,
+		Place::Project(project) => Screen::Project(project, ProjectPage::default()),
+		Place::Today => Screen::Today,
+		Place::Agents => Screen::Agents,
+		Place::Market => Screen::Market(MarketPage::default()),
+		Place::Bot(bot) => Screen::Bot(bot),
 	}
 }

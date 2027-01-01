@@ -15,8 +15,9 @@ use gpui::{
 use super::{acts, inner_line, make_new_bot};
 use crate::{
 	AppState, Changed, MarketPage, Screen,
-	chrome::{key_name, title_bar, window_buttons},
-	look,
+	actions::ToggleSidebar,
+	chrome::{title_bar, window_buttons},
+	keys, look,
 	sidebar::Sidebar,
 	state::Side,
 	text::{bots as text, sidebar as shared},
@@ -101,7 +102,7 @@ impl BotsSidebar {
 			.child(
 				div().ml_auto().child(
 					icon_button("hide-sidebar", IconName::Sidebar, shared::hide(cx))
-						.key(key_name("B"))
+						.key(keys::name(&ToggleSidebar, cx))
 						.hint(HintSide::Below, HintAlign::Right)
 						.on_click(cx.listener(|this, _, _, cx| {
 							this.state.update(cx, |state, cx| state.toggle_sidebar(cx));
@@ -146,7 +147,7 @@ impl BotsSidebar {
 					div()
 						.ml_auto()
 						.tabular()
-						.text_size(px(12.))
+						.small()
 						.text_color(theme.warn_ink)
 						.child(waiting.to_string()),
 				)
@@ -371,7 +372,7 @@ impl BotsSidebar {
 										div()
 											.flex_none()
 											.tabular()
-											.text_size(px(12.))
+											.small()
 											.text_color(theme.text_3)
 											.when(shows, |time| time.opacity(0.))
 											.group_hover("bot", |style| style.opacity(0.))
