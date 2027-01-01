@@ -125,7 +125,6 @@ texts! {
 	jobs_of(bot: &str) = "Tasks of {bot}" / "Tareas de {bot}";
 	no_jobs = "It has no tasks. Ask it for one, or add it." / "No tiene tareas. Pídele una o añádela.";
 	add = "Add" / "Añadir";
-	what_it_does = "What it does" / "Qué hace";
 	what_to_do = "What should it do?" / "¿Qué tiene que hacer?";
 	when = "When" / "Cuándo";
 	shows_it_in = "Shows it in" / "La enseña en";

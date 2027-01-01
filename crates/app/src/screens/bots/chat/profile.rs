@@ -47,13 +47,11 @@ impl Profile {
 	) -> Self {
 		let name = cx.new(|cx| {
 			Field::new(window, cx)
-				.label(text::name(cx))
 				.placeholder(text::name(cx))
 				.type_size(13., 20.)
 		});
 		let purpose = cx.new(|cx| {
 			Field::new(window, cx)
-				.label(text::what_for(cx))
 				.placeholder(text::what_for(cx))
 				.type_size(13., 20.)
 				.rows(2, 6)
@@ -78,7 +76,15 @@ impl Profile {
 				window,
 				move |this, _, event, window, cx| match event {
 					Changed::Memory => this.follow_memory(window, cx),
-					Changed::World | Changed::Settings | Changed::Time => cx.notify(),
+					Changed::Settings => {
+					let (name, purpose) = (text::name(cx), text::what_for(cx));
+					this.name
+						.update(cx, |field, cx| field.set_placeholder(name, cx));
+					this.purpose
+						.update(cx, |field, cx| field.set_placeholder(purpose, cx));
+					cx.notify();
+				}
+				Changed::World | Changed::Time => cx.notify(),
 					Changed::Bot(id) if *id == bot => cx.notify(),
 					_ => {}
 				},

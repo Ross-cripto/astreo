@@ -66,15 +66,20 @@ impl Maker {
 	) -> Self {
 		let name = cx.new(|cx| {
 			Field::new(window, cx)
-				.label(text::change_name(cx))
+				.placeholder(text::name(cx))
 				.type_size(20., 26.)
 				.centered()
 		});
 		let subscriptions = [
-			cx.subscribe(&state, |_, _, event, cx| {
-				if matches!(event, Changed::World | Changed::Settings) {
+			cx.subscribe(&state, |this: &mut Self, _, event, cx| match event {
+				Changed::World => cx.notify(),
+				Changed::Settings => {
+					let says = text::name(cx);
+					this.name
+						.update(cx, |field, cx| field.set_placeholder(says, cx));
 					cx.notify();
 				}
+				_ => {}
 			}),
 			cx.subscribe(&name, |this, _, event, cx| match event {
 				FieldEvent::Sent | FieldEvent::Blurred => this.rename(cx),

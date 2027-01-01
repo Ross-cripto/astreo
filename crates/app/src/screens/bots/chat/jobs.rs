@@ -43,14 +43,12 @@ impl Jobs {
 	) -> Self {
 		let what = cx.new(|cx| {
 			Field::new(window, cx)
-				.label(text::what_it_does(cx))
 				.placeholder(text::what_to_do(cx))
 				.type_size(13., 20.)
 				.rows(2, 8)
 		});
 		let new = cx.new(|cx| {
 			Field::new(window, cx)
-				.label(text::what_to_do(cx))
 				.placeholder(text::what_to_do(cx))
 				.type_size(13., 20.)
 				.rows(1, 4)
@@ -62,7 +60,14 @@ impl Jobs {
 				window,
 				move |this, _, event, window, cx| match event {
 					Changed::Bot(id) if *id == bot => this.follow(window, cx),
-					Changed::Time | Changed::Settings => cx.notify(),
+					Changed::Time => cx.notify(),
+					Changed::Settings => {
+						for field in [&this.what, &this.new] {
+							let says = text::what_to_do(cx);
+							field.update(cx, |field, cx| field.set_placeholder(says, cx));
+						}
+						cx.notify();
+					}
 					_ => {}
 				},
 			),
