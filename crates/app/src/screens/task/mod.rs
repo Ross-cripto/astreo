@@ -3,10 +3,12 @@
 mod audit;
 mod changes;
 pub(crate) mod chat;
+mod files;
 mod halt;
 mod live;
 mod panel;
 mod plan;
+mod pull_request;
 mod write;
 
 use astreo_engine::{Command, TaskId};

@@ -35,6 +35,8 @@ pub enum Error {
 	/// There is no `git` to run.
 	NoGit,
 	NotARepository,
+	/// The repository belongs to another user of the computer, and git does not trust it.
+	NotOwned,
 	NotFound,
 	/// The path leads out of the project's folder.
 	Outside,

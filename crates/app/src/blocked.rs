@@ -4,7 +4,9 @@ use astreo_engine::StoreError;
 use astreo_ui::{ActiveTheme, ButtonKind, TextExt, button};
 use gpui::{AsyncApp, Context, Render, Role, Window, WindowOptions, div, prelude::*, px};
 
-use crate::{Started, Workspace, chrome::title_bar, open_engine, start, text::failure as text};
+use crate::{
+	Started, Workspace, backgrounds, chrome::title_bar, open_engine, start, text::failure as text,
+};
 
 struct Blocked {
 	error: StoreError,
@@ -18,6 +20,7 @@ pub async fn open_window(
 	match engine {
 		Ok(engine) => {
 			let state = cx.update(|cx| start(engine, cx));
+			backgrounds::ready(&state, cx).await;
 			cx.open_window(options, |window, cx| {
 				cx.new(|cx| Workspace::new(state, window, cx))
 			})
@@ -39,6 +42,9 @@ impl Blocked {
 		match open_engine() {
 			Ok(engine) => {
 				let state = start(engine, cx);
+				if let Some(database) = astreo_engine::default_database() {
+					crate::hear_later_starts(&database, cx);
+				}
 				window.replace_root(cx, |window, cx| Workspace::new(state, window, cx));
 			}
 			Err(error) => {

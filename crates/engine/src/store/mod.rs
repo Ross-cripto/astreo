@@ -93,6 +93,7 @@ pub fn default_database() -> Option<PathBuf> {
 
 /// The open database and what it is known to hold.
 pub(crate) struct Store {
+	folder: PathBuf,
 	db: Connection,
 	saved: Saved,
 	/// Conversations that could not be read, which nothing may write over.
@@ -141,6 +142,11 @@ impl Store {
 			.collect())
 	}
 
+	/// Where this person's data is, for what is kept as a file of its own.
+	pub(crate) fn folder(&self) -> &Path {
+		&self.folder
+	}
+
 	pub(crate) fn open(path: &Path) -> Result<(Self, Data, Settings, Ids), StoreError> {
 		// The conversations and the paths in there are nobody else's business.
 		if let Some(folder) = path
@@ -180,6 +186,7 @@ impl Store {
 		let settings = records::settings(&db)?;
 		let ids = records::last_ids(&db)?;
 		let store = Self {
+			folder: path.parent().map(Path::to_path_buf).unwrap_or_default(),
 			db,
 			saved: Saved {
 				world: world.clone(),

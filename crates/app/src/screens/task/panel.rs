@@ -12,6 +12,7 @@ use gpui::{
 use super::{
 	audit::{AuditEvent, AuditView},
 	changes::{ChangesEvent, ChangesView},
+	files::TaskFiles,
 };
 use crate::{AppState, Changed, text::task as text};
 
@@ -67,6 +68,8 @@ pub struct Panel {
 	view: PanelView,
 	changes: Entity<ChangesView>,
 	audit: Entity<AuditView>,
+	/// Made when the person first looks at them.
+	files: Option<Entity<TaskFiles>>,
 	_subscriptions: [Subscription; 3],
 }
 
@@ -101,6 +104,7 @@ impl Panel {
 		Self {
 			changes,
 			audit,
+			files: None,
 			task,
 			state,
 			view: PanelView::default(),
@@ -110,6 +114,11 @@ impl Panel {
 
 	pub fn show(&mut self, view: PanelView, cx: &mut Context<Self>) {
 		self.view = view;
+		if let Some(files) = &self.files {
+			files.update(cx, |files, cx| {
+				files.set_in_sight(view == PanelView::Files, cx);
+			});
+		}
 		if view != PanelView::Changes {
 			self.set_expanded(false, cx);
 		}
@@ -132,6 +141,18 @@ impl Panel {
 				.update(cx, |changes, cx| changes.show(path, cx));
 		}
 		self.show(PanelView::Changes, cx);
+	}
+
+	/// Goes to the files of the task's copy.
+	pub fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TaskFiles> {
+		let (task, state) = (self.task, self.state.clone());
+		let files = self
+			.files
+			.get_or_insert_with(|| cx.new(|cx| TaskFiles::new(task, state, window, cx)))
+			.clone();
+		window.focus(&files.focus_handle(cx), cx);
+		self.show(PanelView::Files, cx);
+		files
 	}
 
 	#[cfg(feature = "sample")]
@@ -177,7 +198,10 @@ impl Panel {
 					.radius(6.)
 					.selected(on)
 					.hint(HintSide::Above, align)
-					.on_click(cx.listener(move |this, _, _, cx| this.show(view, cx))),
+					.on_click(cx.listener(move |this, _, window, cx| match view {
+						PanelView::Files => _ = this.show_files(window, cx),
+						_ => this.show(view, cx),
+					})),
 			)
 			.when(attention, |tab| {
 				let dot = dot(cx.theme().warn, 5.);
@@ -246,6 +270,7 @@ impl Render for Panel {
 		let view = match self.view {
 			PanelView::Changes => Some(self.changes.clone().into_any_element()),
 			PanelView::Audit => Some(self.audit.clone().into_any_element()),
+			PanelView::Files => self.files.clone().map(|files| files.into_any_element()),
 			_ => None,
 		};
 		pane(false, cx)

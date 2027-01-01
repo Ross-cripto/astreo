@@ -9,13 +9,13 @@ use std::{
 };
 
 use astreo_engine::{
-	Command, Conversation, Entry, Preview, Question, Ready, Sent, Step, Task, TaskId, TaskState,
+	Command, Conversation, Entry, Preview, Question, Sent, Step, Task, TaskId, TaskState,
 	Work, plan::PlanState,
 };
 use astreo_ui::{
-	ActiveTheme, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, MONO,
-	Markdown, TextExt, Tone, agent_mark, button, card, chip, code_text, composer, counts,
-	done_ring, file_path, icon, icon_button, inline_code, pane, pill,
+	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, MONO, Markdown, TextExt, Tone,
+	agent_mark, card, chip, code_text, composer, counts, done_ring, file_path, icon, icon_button,
+	inline_code, pane, pill,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -30,9 +30,11 @@ use super::{
 	halt::{self, is_at_work},
 	live,
 	plan::PlanCard,
+	pull_request,
 };
 use crate::{
 	AppState, Changed, look,
+	screens::project::harness::pieces::made,
 	text::{board as words, common, review, task as text},
 };
 
@@ -112,6 +114,7 @@ impl Chat {
 				Changed::Changes(id) if this.beside && *id != task => {}
 				Changed::Changes(_) => cx.notify(),
 				Changed::Desk(id) | Changed::Review(id) if *id == task => cx.notify(),
+				Changed::Pull(id) if *id == task => cx.notify(),
 				Changed::Settings => this.name_field(cx),
 				_ => {}
 			}),
@@ -319,6 +322,9 @@ impl Chat {
 			}
 			Entry::Result { name, previews } => result(name, previews, cx).into_any_element(),
 			Entry::Question(question) => self.question(question, cx).into_any_element(),
+			Entry::Guardrail { area, name, tried } => {
+				made(*area, name, *tried, cx).into_any_element()
+			}
 		};
 		let last = index + 1 == self.conversation.entries.len() + usize::from(plan_ends);
 		self.row(index, last, content)
@@ -561,52 +567,19 @@ impl Chat {
 	}
 
 	/// The end of the work: what there is to read and the step that follows.
-	fn ready(&self, ready: Ready, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-		let theme = cx.theme();
-		let unchecked = ready.unchecked;
-		let fact = |id: &'static str| {
-			div()
-				.id(id)
-				.role(Role::Button)
-				.tab_index(0)
-				.flex()
-				.items_center()
-				.gap(px(7.))
-				.h(px(28.))
-				.px(px(8.))
-				.rounded(px(7.))
-				.whitespace_nowrap()
-				.hover(|style| style.bg(theme.fill_1))
+	/// The way to the pull request of the task, and how that one does.
+	fn pull_request(&self, cx: &Context<Self>) -> Option<Div> {
+		let state = self.state.read(cx);
+		let task = state.world.task(self.task)?;
+		let line = pull_request::Line {
+			task: self.task,
+			branch: task.branch.as_deref().unwrap_or_default(),
+			ready: self.conversation.ready,
+			pull: &state.pull(self.task),
+			at_work: halt::is_at_work(&state.desk(self.task).now),
 		};
-		let pull_request: Button = button("open-pull-request", text::open_pull_request(cx))
-			.kind(ButtonKind::Main)
-			.height(28.);
-		self.column(
-			card(cx)
-				.flex()
-				.items_center()
-				.gap(px(2.))
-				.h(px(44.))
-				.pl(px(6.))
-				.pr(px(8.))
-				.child(
-					fact("ready-files")
-						.on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ReadChanges(None))))
-						.child(icon(IconName::Diff).color(theme.text_3))
-						.child(text::files(ready.files, cx))
-						.child(counts(ready.added, ready.removed, cx)),
-				)
-				.when(unchecked > 0, |bar| {
-					bar.child(
-						fact("ready-unchecked")
-							.on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ReadAudit)))
-							.child(icon(IconName::Warning).color(theme.warn_ink))
-							.child(text::unchecked(unchecked, cx)),
-					)
-				})
-				.child(div().ml_auto().child(pull_request)),
-		)
-		.pt(px(14.))
+		let row = pull_request::row(&line, &self.state, &cx.entity(), cx)?;
+		Some(self.column(row).pt(px(14.)))
 	}
 
 	/// Why the agent is not working, if something is in the way.
@@ -804,9 +777,7 @@ impl Render for Chat {
 		)
 		.when(!self.beside, |chat| chat.child(self.ruler(cx)))
 		.children(self.halted(cx))
-		.when(!self.beside, |chat| {
-			chat.children(self.conversation.ready.map(|ready| self.ready(ready, cx)))
-		})
+		.when(!self.beside, |chat| chat.children(self.pull_request(cx)))
 		.when(!self.beside || !self.asks_now(cx), |chat| {
 			chat.child(self.writer(cx))
 		})

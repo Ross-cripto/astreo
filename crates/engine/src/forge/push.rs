@@ -16,6 +16,7 @@ fn of_git(error: project::Error) -> Error {
 		project::Error::TimedOut => Error::TimedOut,
 		project::Error::NotARepository | project::Error::NotFound => Error::NoRemote,
 		project::Error::Outside => Error::Failed("outside the project".into()),
+		project::Error::NotOwned => Error::Failed("the repository is of another user".into()),
 		project::Error::Failed(detail) => Error::Failed(detail),
 	}
 }

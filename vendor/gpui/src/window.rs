@@ -6023,39 +6023,7 @@ impl Window {
             return Ok(());
         }
 
-        let params = RenderImageParams {
-            image_id: data.id,
-            frame_index,
-        };
-        let frame_size = data.size(frame_index);
-        let tile_bytes = (frame_size.width.0.max(0) as usize)
-            .saturating_mul(frame_size.height.0.max(0) as usize)
-            .saturating_mul(4);
-
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(AtlasKey::from(params), &mut || {
-                Ok(Some((
-                    frame_size,
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
-                            .expect("It's the caller's job to pass a valid frame index"),
-                    ),
-                )))
-            })?
-            .expect("Callback above only returns Some");
-
-        let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
-            self.sprite_atlas
-                .texture_bytes(tile.texture_id)
-                .max(tile_bytes)
-        } else {
-            tile_bytes
-        };
-
-        self.next_frame.painted_images.push(params);
-        self.image_atlas_cache
-            .record_painted(&data, frame_index, tile.texture_id, frame_bytes);
+        let tile = self.image_tile(&data, frame_index)?;
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
@@ -6116,6 +6084,74 @@ impl Window {
             opacity,
         });
         Ok(())
+    }
+
+    /// Paint a whole image at exactly `bounds`, whose edges are not moved to whole pixels. For an
+    /// image that is bigger than what clips it, so its edges are not seen.
+    pub fn paint_image_unsnapped(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        if bounds.is_empty() {
+            return Ok(());
+        }
+        let tile = self.image_tile(&data, frame_index)?;
+        let content_mask = self.snapped_content_mask();
+        let opacity = self.element_opacity();
+
+        self.next_frame.scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            pad: 0,
+            grayscale: false.into(),
+            bounds: bounds.scale(self.scale_factor()),
+            content_mask,
+            corner_radii: Corners::default(),
+            tile,
+            opacity,
+        });
+        Ok(())
+    }
+
+    /// The place of an image in the atlas, where it is put if it was not there.
+    fn image_tile(&mut self, data: &Arc<RenderImage>, frame_index: usize) -> Result<AtlasTile> {
+        let params = RenderImageParams {
+            image_id: data.id,
+            frame_index,
+        };
+        let frame_size = data.size(frame_index);
+        let tile_bytes = (frame_size.width.0.max(0) as usize)
+            .saturating_mul(frame_size.height.0.max(0) as usize)
+            .saturating_mul(4);
+
+        let tile = self
+            .sprite_atlas
+            .get_or_insert_with(AtlasKey::from(params), &mut || {
+                Ok(Some((
+                    frame_size,
+                    Cow::Borrowed(
+                        data.as_bytes(frame_index)
+                            .expect("It's the caller's job to pass a valid frame index"),
+                    ),
+                )))
+            })?
+            .expect("Callback above only returns Some");
+
+        let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
+            self.sprite_atlas
+                .texture_bytes(tile.texture_id)
+                .max(tile_bytes)
+        } else {
+            tile_bytes
+        };
+
+        self.next_frame.painted_images.push(params);
+        self.image_atlas_cache
+            .record_painted(data, frame_index, tile.texture_id, frame_bytes);
+        Ok(tile)
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.

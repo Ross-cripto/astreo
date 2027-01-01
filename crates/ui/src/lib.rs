@@ -4,10 +4,12 @@
 //! projects, tasks or agents, so a screen gives it plain values.
 
 mod assets;
+mod backdrop;
 mod bar_chart;
 mod bot;
 mod button;
 mod code;
+mod code_view;
 mod composer;
 mod controls;
 mod field;
@@ -24,10 +26,12 @@ mod text;
 mod theme;
 
 pub use assets::{AgentMark, Assets, IconName, TileName};
+pub use backdrop::{Backdrop, Faint, set_backdrop};
 pub use bar_chart::{BarChart, ChartBar, bar_chart, chart_step};
-pub use bot::{Bot, BotColor, BotMood, BotShape, bot};
+pub use bot::{Bot, BotColor, BotMood, BotShape, bot, bot_picture};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
 pub use code::{CodeLine, LineChange, Token, code_line, code_text, inline_code, note};
+pub use code_view::{BarKind, CODE, CodeRow, CodeShape, CodeView, CodeViewEvent, code_keys};
 pub use composer::{Composer, composer, pill};
 pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,
@@ -37,7 +41,7 @@ pub use field::{
 	field_area,
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
-pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
+pub use icon::{Arrow, Icon, Tile, TileLook, agent_mark, arrow, done_ring, icon, tile};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use search_field::{SearchField, Searched};
@@ -49,7 +53,9 @@ pub use terminal::{
 	TermSelection, TerminalInput, TerminalPicture, TerminalView,
 };
 pub use text::{MONO, Piece, Rich, SANS, TextExt, piece, rich};
-pub use theme::{ActiveTheme, Appearance, Theme, set_appearance, system_appearance_changed};
+pub use theme::{
+	ActiveTheme, Appearance, Theme, set_appearance, set_over_picture, system_appearance_changed,
+};
 
 use gpui::App;
 

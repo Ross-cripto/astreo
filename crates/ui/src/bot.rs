@@ -392,6 +392,42 @@ fn draw(
 	glass: Hsla,
 	eye: Hsla,
 ) -> Arc<RenderImage> {
+	let picture = paint(face, pixels, large, time, glass, eye);
+	Arc::new(RenderImage::new(smallvec![Frame::new(picture)]))
+}
+
+/// A still bot as a picture on its own, for the icon of the app: dark glass, red, green, blue and
+/// alpha. `large` adds the details only a big one has room for.
+pub fn bot_picture(
+	shape: BotShape,
+	color: BotColor,
+	mood: BotMood,
+	pixels: u32,
+	large: bool,
+) -> RgbaImage {
+	let face = Face {
+		shape,
+		color,
+		mood,
+		gaze: (0, 0),
+	};
+	let theme = crate::Theme::dark();
+	let mut picture = paint(face, pixels, large, None, theme.glass, theme.eye);
+	// The window wants blue first.
+	for pixel in picture.pixels_mut() {
+		pixel.0.swap(0, 2);
+	}
+	picture
+}
+
+fn paint(
+	face: Face,
+	pixels: u32,
+	large: bool,
+	time: Option<Duration>,
+	glass: Hsla,
+	eye: Hsla,
+) -> RgbaImage {
 	let body = body(face.shape);
 	let unit = pixels as f32 / 32.;
 	let base = Transform::from_scale(unit, unit);
@@ -534,9 +570,7 @@ fn draw(
 			]
 		})
 		.collect();
-	let picture =
-		RgbaImage::from_raw(pixels.max(1), pixels.max(1), bytes).expect("as many bytes as pixels");
-	Arc::new(RenderImage::new(smallvec![Frame::new(picture)]))
+	RgbaImage::from_raw(pixels.max(1), pixels.max(1), bytes).expect("as many bytes as pixels")
 }
 
 /// Where the eyes of a bot at work are along one look around.

@@ -1,6 +1,6 @@
 //! What the keyboard does. A screen adds its actions and keys here and handles them in its view.
 
-use astreo_ui::{MARKDOWN, markdown_keys};
+use astreo_ui::{CODE, MARKDOWN, code_keys, markdown_keys};
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
 
 actions!(
@@ -13,6 +13,7 @@ actions!(
 		ToggleSidebar,
 		TogglePanel,
 		StopAgent,
+		ChooseBackground,
 		NextFile,
 		PreviousFile,
 		MarkRead,
@@ -25,7 +26,26 @@ actions!(
 		SendNotes,
 		LeaveChanges,
 		UndoClose,
+		PreviousRow,
+		NextRow,
+		FirstRow,
+		LastRow,
+		OpenRow,
+		CloseRow,
+		ChooseRow,
+		CloseFile,
 		Quit,
+		About,
+		ShowNotices,
+		AddProject,
+		CloseWindow,
+		Minimize,
+		Zoom,
+		HideApp,
+		HideOthers,
+		ShowAll,
+		OpenHelp,
+		ReportProblem,
 	]
 );
 
@@ -35,6 +55,10 @@ pub const CHANGES: &str = "Changes";
 const READING: &str = "Changes && !Field";
 /// A task, where Escape stops its agent if nothing nearer wants it.
 pub const TASK: &str = "Task";
+/// A list that the arrows go through: the files of a project, its history.
+pub const ROWS: &str = "Rows";
+/// The open files of a project.
+pub const FILES: &str = "Files";
 /// What is over the screen.
 pub const LAYER: &str = "Layer";
 
@@ -47,6 +71,7 @@ pub fn init(cx: &mut App) {
 		key("secondary-b", ToggleSidebar, None, cx),
 		key("secondary-alt-b", TogglePanel, None, cx),
 		key("escape", StopAgent, Some(TASK), cx),
+		key("secondary-shift-b", ChooseBackground, None, cx),
 		key("secondary-q", Quit, None, cx),
 		key("j", NextFile, Some(READING), cx),
 		key("k", PreviousFile, Some(READING), cx),
@@ -64,7 +89,40 @@ pub fn init(cx: &mut App) {
 		key("right", markdown_keys::NextLink, Some(MARKDOWN), cx),
 		key("left", markdown_keys::PreviousLink, Some(MARKDOWN), cx),
 		key("enter", markdown_keys::OpenLink, Some(MARKDOWN), cx),
+		key("up", PreviousRow, Some(ROWS), cx),
+		key("down", NextRow, Some(ROWS), cx),
+		key("home", FirstRow, Some(ROWS), cx),
+		key("end", LastRow, Some(ROWS), cx),
+		key("right", OpenRow, Some(ROWS), cx),
+		key("left", CloseRow, Some(ROWS), cx),
+		key("enter", ChooseRow, Some(ROWS), cx),
+		key("secondary-w", CloseFile, Some(FILES), cx),
+		key("secondary-c", code_keys::Copy, Some(CODE), cx),
+		key("secondary-a", code_keys::SelectAll, Some(CODE), cx),
+		key("up", code_keys::LineUp, Some(CODE), cx),
+		key("down", code_keys::LineDown, Some(CODE), cx),
+		key("pageup", code_keys::PageUp, Some(CODE), cx),
+		key("pagedown", code_keys::PageDown, Some(CODE), cx),
+		key("home", code_keys::Top, Some(CODE), cx),
+		key("end", code_keys::Bottom, Some(CODE), cx),
+		key("secondary-up", code_keys::Top, Some(CODE), cx),
+		key("secondary-down", code_keys::Bottom, Some(CODE), cx),
+		key("shift-left", code_keys::SelectLeft, Some(CODE), cx),
+		key("shift-right", code_keys::SelectRight, Some(CODE), cx),
+		key("shift-up", code_keys::SelectUp, Some(CODE), cx),
+		key("shift-down", code_keys::SelectDown, Some(CODE), cx),
 	]);
+	if cfg!(target_os = "macos") {
+		cx.bind_keys([
+			key("secondary-w", CloseWindow, None, cx),
+			key("secondary-m", Minimize, None, cx),
+			key("secondary-h", HideApp, None, cx),
+			key("secondary-alt-h", HideOthers, None, cx),
+		]);
+	} else {
+		// There is no menu bar to find it in.
+		cx.bind_keys([key("f1", About, None, cx)]);
+	}
 	cx.on_action(|_: &Quit, cx| cx.quit());
 }
 

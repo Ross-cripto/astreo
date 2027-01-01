@@ -87,6 +87,15 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	ALTER TABLE tasks ADD COLUMN asked_changes INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE tasks ADD COLUMN added INTEGER;
 	ALTER TABLE tasks ADD COLUMN removed INTEGER;",
+	"CREATE TABLE pulls (task INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, record TEXT NOT NULL);",
+	// Without a project it holds in all of them. Without content it was taken out: its row stays so
+	// that its id is never given to another.
+	"CREATE TABLE guardrails (
+		id TEXT PRIMARY KEY NOT NULL,
+		project INTEGER REFERENCES projects (id) ON DELETE CASCADE,
+		content TEXT
+	);
+	CREATE INDEX guardrails_of_project ON guardrails (project);",
 	// The ticks were made over what was shown of a file, and now over all that it has.
 	"DELETE FROM read_files;
 	CREATE TABLE notes (
