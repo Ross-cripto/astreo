@@ -1334,6 +1334,19 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Set the given styles to be applied while what has the focus is inside this element and the
+    /// user is navigating via keyboard, as with `:has(:focus-visible)` in CSS. It makes the element
+    /// focusable, but not a stop for the tab key.
+    fn has_focus_visible(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self
+    where
+        Self: Sized,
+    {
+        self.interactivity().focusable = true;
+        self.interactivity().has_focus_visible_style =
+            Some(Box::new(f(StyleRefinement::default())));
+        self
+    }
+
     /// Set the given styles to be applied when this element is focused via keyboard navigation.
     /// This is similar to CSS's `:focus-visible` pseudo-class - it only applies when the element
     /// is focused AND the user is navigating via keyboard (not mouse clicks).
@@ -2243,6 +2256,7 @@ pub struct Interactivity {
     pub(crate) focus_style: Option<Box<StyleRefinement>>,
     pub(crate) in_focus_style: Option<Box<StyleRefinement>>,
     pub(crate) focus_visible_style: Option<Box<StyleRefinement>>,
+    pub(crate) has_focus_visible_style: Option<Box<StyleRefinement>>,
     pub(crate) hover_style: Option<Box<StyleRefinement>>,
     pub(crate) group_hover_style: Option<GroupStyle>,
     pub(crate) active_style: Option<Box<StyleRefinement>>,
@@ -3555,6 +3569,13 @@ impl Interactivity {
                 && window.last_input_was_keyboard()
             {
                 style.refine(focus_visible_style);
+            }
+
+            if let Some(has_focus_visible_style) = self.has_focus_visible_style.as_ref()
+                && focus_handle.contains_focused(window, cx)
+                && window.last_input_was_keyboard()
+            {
+                style.refine(has_focus_visible_style);
             }
         }
 

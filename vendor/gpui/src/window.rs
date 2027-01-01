@@ -5459,6 +5459,8 @@ impl Window {
                 continue;
             }
             let blur_radius = shadow.blur_radius.scale(scale_factor);
+            let shape_corner_radii =
+                corner_radii.map(|radius| spread_radius(*radius, shadow.spread_radius));
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
@@ -5468,7 +5470,7 @@ impl Window {
                 corner_radii: Corners::default(),
                 color: shadow.color.opacity(opacity),
                 shape_bounds,
-                shape_corner_radii: corner_radii.scale(scale_factor),
+                shape_corner_radii: shape_corner_radii.scale(scale_factor),
                 inset: false.into(),
                 pad: 0,
             });
@@ -12642,4 +12644,15 @@ mod inspector_tests {
         })
         .expect("closed inspector has no bookkeeping and no style overrides");
     }
+}
+
+/// The corner of a shadow that is `spread` bigger than its box, as CSS draws it: round around a
+/// round box, and still square around a square one.
+fn spread_radius(radius: Pixels, spread: Pixels) -> Pixels {
+    let bigger = (radius + spread).max(Pixels::ZERO);
+    if radius >= spread {
+        return bigger;
+    }
+    let share = f32::from(radius) / f32::from(spread);
+    radius + spread * (1. - (1. - share).powi(3))
 }

@@ -539,7 +539,18 @@ impl AppleTextSystemState {
             // run keeps its exact size: SF tracks by its exact point size, and a nudged size
             // draws wider or narrower than AppKit sets the same text.
             let mut break_ligature = false;
+            let mut previous = None::<&FontRun>;
             for run in font_runs {
+                // The room after the last letter of a word is not a reason to move that letter.
+                let same_word = previous.is_some_and(|previous| {
+                    previous.font_id == run.font_id
+                        && previous.letter_spacing == px(0.)
+                        && run.letter_spacing != px(0.)
+                });
+                if same_word {
+                    break_ligature = !break_ligature;
+                }
+                previous = Some(run);
                 let text_run;
                 (text_run, text) = text.split_at(run.len);
 

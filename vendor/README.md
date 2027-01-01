@@ -22,6 +22,7 @@ the same design.
 | `Window::with_sheen`: a band of light that crosses text, which the window can move without rendering a view again (`MovingSheen`) | `gpui/src/scene.rs`, `gpui/src/window.rs`, both renderers |
 | `Window::paint_film`: a picture that moves from frame to frame without rendering a view again, and stops while the window is not in front (`Film`) | `gpui/src/scene.rs`, `gpui/src/window.rs` |
 | Rounded clipping: `overflow_hidden` follows the corners of its box (`ContentMask::rounded`) | `gpui/src/window.rs`, `gpui/src/style.rs`, both renderers |
+| `has_focus_visible`: how an element looks while the keyboard is inside it | `gpui/src/elements/div.rs` |
 | `letter_spacing` | `gpui/src/text_system*`, the text system of each platform |
 | `text_balance` and `text_pretty`: line breaks for headings and paragraphs | `gpui/src/text_system/line_layout.rs` |
 
@@ -31,6 +32,9 @@ the same design.
 - Boxes are painted on whole pixels of the screen, but text keeps the fraction where layout put it, also through lists and cached views (`LostBySnapping` in `gpui/src/taffy.rs`). Before, text in the middle or at the end of a row was off by up to a pixel.
 - A space at the end of a line no longer pushes its word to the next one.
 - macOS no longer thickens the glyphs.
+- Letters that differ only in colour are kerned with each other when no ligature can come of it, as in `src/` and `main.rs`.
+- A shadow that is bigger than its box has bigger corners too, so a ring follows a round box.
+- A picture that fills the width of its box gets its height from it.
 - Quitting waits for what has to end for up to 3 seconds, not 0.2.
 - `.SystemUIFont` also works as a fallback font on macOS.
 - Gradients take up to four stops, sheets of glass blur what is behind them, letters can be spaced, a light can cross a text, and round corners clip what is inside. Both renderers have all of it.
