@@ -27,6 +27,40 @@ pub struct FileChange {
 	/// Empty for a file that is not text, or while it is being read.
 	#[serde(default)]
 	pub rows: Vec<Row>,
+	#[serde(default)]
+	pub fate: Fate,
+	/// Why there are no rows.
+	#[serde(default)]
+	pub unshown: Option<Unshown>,
+	/// What it has now, as a number. The person ticks one version as read, and not those after it.
+	#[serde(default)]
+	pub version: u64,
+}
+
+/// What happened to a file as a whole.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fate {
+	#[default]
+	Modified,
+	Added,
+	Removed,
+	Renamed {
+		from: String,
+	},
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unshown {
+	Binary,
+	TooLarge,
+	/// There are so many new files that only their names are told.
+	TooMany,
+	/// A folder that is another repository.
+	Repository,
+	/// The computer does not let it be opened.
+	Closed,
 }
 
 impl FileChange {
