@@ -1,6 +1,11 @@
 use std::time::Duration;
 
 use gpui::{App, KeyBinding};
+use objc2::{
+	msg_send,
+	runtime::{AnyClass, AnyObject},
+	sel,
+};
 
 use super::super::actions::{
 	Cancel, Copy, Cut, Enter, Erase, Motion::*, Move, Newline, OpenLine, Paste, Redo, Scroll,
@@ -107,6 +112,27 @@ pub fn bindings(context: &'static str) -> Vec<KeyBinding> {
 		"escape" => Cancel,
 		"tab" => Tab,
 		"ctrl-cmd-space" => ShowCharacters,
+	}
+}
+
+/// What the system does for «Start Dictation» in the Edit menu. No header has it, so another version
+/// may not.
+pub fn can_dictate() -> bool {
+	AnyClass::get(c"NSApplication")
+		.is_some_and(|class| class.instance_method(sel!(startDictation:)).is_some())
+}
+
+/// Has to be called in the main thread, and outside of what the window is doing: the system asks it
+/// for its text at once.
+pub fn dictate() {
+	let Some(class) = AnyClass::get(c"NSApplication").filter(|_| can_dictate()) else {
+		return;
+	};
+	// SAFETY: views live in the main thread, and both take and return what is written here.
+	unsafe {
+		let app: *mut AnyObject = msg_send![class, sharedApplication];
+		let sender: *mut AnyObject = std::ptr::null_mut();
+		let () = msg_send![app, startDictation: sender];
 	}
 }
 

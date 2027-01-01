@@ -36,6 +36,11 @@ use layout::{Layout, RowIx};
 use model::{Call, EditKind, Model, Selection};
 use spoken::Spoken;
 
+/// Whether the system can write what the person says, with [`Field::dictate`].
+pub fn can_dictate() -> bool {
+	system::can_dictate()
+}
+
 /// What happens in a field. Who made it reads the rest from the field.
 #[derive(Clone, Debug)]
 pub enum FieldEvent {
@@ -87,6 +92,7 @@ struct Options {
 	enter_sends: bool,
 	triggers: SharedString,
 	is_centered: bool,
+	has_plain_caret: bool,
 	is_disabled: bool,
 	is_read_only: bool,
 }
@@ -175,6 +181,7 @@ impl Field {
 				enter_sends: false,
 				triggers: SharedString::default(),
 				is_centered: false,
+				has_plain_caret: false,
 				is_disabled: false,
 				is_read_only: false,
 			},
@@ -252,6 +259,12 @@ impl Field {
 	/// For short numbers in a form.
 	pub fn centered(mut self) -> Self {
 		self.options.is_centered = true;
+		self
+	}
+
+	/// The caret has the color of the text, for a field where the accent is for what is brought.
+	pub fn plain_caret(mut self) -> Self {
+		self.options.has_plain_caret = true;
 		self
 	}
 
@@ -392,6 +405,12 @@ impl Field {
 			cx.emit(FieldEvent::Queried);
 			cx.notify();
 		}
+	}
+
+	/// Starts the dictation of the system in this field, where it has one: see [`can_dictate`].
+	pub fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.focus.focus(window, cx);
+		cx.spawn(async |_, _| system::dictate()).detach();
 	}
 
 	pub fn select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {

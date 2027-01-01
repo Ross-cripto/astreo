@@ -32,7 +32,7 @@ pub use controls::{
 };
 pub use field::{
 	Field, FieldEvent, Mention, MentionText, MenuKey, Piece as FieldPiece, Query,
-	actions as field_actions, field_area, mention_text,
+	actions as field_actions, can_dictate, field_area, mention_text,
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
