@@ -238,7 +238,7 @@ fn keyboard(field: &str, button: &str, cx: &App) -> Div {
 		.bg(rgb(page::PAPER))
 		.text_color(rgb(page::INK))
 		.font(serif("Georgia"))
-		.text_size(px(13.))
+		.text_px(13.)
 		.child(
 			div()
 				.flex_1()

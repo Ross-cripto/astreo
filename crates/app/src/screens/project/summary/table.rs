@@ -47,7 +47,7 @@ pub fn table(summary: &Arc<Summary>, scroll: &UniformListScrollHandle, cx: &App)
 	let head = row()
 		.h(px(33.))
 		.mx(px(24.))
-		.text_size(px(12.))
+		.small()
 		.text_color(theme.text_3)
 		.child(div().flex_1().child(text::day(cx)))
 		.children(heads);

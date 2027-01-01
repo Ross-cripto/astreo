@@ -512,7 +512,7 @@ impl Tile {
 			.children(self.choice.author().filter(|_| self.signed).map(|author| {
 				div()
 					.truncate()
-					.text_size(px(11.))
+					.text_px(11.)
 					.text_color(white().opacity(0.84))
 					.child(author)
 			}))

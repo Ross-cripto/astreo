@@ -219,7 +219,7 @@ impl HistoryList {
 			.child(
 				div()
 					.flex_none()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(text::when(signed.commit.when, now, cx)),
 			);

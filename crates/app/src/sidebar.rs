@@ -10,8 +10,8 @@ use astreo_engine::{
 	BoardCommand, Bot, BotState, Command, Need, Origin, ProjectId, Task, TaskId, TaskState, World,
 };
 use astreo_ui::{
-	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, MenuHandle, TextExt, agent_mark,
-	button, dot, focus, icon, icon_button, kbd, row_label, segmented, sheen,
+	ActiveTheme, HintAlign, HintSide, IconName, MenuHandle, TextExt, agent_mark, dot, focus, icon,
+	icon_button, kbd, row_label, segmented, sheen,
 };
 use gpui::{
 	AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
@@ -746,49 +746,6 @@ impl Sidebar {
 			Screen::Home => self.world.projects.is_empty() && helps(),
 			_ => false,
 		}
-	}
-
-	fn closed_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-		let theme = cx.theme();
-		let task = self.state.read(cx).closed.clone()?;
-		Some(
-			div()
-				.id("closed")
-				.role(Role::Status)
-				.flex_none()
-				.flex()
-				.items_center()
-				.gap(px(9.))
-				.mt(px(6.))
-				.mb(px(2.))
-				.py(px(8.))
-				.pl(px(9.))
-				.pr(px(4.))
-				.rounded(px(8.))
-				.bg(theme.fill_2)
-				.child(icon(IconName::Check).color(theme.ok_ink))
-				.child(
-					div()
-						.flex_1()
-						.min_w_0()
-						.child(div().truncate().child(task.title.clone()))
-						.child(
-							div()
-								.mt(px(1.))
-								.small()
-								.text_color(theme.text_3)
-								.child(text::closed(cx)),
-						),
-				)
-				.child(
-					button("undo-close", text::undo(cx))
-						.kind(ButtonKind::Bare)
-						.height(24.)
-						.on_click(cx.listener(|this, _, _, cx| {
-							this.state.update(cx, |state, cx| state.undo_close(cx));
-						})),
-				),
-		)
 	}
 
 	/// The way in to the bots that have no row of their own, with their faces.

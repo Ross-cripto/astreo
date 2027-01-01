@@ -267,12 +267,7 @@ impl RenderOnce for BarChart {
 					.weight(400.)
 					.whitespace_nowrap()
 					.text_color(theme.text_1)
-					.child(
-						div()
-							.text_size(px(12.))
-							.text_color(theme.text_2)
-							.child(bar.title),
-					)
+					.child(div().small().text_color(theme.text_2).child(bar.title))
 					.children(
 						bar.total
 							.map(|total| div().type_size(15., 19.).weight(600.).child(total)),

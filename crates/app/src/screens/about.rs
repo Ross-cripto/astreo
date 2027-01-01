@@ -208,7 +208,7 @@ impl Render for Notices {
 				.px(px(18.))
 				.pb(px(12.))
 				.mono()
-				.text_size(px(11.))
+				.text_px(11.)
 				.text_color(theme.text_2),
 			)
 	}
