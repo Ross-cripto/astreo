@@ -6,6 +6,8 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
+mod search;
+
 use astreo_engine::{
 	AgentRequest, Command, Desk, Update,
 	agent::{Doing, Now, Trouble},
@@ -40,7 +42,7 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task(), agents(), board_screens()]
+	[task(), agents(), board_screens(), search::boards()]
 		.into_iter()
 		.flatten()
 		.collect()

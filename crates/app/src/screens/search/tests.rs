@@ -1,0 +1,144 @@
+use astreo_engine::{
+	Data, Engine, Look, Origin, Project, ProjectId, Reached, Task, TaskId, TaskState, Update,
+	World, reach::ProjectFile,
+};
+use gpui::{TestAppContext, VisualTestContext};
+
+use super::*;
+
+struct Desk<'a> {
+	state: Entity<AppState>,
+	search: Entity<Search>,
+	cx: &'a mut VisualTestContext,
+}
+
+fn world() -> World {
+	let project = |id, name: &str, tasks: &[(i64, &str)]| {
+		let tasks = tasks.iter().map(|(task, title)| {
+			Arc::new(Task {
+				id: TaskId(*task),
+				project: ProjectId(id),
+				title: (*title).into(),
+				agent: Default::default(),
+				state: TaskState::Paused,
+				changed_at: SystemTime::now(),
+				branch: None,
+			})
+		});
+		Arc::new(Project {
+			id: ProjectId(id),
+			name: name.into(),
+			path: format!("/nowhere/{name}").into(),
+			look: Look::ALL[0],
+			origin: Origin::Own,
+			missing: false,
+			git: true,
+			tasks: tasks.collect(),
+		})
+	};
+	World {
+		projects: vec![
+			project(1, "shop", &[(1, "Print the bill")]),
+			project(2, "recipes", &[(2, "Print the recipes")]),
+		],
+		..World::default()
+	}
+}
+
+fn open(cx: &mut TestAppContext) -> Desk<'_> {
+	cx.update(crate::prepare);
+	let data = Data {
+		world: world(),
+		..Data::default()
+	};
+	let (engine, _) = Engine::start(data);
+	let state = cx.new(|cx| AppState::new(engine, cx));
+	state.update(cx, |state, cx| {
+		state.apply(Update::World(world().into()), cx);
+		state.open(Screen::Task(TaskId(2)), cx);
+		state.show_layer(Some(Layer::Search), cx);
+	});
+	let (search, cx) = {
+		let state = state.clone();
+		cx.add_window_view(|window, cx| Search::new(state, window, cx))
+	};
+	cx.update(|window, cx| {
+		window.activate_window();
+		window.focus(&search.focus_handle(cx), cx);
+	});
+	cx.run_until_parked();
+	Desk { state, search, cx }
+}
+
+impl Desk<'_> {
+	fn hear(&mut self, reached: Reached) {
+		self.state.update(self.cx, |state, cx| {
+			state.apply(Update::Reached(reached), cx);
+		});
+		self.cx.run_until_parked();
+	}
+
+	/// The keys of what was found, in order.
+	fn shown(&mut self) -> Vec<String> {
+		self.search.read_with(self.cx, |search, _| {
+			search.rows.iter().filter_map(Row::key).collect()
+		})
+	}
+}
+
+fn files(paths: impl IntoIterator<Item = String>) -> Arc<[ProjectFile]> {
+	let file = |path: String| ProjectFile {
+		path: path.into(),
+		size: None,
+	};
+	paths.into_iter().map(file).collect()
+}
+
+#[gpui::test]
+fn the_project_in_sight_goes_before_the_others(cx: &mut TestAppContext) {
+	let mut desk = open(cx);
+	desk.cx.simulate_input("print");
+	assert_eq!(desk.shown(), ["task:2", "task:1"]);
+	desk.cx.simulate_keystrokes("down enter");
+	desk.state.read_with(desk.cx, |state, _| {
+		assert_eq!(state.screen, Screen::Task(TaskId(1)));
+		assert_eq!(state.layer, None);
+	});
+}
+
+#[gpui::test]
+fn what_arrives_later_leaves_the_person_where_they_were(cx: &mut TestAppContext) {
+	let mut desk = open(cx);
+	desk.cx.simulate_input("print");
+	desk.cx.simulate_keystrokes("down");
+	let paths = (0..40).map(|index| format!("src/print_{index}.rs"));
+	desk.hear(Reached::Files(Beside::Project(ProjectId(2)), files(paths)));
+	let shown = desk.shown();
+	assert_eq!(&shown[..2], ["task:2", "task:1"]);
+	assert_eq!(shown.len(), 2 + FEW, "there is a row for the rest");
+	desk.search.read_with(desk.cx, |search, _| {
+		assert_eq!(
+			search.chosen_row().and_then(Row::key).as_deref(),
+			Some("task:1")
+		);
+	});
+	// The row for the rest opens them all, in the same place.
+	desk.cx.simulate_keystrokes("down down down down enter");
+	assert_eq!(desk.shown().len(), 2 + 40);
+}
+
+#[gpui::test]
+fn what_is_not_found_can_be_a_task(cx: &mut TestAppContext) {
+	let mut desk = open(cx);
+	desk.cx.simulate_input("invoices");
+	assert!(desk.shown().is_empty());
+	desk.search.read_with(desk.cx, |search, _| {
+		assert!(matches!(
+			search.rows[..],
+			[Row::Nothing, Row::NewTask(ProjectId(2))]
+		));
+	});
+	desk.cx.simulate_keystrokes("enter");
+	desk.state
+		.read_with(desk.cx, |state, _| assert_eq!(state.layer, None));
+}

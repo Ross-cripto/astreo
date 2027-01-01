@@ -15,6 +15,9 @@ use gpui::{
 	Stateful, Subscription, Window, div, prelude::*, px, white,
 };
 
+#[cfg(test)]
+mod tests;
+
 use self::orders::{Act, Order, orders};
 use crate::{
 	AppState, Changed, ProjectPage, Screen, SettingsPage,
