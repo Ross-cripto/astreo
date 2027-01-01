@@ -50,7 +50,7 @@ fn task() -> Vec<Board> {
 			..board("Claro", |_, _, _| {})
 		},
 		board("Cerrado", |workspace, _, cx| {
-			let screen = workspace.read(cx).task(sample::PDF).cloned();
+			let screen = workspace.read(cx).task(sample::PDF);
 			if let Some(screen) = screen {
 				screen.update(cx, |screen, cx| screen.set_panel_open(false, cx));
 			}

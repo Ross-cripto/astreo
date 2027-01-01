@@ -6,6 +6,7 @@
 use gpui::{App, Global};
 
 pub mod common;
+pub mod failure;
 pub mod sidebar;
 pub mod task;
 
@@ -18,17 +19,30 @@ pub enum Language {
 
 impl Global for Language {}
 
-/// Takes the language of the system.
-pub fn init(cx: &mut App) {
-	let spanish = sys_locale::get_locale().is_some_and(|locale| locale.starts_with("es"));
-	set_language(
+impl Language {
+	fn of_the_system() -> Self {
+		let spanish = sys_locale::get_locale().is_some_and(|locale| locale.starts_with("es"));
 		if spanish {
-			Language::Spanish
+			Self::Spanish
 		} else {
-			Language::English
-		},
-		cx,
-	);
+			Self::English
+		}
+	}
+}
+
+impl From<astreo_engine::Language> for Language {
+	fn from(chosen: astreo_engine::Language) -> Self {
+		match chosen {
+			astreo_engine::Language::System => Self::of_the_system(),
+			astreo_engine::Language::Es => Self::Spanish,
+			astreo_engine::Language::En => Self::English,
+		}
+	}
+}
+
+/// Takes the language of the system, until the settings say another.
+pub fn init(cx: &mut App) {
+	set_language(Language::of_the_system(), cx);
 }
 
 pub fn set_language(language: Language, cx: &mut App) {

@@ -1,30 +1,39 @@
-//! The window: the sidebar and the screen the person is in.
+//! The window: the column at the left, the screen the person is in and what goes over it.
 
 use std::collections::HashMap;
 
-use astreo_engine::TaskId;
+use astreo_engine::{Command, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
 	AnyView, App, Bounds, Context, Entity, FocusHandle, Render, StyleRefinement, Subscription,
-	TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, div, point,
+	TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black, div, point,
 	prelude::*, px, size,
 };
 
 use crate::{
 	AppState, Changed, Screen,
-	actions::{ToggleSidebar, UndoClose},
-	screens::{empty::EmptyScreen, task::TaskScreen},
+	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
+	screens::{self, bots::sidebar::BotsSidebar, task::TaskScreen},
 	sidebar::Sidebar,
+	state::{Layer, SettingsPage, Side},
+	text,
 };
 
 pub struct Workspace {
 	state: Entity<AppState>,
 	sidebar: Entity<Sidebar>,
-	empty: Entity<EmptyScreen>,
-	/// Every task opened since the app started, so each keeps its place and what was being written.
-	tasks: HashMap<TaskId, Entity<TaskScreen>>,
+	bots_sidebar: Entity<BotsSidebar>,
+	/// Every screen opened since the app started, so each keeps its place and what was being written.
+	screens: HashMap<Screen, AnyView>,
+	layer: Option<OpenLayer>,
 	focus: FocusHandle,
-	_subscriptions: [Subscription; 2],
+	_subscriptions: [Subscription; 3],
+}
+
+struct OpenLayer {
+	view: AnyView,
+	/// Where the keyboard goes back to when the layer closes.
+	before: Option<FocusHandle>,
 }
 
 impl Workspace {
@@ -35,12 +44,20 @@ impl Workspace {
 					this.prepare_screen(window, cx);
 					cx.notify();
 				}
+				Changed::Layer => this.change_layer(window, cx),
 				Changed::Layout => cx.notify(),
 				Changed::World => this.forget_closed(cx),
+				Changed::Settings => this.follow_settings(window, cx),
 				_ => {}
 			}),
 			cx.observe_window_appearance(window, |_, window, cx| {
 				astreo_ui::system_appearance_changed(window, cx);
+			}),
+			// A folder may have been moved or deleted while the person was in another app.
+			cx.observe_window_activation(window, |this, window, cx| {
+				if window.is_window_active() {
+					this.state.read(cx).send(Command::CheckFolders);
+				}
 			}),
 		];
 		astreo_ui::system_appearance_changed(window, cx);
@@ -48,8 +65,9 @@ impl Workspace {
 		focus.focus(window, cx);
 		let mut this = Self {
 			sidebar: cx.new(|cx| Sidebar::new(state.clone(), cx)),
-			empty: cx.new(|_| EmptyScreen::new(state.clone())),
-			tasks: HashMap::new(),
+			bots_sidebar: cx.new(|cx| BotsSidebar::new(state.clone(), cx)),
+			screens: HashMap::new(),
+			layer: None,
 			state,
 			focus,
 			_subscriptions: subscriptions,
@@ -66,35 +84,79 @@ impl Workspace {
 		&self.sidebar
 	}
 
-	pub fn task(&self, task: TaskId) -> Option<&Entity<TaskScreen>> {
-		self.tasks.get(&task)
+	/// The view of a screen that is or was open.
+	pub fn screen<V: 'static>(&self, screen: Screen) -> Option<Entity<V>> {
+		self.screens.get(&screen)?.clone().downcast().ok()
+	}
+
+	pub fn task(&self, task: TaskId) -> Option<Entity<TaskScreen>> {
+		self.screen(Screen::Task(task))
+	}
+
+	/// The view of what is over the screen.
+	pub fn layer<V: 'static>(&self) -> Option<Entity<V>> {
+		self.layer.as_ref()?.view.clone().downcast().ok()
 	}
 
 	fn prepare_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if let Screen::Task(task) = self.state.read(cx).screen {
-			let state = &self.state;
-			self.tasks
-				.entry(task)
-				.or_insert_with(|| cx.new(|cx| TaskScreen::new(task, state.clone(), window, cx)));
+		let screen = self.state.read(cx).screen;
+		if !self.screens.contains_key(&screen) {
+			let view = screens::build(screen, &self.state, window, cx);
+			self.screens.insert(screen, view);
 		}
+	}
+
+	fn change_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let before = match self.layer.take() {
+			Some(layer) => layer.before,
+			None => window.focused(cx),
+		};
+		match self.state.read(cx).layer {
+			Some(layer) => {
+				let (view, focus) = screens::build_layer(layer, &self.state, window, cx);
+				focus.focus(window, cx);
+				self.layer = Some(OpenLayer { view, before });
+			}
+			None => before.unwrap_or(self.focus.clone()).focus(window, cx),
+		}
+		cx.notify();
+	}
+
+	fn follow_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let settings = self.state.read(cx).settings.clone();
+		let appearance = match settings.appearance {
+			astreo_engine::Appearance::System => astreo_ui::Appearance::System,
+			astreo_engine::Appearance::Dark => astreo_ui::Appearance::Dark,
+			astreo_engine::Appearance::Light => astreo_ui::Appearance::Light,
+		};
+		astreo_ui::set_appearance(appearance, window, cx);
+		text::set_language(settings.language.into(), cx);
 	}
 
 	fn forget_closed(&mut self, cx: &mut Context<Self>) {
 		let state = self.state.read(cx);
 		// A closed task can still come back, with what was being written in it.
-		let closed = state.closed.as_ref().map(|task| task.id);
-		self.tasks
-			.retain(|id, _| state.world.task(*id).is_some() || closed == Some(*id));
+		let closed = state.closed.as_ref().map(|task| Screen::Task(task.id));
+		self.screens
+			.retain(|screen, _| state.exists(*screen) || closed == Some(*screen));
 	}
 
-	fn screen(&self, cx: &App) -> AnyView {
-		match self.state.read(cx).screen {
-			Screen::Empty => self.empty.clone().into(),
-			Screen::Task(task) => match self.tasks.get(&task) {
-				Some(screen) => screen.clone().into(),
-				None => self.empty.clone().into(),
-			},
-		}
+	fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
+		self.state.update(cx, |state, cx| {
+			state.show_layer(None, cx);
+			state.show_side(Side::Projects, cx);
+			state.open(screen, cx);
+		});
+	}
+
+	/// The same key that opens something over the screen closes it.
+	fn toggle_layer(&mut self, layer: Layer, cx: &mut Context<Self>) {
+		self.state.update(cx, |state, cx| {
+			let same = state.layer.is_some_and(|open| {
+				std::mem::discriminant(&open) == std::mem::discriminant(&layer)
+			});
+			state.show_layer((!same).then_some(layer), cx);
+		});
 	}
 }
 
@@ -102,16 +164,50 @@ impl Render for Workspace {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
 		let fill = StyleRefinement::default().size_full();
-		let sidebar = self.state.read(cx).sidebar_open.then(|| {
+		let state = self.state.read(cx);
+		let screen = self.screens.get(&state.screen).cloned();
+		let sidebar: AnyView = match state.side {
+			Side::Projects => self.sidebar.clone().into(),
+			Side::Bots => self.bots_sidebar.clone().into(),
+		};
+		let sidebar = (state.sidebar_open && state.screen != Screen::Welcome).then(|| {
 			div()
 				.flex_none()
 				.w(px(256.))
 				.h_full()
-				.child(self.sidebar.clone().cached(fill.clone()))
+				.child(sidebar.cached(fill.clone()))
+		});
+		let layer = self.layer.as_ref().map(|layer| {
+			div()
+				.id("layer")
+				.key_context(LAYER)
+				.absolute()
+				.inset_0()
+				.flex()
+				.items_center()
+				.justify_center()
+				.bg(black().opacity(0.55))
+				.occlude()
+				.on_click(cx.listener(|this, _, _, cx| {
+					this.state
+						.update(cx, |state, cx| state.show_layer(None, cx));
+				}))
+				.on_action(cx.listener(|this, _: &CloseLayer, _, cx| {
+					this.state
+						.update(cx, |state, cx| state.show_layer(None, cx));
+				}))
+				.child(
+					// A click inside is for what is there, and not to leave.
+					div()
+						.id("layer-content")
+						.on_click(|_, _, cx| cx.stop_propagation())
+						.child(layer.view.clone()),
+				)
 		});
 		div()
 			.id("workspace")
 			.track_focus(&self.focus)
+			.relative()
 			.size_full()
 			.flex()
 			.bg(theme.page)
@@ -124,14 +220,22 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &UndoClose, _, cx| {
 				this.state.update(cx, |state, cx| state.undo_close(cx));
 			}))
+			.on_action(cx.listener(|this, _: &NewTask, _, cx| this.open(Screen::Home, cx)))
+			.on_action(cx.listener(|this, _: &Search, _, cx| {
+				this.toggle_layer(Layer::Search, cx);
+			}))
+			.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+				this.toggle_layer(Layer::Settings(SettingsPage::default()), cx);
+			}))
 			.children(sidebar)
 			.child(
 				div()
 					.flex_1()
 					.min_w_0()
 					.h_full()
-					.child(self.screen(cx).cached(fill)),
+					.children(screen.map(|screen| screen.cached(fill))),
 			)
+			.children(layer)
 	}
 }
 

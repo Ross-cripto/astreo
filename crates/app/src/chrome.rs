@@ -1,8 +1,8 @@
 //! What belongs to the window more than to a screen: its buttons and the bar on top.
 
-use astreo_ui::{ActiveTheme, IconName, dot, icon_button};
+use astreo_ui::{ActiveTheme, IconName, dot, icon_button, pane};
 use gpui::{
-	AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
+	AnyElement, App, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
 	RenderOnce, SharedString, StatefulInteractiveElement, Window, div, prelude::*, px,
 };
 use smallvec::SmallVec;
@@ -150,6 +150,28 @@ impl RenderOnce for TopBar {
 					.children(self.actions),
 			)
 	}
+}
+
+/// The row of panes under the bar of a screen, with the margins of the window.
+pub fn panes() -> Div {
+	div()
+		.flex_1()
+		.min_h_0()
+		.flex()
+		.gap(px(6.))
+		.pl(px(2.))
+		.pr(px(6.))
+		.pb(px(6.))
+}
+
+/// The bar and an empty pane.
+pub fn blank_screen(state: &Entity<AppState>, cx: &App) -> Div {
+	div()
+		.size_full()
+		.flex()
+		.flex_col()
+		.child(top_bar(state))
+		.child(panes().child(pane(false, cx).flex_1()))
 }
 
 /// A key with the one each system uses for commands: «⌘N» or «Ctrl+N».

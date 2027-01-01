@@ -5,6 +5,10 @@ use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
 actions!(
 	astreo,
 	[
+		NewTask,
+		Search,
+		OpenSettings,
+		CloseLayer,
 		ToggleSidebar,
 		TogglePanel,
 		NextFile,
@@ -17,9 +21,15 @@ actions!(
 
 /// Where the keys of the changed files work, so they don't get in the way of writing.
 pub const CHANGES: &str = "Changes";
+/// What is over the screen.
+pub const LAYER: &str = "Layer";
 
 pub fn init(cx: &mut App) {
 	cx.bind_keys([
+		key("secondary-n", NewTask, None, cx),
+		key("secondary-k", Search, None, cx),
+		key("secondary-,", OpenSettings, None, cx),
+		key("escape", CloseLayer, Some(LAYER), cx),
 		key("secondary-b", ToggleSidebar, None, cx),
 		key("secondary-alt-b", TogglePanel, None, cx),
 		key("secondary-q", Quit, None, cx),

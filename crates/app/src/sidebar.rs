@@ -14,9 +14,11 @@ use gpui::{
 
 use crate::{
 	AppState, Changed, Screen,
+	actions::{NewTask, OpenSettings, Search},
 	chrome::{key_name, title_bar, window_buttons},
 	look,
-	text::{common, sidebar as text},
+	state::{ProjectPage, Side},
+	text::{common, failure, sidebar as text},
 };
 
 /// Which tasks and bots show.
@@ -56,7 +58,7 @@ pub struct Sidebar {
 impl Sidebar {
 	pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
 		let subscription = cx.subscribe(&state, |_, _, event, cx| match event {
-			Changed::World | Changed::Screen | Changed::Time => cx.notify(),
+			Changed::World | Changed::Screen | Changed::Time | Changed::Failure => cx.notify(),
 			_ => {}
 		});
 		Self {
@@ -120,7 +122,8 @@ impl Sidebar {
 					.hover(|style| style.bg(theme.fill_3))
 					.child(icon(IconName::Plus))
 					.child(text::new_task(cx))
-					.child(kbd(key_name("N"), cx).ml_auto()),
+					.child(kbd(key_name("N"), cx).ml_auto())
+					.on_click(|_, window, cx| window.dispatch_action(Box::new(NewTask), cx)),
 			)
 			.child(
 				icon_button("search", IconName::Search, text::search(cx))
@@ -128,7 +131,8 @@ impl Sidebar {
 					.radius(8.)
 					.background(theme.fill_2)
 					.key(key_name("K"))
-					.hint(HintSide::Below, HintAlign::Right),
+					.hint(HintSide::Below, HintAlign::Right)
+					.on_click(|_, window, cx| window.dispatch_action(Box::new(Search), cx)),
 			)
 	}
 
@@ -202,11 +206,97 @@ impl Sidebar {
 				.gap(px(1.))
 				.mt(px(2.))
 				.child(label)
-				.children(pinned.into_iter().map(|bot| bot_row(bot, now, cx)))
+				.children(pinned.into_iter().map(|bot| self.bot_row(bot, now, cx)))
 				.when(all && !others.is_empty(), |bots| {
-					bots.child(other_bots(&others, cx))
+					bots.child(
+						other_bots(&others, cx).on_click(cx.listener(|this, _, _, cx| {
+							this.state.update(cx, |state, cx| {
+								state.show_side(Side::Bots, cx);
+								state.open(Screen::Today, cx);
+							});
+						})),
+					)
 				}),
 		)
+	}
+
+	fn bot_row(
+		&self,
+		bot: &Arc<Bot>,
+		now: std::time::SystemTime,
+		cx: &mut Context<Self>,
+	) -> Stateful<Div> {
+		let id = bot.id;
+		let open = self.state.read(cx).screen == Screen::Bot(id);
+		let theme = cx.theme();
+		let news = bot.state == BotState::News;
+		let said = match bot.state {
+			BotState::Waiting => theme.warn_ink,
+			BotState::News => theme.text_2,
+			_ => theme.text_3,
+		};
+		let last = div()
+			.min_w_0()
+			.truncate()
+			.text_color(said)
+			.child(bot.last.clone());
+		div()
+			.id(("bot-row", bot.id.0 as u64))
+			.role(Role::Button)
+			.aria_label(bot.name.clone())
+			.tab_index(0)
+			.flex()
+			.items_center()
+			.gap(px(6.))
+			.pt(px(4.))
+			.pb(px(5.))
+			.pl(px(4.))
+			.pr(px(8.))
+			.rounded(px(7.))
+			.when(open, |row| row.bg(theme.fill_3))
+			.when(!open, |row| row.hover(|style| style.bg(theme.fill_2)))
+			.on_click(cx.listener(move |this, _, _, cx| {
+				this.state
+					.update(cx, |state, cx| state.open(Screen::Bot(id), cx));
+			}))
+			.child(look::bot(bot, 24., open))
+			.child(
+				div()
+					.flex_1()
+					.min_w_0()
+					.child(
+						div()
+							.flex()
+							.gap(px(8.))
+							.child(
+								div()
+									.flex_1()
+									.min_w_0()
+									.truncate()
+									.weight(if news { 600. } else { 500. })
+									.when(bot.state == BotState::Paused, |name| {
+										name.text_color(theme.text_3)
+									})
+									.child(bot.name.clone()),
+							)
+							.child(time(common::ago(bot.changed_at, now, cx), cx)),
+					)
+					.child(
+						div()
+							.flex()
+							.justify_between()
+							.mt(px(1.))
+							.text_size(px(12.))
+							.child(if bot.state == BotState::Working {
+								sheen(last).into_any_element()
+							} else {
+								last.into_any_element()
+							})
+							.when(news, |line| {
+								line.child(dot(theme.accent, 7.).self_center().ml(px(8.)))
+							}),
+					),
+			)
 	}
 
 	fn project(&self, project: &Arc<Project>, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -225,6 +315,7 @@ impl Sidebar {
 		let id = project.id;
 		let folded = tasks.is_empty() || self.folded.contains(&id);
 		let has_open = tasks.iter().any(|task| open == Screen::Task(task.id));
+		let selected = matches!(open, Screen::Project(project, _) if project == id);
 		let chevron = if folded {
 			IconName::ChevronRight
 		} else {
@@ -242,7 +333,7 @@ impl Sidebar {
 				.child(text::boxed(cx))
 		});
 		let add = div()
-			.when(!has_open, |add| {
+			.when(!has_open && !selected, |add| {
 				add.opacity(0.)
 					.group_hover("project", |style| style.opacity(1.))
 			})
@@ -263,6 +354,8 @@ impl Sidebar {
 			.pl(px(6.))
 			.pr(px(3.))
 			.rounded(px(7.))
+			.when(selected, |head| head.bg(theme.fill_3))
+			.when(!selected, |head| head.hover(|style| style.bg(theme.fill_2)))
 			.child(
 				div()
 					.id(("project", id.0 as u64))
@@ -279,13 +372,23 @@ impl Sidebar {
 					.weight(600.)
 					.child(tile(look::tile(project.look), 20.))
 					.child(div().min_w_0().truncate().child(project.name.clone()))
-					.child(
-						div()
-							.ml(px(-3.))
-							.child(icon(chevron).size(12.).color(theme.text_3)),
-					)
+					.when(!project.tasks.is_empty(), |name| {
+						name.child(
+							div()
+								.id(("fold", id.0 as u64))
+								.ml(px(-3.))
+								.child(icon(chevron).size(12.).color(theme.text_3))
+								.on_click(cx.listener(move |this, _, _, cx| {
+									cx.stop_propagation();
+									this.toggle_fold(id, cx);
+								})),
+						)
+					})
 					.children(boxed)
-					.on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(id, cx))),
+					.on_click(cx.listener(move |this, _, _, cx| {
+						let page = Screen::Project(id, ProjectPage::default());
+						this.state.update(cx, |state, cx| state.open(page, cx));
+					})),
 			)
 			.child(add);
 		let rows = (!folded).then(|| {
@@ -470,6 +573,49 @@ impl Sidebar {
 		)
 	}
 
+	fn failed_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+		let theme = cx.theme();
+		let (what, detail) = failure::say(self.state.read(cx).failure.as_ref()?, cx);
+		Some(
+			div()
+				.id("failed")
+				.role(Role::Alert)
+				.flex_none()
+				.flex()
+				.items_center()
+				.gap(px(9.))
+				.mt(px(6.))
+				.mb(px(2.))
+				.py(px(8.))
+				.pl(px(9.))
+				.pr(px(4.))
+				.rounded(px(8.))
+				.bg(theme.warn_soft)
+				.child(icon(IconName::Warning).color(theme.warn_ink))
+				.child(
+					div()
+						.flex_1()
+						.min_w_0()
+						.child(what)
+						.children(detail.map(|detail| {
+							div()
+								.mt(px(1.))
+								.text_size(px(12.))
+								.text_color(theme.text_2)
+								.child(detail)
+						})),
+				)
+				.child(
+					icon_button("forget-failure", IconName::Close, failure::close(cx))
+						.size(24., 12.)
+						.hint(HintSide::Above, HintAlign::Right)
+						.on_click(cx.listener(|this, _, _, cx| {
+							this.state.update(cx, |state, cx| state.forget_failure(cx));
+						})),
+				),
+		)
+	}
+
 	fn settings_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
 		div()
@@ -495,7 +641,8 @@ impl Sidebar {
 					.hover(|style| style.bg(theme.fill_1).text_color(theme.text_1))
 					.child(icon(IconName::Settings).color(theme.text_3))
 					.child(text::settings(cx))
-					.child(kbd(key_name(","), cx).ml_auto()),
+					.child(kbd(key_name(","), cx).ml_auto())
+					.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
 			)
 	}
 }
@@ -519,12 +666,19 @@ impl Render for Sidebar {
 			.child(
 				icon_button("board", IconName::Board, text::board(cx))
 					.size(22., 13.)
-					.hint(HintSide::Below, HintAlign::Right),
+					.hint(HintSide::Below, HintAlign::Right)
+					.on_click(cx.listener(|this, _, _, cx| {
+						this.state
+							.update(cx, |state, cx| state.open(Screen::Board, cx));
+					})),
 			)
 			.child(
 				icon_button("add-project", IconName::Plus, text::add_project(cx))
 					.size(22., 13.)
-					.hint(HintSide::Below, HintAlign::Right),
+					.hint(HintSide::Below, HintAlign::Right)
+					.on_click(cx.listener(|this, _, _, cx| {
+						this.state.update(cx, |state, cx| state.choose_project(cx));
+					})),
 			);
 		div()
 			.size_full()
@@ -553,6 +707,7 @@ impl Render for Sidebar {
 							.children(others)
 					}),
 			)
+			.children(self.failed_notice(cx))
 			.children(self.closed_notice(cx))
 			.child(self.settings_row(cx))
 	}
@@ -588,73 +743,6 @@ fn time(text: String, cx: &App) -> Div {
 		.text_size(px(12.))
 		.text_color(cx.theme().text_3)
 		.child(text)
-}
-
-fn bot_row(bot: &Arc<Bot>, now: std::time::SystemTime, cx: &App) -> Stateful<Div> {
-	let theme = cx.theme();
-	let news = bot.state == BotState::News;
-	let said = match bot.state {
-		BotState::Waiting => theme.warn_ink,
-		BotState::News => theme.text_2,
-		_ => theme.text_3,
-	};
-	let last = div()
-		.min_w_0()
-		.truncate()
-		.text_color(said)
-		.child(bot.last.clone());
-	div()
-		.id(("bot-row", bot.id.0 as u64))
-		.role(Role::Button)
-		.aria_label(bot.name.clone())
-		.tab_index(0)
-		.flex()
-		.items_center()
-		.gap(px(6.))
-		.pt(px(4.))
-		.pb(px(5.))
-		.pl(px(4.))
-		.pr(px(8.))
-		.rounded(px(7.))
-		.hover(|style| style.bg(theme.fill_2))
-		.child(look::bot(bot, 24., false))
-		.child(
-			div()
-				.flex_1()
-				.min_w_0()
-				.child(
-					div()
-						.flex()
-						.gap(px(8.))
-						.child(
-							div()
-								.flex_1()
-								.min_w_0()
-								.truncate()
-								.weight(if news { 600. } else { 500. })
-								.when(bot.state == BotState::Paused, |name| {
-									name.text_color(theme.text_3)
-								})
-								.child(bot.name.clone()),
-						)
-						.child(time(common::ago(bot.changed_at, now, cx), cx)),
-				)
-				.child(
-					div()
-						.flex()
-						.justify_between()
-						.mt(px(1.))
-						.text_size(px(12.))
-						.child(if bot.state == BotState::Working {
-							sheen(last).into_any_element()
-						} else {
-							last.into_any_element()
-						})
-						.when(news, |line| {
-							line.child(dot(theme.accent, 7.).self_center().ml(px(8.)))
-						}),
-				),
-		)
 }
 
 /// The way in to the bots that have no row of their own, with their faces.

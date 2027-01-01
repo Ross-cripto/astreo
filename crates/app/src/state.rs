@@ -6,8 +6,11 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use astreo_engine::{Changes, Command, Conversation, Engine, Task, TaskId, Update, World};
-use gpui::{Context, EventEmitter, TaskExt};
+use astreo_engine::{
+	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Settings, Task, TaskId,
+	Update, World,
+};
+use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
 /// The one place the views read from. A view subscribes to it and redraws only for the
 /// [`Changed`] that touches what it shows.
@@ -16,8 +19,14 @@ pub struct AppState {
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	pub settings: Arc<Settings>,
 	pub screen: Screen,
+	/// What is over the screen, which waits dimmed.
+	pub layer: Option<Layer>,
 	pub sidebar_open: bool,
+	pub side: Side,
+	/// The last thing that did not work, until the person closes it.
+	pub failure: Option<Failure>,
 	/// The task just closed, while it can be brought back.
 	pub closed: Option<Arc<Task>>,
 	/// What the times on screen count from. It moves on its own.
@@ -25,12 +34,75 @@ pub struct AppState {
 }
 
 /// What the main area shows. A new screen is a variant here, a file in `screens` and its arm in
-/// [`Workspace`](crate::Workspace).
+/// [`screens::build`](crate::screens::build).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Screen {
+	/// Where a task starts.
 	#[default]
-	Empty,
+	Home,
 	Task(TaskId),
+	/// Several tasks side by side.
+	Tasks,
+	/// Every task of every project.
+	Board,
+	Project(ProjectId, ProjectPage),
+	Today,
+	Agents,
+	Market(MarketPage),
+	Bot(BotId),
+	/// Every picture that can go behind the window.
+	Backgrounds,
+	/// The first time, which takes the whole window.
+	Welcome,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ProjectPage {
+	#[default]
+	Summary,
+	Tasks,
+	Code,
+	Harness,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MarketPage {
+	#[default]
+	Front,
+	/// The agents this person already had in their computers.
+	Yours,
+}
+
+/// What can be over the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layer {
+	Search,
+	Settings(SettingsPage),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SettingsPage {
+	#[default]
+	General,
+	Look,
+	Notices,
+	Keys,
+	Usage,
+	Harness,
+	Permissions,
+	Limits,
+	Memory,
+	Secrets,
+	Computer,
+	Devices,
+}
+
+/// What the column at the left lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+	#[default]
+	Projects,
+	Bots,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,9 +110,14 @@ pub enum Changed {
 	World,
 	Conversation(TaskId),
 	Changes(TaskId),
+	Settings,
 	/// The person went somewhere else.
 	Screen,
-	/// The sidebar was shown or hidden.
+	/// Something was put over the screen, or taken away.
+	Layer,
+	/// Something did not work, or the person has read it.
+	Failure,
+	/// The sidebar was shown or hidden, or lists something else.
 	Layout,
 	/// The times on screen are old.
 	Time,
@@ -68,8 +145,12 @@ impl AppState {
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
+			settings: Arc::default(),
 			screen: Screen::default(),
+			layer: None,
 			sidebar_open: true,
+			side: Side::default(),
+			failure: None,
 			closed: None,
 			now: SystemTime::now(),
 		}
@@ -79,10 +160,8 @@ impl AppState {
 		match update {
 			Update::World(world) => {
 				self.world = world;
-				if let Screen::Task(task) = self.screen
-					&& self.world.task(task).is_none()
-				{
-					self.open(Screen::Empty, cx);
+				if !self.exists(self.screen) {
+					self.open(Screen::Home, cx);
 				}
 				cx.emit(Changed::World);
 			}
@@ -94,6 +173,24 @@ impl AppState {
 				self.changes.insert(task, changes);
 				cx.emit(Changed::Changes(task));
 			}
+			Update::Settings(settings) => {
+				self.settings = settings;
+				cx.emit(Changed::Settings);
+			}
+			Update::Failed(failure) => {
+				self.failure = Some(failure);
+				cx.emit(Changed::Failure);
+			}
+		}
+	}
+
+	/// Whether what a screen is about is still there.
+	pub(crate) fn exists(&self, screen: Screen) -> bool {
+		match screen {
+			Screen::Task(task) => self.world.task(task).is_some(),
+			Screen::Project(project, _) => self.world.project(project).is_some(),
+			Screen::Bot(bot) => self.world.bots.iter().any(|known| known.id == bot),
+			_ => true,
 		}
 	}
 
@@ -118,6 +215,53 @@ impl AppState {
 		}
 		self.screen = screen;
 		cx.emit(Changed::Screen);
+	}
+
+	/// Puts something over the screen, or takes away what there is.
+	pub fn show_layer(&mut self, layer: Option<Layer>, cx: &mut Context<Self>) {
+		if self.layer != layer {
+			self.layer = layer;
+			cx.emit(Changed::Layer);
+		}
+	}
+
+	pub fn show_side(&mut self, side: Side, cx: &mut Context<Self>) {
+		if self.side != side {
+			self.side = side;
+			cx.emit(Changed::Layout);
+		}
+	}
+
+	/// Lets the person choose a folder of their computer to work in.
+	pub fn choose_project(&self, cx: &mut Context<Self>) {
+		let chosen = cx.prompt_for_paths(PathPromptOptions {
+			files: false,
+			directories: true,
+			multiple: false,
+			prompt: None,
+		});
+		cx.spawn(async move |state, cx| {
+			let Ok(Ok(Some(paths))) = chosen.await else {
+				return Ok(());
+			};
+			state.update(cx, |state, _| {
+				for path in paths {
+					state.send(Command::AddProject { path });
+				}
+			})
+		})
+		.detach_and_log_err(cx);
+	}
+
+	pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
+		let mut settings = (*self.settings).clone();
+		change(&mut settings);
+		self.send(Command::SetSettings(settings));
+	}
+
+	pub fn forget_failure(&mut self, cx: &mut Context<Self>) {
+		self.failure = None;
+		cx.emit(Changed::Failure);
 	}
 
 	pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {

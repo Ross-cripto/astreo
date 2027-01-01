@@ -12,7 +12,13 @@ use gpui::{
 	App, Context, Div, Entity, Render, StyleRefinement, Subscription, Window, div, prelude::*, px,
 };
 
-use crate::{AppState, Changed, actions::TogglePanel, chrome::top_bar, look, text::task as text};
+use crate::{
+	AppState, Changed,
+	actions::TogglePanel,
+	chrome::{panes, top_bar},
+	look,
+	text::task as text,
+};
 
 use chat::Chat;
 use panel::{Panel, PanelEvent};
@@ -154,14 +160,7 @@ impl Render for TaskScreen {
 			}))
 			.children(self.bar(cx))
 			.child(
-				div()
-					.flex_1()
-					.min_h_0()
-					.flex()
-					.gap(px(6.))
-					.pl(px(2.))
-					.pr(px(6.))
-					.pb(px(6.))
+				panes()
 					.when(!expanded, |row| {
 						row.child(side(1.).child(self.chat.clone().cached(fill.clone())))
 					})

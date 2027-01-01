@@ -29,12 +29,11 @@ pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
-pub use text::{MONO, Piece, Rich, SANS, TextExt, piece, rich};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,
 	TermSelection, TerminalInput, TerminalPicture, TerminalView,
 };
-pub use text::{MONO, SANS, TextExt, rich};
+pub use text::{MONO, Piece, Rich, SANS, TextExt, piece, rich};
 pub use theme::{ActiveTheme, Appearance, Theme, set_appearance, system_appearance_changed};
 
 use gpui::App;

@@ -4,6 +4,7 @@
 //! listens for its part and draws it. See `CLAUDE.md` for how to add a screen.
 
 mod actions;
+mod blocked;
 #[cfg(feature = "sample")]
 pub mod boards;
 mod chrome;
@@ -14,21 +15,25 @@ mod state;
 mod text;
 mod workspace;
 
-use astreo_engine::{Data, Engine, Update};
+use astreo_engine::{Engine, StoreError, Update};
 use astreo_ui::Assets;
-use gpui::{App, AppContext, Entity, WindowHandle};
+use async_channel::Receiver;
+use gpui::{App, AppContext, Entity};
 
-pub use state::{AppState, Changed, Screen};
+pub use state::{AppState, Changed, Layer, MarketPage, ProjectPage, Screen, SettingsPage, Side};
 pub use workspace::Workspace;
+
+/// The engine and what it tells.
+pub type Started = (Engine, Receiver<Update>);
 
 pub fn run() {
 	gpui_platform::application()
 		.with_assets(Assets)
 		.run(|cx: &mut App| {
 			prepare(cx);
-			let state = start(data(), cx);
+			let options = workspace::window_options(cx);
 			cx.spawn(async move |cx| {
-				open_window(state, cx)
+				blocked::open_window(open_engine(), options, cx)
 					.await
 					.expect("the system can open a window");
 				cx.update(|cx| cx.activate(true));
@@ -37,12 +42,16 @@ pub fn run() {
 		});
 }
 
-fn data() -> Data {
+fn open_engine() -> Result<Started, StoreError> {
 	#[cfg(feature = "sample")]
 	if std::env::args().any(|argument| argument == "--sample") {
-		return astreo_engine::sample::data(std::time::SystemTime::now());
+		let data = astreo_engine::sample::data(std::time::SystemTime::now());
+		return Ok(Engine::start(data));
 	}
-	Data::default()
+	let path = astreo_engine::default_database().ok_or(StoreError::Other {
+		detail: "HOME".into(),
+	})?;
+	Engine::open(&path)
 }
 
 /// The drawings are in Spanish, whatever the language of the computer.
@@ -58,9 +67,8 @@ pub fn prepare(cx: &mut App) {
 	actions::init(cx);
 }
 
-/// Starts the engine and keeps what it tells in the state every view reads.
-pub fn start(data: Data, cx: &mut App) -> Entity<AppState> {
-	let (engine, updates) = Engine::start(data);
+/// Keeps what the engine tells in the state every view reads.
+pub fn start((engine, updates): Started, cx: &mut App) -> Entity<AppState> {
 	let state = cx.new(|cx| AppState::new(engine, cx));
 	let weak = state.downgrade();
 	cx.spawn(async move |cx| {
@@ -79,15 +87,4 @@ pub fn start(data: Data, cx: &mut App) -> Entity<AppState> {
 	})
 	.detach();
 	state
-}
-
-async fn open_window(
-	state: Entity<AppState>,
-	cx: &mut gpui::AsyncApp,
-) -> gpui::Result<WindowHandle<Workspace>> {
-	let options = cx.update(|cx| workspace::window_options(cx));
-	cx.open_window(options, |window, cx| {
-		cx.new(|cx| Workspace::new(state, window, cx))
-	})
-	.await
 }

@@ -1,0 +1,105 @@
+//! What shows when the data can't be opened. Working without it would lose what the person does.
+
+use astreo_engine::StoreError;
+use astreo_ui::{ActiveTheme, ButtonKind, TextExt, button};
+use gpui::{AsyncApp, Context, Render, Role, Window, WindowOptions, div, prelude::*, px};
+
+use crate::{Started, Workspace, chrome::title_bar, open_engine, start, text::failure as text};
+
+struct Blocked {
+	error: StoreError,
+}
+
+pub async fn open_window(
+	engine: Result<Started, StoreError>,
+	options: WindowOptions,
+	cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+	match engine {
+		Ok(engine) => {
+			let state = cx.update(|cx| start(engine, cx));
+			cx.open_window(options, |window, cx| {
+				cx.new(|cx| Workspace::new(state, window, cx))
+			})
+			.await?;
+		}
+		Err(error) => {
+			cx.open_window(options, |window, cx| {
+				astreo_ui::system_appearance_changed(window, cx);
+				cx.new(|_| Blocked { error })
+			})
+			.await?;
+		}
+	}
+	Ok(())
+}
+
+impl Blocked {
+	fn try_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		match open_engine() {
+			Ok(engine) => {
+				let state = start(engine, cx);
+				window.replace_root(cx, |window, cx| Workspace::new(state, window, cx));
+			}
+			Err(error) => {
+				self.error = error;
+				cx.notify();
+			}
+		}
+	}
+}
+
+impl Render for Blocked {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let theme = cx.theme();
+		let (what, detail) = text::say_store(&self.error, cx);
+		div()
+			.size_full()
+			.flex()
+			.flex_col()
+			.bg(theme.page)
+			.text_color(theme.text_1)
+			.sans()
+			.type_size(13., 16.)
+			.child(title_bar("blocked-bar", window, cx))
+			.child(
+				div()
+					.flex_1()
+					.flex()
+					.flex_col()
+					.items_center()
+					.justify_center()
+					.gap(px(8.))
+					.pb(px(40.))
+					.child(
+						div()
+							.id("blocked")
+							.role(Role::Alert)
+							.type_size(20., 26.)
+							.weight(600.)
+							.child(what),
+					)
+					.children(detail.map(|detail| {
+						div()
+							.max_w(px(520.))
+							.text_center()
+							.text_color(theme.text_3)
+							.child(detail)
+					}))
+					.child(
+						div()
+							.flex()
+							.gap(px(8.))
+							.mt(px(12.))
+							.child(
+								button("try-again", text::try_again(cx))
+									.kind(ButtonKind::Main)
+									.on_click(cx.listener(|this, _, window, cx| {
+										this.try_again(window, cx);
+									})),
+							)
+							.child(button("quit", text::quit(cx)).on_click(|_, _, cx| cx.quit())),
+					),
+			)
+	}
+}

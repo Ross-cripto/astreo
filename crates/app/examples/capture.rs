@@ -11,6 +11,7 @@ use std::{
 };
 
 use astreo::{Workspace, boards};
+use astreo_engine::Engine;
 use gpui::{AppContext, HeadlessAppContext, px, size};
 use image::{Rgba, RgbaImage};
 
@@ -49,7 +50,7 @@ fn capture(board: &boards::Board) -> RgbaImage {
 		astreo::speak_spanish(cx);
 		cx.set_reduce_motion(true);
 		cx.set_global(boards::Drawing);
-		let state = astreo::start(astreo_engine::sample::data(now), cx);
+		let state = astreo::start(Engine::start(astreo_engine::sample::data(now)), cx);
 		state.update(cx, |state, cx| state.set_now(now, cx));
 		state
 	});
