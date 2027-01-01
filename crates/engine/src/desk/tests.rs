@@ -19,8 +19,8 @@ use super::{
 	bring::{Brought, Job, wall},
 };
 use crate::{
-	Agent, Changes, Command, Conversation, Engine, Entry, Need, ProjectId, Question, QuestionId,
-	TaskId, TaskState, Update, World,
+	Agent, Changes, Command, Conversation, Engine, Entry, Need, Note, ProjectId, Question,
+	QuestionId, Review, ReviewCommand, Row, Sent, TaskId, TaskState, Update, World,
 	agent::{Mode, Now},
 	engine::Message,
 	project::{Period, Summary},
@@ -65,6 +65,12 @@ fn bring_fake(job: &Job) -> Result<Brought, Halt> {
 	Ok(Brought { command, wall })
 }
 
+/// Forty lines that start with this one.
+fn readme(first: &str) -> String {
+	let rest = (2..=40).map(|number| format!("{number}\n"));
+	format!("{first}\n{}", rest.collect::<String>())
+}
+
 fn bring_nothing(_: &Job) -> Result<Brought, Halt> {
 	Err(Halt::Wall(WallError::Leaks))
 }
@@ -76,6 +82,7 @@ struct Seen {
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
+	reviews: HashMap<TaskId, Arc<Review>>,
 	summary: Option<Arc<Summary>>,
 }
 
@@ -95,7 +102,7 @@ impl Trial {
 		fs::set_permissions(bin.join("agent"), fs::Permissions::from_mode(0o755)).unwrap();
 		let project = folder.path().join("recetario");
 		fs::create_dir(&project).unwrap();
-		fs::write(project.join("leeme.txt"), "hola\n").unwrap();
+		fs::write(project.join("leeme.txt"), readme("hola")).unwrap();
 		for arguments in [
 			&["init", "-q", "-b", "main"][..],
 			&["config", "user.name", "Ada"],
@@ -166,6 +173,9 @@ impl Trial {
 				}
 				Ok(Update::Desk(task, it)) => {
 					self.seen.desks.insert(task, it);
+				}
+				Ok(Update::Review(task, it)) => {
+					self.seen.reviews.insert(task, it);
 				}
 				Ok(Update::Summary(_, it)) => self.seen.summary = Some(it),
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
@@ -442,4 +452,69 @@ fn an_answer_to_a_question_of_another_day_reaches_the_agent() {
 	trial.until_state(&REVIEW);
 	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
 	assert!(asked.contains(r#""text":"¿En papel?\n\nSí""#));
+}
+
+#[test]
+fn what_it_changed_is_read_and_commented_on_while_it_goes_on() {
+	let mut trial = Trial::new(bring_fake);
+	trial.say("imprime las recetas");
+	trial.until_state(&REVIEW);
+	let task = trial.task();
+	trial.until("where the copy is", |seen| {
+		seen.reviews
+			.get(&task)
+			.is_some_and(|review| review.copy.is_some())
+	});
+	let path = "leeme.txt";
+	let readme_in = |seen: &Seen| {
+		let changes = seen.changes.get(&task)?;
+		changes.files.iter().find(|file| file.path == path).cloned()
+	};
+	let copy = trial.seen.reviews[&task].copy.clone().unwrap();
+	fs::write(copy.join(path), readme("buenas")).unwrap();
+	trial.until("the change", |seen| readme_in(seen).is_some());
+
+	let file = readme_in(&trial.seen).unwrap();
+	let is_fold = |row: &Row| matches!(row, Row::Fold { .. });
+	let fold = file.rows.iter().position(is_fold).unwrap();
+	let line = file.numbers()[fold].new.unwrap();
+	let path = path.to_owned();
+	trial.send(Command::Review(
+		task,
+		ReviewCommand::OpenFold { path, line },
+	));
+	trial.until("the hidden lines", |seen| {
+		readme_in(seen).is_some_and(|file| !file.rows.iter().any(is_fold))
+	});
+
+	let read = |path: &str| Command::MarkRead {
+		task,
+		path: path.into(),
+		read: true,
+	};
+	trial.send(read("leeme.txt"));
+	trial.until("the tick", |seen| {
+		readme_in(seen).is_some_and(|file| file.read)
+	});
+	fs::write(copy.join("leeme.txt"), readme("buenos días")).unwrap();
+	trial.until("no tick, because it is another version", |seen| {
+		readme_in(seen).is_some_and(|file| !file.read)
+	});
+
+	let file = readme_in(&trial.seen).unwrap();
+	let added = |row: &Row| matches!(row, Row::Line(line) if &*line.code.text == "buenos días");
+	let row = file.rows.iter().position(added).unwrap();
+	let note = Note::new(&file, [row], "¿Y por la tarde?".into()).unwrap();
+	trial.send(Command::Review(task, ReviewCommand::AddNote(note)));
+	trial.send(Command::Review(task, ReviewCommand::SendNotes));
+	trial.until("the agent has the note", |seen| {
+		let conversation = &seen.conversations[&task];
+		let said = conversation.entries.iter().any(|entry| match &**entry {
+			Entry::Person { text } => {
+				matches!(seen.reviews[&task].sent.get(text), Some(Sent::Notes(_)))
+			}
+			_ => false,
+		});
+		said && matches!(&**conversation.entries.last().unwrap(), Entry::Agent { .. })
+	});
 }

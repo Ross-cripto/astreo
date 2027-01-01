@@ -311,8 +311,9 @@ impl Open {
 		})
 	}
 
-	/// The last message of the conversation, as the person reads it and as its agent does.
-	fn sent(&self) -> (Sent, String) {
+	/// The last message of the conversation, as the person reads it and as its agent does, and what
+	/// there is to review then.
+	fn sent(&self) -> (Sent, String, Arc<Review>) {
 		let (mut review, mut last) = (Arc::<Review>::default(), None);
 		self.until(|update| {
 			match update {
@@ -323,7 +324,10 @@ impl Open {
 				_ => return None,
 			}
 			match &**last.as_ref()? {
-				Entry::Person { text } => Some((review.sent.get(text)?.clone(), text.clone())),
+				Entry::Person { text } => {
+					let sent = review.sent.get(text)?.clone();
+					Some((sent, text.clone(), review.clone()))
+				}
 				_ => None,
 			}
 		})
@@ -359,7 +363,7 @@ fn notes_wait_together_and_are_sent_once() {
 	assert_eq!(review.notes[0].text, "¿Y si no hay?");
 
 	open.review(ReviewCommand::SendNotes);
-	let (sent, text) = open.sent();
+	let (sent, text, _) = open.sent();
 	let Sent::Notes(sent) = sent else {
 		panic!("{sent:?}");
 	};
@@ -367,8 +371,9 @@ fn notes_wait_together_and_are_sent_once() {
 	assert_eq!(lines, [(2, 2), (3, 5)]);
 	assert!(text.contains("## a.ts, lines 3-5\n\n```ts\nfor (const paso of pasos) {\n"));
 	open.again();
-	assert!(matches!(open.sent().0, Sent::Notes(_)));
-	let review = open.told(|review| !review.notes.is_empty());
+	let (sent, _, review) = open.sent();
+	assert!(matches!(sent, Sent::Notes(_)));
+	assert_eq!(review.notes.len(), 2);
 	assert!(review.notes.iter().all(|note| note.sent));
 
 	// The agent did what one of them asked, and its lines are not there any more.
@@ -435,7 +440,7 @@ fn a_plan_waits_for_the_person_and_goes_back_with_what_they_ask() {
 		plan.state == PlanState::Returned
 	});
 	assert_eq!(review.plan.as_ref().unwrap().comments.len(), 1);
-	let (sent, text) = open.sent();
+	let (sent, text, _) = open.sent();
 	let part = Some("Devolver".into());
 	let wanted = "Solo enteras".into();
 	assert_eq!(sent, Sent::Comment { part, text: wanted });
