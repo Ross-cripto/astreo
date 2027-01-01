@@ -236,6 +236,7 @@ impl AppState {
 				cx.emit(Changed::Changes(task));
 			}
 			Update::Desk(task, desk) => {
+				self.learn_models(task, &desk, cx);
 				self.desks.insert(task, desk);
 				cx.emit(Changed::Desk(task));
 			}
@@ -271,6 +272,21 @@ impl AppState {
 				self.available = Some(agents);
 				cx.emit(Changed::Start);
 			}
+		}
+	}
+
+	/// Only an agent at work says which models it has. The next task can choose among them.
+	fn learn_models(&mut self, task: TaskId, desk: &Desk, cx: &mut Context<Self>) {
+		let agent = self.world.task(task).map(|task| task.agent);
+		let Some(available) = self.available.as_mut() else {
+			return;
+		};
+		let learns = |known: &Available| {
+			Some(known.agent) == agent && !desk.models.is_empty() && known.models != desk.models
+		};
+		if let Some(at) = available.iter().position(learns) {
+			Arc::make_mut(available)[at].models = desk.models.clone();
+			cx.emit(Changed::Start);
 		}
 	}
 

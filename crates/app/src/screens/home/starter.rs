@@ -292,7 +292,7 @@ impl Starter {
 		let this = cx.weak_entity();
 		let items: Vec<MenuItem> = agents
 			.iter()
-			.flat_map(|available| choices(available))
+			.flat_map(choices)
 			.map(|(its, its_model, name)| {
 				let this = this.clone();
 				let chosen = its == agent && its_model == model.as_ref().map(|m| m.id.clone());

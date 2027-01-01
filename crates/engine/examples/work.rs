@@ -54,8 +54,8 @@ fn main() {
 					println!("{} +{} -{}", file.path, file.added, file.removed);
 				}
 			}
-			_ => {}
 			Update::Failed(failure) => println!("{failure:?}"),
+			_ => {}
 		}
 	}
 	// Whatever is running ends before the program does.
