@@ -12,6 +12,7 @@ mod engine;
 mod ids;
 #[cfg(feature = "sample")]
 pub mod sample;
+pub mod terminal;
 mod world;
 
 pub use changes::{Changes, FileChange, LineChange, Row, RowLine};
