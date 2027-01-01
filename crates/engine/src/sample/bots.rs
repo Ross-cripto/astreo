@@ -156,7 +156,7 @@ fn rows(world: &mut World, scene: BotScene, clock: &Times) {
 			0xbb5fd6,
 			"¿Te hago ya el primero?",
 		),
-		BotScene::Making => ("", 0xb866cb, "¿Te gusta así?"),
+		BotScene::Making => ("", 0xbb5fd6, "¿Te gusta así?"),
 		_ => return,
 	};
 	let teller = Arc::new(Bot {
@@ -656,7 +656,7 @@ fn flights() -> Browser {
 		picture: png(include_bytes!("bots/vuelos.png")),
 		size: (1360, 784),
 		title: "La web de la aerolínea, con los vuelos de ida".into(),
-		pointer: Some((1286., 443.)),
+		pointer: Some((1197.5, 443.2)),
 		control: Control::Bot,
 	}
 }

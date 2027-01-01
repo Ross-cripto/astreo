@@ -14,8 +14,8 @@ mod project_tasks;
 mod tests;
 
 pub use audit::{audit, facts};
-pub use bots::{BotScene, bot_scene, lines};
 pub use board::empty_board;
+pub use bots::{BotScene, bot_scene, lines};
 pub use harness::harness;
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
