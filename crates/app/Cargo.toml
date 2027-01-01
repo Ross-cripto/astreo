@@ -17,6 +17,7 @@ astreo-ui.workspace = true
 async-channel.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+image = { workspace = true, features = ["jpeg"] }
 jiff.workspace = true
 smallvec.workspace = true
 sys-locale.workspace = true
@@ -24,7 +25,6 @@ sys-locale.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
-image.workspace = true
 
 [[example]]
 name = "capture"

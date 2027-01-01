@@ -58,7 +58,11 @@ pub struct Sidebar {
 impl Sidebar {
 	pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
 		let subscription = cx.subscribe(&state, |_, _, event, cx| match event {
-			Changed::World | Changed::Screen | Changed::Time | Changed::Failure => cx.notify(),
+			Changed::World
+			| Changed::Screen
+			| Changed::Time
+			| Changed::Failure
+			| Changed::Background => cx.notify(),
 			_ => {}
 		});
 		Self {
@@ -618,6 +622,9 @@ impl Sidebar {
 
 	fn settings_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
+		let state = self.state.read(cx);
+		// What goes behind the window is one of the settings.
+		let lit = state.behind.is_choosing() || state.screen == Screen::Backgrounds;
 		div()
 			.flex_none()
 			.mt(px(6.))
@@ -638,7 +645,12 @@ impl Sidebar {
 					.pr(px(8.))
 					.rounded(px(7.))
 					.text_color(theme.text_2)
-					.hover(|style| style.bg(theme.fill_1).text_color(theme.text_1))
+					.when(lit, |row| row.bg(theme.fill_3).text_color(theme.text_1))
+					.hover(|style| {
+						style
+							.bg(if lit { theme.fill_3 } else { theme.fill_1 })
+							.text_color(theme.text_1)
+					})
 					.child(icon(IconName::Settings).color(theme.text_3))
 					.child(text::settings(cx))
 					.child(kbd(key_name(","), cx).ml_auto())

@@ -2,7 +2,8 @@
 
 All are in the public domain, except the ones drawn for Astreo. Each is cropped and toned down from
 its source. `<name>` is the whole picture (2160×1350, the largest there is of them) and
-`<name>-small` the one of the galleries.
+`<name>-small` the one of the galleries, and
+`paestum-closer.jpg` the same with less around it, for a very small tile.
 
 What is not written here is not known: it is left open, and not guessed.
 
