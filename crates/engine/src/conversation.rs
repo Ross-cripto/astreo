@@ -1,0 +1,145 @@
+use std::{path::PathBuf, sync::Arc};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{CodeText, QuestionId};
+
+/// Everything said and done in a task, from the first message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Conversation {
+	pub entries: Vec<Arc<Entry>>,
+	/// The name of the model, as people know it.
+	pub model: String,
+	pub context: Context,
+	/// What there is to review, once the agent says it has finished.
+	pub ready: Option<Ready>,
+}
+
+impl Conversation {
+	/// The question nobody has answered yet.
+	pub fn open_question(&self) -> Option<&Question> {
+		self.entries.iter().rev().find_map(|entry| match &**entry {
+			Entry::Question(question) if question.answer.is_none() => Some(question),
+			_ => None,
+		})
+	}
+}
+
+/// How much the model can keep in mind and how much of it is used, in tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Context {
+	pub used: u64,
+	pub total: u64,
+}
+
+impl Context {
+	pub fn share(self) -> f32 {
+		if self.total == 0 {
+			0.
+		} else {
+			self.used as f32 / self.total as f32
+		}
+	}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ready {
+	pub files: usize,
+	pub added: usize,
+	pub removed: usize,
+	/// What the audit says nobody checked.
+	pub unchecked: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Entry {
+	/// What the person wrote.
+	Person {
+		text: String,
+	},
+	/// What the agent did between two messages.
+	Work(Work),
+	/// What the agent said.
+	Agent {
+		text: String,
+	},
+	/// Something the agent made that is easier to see than to read.
+	Result {
+		name: String,
+		previews: Vec<Preview>,
+	},
+	Question(Question),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Work {
+	pub seconds: u64,
+	/// How many files it changed.
+	pub files: usize,
+	pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+	Plan {
+		steps: Vec<PlanStep>,
+	},
+	Edit {
+		path: String,
+		added: usize,
+		removed: usize,
+		seconds: f32,
+	},
+	Command {
+		line: String,
+		outcome: Option<Outcome>,
+		seconds: f32,
+	},
+	/// A limit of the harness stopped it.
+	Stopped {
+		line: String,
+	},
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanStep {
+	pub text: String,
+	pub done: bool,
+}
+
+/// How a command ended, in two words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcome {
+	pub text: String,
+	pub good: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Preview {
+	Image(PathBuf),
+	/// A page drawn with lines, each as wide as its share of 100.
+	Page {
+		photo: bool,
+		lines: Vec<u8>,
+	},
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Question {
+	pub id: QuestionId,
+	pub text: String,
+	pub options: Vec<String>,
+	/// The line of code it talks about.
+	pub about: Option<CodeLine>,
+	pub answer: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeLine {
+	pub path: String,
+	pub number: u32,
+	pub code: CodeText,
+}

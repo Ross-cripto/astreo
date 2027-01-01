@@ -271,6 +271,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "astreo-engine"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "astreo-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "image",
+ "smallvec",
+ "tiny-skia",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

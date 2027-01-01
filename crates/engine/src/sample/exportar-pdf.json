@@ -1,0 +1,1269 @@
+{
+	"files": [
+		{
+			"path": "src/receta/Receta.tsx",
+			"added": 21,
+			"removed": 9,
+			"read": false,
+			"rows": [
+				{
+					"line": {
+						"number": 12,
+						"change": "same",
+						"code": {
+							"text": "import { Foto } from \"./Foto\";",
+							"spans": [
+								{
+									"start": 0,
+									"end": 6,
+									"token": "keyword"
+								},
+								{
+									"start": 7,
+									"end": 8,
+									"token": "punctuation"
+								},
+								{
+									"start": 9,
+									"end": 13,
+									"token": "type"
+								},
+								{
+									"start": 14,
+									"end": 15,
+									"token": "punctuation"
+								},
+								{
+									"start": 16,
+									"end": 20,
+									"token": "keyword"
+								},
+								{
+									"start": 21,
+									"end": 29,
+									"token": "string"
+								},
+								{
+									"start": 29,
+									"end": 30,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 13,
+						"change": "removed",
+						"code": {
+							"text": "import { Pasos } from \"./Pasos\";",
+							"spans": [
+								{
+									"start": 0,
+									"end": 6,
+									"token": "keyword"
+								},
+								{
+									"start": 7,
+									"end": 8,
+									"token": "punctuation"
+								},
+								{
+									"start": 9,
+									"end": 14,
+									"token": "type"
+								},
+								{
+									"start": 15,
+									"end": 16,
+									"token": "punctuation"
+								},
+								{
+									"start": 17,
+									"end": 21,
+									"token": "keyword"
+								},
+								{
+									"start": 22,
+									"end": 31,
+									"token": "string"
+								},
+								{
+									"start": 31,
+									"end": 32,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 13,
+						"change": "added",
+						"code": {
+							"text": "import { Pasos, pasosPorHoja } from \"./Pasos\";",
+							"spans": [
+								{
+									"start": 0,
+									"end": 6,
+									"token": "keyword"
+								},
+								{
+									"start": 7,
+									"end": 8,
+									"token": "punctuation"
+								},
+								{
+									"start": 9,
+									"end": 14,
+									"token": "type"
+								},
+								{
+									"start": 14,
+									"end": 15,
+									"token": "punctuation"
+								},
+								{
+									"start": 29,
+									"end": 30,
+									"token": "punctuation"
+								},
+								{
+									"start": 31,
+									"end": 35,
+									"token": "keyword"
+								},
+								{
+									"start": 36,
+									"end": 45,
+									"token": "string"
+								},
+								{
+									"start": 45,
+									"end": 46,
+									"token": "punctuation"
+								}
+							]
+						},
+						"words": [
+							{
+								"start": 16,
+								"end": 28
+							}
+						]
+					}
+				},
+				{
+					"line": {
+						"number": 14,
+						"change": "added",
+						"code": {
+							"text": "import { BotonPdf } from \"./BotonPdf\";",
+							"spans": [
+								{
+									"start": 0,
+									"end": 6,
+									"token": "keyword"
+								},
+								{
+									"start": 7,
+									"end": 8,
+									"token": "punctuation"
+								},
+								{
+									"start": 9,
+									"end": 17,
+									"token": "type"
+								},
+								{
+									"start": 18,
+									"end": 19,
+									"token": "punctuation"
+								},
+								{
+									"start": 20,
+									"end": 24,
+									"token": "keyword"
+								},
+								{
+									"start": 25,
+									"end": 37,
+									"token": "string"
+								},
+								{
+									"start": 37,
+									"end": 38,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"fold": {
+						"count": 18,
+						"inside": "function Receta"
+					}
+				},
+				{
+					"line": {
+						"number": 33,
+						"change": "same",
+						"code": {
+							"text": "  const { titulo, foto, pasos } = receta;",
+							"spans": [
+								{
+									"start": 2,
+									"end": 7,
+									"token": "keyword"
+								},
+								{
+									"start": 8,
+									"end": 9,
+									"token": "punctuation"
+								},
+								{
+									"start": 16,
+									"end": 17,
+									"token": "punctuation"
+								},
+								{
+									"start": 22,
+									"end": 23,
+									"token": "punctuation"
+								},
+								{
+									"start": 30,
+									"end": 31,
+									"token": "punctuation"
+								},
+								{
+									"start": 32,
+									"end": 33,
+									"token": "punctuation"
+								},
+								{
+									"start": 40,
+									"end": 41,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 34,
+						"change": "added",
+						"code": {
+							"text": "  const hojas = pasosPorHoja(pasos);",
+							"spans": [
+								{
+									"start": 2,
+									"end": 7,
+									"token": "keyword"
+								},
+								{
+									"start": 14,
+									"end": 15,
+									"token": "punctuation"
+								},
+								{
+									"start": 16,
+									"end": 28,
+									"token": "function"
+								},
+								{
+									"start": 28,
+									"end": 29,
+									"token": "punctuation"
+								},
+								{
+									"start": 34,
+									"end": 36,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 35,
+						"change": "same",
+						"code": {
+							"text": ""
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 36,
+						"change": "same",
+						"code": {
+							"text": "  return (",
+							"spans": [
+								{
+									"start": 2,
+									"end": 8,
+									"token": "keyword"
+								},
+								{
+									"start": 9,
+									"end": 10,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 35,
+						"change": "removed",
+						"code": {
+							"text": "    <article className=\"receta\">",
+							"spans": [
+								{
+									"start": 4,
+									"end": 5,
+									"token": "punctuation"
+								},
+								{
+									"start": 5,
+									"end": 12,
+									"token": "keyword"
+								},
+								{
+									"start": 22,
+									"end": 23,
+									"token": "punctuation"
+								},
+								{
+									"start": 23,
+									"end": 31,
+									"token": "string"
+								},
+								{
+									"start": 31,
+									"end": 32,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 37,
+						"change": "added",
+						"code": {
+							"text": "    <article className=\"receta\" data-hojas={hojas.length}>",
+							"spans": [
+								{
+									"start": 4,
+									"end": 5,
+									"token": "punctuation"
+								},
+								{
+									"start": 5,
+									"end": 12,
+									"token": "keyword"
+								},
+								{
+									"start": 22,
+									"end": 23,
+									"token": "punctuation"
+								},
+								{
+									"start": 23,
+									"end": 31,
+									"token": "string"
+								},
+								{
+									"start": 42,
+									"end": 44,
+									"token": "punctuation"
+								},
+								{
+									"start": 49,
+									"end": 50,
+									"token": "punctuation"
+								},
+								{
+									"start": 56,
+									"end": 57,
+									"token": "punctuation"
+								},
+								{
+									"start": 57,
+									"end": 58,
+									"token": "punctuation"
+								}
+							]
+						},
+						"words": [
+							{
+								"start": 32,
+								"end": 57
+							}
+						]
+					}
+				},
+				{
+					"line": {
+						"number": 38,
+						"change": "same",
+						"code": {
+							"text": "      <h1>{titulo}</h1>",
+							"spans": [
+								{
+									"start": 6,
+									"end": 7,
+									"token": "punctuation"
+								},
+								{
+									"start": 7,
+									"end": 9,
+									"token": "keyword"
+								},
+								{
+									"start": 9,
+									"end": 11,
+									"token": "punctuation"
+								},
+								{
+									"start": 17,
+									"end": 20,
+									"token": "punctuation"
+								},
+								{
+									"start": 20,
+									"end": 22,
+									"token": "keyword"
+								},
+								{
+									"start": 22,
+									"end": 23,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 39,
+						"change": "added",
+						"code": {
+							"text": "      <BotonPdf receta={receta} />",
+							"spans": [
+								{
+									"start": 6,
+									"end": 7,
+									"token": "punctuation"
+								},
+								{
+									"start": 7,
+									"end": 15,
+									"token": "type"
+								},
+								{
+									"start": 22,
+									"end": 24,
+									"token": "punctuation"
+								},
+								{
+									"start": 30,
+									"end": 31,
+									"token": "punctuation"
+								},
+								{
+									"start": 32,
+									"end": 34,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 40,
+						"change": "same",
+						"code": {
+							"text": "      <Foto src={foto} alt={titulo} />",
+							"spans": [
+								{
+									"start": 6,
+									"end": 7,
+									"token": "punctuation"
+								},
+								{
+									"start": 7,
+									"end": 11,
+									"token": "type"
+								},
+								{
+									"start": 15,
+									"end": 17,
+									"token": "punctuation"
+								},
+								{
+									"start": 21,
+									"end": 22,
+									"token": "punctuation"
+								},
+								{
+									"start": 26,
+									"end": 28,
+									"token": "punctuation"
+								},
+								{
+									"start": 34,
+									"end": 35,
+									"token": "punctuation"
+								},
+								{
+									"start": 36,
+									"end": 38,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 38,
+						"change": "removed",
+						"code": {
+							"text": "      <Pasos lista={pasos} />",
+							"spans": [
+								{
+									"start": 6,
+									"end": 7,
+									"token": "punctuation"
+								},
+								{
+									"start": 7,
+									"end": 12,
+									"token": "type"
+								},
+								{
+									"start": 18,
+									"end": 20,
+									"token": "punctuation"
+								},
+								{
+									"start": 25,
+									"end": 26,
+									"token": "punctuation"
+								},
+								{
+									"start": 27,
+									"end": 29,
+									"token": "punctuation"
+								}
+							]
+						},
+						"words": [
+							{
+								"start": 20,
+								"end": 25
+							}
+						]
+					}
+				},
+				{
+					"line": {
+						"number": 41,
+						"change": "added",
+						"code": {
+							"text": "      {hojas.map((hoja, i) => (",
+							"spans": [
+								{
+									"start": 6,
+									"end": 7,
+									"token": "punctuation"
+								},
+								{
+									"start": 12,
+									"end": 13,
+									"token": "punctuation"
+								},
+								{
+									"start": 13,
+									"end": 16,
+									"token": "function"
+								},
+								{
+									"start": 16,
+									"end": 18,
+									"token": "punctuation"
+								},
+								{
+									"start": 22,
+									"end": 23,
+									"token": "punctuation"
+								},
+								{
+									"start": 25,
+									"end": 26,
+									"token": "punctuation"
+								},
+								{
+									"start": 27,
+									"end": 29,
+									"token": "punctuation"
+								},
+								{
+									"start": 30,
+									"end": 31,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 42,
+						"change": "added",
+						"code": {
+							"text": "        <Pasos key={i} lista={hoja} desde={i * POR_HOJA + 1} />",
+							"spans": [
+								{
+									"start": 8,
+									"end": 9,
+									"token": "punctuation"
+								},
+								{
+									"start": 9,
+									"end": 14,
+									"token": "type"
+								},
+								{
+									"start": 18,
+									"end": 20,
+									"token": "punctuation"
+								},
+								{
+									"start": 21,
+									"end": 22,
+									"token": "punctuation"
+								},
+								{
+									"start": 28,
+									"end": 30,
+									"token": "punctuation"
+								},
+								{
+									"start": 34,
+									"end": 35,
+									"token": "punctuation"
+								},
+								{
+									"start": 41,
+									"end": 43,
+									"token": "punctuation"
+								},
+								{
+									"start": 45,
+									"end": 46,
+									"token": "punctuation"
+								},
+								{
+									"start": 47,
+									"end": 55,
+									"token": "number"
+								},
+								{
+									"start": 56,
+									"end": 57,
+									"token": "punctuation"
+								},
+								{
+									"start": 58,
+									"end": 59,
+									"token": "number"
+								},
+								{
+									"start": 59,
+									"end": 60,
+									"token": "punctuation"
+								},
+								{
+									"start": 61,
+									"end": 63,
+									"token": "punctuation"
+								}
+							]
+						},
+						"words": [
+							{
+								"start": 30,
+								"end": 34
+							}
+						]
+					}
+				},
+				{
+					"line": {
+						"number": 43,
+						"change": "added",
+						"code": {
+							"text": "      ))}",
+							"spans": [
+								{
+									"start": 6,
+									"end": 9,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 44,
+						"change": "same",
+						"code": {
+							"text": "    </article>",
+							"spans": [
+								{
+									"start": 4,
+									"end": 6,
+									"token": "punctuation"
+								},
+								{
+									"start": 6,
+									"end": 13,
+									"token": "keyword"
+								},
+								{
+									"start": 13,
+									"end": 14,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 45,
+						"change": "same",
+						"code": {
+							"text": "  );",
+							"spans": [
+								{
+									"start": 2,
+									"end": 4,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 46,
+						"change": "same",
+						"code": {
+							"text": "}",
+							"spans": [
+								{
+									"start": 0,
+									"end": 1,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				}
+			]
+		},
+		{
+			"path": "src/receta/Pasos.tsx",
+			"added": 17,
+			"removed": 5,
+			"read": false,
+			"rows": [
+				{
+					"line": {
+						"number": 1,
+						"change": "added",
+						"code": {
+							"text": "const POR_HOJA = 12;",
+							"spans": [
+								{
+									"start": 0,
+									"end": 5,
+									"token": "keyword"
+								},
+								{
+									"start": 6,
+									"end": 14,
+									"token": "number"
+								},
+								{
+									"start": 15,
+									"end": 16,
+									"token": "punctuation"
+								},
+								{
+									"start": 17,
+									"end": 19,
+									"token": "number"
+								},
+								{
+									"start": 19,
+									"end": 20,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 2,
+						"change": "added",
+						"code": {
+							"text": ""
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 1,
+						"change": "removed",
+						"code": {
+							"text": "type Props = { lista: string[] };",
+							"spans": [
+								{
+									"start": 0,
+									"end": 4,
+									"token": "keyword"
+								},
+								{
+									"start": 5,
+									"end": 10,
+									"token": "type"
+								},
+								{
+									"start": 11,
+									"end": 12,
+									"token": "punctuation"
+								},
+								{
+									"start": 13,
+									"end": 14,
+									"token": "punctuation"
+								},
+								{
+									"start": 20,
+									"end": 21,
+									"token": "punctuation"
+								},
+								{
+									"start": 22,
+									"end": 28,
+									"token": "type"
+								},
+								{
+									"start": 28,
+									"end": 30,
+									"token": "punctuation"
+								},
+								{
+									"start": 31,
+									"end": 33,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 3,
+						"change": "added",
+						"code": {
+							"text": "type Props = { lista: string[]; desde?: number };",
+							"spans": [
+								{
+									"start": 0,
+									"end": 4,
+									"token": "keyword"
+								},
+								{
+									"start": 5,
+									"end": 10,
+									"token": "type"
+								},
+								{
+									"start": 11,
+									"end": 12,
+									"token": "punctuation"
+								},
+								{
+									"start": 13,
+									"end": 14,
+									"token": "punctuation"
+								},
+								{
+									"start": 20,
+									"end": 21,
+									"token": "punctuation"
+								},
+								{
+									"start": 22,
+									"end": 28,
+									"token": "type"
+								},
+								{
+									"start": 28,
+									"end": 30,
+									"token": "punctuation"
+								},
+								{
+									"start": 30,
+									"end": 31,
+									"token": "punctuation"
+								},
+								{
+									"start": 37,
+									"end": 39,
+									"token": "punctuation"
+								},
+								{
+									"start": 40,
+									"end": 46,
+									"token": "type"
+								},
+								{
+									"start": 47,
+									"end": 49,
+									"token": "punctuation"
+								}
+							]
+						},
+						"words": [
+							{
+								"start": 30,
+								"end": 46
+							}
+						]
+					}
+				},
+				{
+					"line": {
+						"number": 4,
+						"change": "same",
+						"code": {
+							"text": ""
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 5,
+						"change": "added",
+						"code": {
+							"text": "export function pasosPorHoja(pasos: string[]) {",
+							"spans": [
+								{
+									"start": 0,
+									"end": 6,
+									"token": "keyword"
+								},
+								{
+									"start": 7,
+									"end": 15,
+									"token": "keyword"
+								},
+								{
+									"start": 16,
+									"end": 28,
+									"token": "function"
+								},
+								{
+									"start": 28,
+									"end": 29,
+									"token": "punctuation"
+								},
+								{
+									"start": 34,
+									"end": 35,
+									"token": "punctuation"
+								},
+								{
+									"start": 36,
+									"end": 42,
+									"token": "type"
+								},
+								{
+									"start": 42,
+									"end": 45,
+									"token": "punctuation"
+								},
+								{
+									"start": 46,
+									"end": 47,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 6,
+						"change": "added",
+						"code": {
+							"text": "  const hojas: string[][] = [];",
+							"spans": [
+								{
+									"start": 2,
+									"end": 7,
+									"token": "keyword"
+								},
+								{
+									"start": 13,
+									"end": 14,
+									"token": "punctuation"
+								},
+								{
+									"start": 15,
+									"end": 21,
+									"token": "type"
+								},
+								{
+									"start": 21,
+									"end": 25,
+									"token": "punctuation"
+								},
+								{
+									"start": 26,
+									"end": 27,
+									"token": "punctuation"
+								},
+								{
+									"start": 28,
+									"end": 31,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 7,
+						"change": "added",
+						"code": {
+							"text": "  for (let i = 0; i < pasos.length; i += POR_HOJA) {",
+							"spans": [
+								{
+									"start": 2,
+									"end": 5,
+									"token": "keyword"
+								},
+								{
+									"start": 6,
+									"end": 7,
+									"token": "punctuation"
+								},
+								{
+									"start": 7,
+									"end": 10,
+									"token": "keyword"
+								},
+								{
+									"start": 13,
+									"end": 14,
+									"token": "punctuation"
+								},
+								{
+									"start": 15,
+									"end": 16,
+									"token": "number"
+								},
+								{
+									"start": 16,
+									"end": 17,
+									"token": "punctuation"
+								},
+								{
+									"start": 20,
+									"end": 21,
+									"token": "punctuation"
+								},
+								{
+									"start": 27,
+									"end": 28,
+									"token": "punctuation"
+								},
+								{
+									"start": 34,
+									"end": 35,
+									"token": "punctuation"
+								},
+								{
+									"start": 38,
+									"end": 40,
+									"token": "punctuation"
+								},
+								{
+									"start": 41,
+									"end": 49,
+									"token": "number"
+								},
+								{
+									"start": 49,
+									"end": 50,
+									"token": "punctuation"
+								},
+								{
+									"start": 51,
+									"end": 52,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 8,
+						"change": "added",
+						"code": {
+							"text": "    hojas.push(pasos.slice(i, i + POR_HOJA));",
+							"spans": [
+								{
+									"start": 9,
+									"end": 10,
+									"token": "punctuation"
+								},
+								{
+									"start": 10,
+									"end": 14,
+									"token": "function"
+								},
+								{
+									"start": 14,
+									"end": 15,
+									"token": "punctuation"
+								},
+								{
+									"start": 20,
+									"end": 21,
+									"token": "punctuation"
+								},
+								{
+									"start": 21,
+									"end": 26,
+									"token": "function"
+								},
+								{
+									"start": 26,
+									"end": 27,
+									"token": "punctuation"
+								},
+								{
+									"start": 28,
+									"end": 29,
+									"token": "punctuation"
+								},
+								{
+									"start": 32,
+									"end": 33,
+									"token": "punctuation"
+								},
+								{
+									"start": 34,
+									"end": 42,
+									"token": "number"
+								},
+								{
+									"start": 42,
+									"end": 45,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 9,
+						"change": "added",
+						"code": {
+							"text": "  }",
+							"spans": [
+								{
+									"start": 2,
+									"end": 3,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				},
+				{
+					"line": {
+						"number": 10,
+						"change": "added",
+						"code": {
+							"text": "  return hojas;",
+							"spans": [
+								{
+									"start": 2,
+									"end": 8,
+									"token": "keyword"
+								},
+								{
+									"start": 14,
+									"end": 15,
+									"token": "punctuation"
+								}
+							]
+						}
+					}
+				}
+			]
+		},
+		{
+			"path": "pruebas/Receta.test.tsx",
+			"added": 42,
+			"removed": 5,
+			"read": false,
+			"rows": []
+		},
+		{
+			"path": "src/receta/BotonPdf.tsx",
+			"added": 64,
+			"removed": 0,
+			"read": true,
+			"rows": []
+		},
+		{
+			"path": "src/receta/imprimir.css",
+			"added": 66,
+			"removed": 12,
+			"read": true,
+			"rows": []
+		},
+		{
+			"path": "src/receta/Foto.tsx",
+			"added": 4,
+			"removed": 0,
+			"read": true,
+			"rows": []
+		}
+	]
+}
