@@ -3,19 +3,22 @@
 use astreo_engine::{Appearance, Motion, Settings};
 use astreo_ui::{
 	ActiveTheme, IconName, LineChange, TextExt, Theme, Token, code_line, edge, form_box, form_row,
-	icon, menu_item, ring, section, select, stepper,
+	hint, icon, menu_item, ring, section, select, stepper,
 };
 use gpui::{
-	App, BoxShadow, Context, Div, Entity, Hsla, Render, Role, SharedString, Subscription, Window,
-	div, prelude::*, px, relative,
+	App, BoxShadow, Context, Div, Entity, FocusHandle, Hsla, Render, Role, SharedString,
+	Subscription, Window, div, prelude::*, px, relative,
 };
 
 use super::{changes, follow, page};
 use crate::{
-	AppState, Screen, chrome,
+	AppState, Changed, Screen,
+	backgrounds::{Choice, Thumbs, choices},
 	text::{Language, language, settings as words},
 };
 
+/// One of the pictures, in a window where the page has all its width.
+const TILE: (f32, f32) = (112., 62.);
 const TEXT_SIZES: (f32, f32) = (11., 17.);
 const CODE_SIZES: (f32, f32) = (10., 18.);
 /// What the font of Astreo is called outside the app.
@@ -50,40 +53,80 @@ pub(super) struct LookPage {
 	state: Entity<AppState>,
 	/// The fonts for code that are in this computer.
 	fonts: Vec<&'static str>,
-	_subscription: Subscription,
+	thumbs: Entity<Thumbs>,
+	/// Where the keyboard goes for each theme.
+	themes: [(Appearance, FocusHandle); 3],
+	/// What the miniatures were made for.
+	dark: bool,
+	_subscriptions: [Subscription; 3],
 }
 
 impl LookPage {
-	pub(super) fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+	pub(super) fn new(state: Entity<AppState>, window: &Window, cx: &mut Context<Self>) -> Self {
 		let installed = cx.text_system().all_font_names();
-		Self {
+		let scale = window.scale_factor();
+		let tile = ((TILE.0 * scale) as u32, (TILE.1 * scale) as u32);
+		let thumbs = cx.new(|_| Thumbs::new(tile));
+		let subscriptions = [
+			follow(&state, cx),
+			cx.subscribe(&state, |this, _, event, cx| {
+				if matches!(event, Changed::Settings | Changed::Background) {
+					this.develop(cx);
+				}
+			}),
+			cx.observe(&thumbs, |_, _, cx| cx.notify()),
+		];
+		let mut this = Self {
 			fonts: CODE_FONTS
 				.into_iter()
 				.filter(|font| installed.iter().any(|name| name == font))
 				.collect(),
-			_subscription: follow(&state, cx),
+			thumbs,
+			themes: [Appearance::System, Appearance::Light, Appearance::Dark]
+				.map(|theme| (theme, cx.focus_handle().tab_stop(true))),
+			dark: cx.theme().is_dark,
+			_subscriptions: subscriptions,
 			state,
-		}
+		};
+		this.develop(cx);
+		this
 	}
 
-	fn themes(&self, settings: &Settings, cx: &App) -> impl IntoElement + use<> {
+	/// Makes ready the miniatures that are missing.
+	fn develop(&mut self, cx: &mut Context<Self>) {
+		self.dark = cx.theme().is_dark;
+		let state = self.state.read(cx);
+		let (choices, photo) = (choices(state), state.settings.photo.clone());
+		self.thumbs
+			.update(cx, |thumbs, cx| thumbs.follow(choices, photo, cx));
+		cx.notify();
+	}
+
+	fn themes(&self, settings: &Settings, window: &Window, cx: &App) -> impl IntoElement + use<> {
 		let (dark, light) = (Theme::dark(), Theme::light());
-		let both = div().absolute().inset_0().child(miniature(dark)).child(
+		// Each in its half only, or the one under would show around the corners of the other.
+		let half = || {
 			div()
 				.absolute()
-				.left_0()
 				.top_0()
 				.bottom_0()
 				.w_1_2()
 				.overflow_hidden()
-				.child(
-					div()
-						.relative()
-						.w(relative(2.))
-						.h_full()
-						.child(miniature(light)),
-				),
-		);
+		};
+		let whole = || div().absolute().top_0().bottom_0().w(relative(2.));
+		let both = div()
+			.absolute()
+			.inset_0()
+			.child(
+				half()
+					.left_0()
+					.child(whole().left_0().child(miniature(light))),
+			)
+			.child(
+				half()
+					.right_0()
+					.child(whole().right_0().child(miniature(dark))),
+			);
 		let chosen = settings.appearance;
 		div()
 			.id("theme")
@@ -97,6 +140,7 @@ impl LookPage {
 				words::like_the_system(cx),
 				both,
 				chosen,
+				window,
 				cx,
 			))
 			.child(self.theme(
@@ -104,6 +148,7 @@ impl LookPage {
 				words::light(cx),
 				miniature(light),
 				chosen,
+				window,
 				cx,
 			))
 			.child(self.theme(
@@ -111,6 +156,7 @@ impl LookPage {
 				words::dark(cx),
 				miniature(dark),
 				chosen,
+				window,
 				cx,
 			))
 	}
@@ -121,10 +167,14 @@ impl LookPage {
 		name: &'static str,
 		picture: Div,
 		chosen: Appearance,
+		window: &Window,
 		cx: &App,
 	) -> impl IntoElement + use<> {
 		let theme = cx.theme();
 		let chosen = chosen == appearance;
+		let focus = self.themes.iter().find(|(theme, _)| *theme == appearance);
+		let focused = window.last_input_was_keyboard()
+			&& focus.is_some_and(|(_, focus)| focus.is_focused(window));
 		let choose = changes(&self.state, |settings, appearance| {
 			settings.appearance = appearance;
 		});
@@ -133,7 +183,7 @@ impl LookPage {
 			.role(Role::RadioButton)
 			.aria_label(name)
 			.aria_toggled(chosen.into())
-			.tab_index(0)
+			.when_some(focus, |button, (_, focus)| button.track_focus(focus))
 			.group("theme")
 			.flex_1()
 			.min_w_0()
@@ -148,7 +198,6 @@ impl LookPage {
 						.hover(|style| style.text_color(theme.text_1))
 				}
 			})
-			.focus_visible(|style| style.shadow(edge(theme.accent)))
 			.child(
 				div()
 					.relative()
@@ -156,7 +205,9 @@ impl LookPage {
 					.mb(px(11.))
 					.rounded(px(10.))
 					.map(|picture| {
-						if chosen {
+						if focused {
+							picture.child(ring(10., theme.text_1))
+						} else if chosen {
 							picture.child(ring(10., theme.accent))
 						} else {
 							picture.shadow(outline(theme.line_2))
@@ -175,9 +226,8 @@ impl LookPage {
 			.on_click(move |_, window, cx| choose(appearance, window, cx))
 	}
 
-	/// The place of the pictures. The screen with all of them is the one that knows which there are,
-	/// so until it is built this only shows when it is compared with its drawing.
-	fn backgrounds(&self, cx: &App) -> impl IntoElement + use<> {
+	/// A few pictures to put behind the window. All of them have a screen of their own.
+	fn backgrounds(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
 		let theme = cx.theme();
 		let state = self.state.clone();
 		let all = div()
@@ -205,15 +255,11 @@ impl LookPage {
 					state.open(Screen::Backgrounds, cx);
 				});
 			});
-		let tile = || div().flex_1().min_w_0().h(px(62.)).rounded(px(8.));
-		let none = tile()
-			.flex()
-			.items_center()
-			.justify_center()
-			.relative()
-			.bg(theme.page)
-			.child(ring(8., theme.accent))
-			.child(icon(IconName::Close).size(14.).color(theme.text_3));
+		let chosen = self.state.read(cx).background();
+		let tiles: Vec<_> = choices(self.state.read(cx))
+			.into_iter()
+			.map(|choice| self.background(choice, &chosen, cx))
+			.collect();
 		div()
 			.child(
 				div()
@@ -227,12 +273,48 @@ impl LookPage {
 			)
 			.child(
 				div()
+					.id("backgrounds")
+					.role(Role::RadioGroup)
+					.aria_label(words::background(cx))
 					.flex()
 					.gap(px(10.))
 					.px(px(4.))
-					.child(none)
-					.children((0..5).map(|_| tile().shadow(edge(theme.line_2)))),
+					.children(tiles),
 			)
+	}
+
+	fn background(
+		&self,
+		choice: Choice,
+		chosen: &Choice,
+		cx: &mut Context<Self>,
+	) -> impl IntoElement + use<> {
+		let name = match &choice {
+			Choice::None => words::no_background(cx),
+			Choice::Picture(picture) => picture.name,
+			Choice::Photo => words::own_photo(cx),
+		};
+		let is_none = choice == Choice::None;
+		let choose = {
+			let choice = choice.clone();
+			cx.listener(move |this, _, _, cx| {
+				this.state.update(cx, |state, cx| {
+					state.choose_background(choice.clone(), cx);
+				});
+			})
+		};
+		let tile = Thumbs::tile(&self.thumbs, choice, chosen, cx)
+			.in_settings(name)
+			.on_click(choose);
+		let tile = div().h(px(TILE.1)).child(tile);
+		div().flex_1().min_w_0().map(|place| {
+			// The others say theirs over the picture.
+			if is_none {
+				place.child(hint("no-background", name).child(tile))
+			} else {
+				place.child(tile)
+			}
+		})
 	}
 
 	fn letters(&self, settings: &Settings, cx: &App) -> impl IntoElement + use<> {
@@ -344,6 +426,7 @@ pub(super) fn settings(cx: &App) -> Vec<SharedString> {
 		words::theme(cx),
 		words::light(cx),
 		words::dark(cx),
+		words::background(cx),
 		words::text_size(cx),
 		words::code_font(cx),
 		words::code_size(cx),
@@ -528,11 +611,15 @@ fn sample(cx: &App) -> [impl IntoElement + use<>; 3] {
 }
 
 impl Render for LookPage {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		// The system can change it without any setting changing.
+		if cx.theme().is_dark != self.dark {
+			self.develop(cx);
+		}
 		let settings = self.state.read(cx).settings.clone();
 		page(words::look(cx))
-			.child(self.themes(&settings, cx))
-			.children(chrome::is_drawing(cx).then(|| self.backgrounds(cx)))
+			.child(self.themes(&settings, window, cx))
+			.child(self.backgrounds(cx))
 			.child(self.letters(&settings, cx))
 			.child(self.movement(&settings, cx))
 	}

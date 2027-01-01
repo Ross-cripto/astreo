@@ -67,6 +67,8 @@ texts! {
 	dark = "Dark" / "Oscuro";
 	background = "Background" / "Fondo";
 	see_all = "See all" / "Ver todos";
+	no_background = "None" / "Ninguno";
+	own_photo = "Your photo" / "Tu foto";
 	letters = "Text" / "Letra";
 	text = "Text" / "Texto";
 	text_size = "Text size" / "Tamaño del texto";
