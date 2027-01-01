@@ -141,6 +141,8 @@ fn a_line_that_only_looks_is_known() {
 		"git status --short; git log --oneline -5",
 		"git diff HEAD -- src/a.ts",
 		"rg -n price src",
+		"/bin/zsh -c 'git status && ls'",
+		"cd src && /usr/bin/bash -c \"head -20 a.ts\"",
 	] {
 		assert!(looks(line), "{line}");
 	}
@@ -164,6 +166,14 @@ fn a_line_that_only_looks_is_known() {
 		"ls | sh",
 		"./ls",
 		"ls &&",
+		"/bin/zsh -c 'rm a.ts'",
+		"/bin/zsh -c ''",
+		"/bin/zsh -c \"$DO\"",
+		"/bin/zsh -lc ls",
+		"/bin/zsh -c ls x.sh",
+		"./bin/zsh -c ls",
+		"/bin/zsh -c ls > a.ts",
+		"ZDOTDIR=. /bin/zsh -c ls",
 	] {
 		assert!(!looks(line), "{line}");
 	}

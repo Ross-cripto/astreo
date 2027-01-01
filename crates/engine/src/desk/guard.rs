@@ -177,9 +177,15 @@ impl Rules {
 		match attempt {
 			Attempt::Read(_) => true,
 			Attempt::Run(line) => limits::only_looks(line, &scene.place),
-			// What it hands in, such as a plan, is not a change of the project.
-			Attempt::Write(file) => path::join(Some(&scene.place.folder), file)
-				.is_some_and(|file| path::real(&file).starts_with(path::real(&scene.private))),
+			// What it hands in, such as a plan, is not a change of the project. Its home is not that:
+			// each shell it opens begins with what is there.
+			Attempt::Write(file) => {
+				path::join(Some(&scene.place.folder), file).is_some_and(|file| {
+					let file = path::real(&file);
+					file.starts_with(path::real(&scene.private))
+						&& !file.starts_with(path::real(&scene.place.home))
+				})
+			}
 			Attempt::Reach { sends, .. } => self.searches && !sends,
 			_ => false,
 		}
@@ -265,6 +271,9 @@ mod tests {
 		assert_eq!(trial.run("git status", Mode::Careful), Ruling::Go);
 		let plan = trial.scene.private.join(Plan::FILE);
 		assert_eq!(trial.write(plan.to_str().unwrap(), Mode::Plan), Ruling::Go);
+		trial.scene.place.home = trial.scene.private.join("home");
+		let home = trial.scene.place.home.join(".zshenv");
+		assert_eq!(trial.write(home.to_str().unwrap(), Mode::Plan), Ruling::Ask);
 	}
 
 	#[test]
