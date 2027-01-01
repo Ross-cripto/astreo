@@ -455,7 +455,7 @@ impl Field {
 	}
 }
 
-fn paint_row(
+pub(super) fn paint_row(
 	shaped: &Shaped,
 	origin: Point<Pixels>,
 	row_height: Pixels,

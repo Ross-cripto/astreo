@@ -13,6 +13,7 @@ mod field;
 mod hint;
 mod icon;
 mod markdown;
+mod marked;
 mod menu;
 mod shape;
 mod sheen;
@@ -29,12 +30,13 @@ pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,
 };
 pub use field::{
-	Field, FieldEvent, Mention, MenuKey, Piece as FieldPiece, Query, actions as field_actions,
-	field_area,
+	Field, FieldEvent, Mention, MentionText, MenuKey, Piece as FieldPiece, Query,
+	actions as field_actions, field_area, mention_text,
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
+pub use marked::{Marked, marked};
 pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};

@@ -93,11 +93,11 @@ impl RenderOnce for Composer {
 				.child(label().absolute().right_0().bottom(px(3.)).child(total))
 		});
 		// The boxes of the mentions already leave room around their rows.
-		let has_mentions = self
+		let is_roomy = self
 			.field
 			.as_ref()
-			.is_some_and(|field| field.read(cx).has_mentions());
-		let (above, below) = if has_mentions { (12., 8.) } else { (13., 11.) };
+			.is_some_and(|field| field.read(cx).is_roomy());
+		let (above, below) = if is_roomy { (12., 8.) } else { (13., 11.) };
 		let writing = match self.field {
 			Some(field) => field_area(&field, cx).child(field),
 			None => div()
