@@ -30,12 +30,7 @@ pub struct Line<'a> {
 }
 
 /// None when there is nothing to send and no pull request.
-pub fn row(
-	line: &Line,
-	state: &Entity<AppState>,
-	chat: &Entity<Chat>,
-	cx: &App,
-) -> Option<Div> {
+pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App) -> Option<Div> {
 	let Line {
 		task,
 		branch,
@@ -97,9 +92,9 @@ pub fn row(
 			leads(fact("ready-files", cx), chat, || {
 				ChatEvent::ReadChanges(None)
 			})
-				.child(icon(IconName::Diff).color(cx.theme().text_3))
-				.child(task::files(ready.files, cx))
-				.child(counts(ready.added, ready.removed, cx))
+			.child(icon(IconName::Diff).color(cx.theme().text_3))
+			.child(task::files(ready.files, cx))
+			.child(counts(ready.added, ready.removed, cx))
 		}))
 		.children(changes.filter(|ready| ready.unchecked > 0).map(|ready| {
 			leads(fact("ready-unchecked", cx), chat, || ChatEvent::ReadAudit)
