@@ -63,6 +63,7 @@ texts! {
 	unresolved = "There are conflicts left to solve" / "Quedan conflictos sin resolver";
 	no_copy = "The task's copy is not there" / "La copia de la tarea no está";
 	git_busy = "Git is busy in this project" / "Git está ocupado en este proyecto";
+	secret = "There is a key in the changes" / "Hay una clave en los cambios";
 	not_committed = "The changes could not be committed" / "No se pudieron confirmar los cambios";
 }
 
@@ -102,6 +103,21 @@ pub fn say_trouble(trouble: &Trouble, branch: &str, cx: &App) -> Said {
 	match trouble {
 		Trouble::Forge(error) => say_forge(error, branch, cx),
 		Trouble::Git(error) => say_git(error, cx),
+		Trouble::Secret { file } => said(
+			secret(cx),
+			Some(file.clone()),
+			Some((
+				mend(cx),
+				Fix::Tell(match language(cx) {
+					Language::English => format!(
+						"There is a key or a password in {file}. Take it out, from your commits too, and read it from the environment."
+					),
+					Language::Spanish => format!(
+						"Hay una clave o una contraseña en {file}. Quítala, también de tus commits, y léela del entorno."
+					),
+				}),
+			)),
+		),
 	}
 }
 

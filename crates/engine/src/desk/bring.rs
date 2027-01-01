@@ -19,7 +19,7 @@ pub(crate) struct Folders {
 	/// The copies of all the projects.
 	pub copies: PathBuf,
 	/// Only of this task: its home inside the wall.
-	private: PathBuf,
+	pub private: PathBuf,
 	/// Where each agent keeps its sign-in and its sessions. They are not the ones it has outside,
 	/// which nothing behind a wall can read.
 	accounts: PathBuf,

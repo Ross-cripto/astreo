@@ -27,12 +27,65 @@ pub(super) struct Snapshot {
 	branch: String,
 }
 
+/// How to have a patch with nothing around what changed.
+const ONLY_ADDED: [&str; 7] = [
+	"--patch",
+	"--unified=0",
+	"--no-color",
+	"--no-ext-diff",
+	"--no-textconv",
+	"--no-prefix",
+	"--no-renames",
+];
+
+/// The lines that a patch adds, by file.
+fn added(patch: &[u8]) -> Vec<(String, String)> {
+	let mut files: Vec<(String, String)> = Vec::new();
+	let mut in_header = true;
+	for line in patch.split(|byte| *byte == b'\n') {
+		if line.starts_with(b"diff --git ") {
+			in_header = true;
+		} else if line.starts_with(b"@@") {
+			in_header = false;
+		} else if in_header {
+			if let Some(name) = line.strip_prefix(b"+++ ") {
+				let name = String::from_utf8_lossy(name);
+				files.push((name.trim_end_matches('\t').to_owned(), String::new()));
+			}
+		} else if let (Some(line), Some((_, text))) = (line.strip_prefix(b"+"), files.last_mut()) {
+			text.push_str(&String::from_utf8_lossy(line));
+			text.push('\n');
+		}
+	}
+	files
+}
+
 impl Repository {
 	/// Keeps how the copy is now, and gives the name to go back to it with.
 	pub fn snapshot(&self, copy: &WorkCopy) -> Result<String, GitError> {
 		let tree = self.tree(copy)?;
 		let index = tree.index_to_snapshot()?;
 		self.keep(&tree, &index)
+	}
+
+	/// The lines, by file, that a commit of everything there is now would add, which is more than what the agent
+	/// may have chosen for it.
+	pub(crate) fn additions(&self, copy: &WorkCopy) -> Result<Vec<(String, String)>, GitError> {
+		let index = self.tree(copy)?.index_to_snapshot()?;
+		let mut changes = vec!["diff-index", "--cached"];
+		changes.extend(ONLY_ADDED);
+		changes.push("HEAD");
+		Ok(added(&index.run(changes)?))
+	}
+
+	/// The lines, by file, of every commit that a server would get from the branch of the copy. One
+	/// that a later commit takes away is there too, because it goes out all the same.
+	pub(crate) fn leaving(&self, copy: &WorkCopy) -> Result<Vec<(String, String)>, GitError> {
+		let others = format!("--exclude={}", copy.branch);
+		let mut commits = vec!["log", "--format=", "--diff-merges=first-parent"];
+		commits.extend(ONLY_ADDED);
+		commits.extend(["HEAD", "--not", &others, "--branches", "--remotes", "--"]);
+		Ok(added(&self.tree(copy)?.git.run(commits)?))
 	}
 
 	/// Leaves the files of the copy as they were in a snapshot. The commits made since then are undone

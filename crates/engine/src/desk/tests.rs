@@ -42,6 +42,13 @@ while IFS= read -r line; do
 	case "$line" in
 		*'"method":"initialize"'*) reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
 		*'"method":"session/new"'*) reply "$line" '{"sessionId":"s1"}' ;;
+		*'"method":"session/prompt"'*'RUN '*)
+			run=$(printf '%s' "$line" | sed 's/.*RUN \([^"]*\)".*/\1/')
+			printf '{"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"run","kind":"execute","rawInput":{"command":"%s"}},"options":[{"optionId":"yes","name":"yes","kind":"allow_once"},{"optionId":"no","name":"no","kind":"reject_once"}]}}\n' "$run"
+			IFS= read -r answer
+			case "$answer" in *'"optionId":"yes"'*) said=ran ;; *) said=refused ;; esac
+			update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"'$said'"}}'
+			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*)
 			printf 'done\n' >> made.txt
 			if printf 'x' > "$OUTSIDE" 2>/dev/null; then said=escaped; else said=closed; fi
@@ -271,6 +278,36 @@ fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
 			.ready
 			.is_some_and(|ready| ready.files == 1)
 	});
+}
+
+#[test]
+fn the_limits_of_the_project_hold_before_the_agent_acts() {
+	let mut trial = Trial::new(bring_fake);
+	let task = trial.task();
+	let mut runs = |line: &str| {
+		let before = trial
+			.seen
+			.conversations
+			.get(&task)
+			.map_or(0, |it| it.entries.len());
+		trial.say(&format!("RUN {line}"));
+		trial.until(line, |seen| {
+			let rests = seen
+				.desks
+				.get(&task)
+				.is_some_and(|desk| matches!(desk.now, Now::Idle { .. }) && desk.unsent == 0);
+			rests && seen.conversations[&task].entries.len() > before + 1
+		});
+		let said = |word: &str| {
+			let entries = &trial.seen.conversations[&task].entries[before..];
+			let wrote = |entry: &Arc<Entry>| matches!(&**entry, Entry::Agent { text, .. } if text.contains(word));
+			entries.iter().any(wrote)
+		};
+		assert!(said("ran") || said("refused"));
+		said("ran")
+	};
+	assert!(runs("git status"));
+	assert!(!runs("git push origin main"));
 }
 
 #[test]
