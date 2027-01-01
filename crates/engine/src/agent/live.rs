@@ -163,4 +163,6 @@ pub struct Start {
 	pub answered: Vec<(QuestionId, String)>,
 	/// What the person said since then, which is not in the conversation. It gets it first.
 	pub said: Vec<(String, Vec<Attachment>)>,
+	/// What it has to know of where it works, besides what the project tells it.
+	pub instructions: String,
 }

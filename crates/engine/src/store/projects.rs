@@ -258,6 +258,7 @@ impl State {
 		}
 		self.forget_closed(id);
 		self.forget_harness(id);
+		self.forget_keys(id);
 		self.tell_world();
 	}
 

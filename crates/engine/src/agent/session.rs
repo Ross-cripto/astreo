@@ -49,11 +49,16 @@ impl Session {
 	}
 
 	pub(super) fn with(
-		command: Command,
+		mut command: Command,
 		start: Start,
 		limits: Limits,
 		tell: impl FnMut(Live) -> bool + Send + 'static,
 	) -> Self {
+		if start.agent == Agent::Codex && !start.instructions.is_empty() {
+			// Its adapter takes nothing of this kind when it starts a session.
+			let config = json!({ "developer_instructions": start.instructions });
+			command.env("CODEX_CONFIG", config.to_string());
+		}
 		let (orders, events) = channel();
 		let heard = orders.clone();
 		thread::spawn(move || Worker::new(command, start, limits, heard, tell).run(&events));
@@ -406,10 +411,16 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		if let Some(session) = session {
 			params["sessionId"] = session.into();
 		}
-		if self.start.agent != Agent::Codex
-			&& let Some(meta) = claude_meta(self.start.boxed, self.start.judge.is_some())
-		{
-			params["_meta"] = meta.into();
+		if self.start.agent != Agent::Codex {
+			let meta = claude_meta(self.start.boxed, self.start.judge.is_some());
+			let mut meta = meta.unwrap_or_default();
+			if !self.start.instructions.is_empty() {
+				let instructions = json!({ "append": self.start.instructions });
+				meta.insert("systemPrompt".into(), instructions);
+			}
+			if !meta.is_empty() {
+				params["_meta"] = meta.into();
+			}
 		}
 		params
 	}

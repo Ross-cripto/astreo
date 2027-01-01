@@ -18,6 +18,7 @@ use crate::{
 	computer::Looks,
 	desk::Places,
 	harnesses::Harnesses,
+	keys::{KeyCommand, KeyState, Keys},
 	limits::{Area, GuardrailId, Proposal, Scope},
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
@@ -175,6 +176,7 @@ pub enum Command {
 		path: PathBuf,
 	},
 	Terminal(TaskId, TerminalCommand),
+	Key(KeyCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -211,6 +213,8 @@ pub enum Update {
 	HarnessTalk(ProjectId, Arc<Conversation>),
 	/// A newer version is in place, and runs the next time Astreo starts.
 	Release(Arc<str>),
+	/// The keys of the projects, without what they say.
+	Keys(Arc<Keys>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -250,6 +254,7 @@ impl Engine {
 	) -> (Self, Receiver<Update>) {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
+		let keys = KeyState::new(store.is_some());
 		let state = State {
 			data,
 			store,
@@ -265,6 +270,7 @@ impl Engine {
 			board: BoardState::default(),
 			writers: Writers::default(),
 			pulls: Pulls::default(),
+			keys,
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -309,6 +315,7 @@ pub struct Data {
 	pub harnesses: Harnesses,
 	/// The conversations where the harness of each project is made.
 	pub harness_talks: HashMap<ProjectId, Arc<Conversation>>,
+	pub keys: Keys,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -329,6 +336,7 @@ pub(crate) struct State {
 	pub(crate) board: BoardState,
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
+	pub(crate) keys: KeyState,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -372,6 +380,10 @@ impl State {
 			self.load_board();
 			self.tell_drafts();
 			self.load_pulls();
+			self.load_keys();
+		}
+		if self.data.keys != Keys::default() {
+			self.tell_keys();
 		}
 		// It is let go at the end, after the database.
 		let mut _closing = None;
@@ -516,6 +528,7 @@ impl State {
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
 			Command::Terminal(task, command) => self.terminal_command(task, command),
+			Command::Key(command) => self.key_command(command),
 		}
 	}
 

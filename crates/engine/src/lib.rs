@@ -22,6 +22,7 @@ pub mod forge;
 mod git;
 mod harnesses;
 mod ids;
+mod keys;
 pub mod limits;
 mod notices;
 mod place;
@@ -66,6 +67,10 @@ pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use harnesses::{HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+pub use keys::{
+	AskedKey, Key, KeyCommand, KeyFailure, Keys, Secret, StorageFailure, key_host, key_hosts,
+	key_name, key_value,
+};
 pub use notices::{Channel, Channels, Notice, Notices, Quiet, TimeOfDay};
 pub use place::Place;
 pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};

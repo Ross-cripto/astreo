@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::PDF;
 use crate::{Data, Entry, TaskState, limits::Name};
 
-const WORDS: [(&str, &str); 59] = [
+const WORDS: [(&str, &str); 66] = [
 	("recetario", "recipes"),
 	("tienda", "shop"),
 	("agenda", "calendar"),
@@ -107,6 +107,13 @@ const WORDS: [(&str, &str); 59] = [
 	("Seguridad", "Security"),
 	("Lectura", "Reading"),
 	("Datos", "Data"),
+	("STRIPE_CLAVE", "STRIPE_KEY"),
+	("CORREO_CLAVE", "MAIL_KEY"),
+	("MAPAS_CLAVE", "MAPS_KEY"),
+	("BIZUM_CLAVE", "BIZUM_KEY"),
+	("FOTOS_CLAVE", "PHOTOS_KEY"),
+	("DATOS_CLAVE", "DATA_KEY"),
+	("CALENDARIO_CLAVE", "CALENDAR_KEY"),
 ];
 
 pub fn in_english(mut data: Data) -> Data {
@@ -136,6 +143,12 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 		change(&mut bot.name);
 		change(&mut bot.purpose);
 		change(&mut bot.last);
+	}
+	for key in &mut data.keys.keys {
+		change(&mut key.name);
+	}
+	for asked in &mut data.keys.asked {
+		change(&mut asked.name);
 	}
 	for guardrail in data.harnesses.own.values_mut().flatten().flatten() {
 		if let Name::Own(name) = &mut guardrail.name {

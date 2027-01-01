@@ -54,6 +54,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 		conversation: Default::default(),
 		answered: Vec::new(),
 		said: Vec::new(),
+		instructions: env::var("TALK_INSTRUCTIONS").unwrap_or_default(),
 	};
 	let session = Session::open(adapter.command(), start, move |live| {
 		tell.send(live).is_ok()

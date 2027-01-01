@@ -20,8 +20,8 @@ use super::{
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, Changes, Command, Conversation, Engine, Entry, Need, ProjectId, Question, QuestionId,
-	Settings, Start, TaskId, TaskState, TasksAtOnce, Update, World,
+	Agent, Changes, Command, Conversation, Engine, Entry, KeyCommand, Keys, Need, ProjectId,
+	Question, QuestionId, Secret, Settings, Start, TaskId, TaskState, TasksAtOnce, Update, World,
 	agent::{Mode, Now, Trouble},
 	board::BoardCommand,
 	engine::{Message, State},
@@ -97,6 +97,7 @@ struct Seen {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	summary: Option<Arc<Summary>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
+	keys: Arc<Keys>,
 }
 
 struct Trial {
@@ -190,6 +191,7 @@ impl Trial {
 				Ok(Update::Terminals(task, it)) => {
 					self.seen.terminals.insert(task, it);
 				}
+				Ok(Update::Keys(keys)) => self.seen.keys = keys,
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {
@@ -287,6 +289,67 @@ fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
 			.ready
 			.is_some_and(|ready| ready.files == 1)
 	});
+}
+
+#[test]
+fn a_task_asks_for_a_key_and_has_it_without_starting_over() {
+	/// What a shell of the task says.
+	fn inside(trial: &Trial, script: &'static str) -> String {
+		let (task, (tell, said)) = (trial.task(), std::sync::mpsc::channel());
+		change(trial.engine.as_ref().unwrap(), move |state| {
+			let Some(super::Barrier::Up(wall)) = state.places.of.get(&task).map(|it| &it.wall)
+			else {
+				panic!("there is no wall");
+			};
+			let output = (wall.command("/bin/sh", ["-c", script]).unwrap())
+				.output()
+				.unwrap();
+			_ = tell.send(String::from_utf8_lossy(&output.stdout).into_owned());
+		});
+		said.recv().unwrap()
+	}
+
+	let mut trial = Trial::new(raise_fake);
+	trial.say("cobra con tarjeta");
+	trial.until_state(&REVIEW);
+	let (task, project) = (trial.task(), trial.project());
+	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
+	assert!(
+		asked.contains("astreo.internal/keys/"),
+		"it is told how to ask"
+	);
+
+	let said = inside(
+		&trial,
+		"curl -sS http://astreo.internal/keys/STRIPE_KEY/api.stripe.com",
+	);
+	assert!(said.contains("can see it"), "{said}");
+	trial.until("what it asked", |seen| !seen.keys.asked.is_empty());
+	let asked = &trial.seen.keys.asked[0];
+	assert_eq!(
+		(asked.task, &*asked.name, &*asked.host),
+		(task, "STRIPE_KEY", "api.stripe.com")
+	);
+
+	let read = ". \"$ASTREO_KEYS_ENV\"; echo \"$STRIPE_KEY\"";
+	assert_eq!(inside(&trial, read), "\n");
+	trial.send(Command::Key(KeyCommand::Put {
+		project,
+		name: "STRIPE_KEY".into(),
+		hosts: vec!["api.stripe.com".into()],
+		value: Secret::new("sk_live_0123456789".to_owned()),
+	}));
+	trial.until("the key", |seen| !seen.keys.keys.is_empty());
+	assert!(trial.seen.keys.asked.is_empty());
+	let start = Instant::now();
+	while !inside(&trial, read).starts_with("astreo_") {
+		assert!(
+			start.elapsed() < Duration::from_secs(10),
+			"the wall did not get it"
+		);
+	}
+	trial.send(Command::CloseTask(task));
+	trial.until("its end", |seen| seen.world.tasks().next().is_none());
 }
 
 #[test]

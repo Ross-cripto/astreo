@@ -438,6 +438,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		conversation: Arc::default(),
 		answered: Vec::new(),
 		said: Vec::new(),
+		instructions: "Be kind".into(),
 	}
 }
 
@@ -681,7 +682,9 @@ fn a_judge_answers_before_the_person() {
 		}
 	);
 	assert!(steered[0].to_string().contains("not rm -rf build"));
-	let asked = &trial.received("session/new")[0]["params"]["_meta"]["claudeCode"]["options"];
+	let asked = &trial.received("session/new")[0]["params"]["_meta"];
+	assert_eq!(asked["systemPrompt"]["append"], "Be kind");
+	let asked = &asked["claudeCode"]["options"];
 	assert_eq!(asked["settings"]["permissions"]["ask"][0], "Bash");
 }
 
