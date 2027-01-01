@@ -1,54 +1,32 @@
 # Astreo
 
-App personal de escritorio en Rust y GPUI.
+A desktop app to work with coding agents: your projects at the side, a task per change, and everything you need to trust what the agent did before it goes out.
 
-## Instalar
+It is starting over. What works today is an empty window; the [issues](https://github.com/Ross-cripto/astreo/issues) are the way from here, in order, and the [canvas](https://claude.ai/artifact/2mCqnUBQq3yUe5SQZTyU5h) has every screen.
 
-Requiere un Mac con Apple Silicon y macOS 13 (Ventura) o posterior.
+## What it will do
 
-```bash
-brew tap ross-cripto/astreo
-brew install --cask astreo
+- **Tasks.** Each one works in its own copy of the project, on its own branch.
+- **Agents that stay inside.** The agent runs closed in by the system: it sees the task's copy, not your keys or the rest of your disk.
+- **Changes you can read.** The diff with notes on its lines, and an audit that says what was checked and what was not.
+- **Your own account.** You sign in to your own Claude Code. Astreo never sees the password.
+
+## Run it
+
+You need [rustup](https://rustup.rs). The first build installs the pinned Rust version by itself.
+
+```sh
+cargo run
 ```
 
-También puedes descargar el DMG de [Releases](https://github.com/Ross-cripto/astreo/releases),
-abrirlo y arrastrar Astreo a Applications. Mientras la app no tenga firma de
-Developer ID, macOS puede pedir permiso la primera vez: ve a Ajustes del Sistema →
-Privacidad y seguridad → «Abrir igualmente» (System Settings → Privacy & Security →
-“Open Anyway”).
+On macOS you also need the Xcode command line tools; on Linux, the Vulkan, Wayland and xkbcommon libraries. Linux has not been tried yet.
 
-## Versiones
+## Built with
 
-Cada push a `main` publica una versión `0.1.N`, donde `N` es el número de ejecución
-del workflow de releases, con la etiqueta `v0.1.N`, un DMG y notas generadas.
-El cask de Homebrew se actualiza con esa versión.
+Rust and the crates of [Tern](https://github.com/stencil-hq/tern) (MIT): the window, the interface in CSS, the diffs and the terminal. They have no published releases, so `Cargo.toml` pins one commit.
 
-## App de desarrollo
+The earlier Astreo, a review app for macOS, is in the [`mac`](https://github.com/Ross-cripto/astreo/tree/mac) branch.
 
-Desde el árbol de trabajo local:
+## License
 
-```bash
-script/install-dev
-```
-
-Compila en modo debug, instala `Astreo Dev.app` en `~/Applications` y la abre.
-Tiene nombre e identificador propios para usarla junto a la app publicada.
-Puedes pasar `--release` para compilar con optimizaciones.
-
-Para crear un bundle o un DMG sin instalar:
-
-```bash
-script/bundle-mac --dev
-script/bundle-mac --release --version 0.1.0 --dmg
-```
-
-Los archivos se generan en `target/bundle`; usa `--out <directorio>` para cambiarlo.
-
-## Desarrollo en macOS
-
-Instala Rust estable (1.88 o posterior), Xcode y sus herramientas de línea de comandos.
-Comprueba que `xcrun --find metal` encuentra el compilador de Metal.
-
-Desde la raíz del proyecto, ejecuta `cargo run --locked` para abrir Astreo.
-Usa `cargo test --locked` para ejecutar el objetivo de pruebas de Cargo y
-`cargo fmt --check` para revisar el formato.
+[GPL-3.0](LICENSE). Tern's license is in [LICENSE-TERN](LICENSE-TERN), and the fonts' are beside them in `crates/app/fonts`.

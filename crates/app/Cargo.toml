@@ -1,0 +1,13 @@
+[package]
+name = "astreo"
+description = "A desktop app to work with coding agents."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+stencil-harness.workspace = true
+stencil-ui.workspace = true
+stencil-window.workspace = true
