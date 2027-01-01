@@ -300,6 +300,17 @@ impl Enclosure {
 		self.system.reach(port)
 	}
 
+	/// The ports where something of the task listens now, in order.
+	pub fn servers(&self) -> Vec<u16> {
+		self.system.servers()
+	}
+
+	/// The proxy that the task goes out through, for a program that is not behind the wall and has to
+	/// reach the same: the browser that shows its pages.
+	pub fn way_out(&self) -> io::Result<SocketAddr> {
+		self.system.way_out()
+	}
+
 	/// The ports of this computer that the task can use for anything. In the others it can listen, and
 	/// reach itself by HTTP. Empty when it can use them all.
 	pub fn ports(&self) -> &[u16] {

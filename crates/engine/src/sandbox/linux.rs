@@ -5,7 +5,7 @@
 //! system kills all that is in its tree, and it ends by itself if the app does.
 
 use std::{
-	collections::HashMap,
+	collections::{BTreeSet, HashMap},
 	ffi::{OsStr, OsString},
 	fs,
 	io::{self, BufRead, BufReader, IoSlice, IoSliceMut, Read},
@@ -148,6 +148,23 @@ impl Holder {
 	fn space(&self, name: &str) -> String {
 		format!("/proc/{}/ns/{name}", self.first.as_raw_nonzero())
 	}
+
+	/// The table of the sockets of its network.
+	fn sockets(&self, name: &str) -> String {
+		let table = format!("/proc/{}/net/{name}", self.first.as_raw_nonzero());
+		fs::read_to_string(table).unwrap_or_default()
+	}
+}
+
+/// The ports where someone listens, in a table of sockets of the system.
+fn listening(table: &str) -> impl Iterator<Item = u16> {
+	const LISTENS: &str = "0A";
+	table.lines().skip(1).filter_map(|line| {
+		let mut parts = line.split_whitespace().skip(1);
+		let (address, state) = (parts.next()?, parts.nth(1)?);
+		let port = address.rsplit(':').next()?;
+		(state == LISTENS).then(|| u16::from_str_radix(port, 16).ok())?
+	})
 }
 
 impl Drop for Holder {
@@ -541,6 +558,21 @@ impl System {
 
 	pub(super) fn proxy_port(&self) -> u16 {
 		self.proxy
+	}
+
+	pub(super) fn servers(&self) -> Vec<u16> {
+		let tables = ["tcp", "tcp6"].map(|name| self._holder.sockets(name));
+		let ports: BTreeSet<u16> = tables
+			.iter()
+			.flat_map(|table| listening(table))
+			.filter(|port| *port != self.proxy)
+			.collect();
+		ports.into_iter().collect()
+	}
+
+	/// The proxy listens where the task is, so there is a door to it here.
+	pub(super) fn way_out(&self) -> io::Result<SocketAddr> {
+		self.reach(self.proxy)
 	}
 
 	pub(super) fn ports(&self) -> &[u16] {

@@ -289,6 +289,22 @@ impl System {
 		self.proxy
 	}
 
+	pub(super) fn servers(&self) -> Vec<u16> {
+		let inside = |process: &libc::pid_t| self.members.is_inside(*process);
+		let ports: BTreeSet<u16> = every_process()
+			.into_iter()
+			.filter(inside)
+			.flat_map(sockets)
+			.filter(|socket| socket.listens)
+			.map(|socket| socket.port)
+			.collect();
+		ports.into_iter().collect()
+	}
+
+	pub(super) fn way_out(&self) -> io::Result<SocketAddr> {
+		Ok(SocketAddr::from(([127, 0, 0, 1], self.proxy)))
+	}
+
 	pub(super) fn ports(&self) -> &[u16] {
 		&self.ports.0
 	}
