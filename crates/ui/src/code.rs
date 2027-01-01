@@ -21,7 +21,7 @@ pub enum Token {
 }
 
 impl Token {
-	fn color(self, theme: &Theme) -> Hsla {
+	pub(crate) fn color(self, theme: &Theme) -> Hsla {
 		let syntax = &theme.syntax;
 		match self {
 			Self::Attribute => syntax.attribute,

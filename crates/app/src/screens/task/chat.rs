@@ -1,12 +1,16 @@
 //! The conversation with the agent of a task.
 
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{
+	collections::{HashMap, HashSet},
+	path::PathBuf,
+	sync::Arc,
+};
 
 use astreo_engine::{Command, Conversation, Entry, Preview, Question, Ready, Step, TaskId, Work};
 use astreo_ui::{
 	ActiveTheme, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, MONO,
-	TextExt, Tone, agent_mark, button, card, chip, code_text, composer, counts, done_ring,
-	file_path, icon, icon_button, inline_code, pane, pill,
+	Markdown, TextExt, Tone, agent_mark, button, card, chip, code_text, composer, counts,
+	done_ring, file_path, icon, icon_button, inline_code, pane, pill,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, Entity, FocusHandle, Focusable,
@@ -26,6 +30,9 @@ pub struct Chat {
 	state: Entity<AppState>,
 	conversation: Arc<Conversation>,
 	list: ListState,
+	/// The views of what the agent said, by its place in the conversation. Each keeps what it
+	/// has read of its message and what is selected in it.
+	said: HashMap<usize, Entity<Markdown>>,
 	/// Which pieces of work are open, by their place in the conversation.
 	opened: HashSet<usize>,
 	/// It has the whole window, so it keeps to a column that can be read.
@@ -81,6 +88,7 @@ impl Chat {
 			state,
 			conversation: Arc::default(),
 			list: ListState::new(0, ListAlignment::Bottom, px(600.)),
+			said: HashMap::new(),
 			opened: HashSet::new(),
 			alone: false,
 			question_in_panel: false,
@@ -99,7 +107,28 @@ impl Chat {
 			.zip(&new.entries)
 			.take_while(|(a, b)| Arc::ptr_eq(a, b))
 			.count();
-		self.list.splice(same..old.len(), new.entries.len() - same);
+		// A message that is still arriving keeps its view and its row, so nothing jumps.
+		let kept = old[same..]
+			.iter()
+			.zip(&new.entries[same..])
+			.take_while(|(a, b)| {
+				matches!((&***a, &***b), (Entry::Agent { .. }, Entry::Agent { .. }))
+			})
+			.count();
+		self.list.remeasure_items(same..same + kept);
+		self.list
+			.splice(same + kept..old.len(), new.entries.len() - same - kept);
+		self.said
+			.retain(|index, view| match new.entries.get(*index) {
+				Some(entry) => match &**entry {
+					Entry::Agent { text } => {
+						view.update(cx, |view, cx| view.set_text(text, cx));
+						true
+					}
+					_ => false,
+				},
+				None => false,
+			});
 		self.conversation = new;
 		cx.notify();
 	}
@@ -131,7 +160,7 @@ impl Chat {
 		let content = match &*entry {
 			Entry::Person { text } => bubble(text, cx).into_any_element(),
 			Entry::Files { paths } => attached(paths, cx).into_any_element(),
-			Entry::Agent { text } => said(text).into_any_element(),
+			Entry::Agent { text } => self.said(index, text, cx).into_any_element(),
 			Entry::Work(work) => self.work(index, work, cx),
 			Entry::Result { name, previews } => result(name, previews, cx).into_any_element(),
 			Entry::Question(question) => self.question(question, cx).into_any_element(),
@@ -148,6 +177,21 @@ impl Chat {
 				.child(content)
 				.into_any_element()
 		}
+	}
+
+	fn said(&mut self, index: usize, text: &str, cx: &mut Context<Self>) -> Div {
+		let view = self.said.entry(index).or_insert_with(|| {
+			cx.new(|cx| {
+				let mut view = Markdown::new(text::copy_code(cx), cx);
+				view.set_text(text, cx);
+				view
+			})
+		});
+		div()
+			.max_w(px(620.))
+			.type_size(14., 21.)
+			.text_pretty()
+			.child(view.clone())
 	}
 
 	/// What the agent did in one go, in a line that opens.
@@ -513,14 +557,6 @@ fn attached(paths: &[PathBuf], cx: &App) -> Div {
 						.child(name.to_string_lossy().into_owned()),
 				)
 		}))
-}
-
-fn said(text: &str) -> Div {
-	div()
-		.max_w(px(620.))
-		.type_size(14., 21.)
-		.text_pretty()
-		.child(text.to_owned())
 }
 
 /// One thing the agent did: what, on what, and how it went.
