@@ -525,6 +525,8 @@ fn example(
 		for (task, changes) in changes {
 			state.apply(Update::Changes(task, changes), cx);
 		}
+		let review = sample::review(sample::PDF, now);
+		state.apply(Update::Review(sample::PDF, Arc::new(review)), cx);
 		state.apply(Update::Harnesses(Arc::new(harnesses)), cx);
 		for (project, talk) in harness_talks {
 			state.apply(Update::HarnessTalk(project, talk), cx);

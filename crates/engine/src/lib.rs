@@ -29,6 +29,7 @@ pub mod plan;
 pub mod project;
 mod pulls;
 pub mod release;
+mod review;
 mod roles;
 #[cfg(feature = "sample")]
 pub mod sample;
@@ -50,25 +51,27 @@ pub use board::{
 	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, Places, SideBySide,
 	TasksAtOnce, places,
 };
-pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
+pub use changes::{Changes, Fate, FileChange, LineChange, Numbers, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};
 pub use computer::{
 	Account, Computer, ComputerFailure, Copies, Device, DeviceId, DeviceKind, Load, ModelChoice,
 	Other, Program, ProgramTrouble, Service, Share, Signing,
 };
 pub use conversation::{
-	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Proposal, ProposedStep,
-	Question, Ready, Step, Work,
+	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
 };
 pub use desk::{Desk, Halt};
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use harnesses::{HarnessFailure, Harnesses, Softer};
-pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+pub use ids::{BotId, NoteId, ProjectId, QuestionId, TaskId};
 pub use notices::{Channel, Channels, Notice, Notices, Quiet, TimeOfDay};
 pub use place::Place;
 pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
+pub use review::{
+	Columns, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
+};
 pub use roles::{Effort, Role, Roles};
 pub use start::{Available, Bases};
 pub use store::{

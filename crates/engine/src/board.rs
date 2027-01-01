@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	BotId, Changes, Conversation, Entry, Need, ProjectId, QuestionId, Step, Task, TaskId,
-	TaskState, Update, World, engine::State,
+	TaskState, Update, World,
+	engine::State,
+	plan::{Plan, PlanRule, PlanState, Reason},
 };
 
 /// How many tasks run at the same time.
@@ -57,8 +59,8 @@ pub struct Card {
 	/// What the agent says of it, longer than the line of the sidebar.
 	pub note: Option<String>,
 	pub question: Option<Asked>,
-	/// A plan waits to be approved, and why it had to be.
-	pub plan: Option<Option<String>>,
+	/// A plan waits to be approved, and why it has to be.
+	pub plan: Option<Vec<Reason>>,
 	/// What nobody has checked of finished work.
 	pub unchecked: Option<usize>,
 	pub changed: Option<Changed>,
@@ -130,11 +132,6 @@ pub enum BoardCommand {
 	ShowBeside(TaskId),
 	/// Bring a closed task back to its project.
 	Reopen(TaskId),
-	/// Approve the plan that waits, or leave the task for later.
-	Decide {
-		task: TaskId,
-		approve: bool,
-	},
 }
 
 /// What there is to start with besides what the world says.
@@ -158,6 +155,7 @@ pub(crate) struct BoardState {
 struct Read {
 	conversation: Arc<Conversation>,
 	changes: Option<Arc<Changes>>,
+	plan: Option<Arc<Plan>>,
 	working: bool,
 	card: Arc<Card>,
 }
@@ -182,7 +180,6 @@ impl State {
 				self.set_side(side);
 			}
 			BoardCommand::Reopen(task) => self.reopen(task),
-			BoardCommand::Decide { task, approve } => self.decide(task, approve),
 		}
 	}
 
@@ -210,6 +207,7 @@ impl State {
 			.collect();
 		for task in moving {
 			self.load_conversation(task);
+			self.load_review(task);
 		}
 	}
 
@@ -283,38 +281,6 @@ impl State {
 		self.follow_pull(id);
 	}
 
-	fn decide(&mut self, task: TaskId, approve: bool) {
-		if !self.load_conversation(task) {
-			return;
-		}
-		let Some(conversation) = self.data.conversations.get_mut(&task) else {
-			return;
-		};
-		let waiting = conversation.entries.iter().rposition(
-			|entry| matches!(&**entry, Entry::Proposal(proposal) if proposal.approved.is_none()),
-		);
-		let Some(at) = waiting else {
-			return;
-		};
-		let conversation = Arc::make_mut(conversation);
-		if let Entry::Proposal(proposal) = &*conversation.entries[at] {
-			let mut proposal = proposal.clone();
-			proposal.approved = Some(approve);
-			conversation.entries[at] = Arc::new(Entry::Proposal(proposal));
-		}
-		self.tell_conversation(task);
-		self.change_task(task, |task| {
-			task.state = if approve {
-				TaskState::Working {
-					doing: String::new(),
-				}
-			} else {
-				TaskState::Paused
-			};
-			task.changed_at = SystemTime::now();
-		});
-	}
-
 	/// Tells the board if someone watches it and it is not what they were last told.
 	pub(crate) fn tell_board(&mut self) {
 		if !self.board.watched {
@@ -343,19 +309,29 @@ impl State {
 				continue;
 			};
 			let changes = data.changes.get(&task.id);
+			let plan = data
+				.reviews
+				.get(&task.id)
+				.and_then(|review| review.plan.as_ref());
 			let working = matches!(task.state, TaskState::Working { .. });
 			let known = read.get(&task.id).is_some_and(|read| {
 				Arc::ptr_eq(&read.conversation, conversation)
 					&& read.changes.as_ref().map(Arc::as_ptr) == changes.map(Arc::as_ptr)
+					&& read.plan.as_ref().map(Arc::as_ptr) == plan.map(Arc::as_ptr)
 					&& read.working == working
 			});
 			if !known {
-				let card = Arc::new(card_of(conversation, changes.map(|it| &**it), working));
+				let card = Card {
+					plan: plan.and_then(|plan| waits(plan)),
+					..card_of(conversation, changes.map(|it| &**it), working)
+				};
+				let card = Arc::new(card);
 				read.insert(
 					task.id,
 					Read {
 						conversation: conversation.clone(),
 						changes: changes.cloned(),
+						plan: plan.cloned(),
 						working,
 						card,
 					},
@@ -409,6 +385,12 @@ impl State {
 	}
 }
 
+/// Why a plan needs a yes, while it can be given.
+fn waits(plan: &Plan) -> Option<Vec<Reason>> {
+	matches!(plan.state, PlanState::Waiting | PlanState::Later)
+		.then(|| plan.reasons(&PlanRule::default()))
+}
+
 fn card_of(conversation: &Conversation, changes: Option<&Changes>, working: bool) -> Card {
 	let mut card = Card {
 		question: conversation.open_question().map(|question| Asked {
@@ -435,27 +417,22 @@ fn card_of(conversation: &Conversation, changes: Option<&Changes>, working: bool
 	let mut plan_seen = false;
 	let mut tests_seen = false;
 	for entry in conversation.entries.iter().rev() {
-		match &**entry {
-			Entry::Proposal(proposal) if proposal.approved.is_none() && card.plan.is_none() => {
-				card.plan = Some(proposal.reason.clone());
-			}
-			Entry::Work(work) => {
-				for step in work.steps.iter().rev() {
-					match step {
-						Step::Plan { steps } if working && !plan_seen => {
-							plan_seen = true;
-							let done = steps.iter().filter(|step| step.done).count();
-							card.progress = Some((done, steps.len()));
-						}
-						Step::Tests { passed, failed, .. } if !tests_seen => {
-							tests_seen = true;
-							card.tests = (*failed == 0).then_some(*passed);
-						}
-						_ => {}
-					}
+		let Entry::Work(work) = &**entry else {
+			continue;
+		};
+		for step in work.steps.iter().rev() {
+			match step {
+				Step::Plan { steps } if working && !plan_seen => {
+					plan_seen = true;
+					let done = steps.iter().filter(|step| step.done).count();
+					card.progress = Some((done, steps.len()));
 				}
+				Step::Tests { passed, failed, .. } if !tests_seen => {
+					tests_seen = true;
+					card.tests = (*failed == 0).then_some(*passed);
+				}
+				_ => {}
 			}
-			_ => {}
 		}
 	}
 	card

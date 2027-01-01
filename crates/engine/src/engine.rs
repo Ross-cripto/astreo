@@ -11,7 +11,8 @@ use async_channel::{Receiver, Sender, WeakSender};
 use crate::{
 	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
 	Computer, Conversation, Desk, DeviceId, Entry, Failure, GitError, Need, Place, ProjectId,
-	QuestionId, Service, Settings, Start, StoreError, Task, TaskId, TaskState, World, Writer,
+	QuestionId, Review, ReviewCommand, ReviewData, Service, Settings, Start, StoreError, Task,
+	TaskId, TaskState, World, Writer,
 	agent::Mode,
 	board::BoardState,
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
@@ -109,6 +110,8 @@ pub enum Command {
 	LookAtBases(ProjectId),
 	/// Look for the agents of this computer.
 	FindAgents,
+	/// What the person does in the review of a task.
+	Review(TaskId, ReviewCommand),
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
@@ -184,6 +187,7 @@ pub enum Update {
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
 	Desk(TaskId, Arc<Desk>),
+	Review(TaskId, Arc<Review>),
 	Settings(Arc<Settings>),
 	Computer(Arc<Computer>),
 	/// Where the person was the last time. It comes once, when they want to go back there.
@@ -303,6 +307,7 @@ pub struct Data {
 	pub board: BoardData,
 	/// What [`Command::FindAgents`] finds when there is no database, and so nothing is looked for.
 	pub available: Arc<[Available]>,
+	pub reviews: HashMap<TaskId, ReviewData>,
 	/// Code that is drawn and in no disk.
 	#[cfg(feature = "sample")]
 	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
@@ -424,6 +429,7 @@ impl State {
 				self.tell_conversation(task);
 				self.tell_changes(task);
 				self.open_place(task);
+				self.tell_review(task);
 				self.show_pull(task);
 			}
 			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
@@ -467,6 +473,7 @@ impl State {
 			Command::SetDraft { project, text } => self.set_draft(project, &text),
 			Command::LookAtBases(project) => self.look_at_bases(project),
 			Command::FindAgents => self.find_agents(),
+			Command::Review(task, command) => self.review(task, command),
 			Command::CheckFolders => {
 				self.check_folders();
 				self.look_for_merged();
@@ -573,6 +580,7 @@ impl State {
 			self.forget_place(closed.task.id);
 			self.data.conversations.remove(&closed.task.id);
 			self.data.changes.remove(&closed.task.id);
+			self.data.reviews.remove(&closed.task.id);
 		}
 	}
 
@@ -631,6 +639,7 @@ impl State {
 		{
 			Arc::make_mut(file).read = read;
 			self.save_mark(task, path, read);
+			self.tick(task, path, read);
 			self.tell_changes(task);
 		}
 	}

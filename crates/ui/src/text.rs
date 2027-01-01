@@ -126,18 +126,20 @@ impl RenderOnce for Rich {
 			if let Some(weight) = piece.weight {
 				run.font.weight = FontWeight(weight);
 			}
-			// The room goes in the spacing of the last letter, so the text still wraps as one.
-			let last = piece.text.chars().next_back().map_or(0, char::len_utf8);
-			if piece.gap > 0. && last > 0 {
-				let mut end = run.clone();
-				end.len = last;
-				end.letter_spacing += piece.gap / size;
-				run.len -= last;
-				runs.extend([run, end]);
-			} else {
-				runs.push(run);
-			}
 			text.push_str(&piece.text);
+			let mut space = run.clone();
+			runs.push(run);
+			// The room is a space as wide as asked: the last word keeps its shape, and the line can
+			// end there.
+			if piece.gap > 0. {
+				let font = window.text_system().resolve_font(&space.font);
+				let width = window.text_system().advance(font, px(size), ' ');
+				let width = width.map_or(0., |width| f32::from(width.width));
+				space.len = 1;
+				space.letter_spacing = (piece.gap - width) / size;
+				runs.push(space);
+				text.push(' ');
+			}
 		}
 		runs.retain(|run| run.len > 0);
 		StyledText::new(text).with_runs(runs)

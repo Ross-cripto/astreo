@@ -176,8 +176,14 @@ impl RenderOnce for Button {
 			.children(self.icon.map(|name| icon(name).size(13.)))
 			.child(self.label)
 			.children(
-				self.key
-					.map(|key| div().text_px(11.).opacity(0.8).child(key)),
+				// In this weight the system's keys don't come in for the ones Geist lacks.
+				self.key.map(|key| {
+					div()
+						.font_family(".SystemUIFont")
+						.text_px(11.)
+						.opacity(0.8)
+						.child(key)
+				}),
 			)
 			.when(self.enter, |button| {
 				button.child(
