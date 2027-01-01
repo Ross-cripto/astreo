@@ -32,6 +32,7 @@ pub struct Button {
 	key: Option<SharedString>,
 	icon: Option<IconName>,
 	color: Option<Hsla>,
+	background: Option<Hsla>,
 	name: Option<SharedString>,
 	enter: bool,
 	disabled: bool,
@@ -50,6 +51,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		key: None,
 		icon: None,
 		color: None,
+		background: None,
 		name: None,
 		enter: false,
 		disabled: false,
@@ -103,6 +105,12 @@ impl Button {
 		self
 	}
 
+	/// Its background, when it is not that of its kind.
+	pub fn background(mut self, background: Hsla) -> Self {
+		self.background = Some(background);
+		self
+	}
+
 	/// What a screen reader says, when the words alone don't tell what it is about.
 	pub fn name(mut self, name: impl Into<SharedString>) -> Self {
 		self.name = Some(name.into());
@@ -139,6 +147,10 @@ impl RenderOnce for Button {
 			ButtonKind::Flat => (theme.fill_2, theme.text_1, theme.fill_3),
 			ButtonKind::Bare => (gpui::transparent_black(), theme.text_2, theme.fill_1),
 			ButtonKind::Danger => (theme.bad_soft, theme.bad_ink, theme.bad_gutter),
+		};
+		let (background, over) = match self.background {
+			Some(own) => (own, own.opacity(1.5)),
+			None => (background, over),
 		};
 		let (background, color, over, key) = if self.disabled {
 			(theme.fill_2, theme.text_3, theme.fill_2, theme.line_3)
