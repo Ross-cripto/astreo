@@ -22,6 +22,7 @@ mod ids;
 pub mod limits;
 pub mod plan;
 pub mod project;
+mod pulls;
 #[cfg(feature = "sample")]
 pub mod sample;
 pub mod sandbox;
@@ -50,6 +51,7 @@ pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use syntax::color;
 pub use world::{

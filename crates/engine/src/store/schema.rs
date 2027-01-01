@@ -87,6 +87,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	ALTER TABLE tasks ADD COLUMN asked_changes INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE tasks ADD COLUMN added INTEGER;
 	ALTER TABLE tasks ADD COLUMN removed INTEGER;",
+	"CREATE TABLE pulls (task INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, record TEXT NOT NULL);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

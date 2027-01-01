@@ -7,7 +7,7 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId, Pull,
 	Settings, Task, TaskId, Update, World,
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
@@ -27,6 +27,7 @@ pub struct AppState {
 	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
 	code: HashMap<CodeOf, KnownCode>,
+	pulls: HashMap<TaskId, Arc<Pull>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
@@ -129,6 +130,8 @@ pub enum Changed {
 	Desk(TaskId),
 	/// Some code that someone looks at, or its history.
 	Code(CodeOf),
+	/// Its pull request is not as it was.
+	Pull(TaskId),
 	Settings,
 	Agents,
 	Board,
@@ -172,6 +175,7 @@ impl AppState {
 			tasks_pages: HashMap::new(),
 			desks: HashMap::new(),
 			code: HashMap::new(),
+			pulls: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
@@ -219,6 +223,10 @@ impl AppState {
 				self.code.entry(of).or_default().apply(update);
 				cx.emit(Changed::Code(of));
 			}
+			Update::Pull(task, pull) => {
+				self.pulls.insert(task, pull);
+				cx.emit(Changed::Pull(task));
+			}
 			Update::Settings(settings) => {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
@@ -258,6 +266,10 @@ impl AppState {
 
 	pub fn desk(&self, task: TaskId) -> Arc<Desk> {
 		self.desks.get(&task).cloned().unwrap_or_default()
+	}
+
+	pub fn pull(&self, task: TaskId) -> Arc<Pull> {
+		self.pulls.get(&task).cloned().unwrap_or_default()
 	}
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {

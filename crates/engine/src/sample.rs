@@ -10,6 +10,7 @@ mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
+pub mod pulls;
 #[cfg(test)]
 mod tests;
 

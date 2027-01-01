@@ -9,7 +9,7 @@
 use std::{cell::Cell, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	AgentRequest, Command, Data, Desk, ProjectId, Update,
+	AgentRequest, Command, Data, Desk, ProjectId, Pull, Update,
 	agent::{Doing, Now, Trouble},
 	sample,
 };
@@ -48,10 +48,17 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task(), agents(), board_screens(), project(), code()]
-		.into_iter()
-		.flatten()
-		.collect()
+	[
+		task(),
+		pull_request(),
+		agents(),
+		board_screens(),
+		project(),
+		code(),
+	]
+	.into_iter()
+	.flatten()
+	.collect()
 }
 
 fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App)) -> Board {
@@ -71,6 +78,41 @@ fn with_desk(workspace: &Entity<Workspace>, desk: Desk, cx: &mut App) {
 	state.update(cx, |state, cx| {
 		state.apply(Update::Desk(sample::PDF, Arc::new(desk)), cx);
 	});
+}
+
+fn with_pull(workspace: &Entity<Workspace>, pull: Pull, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.apply(Update::Pull(sample::PDF, Arc::new(pull)), cx);
+	});
+}
+
+/// The line of the pull request at each step of its way. None of them has a drawing.
+fn pull_request() -> Vec<Board> {
+	vec![
+		board("PrSubiendo", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::sending(), cx)
+		}),
+		board("PrSinNombre", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::stopped(), cx)
+		}),
+		board("PrComprobando", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::waiting(), cx)
+		}),
+		board("PrFallando", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::failing(), cx)
+		}),
+		board("PrConCambios", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::changed(), cx)
+		}),
+		board("PrMezclado", |workspace, _, cx| {
+			let now = workspace.read(cx).state().read(cx).now;
+			with_pull(workspace, sample::pulls::merged(now), cx)
+		}),
+		board("PrCerrado", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::closed(), cx)
+		}),
+	]
 }
 
 fn task() -> Vec<Board> {
