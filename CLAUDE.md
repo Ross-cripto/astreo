@@ -14,12 +14,15 @@ Two things decide every doubt: it looks and works **exactly** as designed, and i
 - One thread owns the state (`State` in `engine.rs`). The window sends `Command`s and gets `Update`s: whole pictures, behind `Arc`, that never change once sent.
 - Each part is a folder or a file of its own (`store`, `git`, `sandbox`, `agent`…) with its own types and tests. What it does with the state is an `impl State` in that file; `engine.rs` only gets the lines that call it.
 - The engine's thread never waits for a disk, a process or the network: `State::work` for one thing, `State::back` for something that keeps telling.
+- A task at work is in `desk/`: what is said to it makes its copy (`git`), raises its wall (`sandbox`) and starts its agent (`agent`) inside. Everything a task runs goes inside that wall, and nothing runs on after the task or the app is closed (`Engine::close`).
+- The database grows by adding to the end of `MIGRATIONS` in `store/schema.rs`; one that is out is never changed.
 - Errors are values the window can explain: an enum per part, never a text for the person. What a person reads is written in `crates/app`.
 
 ## The window
 - `AppState` (`state.rs`) holds what the engine last said and emits `Changed`; a view asks for the part it shows and is told only about that. Nothing else talks to the engine.
-- A screen is a file or a folder in `screens/`, an entity with its own `render`, and a variant of `Screen`. Long lists are `list` or `uniform_list`, and each screen is `cached`, so a change repaints one piece.
+- A screen is a file or a folder in `screens/`, an entity with its own `render`, a variant of `Screen` and a line in `screens::build`. What goes over the screen is a `Layer`. Long lists are `list` or `uniform_list`, and each screen is `cached`, so a change repaints one piece.
 - Build with the pieces of `crates/ui` (`button`, `icon_button`, `card`, `float`, `chip`, `segmented`, `composer`, `bot`…). A new piece goes there if two screens use it; colours come only from `Theme`.
+- What failed, or is in the way, is said in one short line where it happened, with a button only when pressing it can change something (`text/failure.rs`, `text/halt.rs`).
 - Words: `text/<area>.rs`, with `texts!`, Spanish and English side by side. Keys and their actions: `actions.rs`, always with `key()`, so `secondary` is ⌘ on macOS and Ctrl on Linux.
 - An icon alone has its name in a hint (`.hint(…)`), and everything that is clicked can be reached with the keyboard.
 
@@ -31,6 +34,8 @@ Two things decide every doubt: it looks and works **exactly** as designed, and i
 ## Commands
 - Check what you touch: `cargo check -p <crate>`, `cargo test -p astreo-engine --features sample <filter>`
 - Format your crate only: `cargo fmt -p <crate>`. Never `cargo fmt --all`: it would rewrite `vendor`.
+- Try an agent for real without the window: `cargo run -p astreo-engine --example work -- <empty folder> <project> <what to do>`
+- GitHub builds and tests every push to `main` on macOS and Linux (`.github/workflows/check.yml`).
 - Open it with the data of the drawings: `cargo run -p astreo --features sample -- --sample`
 
 ## Rules
