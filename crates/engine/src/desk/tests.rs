@@ -26,6 +26,7 @@ use crate::{
 	agent::{Mode, Now, Trouble},
 	audit::Audit,
 	board::BoardCommand,
+	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
 	project::{Period, Summary},
 	reach::{Brought as Thing, Found, Part, Reach, Reached, hand},
@@ -63,6 +64,9 @@ while IFS= read -r line; do
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'audit.json does not tell'*)
 			printf '{"asked":"print","changed":[{"what":"Print","file":"made.txt"}]}' > "$PRIVATE/audit.json"
+			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'LEARN'*)
+			cp "$ACCOUNT/lessons" "$PRIVATE/memory.json"
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'PLAN'*)
 			cp "$ACCOUNT/plan" "$PRIVATE/plan.json"
@@ -117,6 +121,7 @@ struct Seen {
 	summary: Option<Arc<Summary>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
 	terminal_at_hand: bool,
+	memory: Arc<Memory>,
 }
 
 struct Trial {
@@ -216,6 +221,7 @@ impl Trial {
 				Ok(Update::Reached(Reached::AtHand(_, it))) => {
 					self.seen.terminal_at_hand = it.terminal;
 				}
+				Ok(Update::Memory(it)) => self.seen.memory = it,
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {
@@ -449,6 +455,66 @@ fn the_audit_has_what_was_stopped_and_what_the_agent_tells() {
 	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
 	assert_eq!(asked.matches("does not tell what you changed").count(), 1);
 	assert!(asked.contains(r#""mode":"append""#));
+}
+
+#[test]
+fn what_an_agent_learns_is_shown_where_it_was_and_told_to_the_next_ones() {
+	let mut trial = Trial::new(raise_fake);
+	let account = trial.data().join("account");
+	fs::create_dir_all(&account).unwrap();
+	let project = Owner::Project(trial.project());
+	let write = |owner, text: &str| {
+		let text = text.into();
+		Command::Bot(BotCommand::Write {
+			owner,
+			line: None,
+			text,
+		})
+	};
+	trial.send(write(Owner::Person, "Short answers"));
+	let lessons = serde_json::json!({ "remember": [
+		{ "about": "project", "text": "Prices are in cents" },
+		{ "about": "person", "text": "Short answers, in Spanish", "instead_of": "Short answers" },
+		{ "about": "person", "text": "short answers." },
+	]});
+	fs::write(account.join("lessons"), lessons.to_string()).unwrap();
+	trial.say("LEARN");
+	let task = trial.task();
+	trial.until("what it learnt", |seen| {
+		let entries = seen.conversations.get(&task).map(|it| &*it.entries);
+		let is_it = |it: &&Arc<Entry>| matches!(&***it, Entry::Remembered { .. });
+		entries.is_some_and(|it| it.iter().filter(is_it).count() == 2)
+	});
+	let memory = trial.seen.memory.clone();
+	let source = Source::Task(task);
+	let of = |owner| memory.of(owner).map(|line| &*line.text).collect::<Vec<_>>();
+	assert_eq!(of(project), ["Prices are in cents"]);
+	assert_eq!(memory.of(project).next().unwrap().source, source);
+	assert_eq!(memory.news(project).count(), 1);
+	// What goes to every conversation waits for a yes.
+	assert_eq!(of(Owner::Person), ["Short answers"]);
+	assert_eq!(memory.proposed[0].text, "Short answers, in Spanish");
+	assert_eq!(memory.task_name(task), Some("Imprimir"));
+	let private = Folders::new(trial.data(), task).private;
+	assert!(!private.join("memory.json").exists());
+
+	trial.say("another");
+	trial.until("the answer", |seen| says(seen, task, "closed"));
+	assert_eq!(trial.seen.memory.changes.len(), memory.changes.len());
+	trial.another_day(raise_fake);
+	trial.say("and another");
+	trial.until("the other answer", |seen| {
+		let entries = seen.conversations.get(&task).map(|it| &*it.entries);
+		let last = entries.and_then(|it| it.last());
+		last.is_some_and(|last| matches!(&**last, Entry::Agent { text } if text == "closed"))
+			&& matches!(seen.desks[&task].now, Now::Idle { .. })
+	});
+	let asked = fs::read_to_string(account.join("asked")).unwrap();
+	let starts: Vec<_> = (asked.lines())
+		.filter(|line| line.contains("systemPrompt"))
+		.collect();
+	assert!(starts[0].contains("Short answers") && !starts[0].contains("in cents"));
+	assert!(starts.last().unwrap().contains("Prices are in cents"));
 }
 
 fn says(seen: &Seen, task: TaskId, what: &str) -> bool {

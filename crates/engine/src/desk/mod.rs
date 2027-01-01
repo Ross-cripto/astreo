@@ -8,6 +8,7 @@
 mod bring;
 mod facts;
 mod guard;
+mod remember;
 mod shell;
 mod terminals;
 #[cfg(test)]

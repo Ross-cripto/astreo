@@ -25,7 +25,7 @@ use super::{
 	story::Story,
 	trouble::NOT_FOUND,
 };
-use crate::{Agent, Entry, Question, QuestionId};
+use crate::{Agent, Entry, LineId, Question, QuestionId};
 
 /// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
 /// else is told.
@@ -73,6 +73,11 @@ impl Session {
 		self.order(Event::Note(text));
 	}
 
+	/// Shows in the conversation that something was remembered from it.
+	pub fn remembers(&self, line: LineId, text: String) {
+		self.order(Event::Remembers(line, text));
+	}
+
 	/// With the texts of the options that were chosen, or something else. With nothing, the
 	/// question is left without an answer and the agent goes on by itself.
 	pub fn answer(&self, question: QuestionId, answers: Vec<String>) {
@@ -114,6 +119,7 @@ impl Drop for Session {
 enum Event {
 	Say(Told),
 	Note(String),
+	Remembers(LineId, String),
 	Answer(QuestionId, Vec<String>),
 	Stop,
 	Model(Arc<str>),
@@ -317,6 +323,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				attachments: Vec::new(),
 				is_note: true,
 			}),
+			Event::Remembers(line, text) => self.story.remembers(line, text),
 			Event::Answer(question, answers) => self.answer(question, answers),
 			Event::Stop => self.stop(),
 			Event::Model(model) => {

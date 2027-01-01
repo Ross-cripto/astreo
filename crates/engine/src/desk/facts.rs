@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, fs, path::Path, sync::Arc, time::SystemTime};
 
-use super::{Folders, Stage};
+use super::{Folders, Stage, remember};
 use crate::{
 	Changes, TaskId,
 	agent::Now,
@@ -17,6 +17,7 @@ use crate::{
 pub(super) struct HandedIn {
 	plan: Option<Version>,
 	audit: Option<Version>,
+	memory: Option<Version>,
 	/// When the agent came to rest, while it does.
 	rested: Option<SystemTime>,
 	/// It is not told again that something is missing until the person says something.
@@ -31,7 +32,10 @@ impl State {
 	pub(super) fn instructions(&self, task: TaskId, private: &Path) -> String {
 		let plan = self.plan_rule(task).instructions(private);
 		let audit = HandIn::instructions(private);
-		format!("{plan}\n\n{audit}")
+		let memory = self.data.world.task(task).map_or_else(String::new, |task| {
+			remember::instructions(&self.data.bots.memory, task.project, private)
+		});
+		format!("{plan}\n\n{audit}\n\n{memory}")
 	}
 
 	fn plan_rule(&self, task: TaskId) -> PlanRule {
@@ -148,6 +152,15 @@ impl State {
 			self.handed(task, |handed| handed.audit = audit);
 			if let Err(bad) = self.read_audit(task, &folder, at) {
 				wrong.get_or_insert((bad, HandIn::FILE));
+			}
+		}
+		let memory = version(&folder, remember::FILE);
+		if memory.is_some()
+			&& self.places.of.get(&task).map(|place| place.handed.memory) != Some(memory)
+		{
+			self.handed(task, |handed| handed.memory = memory);
+			if let Err(bad) = self.read_lessons(task, &folder) {
+				wrong.get_or_insert((bad, remember::FILE));
 			}
 		}
 		self.ask_for_hand_in(task, &folder, wrong)
