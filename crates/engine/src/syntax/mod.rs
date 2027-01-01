@@ -167,9 +167,7 @@ impl Syntax {
 				return Some(name);
 			}
 			node = node.parent()?;
-			if node.parent().is_none() {
-				return None;
-			}
+			node.parent()?;
 		}
 	}
 }

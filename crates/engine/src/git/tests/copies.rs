@@ -24,7 +24,7 @@ fn a_copy_is_apart_from_the_folder_of_the_person() {
 		git(&copy.root, &["branch", "--show-current"]),
 		"exportar-a-pdf"
 	);
-	assert_eq!(repository.copies().unwrap(), [copy.clone()]);
+	assert_eq!(repository.copies().unwrap(), std::slice::from_ref(&copy));
 
 	let state = repository.state(&copy).unwrap();
 	assert_eq!((state.files, state.ahead, state.behind), (0, 0, 0));
@@ -178,7 +178,7 @@ fn what_was_deleted_by_hand_comes_back() {
 		git(&copy.root, &["status", "--porcelain"]),
 		" M src/a.ts\n?? new"
 	);
-	assert_eq!(repository.copies().unwrap(), [copy.clone()]);
+	assert_eq!(repository.copies().unwrap(), std::slice::from_ref(&copy));
 
 	// The branch.
 	git(&project.folder, &["update-ref", "-d", "refs/heads/one"]);
@@ -193,7 +193,7 @@ fn what_was_deleted_by_hand_comes_back() {
 		git(&copy.root, &["status", "--porcelain"]),
 		" M src/a.ts\n?? new"
 	);
-	assert_eq!(repository.copies().unwrap(), [copy.clone()]);
+	assert_eq!(repository.copies().unwrap(), std::slice::from_ref(&copy));
 	assert!(!repository.recover(&copy).unwrap());
 
 	// All of it.
@@ -211,7 +211,7 @@ fn a_project_that_moved_keeps_its_copies() {
 	let moved = project.folder.with_file_name("cocina");
 	fs::rename(&project.folder, &moved).unwrap();
 	let repository = Repository::open(&moved, &project.copies).unwrap();
-	assert_eq!(repository.copies().unwrap(), [copy.clone()]);
+	assert_eq!(repository.copies().unwrap(), std::slice::from_ref(&copy));
 	assert!(repository.recover(&copy).unwrap());
 	assert_eq!(git(&copy.root, &["status", "--porcelain"]), "");
 }

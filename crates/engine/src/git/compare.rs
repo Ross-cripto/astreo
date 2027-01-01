@@ -53,14 +53,6 @@ pub(super) struct Side {
 	pub(super) syntax: Option<Syntax>,
 }
 
-/// Which of the lines that did not change are shown.
-#[derive(Clone, Copy)]
-pub(super) enum Shown<'a> {
-	All,
-	/// Those around a change, and some others the person asked for, by their number in the old text.
-	Around(&'a [Range<usize>]),
-}
-
 pub(super) struct Comparison {
 	pub(super) rows: Vec<Row>,
 	pub(super) added: usize,
@@ -74,8 +66,9 @@ enum Item {
 	Fold { new: usize, count: usize },
 }
 
-pub(super) fn compare(old: &Side, new: &Side, shown: Shown) -> Comparison {
-	let items = items(&old.text, &new.text, shown);
+/// The lines around each change are shown, and those of `open`, by their number in the old text.
+pub(super) fn compare(old: &Side, new: &Side, open: &[Range<usize>]) -> Comparison {
+	let items = items(&old.text, &new.text, open);
 	let mut of_old = Colours::new(
 		old,
 		items.iter().filter_map(|item| match item {
@@ -141,7 +134,7 @@ fn fold_name(new: &Side, line: usize, count: usize) -> String {
 		.unwrap_or_default()
 }
 
-fn items(old: &Text, new: &Text, shown: Shown) -> Vec<Item> {
+fn items(old: &Text, new: &Text, open: &[Range<usize>]) -> Vec<Item> {
 	let mut input = InternedInput::default();
 	input.update_before((0..old.lines()).map(|line| old.line(line)));
 	input.update_after((0..new.lines()).map(|line| new.line(line)));
@@ -159,7 +152,7 @@ fn items(old: &Text, new: &Text, shown: Shown) -> Vec<Item> {
 			after_change: !items.is_empty(),
 			before_change: true,
 		};
-		calm.add_to(&mut items, shown);
+		calm.add_to(&mut items, open);
 		let removed: Vec<_> = before.clone().map(|line| old.line(line)).collect();
 		let added: Vec<_> = after.clone().map(|line| new.line(line)).collect();
 		let (of_removed, of_added) = changed_words(&removed, &added);
@@ -181,7 +174,7 @@ fn items(old: &Text, new: &Text, shown: Shown) -> Vec<Item> {
 		after_change: !items.is_empty(),
 		before_change: false,
 	};
-	calm.add_to(&mut items, shown);
+	calm.add_to(&mut items, open);
 	items
 }
 
@@ -197,15 +190,12 @@ struct Calm {
 
 impl Calm {
 	/// Adds its lines, and folds those that are far from any change.
-	fn add_to(&self, items: &mut Vec<Item>, shown: Shown) {
+	fn add_to(&self, items: &mut Vec<Item>, open: &[Range<usize>]) {
 		let lines = &self.old;
-		let is_shown = |line: usize| match shown {
-			Shown::All => true,
-			Shown::Around(open) => {
-				self.after_change && line < lines.start + CONTEXT
-					|| self.before_change && line + CONTEXT >= lines.end
-					|| open.iter().any(|range| range.contains(&line))
-			}
+		let is_shown = |line: usize| {
+			self.after_change && line < lines.start + CONTEXT
+				|| self.before_change && line + CONTEXT >= lines.end
+				|| open.iter().any(|range| range.contains(&line))
 		};
 		let seen: Vec<_> = lines.clone().map(is_shown).collect();
 		let mut at = 0;
@@ -293,6 +283,10 @@ mod tests {
 		}
 	}
 
+	fn all() -> Vec<Range<usize>> {
+		std::iter::once(0..usize::MAX).collect()
+	}
+
 	/// The rows as a person sees them.
 	fn told(comparison: &Comparison) -> Vec<String> {
 		comparison
@@ -324,7 +318,7 @@ mod tests {
 		let old = function("one", 2) + &function("two", 12);
 		let new = old.replace("two9();", "two9(1);").replace("one0", "zero");
 		let (old, new) = (side("a.js", &old), side("a.js", &new));
-		let comparison = compare(&old, &new, Shown::Around(&[]));
+		let comparison = compare(&old, &new, &[]);
 		assert_eq!(
 			told(&comparison),
 			[
@@ -350,42 +344,29 @@ mod tests {
 		assert_eq!(folded(&comparison.rows, 5), None);
 		let fold = folded(&comparison.rows, 6).unwrap();
 		assert_eq!(fold, 5..11);
-		let open = compare(&old, &new, Shown::Around(std::slice::from_ref(&fold)));
+		let open = compare(&old, &new, std::slice::from_ref(&fold));
 		assert_eq!(open.rows.len(), 20);
-		assert_eq!(compare(&old, &new, Shown::All).rows.len(), 20);
+		assert_eq!(compare(&old, &new, &all()).rows.len(), 20);
 	}
 
 	#[test]
 	fn a_change_at_an_edge_has_context_on_one_side() {
 		let old = side("a", "1\n2\n3\n4\n5\n6\n");
 		let new = side("a", "1\n2\n3\n4\n5\n6\n7");
-		let rows = told(&compare(&old, &new, Shown::Around(&[])));
+		let rows = told(&compare(&old, &new, &[]));
 		assert_eq!(rows, ["... 3 ", "4 4", "5 5", "6 6", "7+7"]);
-		let rows = told(&compare(
-			&new,
-			&side("a", "2\n3\n4\n5\n6\n7"),
-			Shown::Around(&[]),
-		));
+		let rows = told(&compare(&new, &side("a", "2\n3\n4\n5\n6\n7"), &[]));
 		assert_eq!(rows, ["1-1", "1 2", "2 3", "3 4", "... 3 "]);
 	}
 
 	#[test]
 	fn a_whole_file_and_a_same_file() {
 		let (none, text) = (side("a", ""), side("a", "1\r\n\n3"));
-		assert_eq!(
-			told(&compare(&none, &text, Shown::Around(&[]))),
-			["1+1", "2+", "3+3"]
-		);
-		assert_eq!(
-			told(&compare(&text, &none, Shown::Around(&[]))),
-			["1-1", "2-", "3-3"]
-		);
+		assert_eq!(told(&compare(&none, &text, &[])), ["1+1", "2+", "3+3"]);
+		assert_eq!(told(&compare(&text, &none, &[])), ["1-1", "2-", "3-3"]);
 		let other = side("a", "1\n\n3\n");
-		assert_eq!(
-			told(&compare(&text, &other, Shown::Around(&[]))),
-			["... 3 "]
-		);
-		assert!(compare(&none, &none, Shown::All).rows.is_empty());
+		assert_eq!(told(&compare(&text, &other, &[])), ["... 3 "]);
+		assert!(compare(&none, &none, &all()).rows.is_empty());
 	}
 
 	/// The colours of a line come from the text it belongs to, read whole.
@@ -393,7 +374,7 @@ mod tests {
 	fn each_side_has_its_own_colours() {
 		let old = side("a.js", "/*\nlet a;\n*/\nlet b;\n");
 		let new = side("a.js", "let a;\nlet b;\n");
-		let rows = compare(&old, &new, Shown::Around(&[])).rows;
+		let rows = compare(&old, &new, &[]).rows;
 		let tokens: Vec<_> = rows
 			.iter()
 			.map(|row| match row {

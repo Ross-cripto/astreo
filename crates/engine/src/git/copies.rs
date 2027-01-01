@@ -20,6 +20,7 @@ const REMOVED: &str = ".removed-";
 const LONGEST_NAME: usize = 40;
 
 /// The repository of a project.
+#[derive(Clone)]
 pub struct Repository {
 	pub(super) git: Git,
 	/// Where git keeps what all the working folders share.

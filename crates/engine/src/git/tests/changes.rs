@@ -95,10 +95,8 @@ fn all_that_can_happen_to_a_file() {
 		(old.change, new.change),
 		(LineChange::Removed, LineChange::Added)
 	);
-	assert_eq!(
-		(&old.words[..], &new.words[..]),
-		(&[13..14][..], &[13..14][..])
-	);
+	assert_eq!((old.words.len(), new.words.len()), (1, 1));
+	assert_eq!((&old.words[0], &new.words[0]), (&(13..14), &(13..14)));
 	assert_eq!((new.code.spans[0].start, new.code.spans[0].end), (0, 6));
 }
 

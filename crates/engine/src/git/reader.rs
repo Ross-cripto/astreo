@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
 	GitError, Repository, WorkCopy,
-	compare::{Shown, Side, Text, compare},
+	compare::{Side, Text, compare},
 	copies::Tree,
 	files::{Content, LARGEST, Name, different, look, read},
 	renames::{Print, renames},
@@ -554,7 +554,7 @@ fn work(root: &Path, job: &mut Job) -> Done {
 	};
 	let like = earlier.as_ref().unwrap_or(&old);
 	let new = side(&change.path, text(now), Some(like));
-	let comparison = compare(&old, &new, Shown::Around(&source.open));
+	let comparison = compare(&old, &new, &source.open);
 	change.rows = comparison.rows;
 	change.added = comparison.added;
 	change.removed = comparison.removed;

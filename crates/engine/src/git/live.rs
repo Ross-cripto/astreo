@@ -57,8 +57,8 @@ enum Signal {
 
 impl Repository {
 	/// Tells what a copy changed, now and each time it is not the same, until `tell` says no or what
-	/// this gives is dropped. `tell` runs in a thread of its own. After an error it goes on trying,
-	/// unless the copy is gone.
+	/// this gives is dropped. `tell` runs in a thread of its own. After an error it tries again with the
+	/// next change, unless the copy is gone: that is the last thing it tells.
 	pub fn watch(
 		&self,
 		copy: &WorkCopy,

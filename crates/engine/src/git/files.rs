@@ -155,7 +155,7 @@ pub(super) fn different(git: &Git, base: &str, names: &[Name]) -> Result<Differe
 	let (changed, new) = thread::scope(|scope| {
 		let new = scope.spawn(new);
 		let changed = changed();
-		let new = new.join().unwrap_or_else(|_| Err(GitError::Gone));
+		let new = new.join().unwrap_or(Err(GitError::Gone));
 		(changed, new)
 	});
 	let mut different = parse(&changed?);
