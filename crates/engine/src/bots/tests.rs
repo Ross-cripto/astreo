@@ -61,6 +61,7 @@ impl Open {
 				Ok(Update::Talk(bot, talk)) => drop(self.talks.insert(bot, talk)),
 				Ok(Update::Memory(memory)) => self.memory = memory,
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
+				Ok(Update::Started(task)) => panic!("the person was taken to {task:?}"),
 				Ok(_) => {}
 				Err(_) => std::thread::sleep(Duration::from_millis(1)),
 			}
@@ -268,6 +269,16 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 		open.engine.inbox.try_send(apply).unwrap();
 		heard.recv_timeout(Duration::from_secs(5)).unwrap()
 	};
+	let opens = |open: &Open| {
+		let (done, heard) = std::sync::mpsc::channel();
+		let apply = crate::engine::Message::Apply(Box::new(move |state| {
+			let title = "Quitar el carrito viejo";
+			done.send(state.bot_opens_task(HELPER, project, title, SystemTime::now()))
+				.unwrap();
+		}));
+		open.engine.inbox.try_send(apply).unwrap();
+		heard.recv_timeout(Duration::from_secs(5)).unwrap()
+	};
 	let give = |id, given| BotCommand::Give {
 		bot: HELPER,
 		request: QuestionId(id),
@@ -290,8 +301,13 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 	open.send(say("Otra vez"));
 	open.until(|open| open.bot(HELPER).state == BotState::Waiting);
 	open.send(give(2, true));
-	assert_eq!(verdict(&open), Verdict::Yes);
-	assert_eq!(verdict(&open), Verdict::Ask, "one a day");
+	assert_eq!(opens(&open), Verdict::Yes);
+	assert_eq!(opens(&open), Verdict::Ask, "one a day");
+	open.settle();
+	let [task] = &open.world.project(project).unwrap().tasks[..] else {
+		panic!("there is one task");
+	};
+	assert_eq!(task.title, "Quitar el carrito viejo");
 }
 
 #[test]

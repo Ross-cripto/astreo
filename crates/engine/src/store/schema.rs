@@ -75,22 +75,6 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		content TEXT NOT NULL
 	);",
 	"CREATE TABLE side_by_side (id INTEGER PRIMARY KEY CHECK (id = 0), value TEXT NOT NULL);",
-	// A bot's row is replaced each time it changes, so these do not hang from it: the cascade would
-	// empty them.
-	"CREATE TABLE bot_insides (
-		bot INTEGER PRIMARY KEY,
-		content TEXT NOT NULL
-	);
-	CREATE TABLE bot_talk (
-		bot INTEGER NOT NULL,
-		position INTEGER NOT NULL,
-		content TEXT NOT NULL,
-		PRIMARY KEY (bot, position)
-	) WITHOUT ROWID;
-	CREATE TABLE memory (
-		id INTEGER PRIMARY KEY CHECK (id = 1),
-		content TEXT NOT NULL
-	);",
 	// What each task spent, day by day, and how it ended.
 	"CREATE TABLE task_use (
 		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
@@ -115,6 +99,27 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	// Who already works here does not get the welcome of the first time.
 	"INSERT OR IGNORE INTO settings (key, value)
 		SELECT 'welcome', '\"done\"' WHERE EXISTS (SELECT 1 FROM projects);",
+	// What is being written for a project and is not a task yet.
+	"CREATE TABLE drafts (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		text TEXT NOT NULL
+	);",
+	// A bot's row is replaced each time it changes, so these do not hang from it: the cascade would
+	// empty them.
+	"CREATE TABLE bot_insides (
+		bot INTEGER PRIMARY KEY,
+		content TEXT NOT NULL
+	);
+	CREATE TABLE bot_talk (
+		bot INTEGER NOT NULL,
+		position INTEGER NOT NULL,
+		content TEXT NOT NULL,
+		PRIMARY KEY (bot, position)
+	) WITHOUT ROWID;
+	CREATE TABLE memory (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		content TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

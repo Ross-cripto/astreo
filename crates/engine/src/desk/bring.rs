@@ -59,6 +59,7 @@ pub(super) fn copy(
 	project: &Path,
 	copies: &Path,
 	title: &str,
+	base: Start,
 	known: Option<WorkCopy>,
 ) -> Result<WorkCopy, GitError> {
 	let repository = Repository::open(project, copies)?;
@@ -70,7 +71,7 @@ pub(super) fn copy(
 			Err(error) => return Err(error),
 		}
 	}
-	repository.create(title, Start::CheckedOut)
+	repository.create(title, base)
 }
 
 /// Puts the wall up around the copy, with the place of its agent ready inside.

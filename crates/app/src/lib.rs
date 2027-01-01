@@ -14,6 +14,7 @@ mod look;
 mod marks;
 mod menus;
 mod place;
+mod projects;
 mod screens;
 mod sidebar;
 mod single;

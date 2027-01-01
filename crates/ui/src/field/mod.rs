@@ -939,6 +939,9 @@ impl Field {
 	fn on_undo(&mut self, _: &actions::Undo, window: &mut Window, cx: &mut Context<Self>) {
 		if self.can_edit() && self.model.undo() {
 			self.edited_by_app(window, cx);
+		} else {
+			// The key may undo something else, outside what is written.
+			cx.propagate();
 		}
 	}
 

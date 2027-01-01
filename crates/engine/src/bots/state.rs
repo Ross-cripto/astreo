@@ -15,8 +15,7 @@ use super::{
 	may,
 };
 use crate::{
-	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, TaskId, Update,
-	engine::State,
+	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Start, Update, engine::State,
 };
 
 /// What the window asks about the bots.
@@ -675,14 +674,9 @@ impl State {
 		}
 		let verdict = self.bot_may(bot, &Power::OpenTasks { project }, now);
 		if matches!(verdict, Verdict::Yes | Verdict::YesOnce) {
-			self.new_task(project, title, Agent::default());
-			let opened: Option<TaskId> = self
-				.data
-				.world
-				.project(project)
-				.and_then(|project| project.tasks.last())
-				.map(|task| task.id);
-			if let Some(task) = opened {
+			// It begins without taking the person there.
+			if let Some(task) = self.add_task(project, title, Agent::default()) {
+				self.start_agent_from(task, Start::DefaultBranch, None);
 				self.add_piece(bot, Piece::Task(task), now);
 			}
 		}

@@ -14,7 +14,7 @@ mod tests;
 
 use std::{
 	collections::HashMap,
-	io, mem,
+	fs, io, mem,
 	path::{Path, PathBuf},
 	process::Command,
 	sync::Arc,
@@ -34,6 +34,7 @@ use crate::{
 		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
 		Spent, Start, Trouble,
 	},
+	board::places,
 	engine::State,
 	sandbox::{Enclosure, WallError},
 };
@@ -53,6 +54,8 @@ pub struct Desk {
 	pub unsent: usize,
 	/// Why it did not start. It is tried again with the next message, or with a retry.
 	pub halt: Option<Halt>,
+	/// It starts when another task ends: the person says how many work at once.
+	pub waits: bool,
 }
 
 impl Default for Desk {
@@ -65,6 +68,7 @@ impl Default for Desk {
 			models: Arc::default(),
 			unsent: 0,
 			halt: None,
+			waits: false,
 		}
 	}
 }
@@ -91,11 +95,16 @@ pub(crate) struct Kept {
 	session: Option<Arc<str>>,
 	mode: Mode,
 	model: Option<Arc<str>>,
+	/// What the copy is made from.
+	base: Option<crate::Start>,
 	/// How many of the last messages of the person the agent never received.
 	unsent: usize,
 	/// What was answered with no agent at work, until one has it.
 	answers: Vec<(QuestionId, String)>,
 }
+
+/// How long the folder of a closed task stays, for who wants it back soon.
+const KEPT_CLOSED: Duration = Duration::from_secs(3 * 24 * 3600);
 
 /// The places of the tasks that were opened, or had something said to them.
 #[derive(Default)]
@@ -168,6 +177,8 @@ pub(crate) struct Place {
 
 enum Stage {
 	Off,
+	/// Until there is a place for it.
+	Waiting,
 	Starting,
 	On(Session),
 }
@@ -306,6 +317,21 @@ impl State {
 		}
 	}
 
+	/// Starts the agent of a new task for its first message, in a copy made from `base`.
+	pub(crate) fn start_agent_from(
+		&mut self,
+		task: TaskId,
+		base: crate::Start,
+		model: Option<Arc<str>>,
+	) {
+		if let Some(place) = self.place(task) {
+			place.kept.base = Some(base);
+			place.kept.model.clone_from(&model);
+			self.show_desk(task, |desk| desk.model = model);
+			self.start_agent(task);
+		}
+	}
+
 	/// Gives an answer to the agent, which writes it in the conversation. False if it is not at work.
 	pub(crate) fn answer_at_work(&self, task: TaskId, question: QuestionId, text: &str) -> bool {
 		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
@@ -329,12 +355,15 @@ impl State {
 	pub(crate) fn stop_agent(&mut self, task: TaskId) {
 		match self.places.of.get(&task).map(|place| &place.stage) {
 			Some(Stage::On(session)) => session.stop(),
-			Some(Stage::Starting) => {
+			Some(Stage::Starting | Stage::Waiting) => {
 				if let Some(place) = self.places.of.get_mut(&task) {
 					place.turn = 0;
 					place.stage = Stage::Off;
 				}
-				self.show_desk(task, |desk| desk.now = Now::Gone { trouble: None });
+				self.show_desk(task, |desk| {
+					desk.now = Now::Gone { trouble: None };
+					desk.waits = false;
+				});
 				self.set_state(task, TaskState::Paused);
 			}
 			Some(Stage::Off) | None => {}
@@ -414,6 +443,7 @@ impl State {
 		self.show_desk(task, |desk| {
 			desk.now = Now::Gone { trouble: None };
 			desk.ask = None;
+			desk.waits = false;
 		});
 		let state = self.data.world.task(task).map(|task| &task.state);
 		if matches!(state, Some(TaskState::Working { .. })) {
@@ -454,21 +484,55 @@ impl State {
 		let Some(place) = self.place(task) else {
 			return;
 		};
-		if !matches!(place.stage, Stage::Off) {
+		if !matches!(place.stage, Stage::Off | Stage::Waiting) {
 			return;
 		}
-		place.stage = Stage::Starting;
-		place.turn = turn;
-		self.places.turns = turn;
-		self.show_desk(task, |desk| {
-			desk.now = Now::Starting;
-			desk.ask = None;
-			desk.halt = None;
-		});
+		// From here on it wants a place, and the first that wanted one has it.
 		let doing = String::new();
 		self.set_state(task, TaskState::Working { doing });
+		let fits = self.running().contains(&task);
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		if fits {
+			place.stage = Stage::Starting;
+			place.turn = turn;
+			self.places.turns = turn;
+		} else {
+			place.stage = Stage::Waiting;
+		}
+		self.show_desk(task, |desk| {
+			desk.now = if fits {
+				Now::Starting
+			} else {
+				Now::Gone { trouble: None }
+			};
+			desk.ask = None;
+			desk.halt = None;
+			desk.waits = !fits;
+		});
+		if !fits {
+			return;
+		}
 		self.raise_wall(task);
 		self.bring_agent(task);
+	}
+
+	fn running(&self) -> Vec<TaskId> {
+		places(&self.data.world, self.settings.tasks_at_once).running
+	}
+
+	/// Starts the tasks that waited for a place and have one now.
+	pub(crate) fn start_waiting(&mut self) {
+		let waits = |place: &Place| matches!(place.stage, Stage::Waiting);
+		if !self.places.of.values().any(waits) {
+			return;
+		}
+		for task in self.running() {
+			if self.places.of.get(&task).is_some_and(waits) {
+				self.start(task);
+			}
+		}
 	}
 
 	/// Brings the copy of the task and puts its wall up, if it is not there nor coming. What waits for
@@ -493,12 +557,13 @@ impl State {
 		place.wall = Barrier::Rising;
 		place.rise = rise;
 		let known = place.kept.copy.clone();
+		let base = place.kept.base.unwrap_or(crate::Start::CheckedOut);
 		self.places.turns = rise;
 		let folders = Folders::new(data, task);
 		let copies = folders.copies.clone();
 		self.work(
 			"copy",
-			move || bring::copy(&project, &copies, &title, known),
+			move || bring::copy(&project, &copies, &title, base, known),
 			move |state, copy| state.copied(task, rise, folders, copy),
 		);
 	}
@@ -942,6 +1007,37 @@ impl State {
 			}
 			task.state = state;
 		});
+		if !is_same_kind {
+			self.start_waiting();
+		}
+	}
+
+	/// Deletes the folders of the tasks that were closed days ago, which can be large. What they had
+	/// comes back if the task does.
+	pub(crate) fn put_old_away(&self) {
+		let (Some(store), Some(tools)) = (&self.store, &self.places.tools) else {
+			return;
+		};
+		let closed = match store.closed_places(SystemTime::now() - KEPT_CLOSED) {
+			Ok(closed) => closed,
+			Err(error) => return self.tell(Update::Failed(error.into())),
+		};
+		let data = tools.data.clone();
+		let put_away = move || {
+			for (task, project, kept) in closed {
+				let folders = Folders::new(data.clone(), task);
+				let away = match kept.copy.filter(|copy| copy.root.is_dir()) {
+					Some(copy) => Repository::open(&project, &folders.copies)
+						.and_then(|repository| repository.put_away(&copy)),
+					None => Ok(()),
+				};
+				// What can't be put away stays as it is, for another day.
+				if away.is_ok() {
+					_ = fs::remove_dir_all(&folders.private);
+				}
+			}
+		};
+		self.work("old copies", put_away, |_, ()| {});
 	}
 
 	/// Nothing runs when Astreo opens, whatever it was doing when it closed.

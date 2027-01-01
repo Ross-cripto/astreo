@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use astreo_engine::{Agent, Command, Engine, TaskState, Update};
+use astreo_engine::{Agent, Command, Engine, Start, TaskState, Update};
 
 fn main() {
 	let mut arguments = std::env::args().skip(1);
@@ -17,7 +17,7 @@ fn main() {
 	let (engine, updates) =
 		Engine::open(&Path::new(&data).join("astreo.db")).expect("the database opens");
 	engine.send(Command::AddProject { path: path.clone() });
-	let (mut is_asked, mut task, mut has_worked) = (false, None, false);
+	let (mut is_asked, mut has_worked) = (false, false);
 	while let Ok(update) = updates.recv_blocking() {
 		match update {
 			Update::World(world) => {
@@ -26,11 +26,12 @@ fn main() {
 				};
 				if !is_asked {
 					is_asked = true;
-					let title = format!("{} {}", project.tasks.len() + 1, text);
 					engine.send(Command::NewTask {
 						project: project.id,
-						title: title.chars().take(40).collect(),
+						text: text.clone(),
 						agent: Agent::Claude,
+						model: None,
+						base: Start::CheckedOut,
 					});
 					continue;
 				}
@@ -39,13 +40,7 @@ fn main() {
 				};
 				println!("{:?}", known.state);
 				let is_working = matches!(known.state, TaskState::Working { .. });
-				if task.is_none() {
-					task = Some(known.id);
-					engine.send(Command::Say {
-						task: known.id,
-						text: text.clone(),
-					});
-				} else if has_worked && !is_working {
+				if has_worked && !is_working {
 					break;
 				}
 				has_worked |= is_working;

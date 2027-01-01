@@ -1,19 +1,28 @@
 //! The column of projects, with their tasks, and the pinned bots.
 
-use std::{collections::HashSet, sync::Arc};
+mod notices;
+mod project;
+mod rows;
+
+use std::{collections::HashSet, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	BoardCommand, Bot, BotState, Command, Need, Origin, Project, ProjectId, Task, TaskId, TaskState,
+	BoardCommand, Bot, BotState, Command, Need, Origin, ProjectId, Task, TaskId, TaskState, World,
 };
 use astreo_ui::{
-	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, agent_mark, button, dot, icon,
-	icon_button, kbd, row_label, segmented, sheen, tile,
+	ActiveTheme, HintAlign, HintSide, IconName, MenuHandle, TextExt, agent_mark, dot, focus, icon,
+	icon_button, kbd, row_label, segmented, sheen,
 };
 use gpui::{
-	AnyElement, App, Context, Div, Entity, Render, Role, Stateful, Subscription, Window, div,
-	prelude::*, px,
+	AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
+	ListAlignment, ListState, Pixels, Render, Role, SharedString, Stateful, Subscription, Window,
+	div, list, prelude::*, px,
 };
 
+use self::{
+	project::{Dragged, Renaming},
+	rows::{Line, Row},
+};
 use crate::{
 	AppState, Changed, Screen,
 	actions::{NewTask, OpenSettings, Search},
@@ -22,8 +31,7 @@ use crate::{
 	marks::{self, Mark},
 	screens::bots::make_new_bot,
 	state::{ProjectPage, Side},
-	text::{app, common, failure, sidebar as text},
-	updates,
+	text::{common, sidebar as text},
 };
 
 /// Which tasks and bots show.
@@ -36,7 +44,7 @@ pub enum Filter {
 }
 
 impl Filter {
-	fn takes_task(self, task: &Task) -> bool {
+	pub fn takes_task(self, task: &Task) -> bool {
 		match self {
 			Self::All => true,
 			Self::YourTurn => matches!(task.state, TaskState::Waiting(_)),
@@ -44,7 +52,7 @@ impl Filter {
 		}
 	}
 
-	fn takes_bot(self, bot: &Bot) -> bool {
+	pub fn takes_bot(self, bot: &Bot) -> bool {
 		match self {
 			Self::All => true,
 			Self::YourTurn => bot.state == BotState::Waiting,
@@ -57,39 +65,259 @@ pub struct Sidebar {
 	state: Entity<AppState>,
 	filter: Filter,
 	folded: HashSet<ProjectId>,
-	_subscription: Subscription,
+	/// What the rows are of.
+	world: Arc<World>,
+	lines: Vec<Line>,
+	list: ListState,
+	/// The row the keyboard is on.
+	cursor: Option<usize>,
+	focus: FocusHandle,
+	menu: MenuHandle,
+	/// The project the menu is about.
+	menu_of: Option<ProjectId>,
+	renaming: Option<Renaming>,
+	drag: Drag,
+	drawn: Drawn,
+	_subscriptions: [Subscription; 3],
+}
+
+/// Where a project that is being dragged would go.
+#[derive(Default)]
+struct Drag {
+	/// Before this project, or last in its part of the list.
+	target: Option<(ProjectId, Option<ProjectId>)>,
+	pointer: Pixels,
+	scrolls: bool,
+}
+
+/// What only the drawings say, because nothing tells it yet.
+#[derive(Default)]
+struct Drawn {
+	/// The bar over the column is not there.
+	bare: bool,
+	/// The task the pointer is over, and when it would close by itself.
+	hovered: Option<(TaskId, SharedString)>,
+	/// Since when the computer where the work is done does not answer.
+	silent_since: Option<SystemTime>,
 }
 
 impl Sidebar {
-	pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-		let subscription = cx.subscribe(&state, |_, _, event, cx| match event {
-			Changed::World | Changed::Screen | Changed::Time | Changed::Failure => cx.notify(),
-			Changed::Release | Changed::Background => cx.notify(),
-			// Which of the tasks side by side is in focus is on the board.
-			Changed::Board => cx.notify(),
-			_ => {}
-		});
-		Self {
+	pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let focus = cx.focus_handle();
+		let subscriptions = [
+			cx.subscribe_in(&state, window, |this, _, event, _, cx| match event {
+				Changed::World => this.follow(cx),
+				Changed::Screen => this.reveal_open(cx),
+				// Which of the tasks side by side is in focus is on the board.
+				Changed::Time | Changed::Failure | Changed::Release | Changed::Board => cx.notify(),
+				Changed::Background => cx.notify(),
+				_ => {}
+			}),
+			cx.on_focus_in(&focus, window, |this, window, cx| this.enter(window, cx)),
+			cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify()),
+		];
+		let mut this = Self {
 			state,
 			filter: Filter::default(),
 			folded: HashSet::new(),
-			_subscription: subscription,
-		}
+			world: Arc::default(),
+			lines: Vec::new(),
+			list: ListState::new(0, ListAlignment::Top, px(200.)),
+			cursor: None,
+			focus,
+			menu: MenuHandle::new(cx),
+			menu_of: None,
+			renaming: None,
+			drag: Drag::default(),
+			drawn: Drawn::default(),
+			_subscriptions: subscriptions,
+		};
+		this.follow(cx);
+		this
 	}
 
 	pub fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
 		self.filter = filter;
-		cx.notify();
+		self.follow(cx);
 	}
 
-	fn toggle_fold(&mut self, project: ProjectId, cx: &mut Context<Self>) {
-		if !self.folded.remove(&project) {
-			self.folded.insert(project);
+	/// Shows what there is now, touching only the rows that are other ones.
+	fn follow(&mut self, cx: &mut Context<Self>) {
+		self.world = self.state.read(cx).world.clone();
+		if self.world.tasks().next().is_none() {
+			self.filter = Filter::All;
+		}
+		let lines = rows::lines(&self.world, self.filter, &self.folded);
+		let same = |(a, b): &(&Line, &Line)| a.is_same(b);
+		let start = self.lines.iter().zip(&lines).take_while(same).count();
+		let end = (self.lines[start..].iter().rev())
+			.zip(lines[start..].iter().rev())
+			.take_while(same)
+			.count();
+		let (old, new) = (self.lines.len() - end, lines.len() - end);
+		if start < old || start < new {
+			self.list.splice(start..old, new - start);
+		}
+		self.cursor = self.cursor.and_then(|at| {
+			let row = &self.lines[at].row;
+			let kept = lines.iter().position(|line| line.row.is_same(row));
+			// When its row is gone, the one that took its place.
+			kept.or_else(|| {
+				let after = (at..lines.len()).find(|ix| lines[*ix].row.is_stop());
+				after.or_else(|| lines.iter().rposition(|line| line.row.is_stop()))
+			})
+		});
+		self.lines = lines;
+		if self
+			.renaming
+			.as_ref()
+			.is_some_and(|renaming| self.world.project(renaming.project).is_none())
+		{
+			self.renaming = None;
 		}
 		cx.notify();
 	}
 
-	fn head(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn reveal_open(&mut self, cx: &mut Context<Self>) {
+		let screen = self.in_view(cx);
+		let open = self.lines.iter().position(|line| line.row.leads_to(screen));
+		if let Some(open) = open {
+			self.cursor = Some(open);
+			self.reveal(open);
+		}
+		cx.notify();
+	}
+
+	fn reveal(&self, ix: usize) {
+		// Before it is drawn there is no height to know what is in sight.
+		if self.list.viewport_bounds().size.height > px(0.) {
+			self.list.scroll_to_reveal_item(ix);
+		}
+	}
+
+	fn set_folded(&mut self, project: ProjectId, folded: bool, cx: &mut Context<Self>) {
+		if folded {
+			self.folded.insert(project);
+		} else {
+			self.folded.remove(&project);
+		}
+		self.follow(cx);
+	}
+
+	/// The keyboard comes to the list.
+	fn enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+		if self.cursor.is_none() {
+			let screen = self.state.read(cx).screen;
+			let open = self.lines.iter().position(|line| line.row.leads_to(screen));
+			self.cursor = open.or_else(|| self.lines.iter().position(|line| line.row.is_stop()));
+		}
+		cx.notify();
+	}
+
+	fn go_to(&mut self, ix: usize, cx: &mut Context<Self>) {
+		self.cursor = Some(ix);
+		self.reveal(ix);
+		cx.notify();
+	}
+
+	/// A task can go beside the others that are open.
+	fn open_row(&mut self, ix: usize, beside: bool, cx: &mut Context<Self>) {
+		let Some(line) = self.lines.get(ix) else {
+			return;
+		};
+		let screen = match &line.row {
+			Row::Bot(bot) => Screen::Bot(bot.id),
+			Row::Project(project) => Screen::Project(project.id, ProjectPage::first_of(project)),
+			Row::Task(task) if beside => {
+				let command = Command::Board(BoardCommand::ShowBeside(task.id));
+				self.state.read(cx).send(command);
+				Screen::Tasks
+			}
+			Row::Task(task) => Screen::Task(task.id),
+			Row::OtherBots => {
+				self.state.update(cx, |state, cx| {
+					state.show_side(Side::Bots, cx);
+					state.open(Screen::Today, cx);
+				});
+				return;
+			}
+			Row::AddFirst => {
+				self.state.update(cx, |state, cx| state.add_project(cx));
+				return;
+			}
+			_ => return,
+		};
+		self.cursor = Some(ix);
+		self.state.update(cx, |state, cx| state.open(screen, cx));
+	}
+
+	fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+		// The buttons inside the list and the field of a name have their own keys.
+		if !self.focus.is_focused(window) {
+			return;
+		}
+		let keys = event.keystroke.modifiers;
+		let key = event.keystroke.key.as_str();
+		let Some(at) = self.cursor else { return };
+		let row = self.lines[at].row.clone();
+		let stop = |ix: &usize| self.lines[*ix].row.is_stop();
+		let count = self.lines.len();
+		match (key, &row) {
+			("up" | "down", Row::Project(project)) if keys.alt => {
+				self.move_one(project.id, key == "up", cx);
+			}
+			("f10", Row::Project(project)) if keys.shift => self.open_menu(project.id, window, cx),
+			("enter", Row::Task(_)) if keys.secondary(cx) => self.open_row(at, true, cx),
+			_ if keys.modified() => return,
+			("down", _) => {
+				if let Some(next) = (at + 1..count).find(stop) {
+					self.go_to(next, cx);
+				}
+			}
+			("up", _) => {
+				if let Some(before) = (0..at).rev().find(stop) {
+					self.go_to(before, cx);
+				}
+				// The label over the first row comes in sight with it.
+				if self.cursor.is_none_or(|at| at <= 1) {
+					self.reveal(0);
+				}
+			}
+			("home", _) => {
+				if let Some(first) = (0..count).find(stop) {
+					self.go_to(first, cx);
+					self.reveal(0);
+				}
+			}
+			("end", _) => {
+				if let Some(last) = (0..count).rev().find(stop) {
+					self.go_to(last, cx);
+				}
+			}
+			("right", Row::Project(project)) => self.set_folded(project.id, false, cx),
+			("left", Row::Project(project)) => self.set_folded(project.id, true, cx),
+			("left", Row::Task(_)) => {
+				let project = |ix: &usize| matches!(self.lines[*ix].row, Row::Project(_));
+				if let Some(project) = (0..at).rev().find(project) {
+					self.go_to(project, cx);
+				}
+			}
+			("enter" | "space", _) => self.open_row(at, false, cx),
+			("f2", Row::Project(project)) => self.rename(project.id, window, cx),
+			("menu", Row::Project(project)) => self.open_menu(project.id, window, cx),
+			("delete" | "backspace", Row::Task(task)) if !is_working(task) => {
+				let id = task.id;
+				self.state.update(cx, |state, cx| state.close_task(id, cx));
+			}
+			_ => return,
+		}
+		cx.stop_propagation();
+	}
+
+	fn head(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+		if self.drawn.bare {
+			return div().flex_none().h(px(8.)).into_any_element();
+		}
 		title_bar("sidebar-bar", window, cx)
 			.pl(px(6.))
 			.child(window_buttons(cx))
@@ -103,6 +331,7 @@ impl Sidebar {
 						})),
 				),
 			)
+			.into_any_element()
 	}
 
 	fn start_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -146,7 +375,7 @@ impl Sidebar {
 
 	fn filters(&self, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
-		let world = &self.state.read(cx).world;
+		let world = &self.world;
 		let count = |filter: Filter| {
 			world.tasks().filter(|task| filter.takes_task(task)).count()
 				+ world
@@ -187,58 +416,126 @@ impl Sidebar {
 		.mt(px(8.))
 	}
 
-	fn bots(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-		let state = self.state.read(cx);
-		let (world, now) = (state.world.clone(), state.now);
-		let all = self.filter == Filter::All;
-		let bots: Vec<_> = world
-			.bots
-			.iter()
-			.filter(|bot| self.filter.takes_bot(bot))
-			.collect();
-		if bots.is_empty() {
-			return None;
-		}
-		let (pinned, others): (Vec<_>, Vec<_>) =
-			bots.into_iter().partition(|bot| bot.pinned || !all);
-		let label = row_label(text::bots(cx), cx).mt(px(6.)).mb(px(1.)).child(
-			icon_button("new-bot", IconName::Plus, text::new_bot(cx))
-				.size(22., 13.)
-				.hint(HintSide::Below, HintAlign::Right)
-				.on_click(cx.listener(|this, _, _, cx| {
-					make_new_bot(&this.state, cx);
-				})),
-		);
-		Some(
-			div()
-				.flex_none()
-				.flex()
-				.flex_col()
-				.gap(px(1.))
-				.mt(px(2.))
-				.child(label)
-				.children(pinned.into_iter().map(|bot| self.bot_row(bot, now, cx)))
-				.when(all && !others.is_empty(), |bots| {
-					bots.child(
-						other_bots(&others, cx).on_click(cx.listener(|this, _, _, cx| {
-							this.state.update(cx, |state, cx| {
-								state.show_side(Side::Bots, cx);
-								state.open(Screen::Today, cx);
-							});
+	fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+		// The list may ask for a row that was there when it was measured.
+		let Some(Line { row, above }) = self.lines.get(ix).cloned() else {
+			return div().into_any_element();
+		};
+		let within = self.focus.contains_focused(window, cx);
+		let active = within && self.cursor == Some(ix);
+		let ring = active && self.focus.is_focused(window) && window.last_input_was_keyboard();
+		let look = Look { ix, active, ring };
+		let now = self.state.read(cx).now;
+		let mark = self.is_of_own_tasks(&row).then(|| {
+			let mark = marks::mark(Mark::Tasks, ix as i64, cx);
+			div().absolute().inset_0().top(px(above)).children(mark)
+		});
+		let content = match &row {
+			Row::BotsLabel => row_label(text::bots(cx), cx)
+				.child(
+					icon_button("new-bot", IconName::Plus, text::new_bot(cx))
+						.size(22., 13.)
+						.hint(HintSide::Below, HintAlign::Right)
+						.on_click(cx.listener(|this, _, _, cx| {
+							make_new_bot(&this.state, cx);
 						})),
-					)
-				}),
-		)
+				)
+				.into_any_element(),
+			Row::Bot(bot) => self.bot_row(bot, now, look, cx).into_any_element(),
+			Row::OtherBots => self.other_bots(look, cx).into_any_element(),
+			Row::ProjectsLabel => self.projects_label(cx).into_any_element(),
+			Row::AddFirst => self.add_first(look, cx).into_any_element(),
+			Row::Project(project) => self.project_row(project, look, cx).into_any_element(),
+			Row::Task(task) => self.task_row(task, now, look, cx),
+			Row::OthersLabel => row_label(text::of_others(cx), cx).into_any_element(),
+			Row::Nothing => div()
+				.px(px(8.))
+				.py(px(6.))
+				.text_color(cx.theme().text_3)
+				.child(match self.filter {
+					Filter::Working => text::nothing_works(cx),
+					_ => text::nothing_waits(cx),
+				})
+				.into_any_element(),
+		};
+		div()
+			.relative()
+			.w_full()
+			.pt(px(above))
+			.child(content)
+			.children(mark)
+			.children(self.drop_line(ix, above, cx))
+			.into_any_element()
+	}
+
+	/// Whether it is one of a project of this person that has its tasks in sight.
+	fn is_of_own_tasks(&self, row: &Row) -> bool {
+		let project = match row {
+			Row::Project(project) => Some(&**project),
+			Row::Task(task) => self.world.project(task.project).map(|project| &**project),
+			_ => None,
+		};
+		project.is_some_and(|project| {
+			project.origin == Origin::Own
+				&& !project.tasks.is_empty()
+				&& !self.folded.contains(&project.id)
+		})
+	}
+
+	/// What every row has, whatever it is of.
+	fn stop(
+		&self,
+		id: impl Into<ElementId>,
+		name: impl Into<SharedString>,
+		look: Look,
+		cx: &mut Context<Self>,
+	) -> Stateful<Div> {
+		let theme = cx.theme();
+		div()
+			.id(id)
+			.role(Role::TreeItem)
+			.aria_label(name)
+			.when(look.active, |row| row.aria_active_descendant())
+			.when(look.ring, |row| row.shadow(focus(theme.accent)))
+			.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+				this.open_row(look.ix, event.modifiers().secondary(cx), cx);
+			}))
+	}
+
+	fn projects_label(&self, cx: &mut Context<Self>) -> Div {
+		row_label(text::projects(cx), cx)
+			.gap(px(2.))
+			.when(!self.world.projects.is_empty(), |label| {
+				label.child(
+					icon_button("board", IconName::Board, text::board(cx))
+						.size(22., 13.)
+						.hint(HintSide::Below, HintAlign::Right)
+						.selected(self.state.read(cx).screen == Screen::Board)
+						.on_click(cx.listener(|this, _, _, cx| {
+							this.state
+								.update(cx, |state, cx| state.open(Screen::Board, cx));
+						})),
+				)
+			})
+			.child(
+				icon_button("add-project", IconName::Plus, text::add_project(cx))
+					.size(22., 13.)
+					.hint(HintSide::Below, HintAlign::Right)
+					.on_click(cx.listener(|this, _, _, cx| {
+						this.state.update(cx, |state, cx| state.add_project(cx));
+					})),
+			)
 	}
 
 	fn bot_row(
 		&self,
 		bot: &Arc<Bot>,
-		now: std::time::SystemTime,
+		now: SystemTime,
+		look: Look,
 		cx: &mut Context<Self>,
 	) -> Stateful<Div> {
 		let id = bot.id;
-		let open = self.state.read(cx).screen == Screen::Bot(id);
+		let open = self.is_open(bot, cx);
 		let theme = cx.theme();
 		let news = bot.state == BotState::News;
 		let said = match bot.state {
@@ -246,16 +543,15 @@ impl Sidebar {
 			BotState::News => theme.text_2,
 			_ => theme.text_3,
 		};
-		let last = div()
-			.min_w_0()
-			.truncate()
-			.text_color(said)
-			.child(bot.last.clone());
-		div()
-			.id(("bot-row", bot.id.0 as u64))
-			.role(Role::Button)
-			.aria_label(bot.name.clone())
-			.tab_index(0)
+		let paused = bot.state == BotState::Paused;
+		let last = if paused {
+			text::paused(cx).into()
+		} else {
+			SharedString::from(bot.last.clone())
+		};
+		let last = div().min_w_0().truncate().text_color(said).child(last);
+		self.stop(("bot-row", id.0 as u64), bot.name.clone(), look, cx)
+			.aria_selected(open)
 			.flex()
 			.items_center()
 			.gap(px(6.))
@@ -266,10 +562,6 @@ impl Sidebar {
 			.rounded(px(7.))
 			.when(open, |row| row.bg(theme.fill_3))
 			.when(!open, |row| row.hover(|style| style.bg(theme.fill_2)))
-			.on_click(cx.listener(move |this, _, _, cx| {
-				this.state
-					.update(cx, |state, cx| state.open(Screen::Bot(id), cx));
-			}))
 			.children(marks::mark(Mark::Bot, id.0, cx))
 			.child(
 				div()
@@ -292,9 +584,7 @@ impl Sidebar {
 									.min_w_0()
 									.truncate()
 									.weight(if news { 600. } else { 500. })
-									.when(bot.state == BotState::Paused, |name| {
-										name.text_color(theme.text_3)
-									})
+									.when(paused, |name| name.text_color(theme.text_3))
 									.child(bot.name.clone()),
 							)
 							.child(time(common::ago(bot.changed_at, now, cx), cx)),
@@ -317,130 +607,21 @@ impl Sidebar {
 			)
 	}
 
-	fn project(&self, project: &Arc<Project>, cx: &mut Context<Self>) -> Option<AnyElement> {
-		let theme = cx.theme();
-		let state = self.state.read(cx);
-		let (now, open) = (state.now, state.screen);
-		let tasks: Vec<_> = project
-			.tasks
-			.iter()
-			.filter(|task| self.filter.takes_task(task))
-			.cloned()
-			.collect();
-		if self.filter != Filter::All && tasks.is_empty() {
-			return None;
-		}
-		let id = project.id;
-		let folded = tasks.is_empty() || self.folded.contains(&id);
-		let in_view = self.in_view(cx);
-		let has_open = tasks.iter().any(|task| in_view == Some(task.id));
-		let selected = matches!(open, Screen::Project(project, _) if project == id);
-		let chevron = if folded {
-			IconName::ChevronRight
-		} else {
-			IconName::ChevronDown
-		};
-		let boxed = (project.origin == Origin::Others).then(|| {
-			div()
-				.flex()
-				.items_center()
-				.gap(px(4.))
-				.text_size(px(12.))
-				.weight(400.)
-				.text_color(theme.text_3)
-				.child(icon(IconName::Box).size(12.))
-				.child(text::boxed(cx))
-		});
-		let add = div()
-			.when(!has_open && !selected, |add| {
-				add.opacity(0.)
-					.group_hover("project", |style| style.opacity(1.))
-			})
-			.child(
-				icon_button(
-					("new-task-in", id.0 as u64),
-					IconName::Plus,
-					text::new_task_in(&project.name, cx),
-				)
-				.size(22., 13.)
-				.hint(HintSide::Below, HintAlign::Right),
-			);
-		let head = div()
-			.group("project")
-			.flex()
-			.items_center()
-			.h(px(30.))
-			.pl(px(6.))
-			.pr(px(3.))
-			.rounded(px(7.))
-			.when(selected, |head| head.bg(theme.fill_3))
-			.when(!selected, |head| head.hover(|style| style.bg(theme.fill_2)))
-			.child(
-				div()
-					.id(("project", id.0 as u64))
-					.role(Role::Button)
-					.aria_label(project.name.clone())
-					.aria_expanded(!folded)
-					.tab_index(0)
-					.flex_1()
-					.min_w_0()
-					.flex()
-					.items_center()
-					.gap(px(8.))
-					.h(px(30.))
-					.weight(600.)
-					.child(tile(look::tile(project.look), 20.))
-					.child(div().min_w_0().truncate().child(project.name.clone()))
-					.when(!project.tasks.is_empty(), |name| {
-						name.child(
-							div()
-								.id(("fold", id.0 as u64))
-								.ml(px(-3.))
-								.child(icon(chevron).size(12.).color(theme.text_3))
-								.on_click(cx.listener(move |this, _, _, cx| {
-									cx.stop_propagation();
-									this.toggle_fold(id, cx);
-								})),
-						)
-					})
-					.children(boxed)
-					.on_click(cx.listener(move |this, _, _, cx| {
-						let page = Screen::Project(id, ProjectPage::default());
-						this.state.update(cx, |state, cx| state.open(page, cx));
-					})),
-			)
-			.child(add);
-		let rows = (!folded).then(|| {
-			tasks
-				.iter()
-				.map(|task| self.task_row(task, now, in_view == Some(task.id), cx))
-				.collect::<Vec<_>>()
-		});
-		Some(
-			div()
-				.flex_none()
-				.flex()
-				.flex_col()
-				.gap(px(1.))
-				.child(head)
-				.children(marks::mark(Mark::Tasks, id.0, cx).filter(|_| !folded))
-				.children(rows.into_iter().flatten())
-				.into_any_element(),
-		)
-	}
-
 	fn task_row(
 		&self,
 		task: &Arc<Task>,
-		now: std::time::SystemTime,
-		open: bool,
+		now: SystemTime,
+		look: Look,
 		cx: &mut Context<Self>,
 	) -> AnyElement {
 		let theme = cx.theme();
 		let id = task.id;
-		let working = matches!(task.state, TaskState::Working { .. });
+		let open = self.in_view(cx) == Screen::Task(id);
+		let working = is_working(task);
+		let drawn = self.drawn.hovered.as_ref().filter(|(over, _)| *over == id);
+		let over = look.active || drawn.is_some();
 		let quiet = matches!(task.state, TaskState::Done | TaskState::Paused);
-		let title_color = if task.state == TaskState::Done && !open {
+		let title_color = if task.state == TaskState::Done && !open && drawn.is_none() {
 			theme.text_3
 		} else {
 			theme.text_1
@@ -468,14 +649,22 @@ impl Sidebar {
 				.absolute()
 				.right(px(5.))
 				.top(px(3.))
-				.opacity(0.)
-				.group_hover("task", |style| style.opacity(1.))
+				.when(!over, |close| {
+					close
+						.opacity(0.)
+						.group_hover("task", |style| style.opacity(1.))
+				})
 				.child(
 					icon_button(
-						("close-task", id.0 as u64),
+						match drawn {
+							Some(_) => "hovered-task".into(),
+							None => ElementId::from(("close-task", id.0 as u64)),
+						},
 						IconName::Check,
 						text::close_task(cx),
 					)
+					.tab_stop(look.active)
+					.when_some(drawn, |close, (_, alone)| close.note(alone.clone()))
 					.size(22., 13.)
 					.radius(6.)
 					.background(theme.fill_3)
@@ -491,12 +680,9 @@ impl Sidebar {
 			.group("task")
 			.relative()
 			.child(
-				div()
-					.id(("task", id.0 as u64))
-					.role(Role::Button)
-					.aria_label(task.title.clone())
+				self.stop(("task", id.0 as u64), task.title.clone(), look, cx)
+					.aria_level(2)
 					.aria_selected(open)
-					.tab_index(0)
 					.flex()
 					.items_start()
 					.gap(px(10.))
@@ -505,6 +691,7 @@ impl Sidebar {
 					.rounded(px(7.))
 					.when(open, |row| row.bg(theme.fill_3))
 					.when(!open, |row| row.hover(|style| style.bg(theme.fill_2)))
+					.when(!open && drawn.is_some(), |row| row.bg(theme.fill_2))
 					.child(
 						div()
 							.flex_none()
@@ -530,174 +717,109 @@ impl Sidebar {
 											.text_color(title_color)
 											.child(task.title.clone()),
 									)
-									.child(
-										time(common::ago(task.changed_at, now, cx), cx).when(
-											!working,
-											|time| {
-												time.group_hover("task", |style| style.opacity(0.))
-											},
-										),
-									),
+									.child(time(common::ago(task.changed_at, now, cx), cx).when(
+										!working,
+										|time| {
+											time.when(over, |time| time.opacity(0.))
+												.group_hover("task", |style| style.opacity(0.))
+										},
+									)),
 							)
 							.children(note),
-					)
-					.on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-						// With the key of commands, the task goes beside the others.
-						let beside = event.modifiers().secondary(cx);
-						this.state.update(cx, |state, cx| {
-							if beside {
-								let command = BoardCommand::ShowBeside(id);
-								state.send(Command::Board(command));
-								state.open(Screen::Tasks, cx);
-							} else {
-								state.open(Screen::Task(id), cx);
-							}
-						});
-					})),
+					),
 			)
 			.children(close)
 			.into_any_element()
 	}
 
-	/// The task whose conversation the person is in.
-	fn in_view(&self, cx: &Context<Self>) -> Option<TaskId> {
+	/// What the person has in front: of the tasks side by side, the one in focus.
+	fn in_view(&self, cx: &App) -> Screen {
 		let state = self.state.read(cx);
-		match state.screen {
-			Screen::Task(task) => Some(task),
-			Screen::Tasks => state.board.side.in_focus(),
-			_ => None,
+		match (state.screen, state.board.side.in_focus()) {
+			(Screen::Tasks, Some(task)) => Screen::Task(task),
+			(screen, _) => screen,
 		}
 	}
 
-	fn closed_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-		let theme = cx.theme();
-		let task = self.state.read(cx).closed.clone()?;
-		Some(
-			div()
-				.id("closed")
-				.role(Role::Status)
-				.flex_none()
-				.flex()
-				.items_center()
-				.gap(px(9.))
-				.mt(px(6.))
-				.mb(px(2.))
-				.py(px(8.))
-				.pl(px(9.))
-				.pr(px(4.))
-				.rounded(px(8.))
-				.bg(theme.fill_2)
-				.child(icon(IconName::Check).color(theme.ok_ink))
-				.child(
-					div()
-						.flex_1()
-						.min_w_0()
-						.child(div().truncate().child(task.title.clone()))
-						.child(
-							div()
-								.mt(px(1.))
-								.text_size(px(12.))
-								.text_color(theme.text_3)
-								.child(text::closed(cx)),
-						),
-				)
-				.child(
-					button("undo-close", text::undo(cx))
-						.kind(ButtonKind::Bare)
-						.height(24.)
-						.on_click(cx.listener(|this, _, _, cx| {
-							this.state.update(cx, |state, cx| state.undo_close(cx));
-						})),
-				),
-		)
+	/// Whether the screen is the bot's. Adding a project, or the first one, is talking with the
+	/// first bot.
+	fn is_open(&self, bot: &Bot, cx: &App) -> bool {
+		let helps = || {
+			self.world
+				.bots
+				.first()
+				.is_some_and(|first| first.id == bot.id)
+		};
+		match self.state.read(cx).screen {
+			Screen::Bot(id) => bot.id == id,
+			Screen::AddProject => helps(),
+			Screen::Home => self.world.projects.is_empty() && helps(),
+			_ => false,
+		}
 	}
 
-	/// A newer version is in place. It is there until Astreo starts again.
-	fn release_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+	/// The way in to the bots that have no row of their own, with their faces.
+	fn other_bots(&self, look: Look, cx: &mut Context<Self>) -> Stateful<Div> {
 		let theme = cx.theme();
-		let version = self.state.read(cx).release.clone()?;
-		Some(
-			div()
-				.id("release")
-				.role(Role::Status)
-				.flex_none()
-				.flex()
-				.items_center()
-				.gap(px(9.))
-				.mt(px(6.))
-				.mb(px(2.))
-				.py(px(8.))
-				.pl(px(9.))
-				.pr(px(4.))
-				.rounded(px(8.))
-				.bg(theme.fill_2)
-				.child(dot(theme.accent, 7.).mx(px(4.)))
-				.child(
-					div()
-						.flex_1()
-						.min_w_0()
-						.child(div().truncate().child(app::ready(&version, cx)))
-						.child(
-							div()
-								.mt(px(1.))
-								.truncate()
-								.text_size(px(12.))
-								.text_color(theme.text_3)
-								.child(app::ready_when(cx)),
-						),
-				)
-				.child(
-					button("restart", app::restart(cx))
-						.kind(ButtonKind::Bare)
-						.height(24.)
-						.on_click(|_, _, cx| updates::restart(cx)),
-				),
-		)
+		let bots = self.world.bots.iter().filter(|bot| !bot.pinned);
+		let bots: Vec<_> = bots.collect();
+		let waiting = bots
+			.iter()
+			.filter(|bot| bot.state == BotState::Waiting)
+			.count();
+		let news = bots.iter().any(|bot| bot.state == BotState::News);
+		let tail = match (waiting, news) {
+			(0, false) => None,
+			(0, true) => Some(dot(theme.accent, 7.)),
+			(count, _) => Some(
+				div()
+					.tabular()
+					.text_size(px(12.))
+					.text_color(theme.warn_ink)
+					.child(count.to_string()),
+			),
+		};
+		let faces = bots.iter().take(4).map(|bot| look::bot(bot, 18., false));
+		self.stop("all-bots", text::see_all(cx), look, cx)
+			.flex()
+			.items_center()
+			.gap(px(8.))
+			.h(px(32.))
+			.pl(px(10.))
+			.pr(px(9.))
+			.rounded(px(8.))
+			.bg(theme.fill_2)
+			.weight(500.)
+			.hover(|style| style.bg(theme.fill_3))
+			.child(text::see_all(cx))
+			.children(tail)
+			.child(
+				div()
+					.ml_auto()
+					.flex()
+					.items_center()
+					.gap(px(3.))
+					.children(faces),
+			)
+			.child(icon(IconName::ChevronRight).size(12.).color(theme.text_2))
 	}
 
-	/// What did not work, at the bottom of either column.
-	pub fn failed_notice(state: &Entity<AppState>, cx: &App) -> Option<impl IntoElement + use<>> {
+	fn add_first(&self, look: Look, cx: &mut Context<Self>) -> Stateful<Div> {
 		let theme = cx.theme();
-		let (what, detail) = failure::say(state.read(cx).failure.as_ref()?, cx);
-		let state = state.clone();
-		Some(
-			div()
-				.id("failed")
-				.role(Role::Alert)
-				.flex_none()
-				.flex()
-				.items_center()
-				.gap(px(9.))
-				.mt(px(6.))
-				.mb(px(2.))
-				.py(px(8.))
-				.pl(px(9.))
-				.pr(px(4.))
-				.rounded(px(8.))
-				.bg(theme.warn_soft)
-				.child(icon(IconName::Warning).color(theme.warn_ink))
-				.child(
-					div()
-						.flex_1()
-						.min_w_0()
-						.child(what)
-						.children(detail.map(|detail| {
-							div()
-								.mt(px(1.))
-								.text_size(px(12.))
-								.text_color(theme.text_2)
-								.child(detail)
-						})),
-				)
-				.child(
-					icon_button("forget-failure", IconName::Close, failure::close(cx))
-						.size(24., 12.)
-						.hint(HintSide::Above, HintAlign::Right)
-						.on_click(move |_, _, cx| {
-							state.update(cx, |state, cx| state.forget_failure(cx));
-						}),
-				),
-		)
+		self.stop("add-first", text::add_first(cx), look, cx)
+			.flex()
+			.items_center()
+			.gap(px(8.))
+			.h(px(36.))
+			.px(px(8.))
+			.rounded(px(8.))
+			.border_1()
+			.border_dashed()
+			.border_color(theme.line_3)
+			.text_color(theme.text_2)
+			.hover(|style| style.bg(theme.fill_1).text_color(theme.text_1))
+			.child(icon(IconName::Plus).size(13.))
+			.child(text::add_first(cx))
 	}
 
 	/// The way in to the settings, at the bottom of either column.
@@ -740,43 +862,23 @@ impl Sidebar {
 	}
 }
 
+/// How a row shows beyond what it is of.
+#[derive(Clone, Copy)]
+struct Look {
+	ix: usize,
+	/// The keyboard is on it or inside it.
+	active: bool,
+	ring: bool,
+}
+
 impl Render for Sidebar {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let world = self.state.read(cx).world.clone();
-		let (own, others): (Vec<_>, Vec<_>) = world
-			.projects
-			.iter()
-			.partition(|project| project.origin == Origin::Own);
-		let own: Vec<_> = own
-			.into_iter()
-			.filter_map(|p| self.project(p, cx))
-			.collect();
-		let others: Vec<_> = others
-			.into_iter()
-			.filter_map(|p| self.project(p, cx))
-			.collect();
+		let rows = list(
+			self.list.clone(),
+			cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
+		);
 		// A project that starts has nothing to choose among.
-		let filters = self.filter != Filter::All
-			|| world.projects.iter().any(|known| !known.tasks.is_empty());
-		let projects = section(text::projects(cx), cx)
-			.child(
-				icon_button("board", IconName::Board, text::board(cx))
-					.size(22., 13.)
-					.hint(HintSide::Below, HintAlign::Right)
-					.selected(self.state.read(cx).screen == Screen::Board)
-					.on_click(cx.listener(|this, _, _, cx| {
-						this.state
-							.update(cx, |state, cx| state.open(Screen::Board, cx));
-					})),
-			)
-			.child(
-				icon_button("add-project", IconName::Plus, text::add_project(cx))
-					.size(22., 13.)
-					.hint(HintSide::Below, HintAlign::Right)
-					.on_click(cx.listener(|this, _, _, cx| {
-						this.state.update(cx, |state, cx| state.choose_project(cx));
-					})),
-			);
+		let filters = self.filter != Filter::All || self.world.tasks().next().is_some();
 		div()
 			.size_full()
 			.flex()
@@ -786,34 +888,55 @@ impl Render for Sidebar {
 			.pb(px(6.))
 			.child(self.head(window, cx))
 			.child(self.start_row(cx))
-			.when(filters, |column| column.child(self.filters(cx)))
+			.when(filters, |bar| bar.child(self.filters(cx)))
 			.child(
 				div()
-					.id("projects")
+					.id("rows")
+					.role(Role::Tree)
+					.aria_label(text::projects(cx))
+					.track_focus(&self.focus)
+					.tab_index(0)
 					.flex_1()
 					.min_h_0()
-					.overflow_y_scroll()
 					.flex()
 					.flex_col()
-					.gap(px(7.))
-					.children(self.bots(cx))
-					.child(projects)
-					.children(own)
-					.when(!others.is_empty(), |list| {
-						list.child(section(text::of_others(cx), cx))
-							.children(others)
-					}),
+					.on_key_down(cx.listener(Self::on_key))
+					.on_drag_move::<Dragged>(cx.listener(Self::on_drag))
+					.on_drop::<Dragged>(cx.listener(Self::on_drop))
+					.child(rows.flex_1().min_h_0()),
 			)
 			.children(Self::failed_notice(&self.state, cx))
-			.children(self.closed_notice(cx))
+			.children(self.undo_notice(cx))
+			.children(self.silent_notice(cx))
 			.children(self.release_notice(cx))
 			.child(Self::settings_row(&self.state, cx))
 	}
 }
 
+#[cfg(feature = "sample")]
+impl Sidebar {
+	pub fn draw_bare(&mut self) {
+		self.drawn.bare = true;
+	}
+
+	pub fn draw_hovered(&mut self, task: TaskId, alone: impl Into<SharedString>) {
+		self.drawn.hovered = Some((task, alone.into()));
+	}
+
+	pub fn draw_silent(&mut self, since: SystemTime) {
+		self.drawn.silent_since = Some(since);
+	}
+}
+
+fn is_working(task: &Task) -> bool {
+	matches!(task.state, TaskState::Working { .. })
+}
+
 /// What a task needs or is doing, in a few words. A finished one says nothing.
 pub fn task_note(state: &TaskState, cx: &App) -> Option<String> {
 	let note = match state {
+		// Starting, or writing what it is about to say, has nothing to tell.
+		TaskState::Working { doing } if doing.is_empty() => text::working(cx),
 		TaskState::Working { doing } => return Some(doing.clone()),
 		TaskState::Waiting(Need::Answer) => text::needs_answer(cx),
 		TaskState::Waiting(Need::Plan) => text::needs_plan(cx),
@@ -826,14 +949,6 @@ pub fn task_note(state: &TaskState, cx: &App) -> Option<String> {
 	Some(note.to_owned())
 }
 
-fn section(name: &'static str, cx: &App) -> Div {
-	row_label(name, cx)
-		.flex_none()
-		.gap(px(2.))
-		.mt(px(6.))
-		.mb(px(-4.))
-}
-
 fn time(text: String, cx: &App) -> Div {
 	div()
 		.flex_none()
@@ -841,52 +956,4 @@ fn time(text: String, cx: &App) -> Div {
 		.text_size(px(12.))
 		.text_color(cx.theme().text_3)
 		.child(text)
-}
-
-/// The way in to the bots that have no row of their own, with their faces.
-fn other_bots(bots: &[&Arc<Bot>], cx: &App) -> Stateful<Div> {
-	let theme = cx.theme();
-	let waiting = bots
-		.iter()
-		.filter(|bot| bot.state == BotState::Waiting)
-		.count();
-	let news = bots.iter().any(|bot| bot.state == BotState::News);
-	let tail = match (waiting, news) {
-		(0, false) => None,
-		(0, true) => Some(dot(theme.accent, 7.)),
-		(count, _) => Some(
-			div()
-				.tabular()
-				.text_size(px(12.))
-				.text_color(theme.warn_ink)
-				.child(count.to_string()),
-		),
-	};
-	div()
-		.id("all-bots")
-		.role(Role::Button)
-		.aria_label(text::see_all(cx))
-		.tab_index(0)
-		.flex()
-		.items_center()
-		.gap(px(8.))
-		.h(px(32.))
-		.mt(px(4.))
-		.pl(px(10.))
-		.pr(px(9.))
-		.rounded(px(8.))
-		.bg(theme.fill_2)
-		.weight(500.)
-		.hover(|style| style.bg(theme.fill_3))
-		.child(text::see_all(cx))
-		.children(tail)
-		.child(
-			div()
-				.ml_auto()
-				.flex()
-				.items_center()
-				.gap(px(3.))
-				.children(bots.iter().take(4).map(|bot| look::bot(bot, 18., false))),
-		)
-		.child(icon(IconName::ChevronRight).size(12.).color(theme.text_2))
 }

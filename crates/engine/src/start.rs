@@ -1,0 +1,269 @@
+//! How a task starts: what is written before there is one, what it can start from and its title. Its
+//! copy of the project and its agent are in [`desk`](crate::desk).
+
+use std::{path::Path, sync::Arc, time::SystemTime};
+
+use rusqlite::params;
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::{
+	Agent, Entry, Failure, GitError, ProjectId, Repository, Start, Task, TaskId, TaskState, Update,
+	engine::State,
+};
+
+/// The branches a task of a project can start from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bases {
+	/// The one of [`Start::DefaultBranch`].
+	pub default: Option<String>,
+	/// The one of [`Start::CheckedOut`], when it is not the same.
+	pub checked_out: Option<String>,
+}
+
+impl State {
+	/// Makes a task of what the person wrote, tells the window where it is and begins to start it.
+	pub(crate) fn new_task(
+		&mut self,
+		project: ProjectId,
+		text: &str,
+		agent: Agent,
+		model: Option<Arc<str>>,
+		base: Start,
+	) {
+		if let Some(id) = self.add_task(project, text, agent) {
+			self.set_draft(project, "");
+			self.tell(Update::Started(id));
+			self.start_agent_from(id, base, model);
+		}
+	}
+
+	/// A task that has what was asked and has not begun.
+	pub(crate) fn add_task(
+		&mut self,
+		project: ProjectId,
+		text: &str,
+		agent: Agent,
+	) -> Option<TaskId> {
+		let text = text.trim();
+		if text.is_empty() {
+			return None;
+		}
+		let id = self.ids.next_task(&self.data.world);
+		let known = self.project_mut(project)?;
+		let task = Task {
+			id,
+			project,
+			title: title(text),
+			agent,
+			state: TaskState::Paused,
+			changed_at: SystemTime::now(),
+			branch: None,
+		};
+		Arc::make_mut(known).tasks.insert(0, Arc::new(task));
+		let conversation = Arc::make_mut(self.data.conversations.entry(id).or_default());
+		conversation
+			.entries
+			.push(Arc::new(Entry::Person { text: text.into() }));
+		self.tell_world();
+		self.tell_conversation(id);
+		Some(id)
+	}
+
+	/// A task where nothing was said, so nothing starts, at the end of its project.
+	#[cfg(test)]
+	pub(crate) fn make_task(&mut self, project: ProjectId, title: String, agent: Agent) {
+		let task = Task {
+			id: self.ids.next_task(&self.data.world),
+			project,
+			title,
+			agent,
+			state: TaskState::Paused,
+			changed_at: SystemTime::now(),
+			branch: None,
+		};
+		let project = Arc::make_mut(self.project_mut(project).unwrap());
+		project.tasks.push(Arc::new(task));
+		self.tell_world();
+	}
+
+	/// Tells the branches a task of a project can start from, or why none can.
+	pub(crate) fn look_at_bases(&self, id: ProjectId) {
+		let (Some(project), Some(store)) = (self.data.world.project(id), &self.store) else {
+			return;
+		};
+		let path = project.path.clone();
+		let copies = store.folder().join("copies");
+		self.work(
+			"look at branches",
+			move || bases(&path, &copies),
+			move |state, found| state.tell(Update::Bases(id, found)),
+		);
+	}
+
+	/// Looks for the agents of this computer that Astreo can work with.
+	pub(crate) fn find_agents(&self) {
+		if self.store.is_none() {
+			self.tell(Update::Available(self.data.available.clone()));
+			return;
+		}
+		self.work(
+			"find agents",
+			|| {
+				[Agent::Claude, Agent::Codex]
+					.into_iter()
+					.filter_map(|agent| crate::agent::find(agent).ok())
+					.map(|found| Available {
+						agent: found.agent,
+						models: Arc::default(),
+					})
+					.collect::<Vec<_>>()
+			},
+			|state, found| state.tell(Update::Available(found.into())),
+		);
+	}
+
+	/// Keeps what the person is writing for a project and has not sent.
+	pub(crate) fn set_draft(&mut self, project: ProjectId, text: &str) {
+		self.keep(|db| {
+			if text.is_empty() {
+				db.execute("DELETE FROM drafts WHERE project = ?1", [project.0])
+			} else {
+				db.prepare_cached(
+					"INSERT OR REPLACE INTO drafts (project, text)
+					SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
+				)?
+				.execute(params![project.0, text])
+			}
+		});
+	}
+
+	pub(crate) fn tell_drafts(&self) {
+		let Some(store) = &self.store else {
+			return;
+		};
+		let drafts = (|| -> rusqlite::Result<Vec<(ProjectId, String)>> {
+			store
+				.db()
+				.prepare("SELECT project, text FROM drafts")?
+				.query_map([], |row| Ok((ProjectId(row.get(0)?), row.get(1)?)))?
+				.collect()
+		})();
+		match drafts {
+			Ok(drafts) => self.tell(Update::Drafts(drafts)),
+			Err(error) => self.tell(Update::Failed(Failure::Store(error.into()))),
+		}
+	}
+
+	fn keep(&self, write: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<usize>) {
+		if let Some(store) = &self.store
+			&& let Err(error) = write(store.db())
+		{
+			self.tell(Update::Failed(Failure::Store(error.into())));
+		}
+	}
+}
+
+/// An agent of this computer a task can be given to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Available {
+	pub agent: Agent,
+	/// The best one first. Empty while nobody has asked the agent for them.
+	pub models: Arc<[crate::agent::Model]>,
+}
+
+fn bases(project: &Path, copies: &Path) -> Result<Bases, GitError> {
+	let repository = Repository::open(project, copies)?;
+	let default = repository.branch_of(Start::DefaultBranch)?;
+	let checked_out = repository
+		.branch_of(Start::CheckedOut)?
+		.filter(|branch| Some(branch) != default.as_ref());
+	Ok(Bases {
+		default,
+		checked_out,
+	})
+}
+
+/// As many letters as fit in the bar of a task without looking like a paragraph.
+const LONGEST_TITLE: usize = 60;
+/// A first sentence shorter than this is a greeting more often than what the task is about.
+const SHORTEST_SENTENCE: usize = 12;
+
+/// What a task is called until somebody gives it a better name: the first line of what was asked.
+fn title(text: &str) -> String {
+	let mut lines = text
+		.lines()
+		.map(plain)
+		.filter(|line| !line.is_empty())
+		.take(200)
+		.collect::<Vec<_>>();
+	let first = lines
+		.iter()
+		.position(|line| line.contains(char::is_alphanumeric))
+		.unwrap_or(0);
+	if lines.is_empty() {
+		return text.graphemes(true).take(LONGEST_TITLE).collect();
+	}
+	shorten(&lines.swap_remove(first))
+}
+
+/// A line without the marks of Markdown and with single spaces. Only its beginning counts.
+fn plain(line: &str) -> String {
+	let line: String = line.chars().take(1000).collect();
+	let mut line = line.trim();
+	if line.starts_with("```") || line.starts_with("~~~") {
+		return String::new();
+	}
+	loop {
+		let rest = line.trim_start_matches(['#', '>']);
+		let rest = ["- [ ] ", "- ", "* ", "+ "]
+			.into_iter()
+			.find_map(|mark| rest.trim_start().strip_prefix(mark))
+			.unwrap_or(rest)
+			.trim_start();
+		if rest.len() == line.len() {
+			break;
+		}
+		line = rest;
+	}
+	let line = line.replace("**", "").replace('`', "");
+	line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn shorten(line: &str) -> String {
+	let pieces: Vec<(usize, &str)> = line
+		.grapheme_indices(true)
+		.take(LONGEST_TITLE + 1)
+		.collect();
+	if pieces.len() <= LONGEST_TITLE {
+		return without_end(line).to_owned();
+	}
+	let sentence = pieces.iter().enumerate().find(|(number, (at, piece))| {
+		let ends = match *piece {
+			"。" | "！" | "？" => true,
+			"." | "!" | "?" | ":" | ";" => line[at + piece.len()..].starts_with(' '),
+			_ => false,
+		};
+		ends && *number + 1 >= SHORTEST_SENTENCE
+	});
+	if let Some((_, (at, piece))) = sentence {
+		return without_end(&line[..at + piece.len()]).to_owned();
+	}
+	let end = pieces[LONGEST_TITLE - 1].0;
+	let cut = match line[..end].rfind(' ') {
+		Some(space) if space * 2 > end => space,
+		_ => end,
+	};
+	let kept = line[..cut].trim_end_matches(|c: char| c.is_whitespace() || ",;:.(-–—".contains(c));
+	format!("{kept}…")
+}
+
+/// A title says nothing with its last full stop, but it does with the other marks.
+fn without_end(line: &str) -> &str {
+	if line.ends_with("...") {
+		return line;
+	}
+	line.trim_end_matches(['.', ':', ';', ',', '。', ' '])
+}
+
+#[cfg(test)]
+mod tests;
