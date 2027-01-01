@@ -6,6 +6,7 @@
 //! window, a phone or a test.
 
 pub mod agent;
+pub mod audit;
 mod changes;
 mod code;
 mod conversation;
@@ -15,6 +16,8 @@ pub mod forge;
 mod git;
 mod ids;
 pub mod project;
+pub mod limits;
+pub mod plan;
 #[cfg(feature = "sample")]
 pub mod sample;
 mod store;

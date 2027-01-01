@@ -1,0 +1,9 @@
+
+Running 3 tests using 1 worker
+
+  ✓  1 pw/pasos.spec.ts:2:1 › one sheet (5ms)
+  ✓  2 pw/pasos.spec.ts:3:1 › two sheets (3ms)
+  -  3 pw/pasos.spec.ts:4:6 › later
+
+  1 skipped
+  2 passed (495ms)

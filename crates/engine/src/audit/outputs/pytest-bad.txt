@@ -1,0 +1,15 @@
+..sF                                                                     [100%]
+=================================== FAILURES ===================================
+__________________________________ test_photo __________________________________
+
+>   def test_photo(): assert "hueco" == "foto"
+                      ^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: assert 'hueco' == 'foto'
+E     
+E     - foto
+E     + hueco
+
+test_falla.py:1: AssertionError
+=========================== short test summary info ============================
+FAILED test_falla.py::test_photo - AssertionError: assert 'hueco' == 'foto'
+1 failed, 2 passed, 1 skipped in 0.01s
