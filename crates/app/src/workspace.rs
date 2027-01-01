@@ -18,12 +18,13 @@ use crate::{
 		ShowNotices, ToggleSidebar, UndoClose,
 	},
 	backgrounds::{self, BackgroundMenu},
-	place,
+	keys, motion, place,
 	screens::{
 		self,
 		bots::sidebar::BotsSidebar,
 		home::HomeScreen,
 		project::{code::CodeScreen, harness::HarnessScreen, tasks::ProjectTasksScreen},
+		settings::SettingsView,
 		task::TaskScreen,
 		welcome::WelcomeScreen,
 	},
@@ -85,7 +86,10 @@ impl Workspace {
 			// A folder may have been moved or deleted while the person was in another app.
 			cx.observe_window_activation(window, |this, window, cx| {
 				if window.is_window_active() {
-					this.state.read(cx).send(Command::CheckFolders);
+					let state = this.state.read(cx);
+					state.send(Command::CheckFolders);
+					state.send(Command::LookAtComputer);
+					motion::follow(state.settings.motion, cx);
 				}
 			}),
 			// What had the keyboard is gone, like a row that led somewhere else. Without this no key
@@ -206,6 +210,13 @@ impl Workspace {
 	}
 
 	fn change_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		// From a page of the settings to another, the dialog stays.
+		if let Some(Layer::Settings(page)) = self.state.read(cx).layer
+			&& let Some(settings) = self.layer::<SettingsView>()
+		{
+			settings.update(cx, |settings, cx| settings.show(page, window, cx));
+			return;
+		}
 		let before = match self.layer.take() {
 			Some(layer) => layer.before,
 			None => window.focused(cx),
@@ -230,6 +241,10 @@ impl Workspace {
 		};
 		astreo_ui::set_appearance(appearance, window, cx);
 		text::set_language(settings.language.into(), cx);
+		astreo_ui::set_text_size(settings.text_size, window);
+		astreo_ui::set_code_look(settings.code_font.as_deref(), settings.code_size, cx);
+		motion::follow(settings.motion, cx);
+		keys::follow(&settings.keys, cx);
 		self.develop_background(cx);
 	}
 

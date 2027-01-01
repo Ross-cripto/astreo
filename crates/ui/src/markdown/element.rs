@@ -49,6 +49,7 @@ impl Markdown {
 				at
 			}
 		});
+		self.arrangements[at].recolor(look);
 		self.arrangements[at].arrange(&self.document.rows, theme, window);
 		at
 	}

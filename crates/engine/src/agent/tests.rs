@@ -433,6 +433,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		mode: Mode::Free,
 		judge: None,
 		model: None,
+		effort: None,
 		session: session.map(Arc::from),
 		conversation: Arc::default(),
 		answered: Vec::new(),

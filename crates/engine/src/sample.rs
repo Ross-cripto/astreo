@@ -13,6 +13,7 @@ mod project_history;
 mod project_summary;
 mod project_tasks;
 pub mod pulls;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod welcome;
@@ -28,6 +29,7 @@ pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
+pub use settings::{computer, settings};
 pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 
 use std::{
@@ -61,6 +63,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		computer: Arc::new(computer(now)),
 		summaries: [Period::Week, Period::Month, Period::All]
 			.map(|period| ((RECETARIO, period), Arc::new(summary_of(period))))
 			.into(),

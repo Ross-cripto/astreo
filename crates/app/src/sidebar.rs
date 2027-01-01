@@ -10,8 +10,8 @@ use astreo_engine::{
 	BoardCommand, Bot, BotState, Command, Need, Origin, ProjectId, Task, TaskId, TaskState, World,
 };
 use astreo_ui::{
-	ActiveTheme, HintAlign, HintSide, IconName, MenuHandle, TextExt, agent_mark, dot, focus, icon,
-	icon_button, kbd, row_label, segmented, sheen,
+	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, MenuHandle, TextExt, agent_mark,
+	button, dot, focus, icon, icon_button, kbd, row_label, segmented, sheen,
 };
 use gpui::{
 	AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
@@ -24,10 +24,10 @@ use self::{
 	rows::{Line, Row},
 };
 use crate::{
-	AppState, Changed, Screen,
-	actions::{NewTask, OpenSettings, Search},
-	chrome::{key_name, title_bar, window_buttons},
-	look,
+	AppState, Changed, Layer, Screen,
+	actions::{NewTask, OpenSettings, Search, ToggleSidebar},
+	chrome::{title_bar, window_buttons},
+	keys, look,
 	marks::{self, Mark},
 	state::{ProjectPage, Side},
 	text::{common, sidebar as text},
@@ -323,7 +323,7 @@ impl Sidebar {
 			.child(
 				div().ml_auto().child(
 					icon_button("hide-sidebar", IconName::Sidebar, text::hide(cx))
-						.key(key_name("B"))
+						.key(keys::name(&ToggleSidebar, cx))
 						.hint(HintSide::Below, HintAlign::Right)
 						.on_click(cx.listener(|this, _, _, cx| {
 							this.state.update(cx, |state, cx| state.toggle_sidebar(cx));
@@ -358,7 +358,7 @@ impl Sidebar {
 					.hover(|style| style.bg(theme.fill_3))
 					.child(icon(IconName::Plus))
 					.child(text::new_task(cx))
-					.child(kbd(key_name("N"), cx).ml_auto())
+					.child(kbd(keys::name(&NewTask, cx), cx).ml_auto())
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(NewTask), cx)),
 			)
 			.child(
@@ -366,7 +366,7 @@ impl Sidebar {
 					.size(30., 14.)
 					.radius(8.)
 					.background(theme.fill_2)
-					.key(key_name("K"))
+					.key(keys::name(&Search, cx))
 					.hint(HintSide::Below, HintAlign::Right)
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(Search), cx)),
 			)
@@ -590,7 +590,7 @@ impl Sidebar {
 							.flex()
 							.justify_between()
 							.mt(px(1.))
-							.text_size(px(12.))
+							.small()
 							.child(if bot.state == BotState::Working {
 								sheen(last).into_any_element()
 							} else {
@@ -623,13 +623,7 @@ impl Sidebar {
 			theme.text_1
 		};
 		let note = task_note(&task.state, cx).map(|note| {
-			let line = |color| {
-				div()
-					.mt(px(1.))
-					.truncate()
-					.text_size(px(12.))
-					.text_color(color)
-			};
+			let line = |color| div().mt(px(1.)).truncate().small().text_color(color);
 			match task.state {
 				TaskState::Working { .. } => div()
 					.flex()
@@ -754,6 +748,49 @@ impl Sidebar {
 		}
 	}
 
+	fn closed_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+		let theme = cx.theme();
+		let task = self.state.read(cx).closed.clone()?;
+		Some(
+			div()
+				.id("closed")
+				.role(Role::Status)
+				.flex_none()
+				.flex()
+				.items_center()
+				.gap(px(9.))
+				.mt(px(6.))
+				.mb(px(2.))
+				.py(px(8.))
+				.pl(px(9.))
+				.pr(px(4.))
+				.rounded(px(8.))
+				.bg(theme.fill_2)
+				.child(icon(IconName::Check).color(theme.ok_ink))
+				.child(
+					div()
+						.flex_1()
+						.min_w_0()
+						.child(div().truncate().child(task.title.clone()))
+						.child(
+							div()
+								.mt(px(1.))
+								.small()
+								.text_color(theme.text_3)
+								.child(text::closed(cx)),
+						),
+				)
+				.child(
+					button("undo-close", text::undo(cx))
+						.kind(ButtonKind::Bare)
+						.height(24.)
+						.on_click(cx.listener(|this, _, _, cx| {
+							this.state.update(cx, |state, cx| state.undo_close(cx));
+						})),
+				),
+		)
+	}
+
 	/// The way in to the bots that have no row of their own, with their faces.
 	fn other_bots(&self, look: Look, cx: &mut Context<Self>) -> Stateful<Div> {
 		let theme = cx.theme();
@@ -770,7 +807,7 @@ impl Sidebar {
 			(count, _) => Some(
 				div()
 					.tabular()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.warn_ink)
 					.child(count.to_string()),
 			),
@@ -822,7 +859,9 @@ impl Sidebar {
 		let theme = cx.theme();
 		let state = self.state.read(cx);
 		// What goes behind the window is one of the settings.
-		let lit = state.behind.is_choosing() || state.screen == Screen::Backgrounds;
+		let lit = matches!(state.layer, Some(Layer::Settings(_)))
+			|| state.behind.is_choosing()
+			|| state.screen == Screen::Backgrounds;
 		div()
 			.flex_none()
 			.mt(px(6.))
@@ -851,7 +890,7 @@ impl Sidebar {
 					})
 					.child(icon(IconName::Settings).color(theme.text_3))
 					.child(text::settings(cx))
-					.child(kbd(key_name(","), cx).ml_auto())
+					.child(kbd(keys::name(&OpenSettings, cx), cx).ml_auto())
 					.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
 			)
 	}
@@ -948,7 +987,7 @@ fn time(text: String, cx: &App) -> Div {
 	div()
 		.flex_none()
 		.tabular()
-		.text_size(px(12.))
+		.small()
 		.text_color(cx.theme().text_3)
 		.child(text)
 }

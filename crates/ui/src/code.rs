@@ -2,10 +2,13 @@ use std::{ops::Range, sync::Arc};
 
 use gpui::{
 	App, Div, Hsla, IntoElement, Pixels, RenderOnce, ShapedLine, SharedString, StyledText,
-	TextAlign, TextRun, Window, canvas, div, fill, font, point, prelude::*, px, size,
+	TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 
-use crate::{ActiveTheme, MONO, TextExt, Theme};
+use crate::{
+	ActiveTheme, TextExt, Theme,
+	code_look::{code_font, code_scale, code_size},
+};
 
 /// What a piece of code is, which gives it its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,9 +41,10 @@ impl Token {
 
 /// The runs of a line of code. The tokens are in order and don't overlap.
 pub(crate) fn runs(text: &str, tokens: &[(Range<usize>, Token)], theme: &Theme) -> Vec<TextRun> {
+	let font = code_font();
 	let run = |len, color| TextRun {
 		len,
-		font: font(MONO),
+		font: font.clone(),
 		color,
 		..Default::default()
 	};
@@ -75,7 +79,7 @@ pub fn inline_code(text: impl Into<SharedString>, size: f32, cx: &App) -> Div {
 	let theme = cx.theme();
 	div()
 		.mono()
-		.text_size(px(size))
+		.text_px(size)
 		.px(px(5.))
 		.py(px(1.))
 		.rounded(px(5.))
@@ -140,8 +144,6 @@ impl CodeLine {
 	}
 }
 
-const SIZE: Pixels = px(12.5);
-
 impl RenderOnce for CodeLine {
 	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
@@ -169,13 +171,13 @@ impl RenderOnce for CodeLine {
 			(ground, gutter, number)
 		};
 		let (text, tokens, words, guide) = (self.text, self.tokens, self.words, theme.line_1);
-		let height = px(self.height);
+		let (letters, height) = (code_size(), px(self.height * code_scale()).round());
 		let code = canvas(
 			move |bounds, window, _| {
 				let runs = runs(&text, &tokens, theme);
 				let indent = text.len() - text.trim_start_matches(' ').len();
 				(
-					window.text_system().shape_line(text, SIZE, &runs, None),
+					window.text_system().shape_line(text, letters, &runs, None),
 					indent,
 					window.text_left(bounds),
 				)
@@ -219,7 +221,7 @@ impl RenderOnce for CodeLine {
 			.flex()
 			.h(height)
 			.mono()
-			.text_size(SIZE)
+			.text_size(letters)
 			.line_height(height)
 			.bg(ground)
 			.child(
@@ -235,7 +237,7 @@ impl RenderOnce for CodeLine {
 							.w(px(44.))
 							.pr(px(8.))
 							.text_right()
-							.text_size(SIZE - px(1.))
+							.text_size(letters - px(1.))
 							.text_color(number)
 							.child(self.number.to_string()),
 					)

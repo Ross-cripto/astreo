@@ -81,7 +81,7 @@ impl Sidebar {
 				.flex()
 				.items_center()
 				.gap(px(4.))
-				.text_size(px(12.))
+				.small()
 				.weight(400.)
 				.text_color(theme.text_3)
 		};

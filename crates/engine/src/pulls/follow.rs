@@ -115,6 +115,16 @@ impl State {
 		}
 	}
 
+	/// Counts again the days that each merged pull request has left, which the person changed.
+	pub(crate) fn close_merged_when_due(&mut self) {
+		let tasks: Vec<TaskId> = self.pulls.of.keys().copied().collect();
+		for task in tasks {
+			if self.data.world.task(task).is_some() {
+				self.close_when_due(task);
+			}
+		}
+	}
+
 	/// Closes the task of a merged pull request some days after, unless it has work not sent.
 	fn close_when_due(&mut self, task: TaskId) {
 		let Some(held) = self.pulls.of.get_mut(&task) else {
@@ -129,7 +139,7 @@ impl State {
 		let (hold, held_on) = mpsc::channel::<()>();
 		held.watch = Some(hold);
 		let back = self.back();
-		let closes = forge::closes_at(at);
+		let closes = forge::closes_at(at, self.settings.close_after_days);
 		thread::Builder::new()
 			.name("merged".into())
 			.spawn(move || {

@@ -297,17 +297,24 @@ impl State {
 		}
 	}
 
+	pub(crate) fn close_all_due(&mut self) {
+		let projects: Vec<ProjectId> = self.data.world.projects.iter().map(|p| p.id).collect();
+		for project in projects {
+			self.close_due(project);
+		}
+	}
+
 	/// Closes the tasks whose pull request was merged days ago, but those the person brought back.
 	fn close_due(&mut self, project: ProjectId) {
 		let (Some(page), Some(store)) = (self.data.tasks_pages.get(&project), &self.store) else {
 			return;
 		};
-		let now = SystemTime::now();
+		let (keep, now) = (self.settings.close_after_days, SystemTime::now());
 		let due: Vec<TaskId> = page
 			.pull_requests
 			.iter()
 			.filter(|(task, pr)| {
-				matches!(pr.state, forge::State::Merged { at } if forge::is_due(at, now))
+				matches!(pr.state, forge::State::Merged { at } if forge::is_due(at, keep, now))
 					&& matches!(self.data.world.task(*task), Some(task) if task.state == TaskState::Done)
 					// When that can't be read, the task stays.
 					&& matches!(store.was_brought_back(*task), Ok(false))

@@ -381,7 +381,8 @@ impl ProjectTasksScreen {
 			// The name of the section already says it.
 			TaskState::Paused => None,
 			TaskState::Sent | TaskState::Done => pull_request.map(|pull_request| {
-				let (note, warns) = pull_request_note(pull_request, now, cx);
+				let keep = self.state.read(cx).settings.close_after_days;
+				let (note, warns) = pull_request_note(pull_request, keep, now, cx);
 				let color = if warns { theme.warn_ink } else { theme.text_3 };
 				div().text_color(color).child(note).into_any_element()
 			}),
@@ -743,6 +744,7 @@ fn asks(state: &Entity<AppState>, project: ProjectId, cx: &App) -> String {
 /// How a pull request is doing, and whether it asks for something.
 fn pull_request_note(
 	pull_request: &forge::PullRequest,
+	close_after_days: u32,
 	now: std::time::SystemTime,
 	cx: &App,
 ) -> (String, bool) {
@@ -751,7 +753,7 @@ fn pull_request_note(
 	let warns = |note: &str| (note.to_owned(), true);
 	match pull_request.state {
 		State::Merged { at } => {
-			let closes = forge::closes_at(at);
+			let closes = forge::closes_at(at, close_after_days);
 			if closes > now {
 				(
 					text::merged_closes(&text::closes_on(closes, now, cx), cx),
