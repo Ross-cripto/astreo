@@ -222,6 +222,7 @@ impl State {
 						color: 0x8b78ff,
 					};
 					let bot = self.new_bot(name, purpose, hello, face, now);
+					self.change_bot(bot, |bot| bot.pinned = true);
 					self.change_inside(bot, |inside| {
 						inside.helper = true;
 						inside.making = false;

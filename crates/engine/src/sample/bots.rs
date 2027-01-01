@@ -65,12 +65,21 @@ pub fn bot_scene(scene: BotScene, now: SystemTime) -> (Data, BotId) {
 				let known = Arc::make_mut(known);
 				(known.jobs, known.brings) = (inside.jobs, inside.brings);
 			}
+			let tasks = all
+				.world
+				.projects
+				.iter_mut()
+				.flat_map(|project| Arc::make_mut(project).tasks.iter_mut());
+			for task in tasks.filter(|task| task.id == PDF) {
+				Arc::make_mut(task).state = crate::TaskState::Waiting(crate::Need::Answer);
+			}
 			HELPER
 		}
 		BotScene::First => {
 			all.world.bots.retain(|bot| bot.id == HELPER);
 			all.bots.insides.retain(|bot, _| *bot == HELPER);
 			all.bots.talks.clear();
+			all.world.projects.clear();
 			let helper = Arc::make_mut(all.bots.insides.get_mut(&HELPER).expect("it is there"));
 			(helper.brings, helper.jobs) = (None, Vec::new());
 			HELPER
