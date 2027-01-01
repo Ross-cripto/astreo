@@ -1,6 +1,8 @@
 //! The projects, bots and tasks drawn in the design.
 
+pub mod agents;
 mod audit;
+mod board;
 mod harness;
 mod plan;
 mod project_code;
@@ -11,6 +13,7 @@ mod project_tasks;
 mod tests;
 
 pub use audit::{audit, facts};
+pub use board::empty_board;
 pub use harness::harness;
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
@@ -43,7 +46,7 @@ const DAY: u64 = 24 * HOUR;
 pub fn data(now: SystemTime) -> Data {
 	let changes = changes();
 	let conversation = conversation(&changes);
-	Data {
+	let mut data = Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
@@ -51,7 +54,11 @@ pub fn data(now: SystemTime) -> Data {
 			.map(|period| ((RECETARIO, period), Arc::new(summary_of(period))))
 			.into(),
 		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
-	}
+		agents: agents::sample(now),
+		board: Default::default(),
+	};
+	board::add(&mut data, now);
+	data
 }
 
 fn changes() -> Changes {
@@ -312,6 +319,7 @@ fn conversation(changes: &Changes) -> Conversation {
 			id: QuestionId(1),
 			text: "Si la receta no tiene foto, aquí queda un hueco en blanco. ¿Lo quito?".into(),
 			options: vec!["Quítalo".into(), "Déjalo así".into()],
+			details: Vec::new(),
 			about,
 			answer: None,
 		}),

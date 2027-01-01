@@ -2,9 +2,6 @@
 
 use std::{
 	collections::HashMap,
-	ffi::OsString,
-	os::unix::ffi::OsStringExt,
-	path::PathBuf,
 	time::{Duration, SystemTime},
 };
 
@@ -15,17 +12,9 @@ use super::{
 	records::{from_json, stamp, time, to_json},
 };
 use crate::{
-	Agent, ProjectId, TaskId, TaskState,
+	Agent, ProjectId, Task, TaskId, TaskState,
 	project::{ClosedTask, Closing, Day, Finished, Lines, Model, TaskUse, Use, day_of},
 };
-
-/// Where the work of a task is, when it has a copy of the project.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Copy {
-	pub(crate) folder: PathBuf,
-	/// The commit it started from.
-	pub(crate) base: String,
-}
 
 impl Store {
 	/// Adds to what a task spent that day. One whose project was removed in between is no more.
@@ -161,17 +150,23 @@ impl Store {
 		Ok(())
 	}
 
-	pub(crate) fn copy_of(&self, task: TaskId) -> Result<Option<Copy>, StoreError> {
+	/// A closed task, to bring it back.
+	pub(crate) fn closed_task(&self, task: TaskId) -> Result<Option<Task>, StoreError> {
 		Ok(self
 			.db
 			.prepare_cached(
-				"SELECT copy_path, base_commit FROM tasks
-				WHERE id = ?1 AND copy_path IS NOT NULL AND base_commit IS NOT NULL",
+				"SELECT project, title, agent, state, changed_at, branch FROM tasks
+				WHERE id = ?1 AND closed_at IS NOT NULL",
 			)?
 			.query_row([task.0], |row| {
-				Ok(Copy {
-					folder: PathBuf::from(OsString::from_vec(row.get(0)?)),
-					base: row.get(1)?,
+				Ok(Task {
+					id: task,
+					project: ProjectId(row.get(0)?),
+					title: row.get(1)?,
+					agent: from_json(row, 2)?,
+					state: from_json(row, 3)?,
+					changed_at: time(row.get(4)?),
+					branch: row.get(5)?,
 				})
 			})
 			.optional()?)
@@ -212,7 +207,7 @@ mod tests {
 	use super::super::tests::{Open, Temp};
 	use super::*;
 	use crate::{
-		Command, Need, Update,
+		BoardCommand, Command, Need, Update,
 		forge::{self, GitHub},
 		project::{Period, Summary, TasksPage, testing::Folder},
 	};
@@ -269,9 +264,9 @@ mod tests {
 			state.change_task(read, |task| {
 				task.state = TaskState::Waiting(Need::Review { question: false });
 			});
-			state.record_turn(read, 1_000, Duration::from_secs(60));
-			state.record_turn(read, 500, Duration::from_secs(30));
-			state.record_turn(left, 200, Duration::from_secs(30));
+			state.record_use(read, 1_000, Duration::from_secs(60));
+			state.record_use(read, 500, Duration::from_secs(30));
+			state.record_use(left, 200, Duration::from_secs(30));
 			state.say(read, "another colour".into());
 			state.close(read, Closing::ByPerson);
 			state.close(left, Closing::Discarded);
@@ -300,6 +295,12 @@ mod tests {
 			closed,
 			[(left, Closing::Discarded), (read, Closing::ByPerson)]
 		);
+
+		// Also one that the board no longer shows comes back.
+		open.run(|state| state.data.board.closed.clear());
+		open.send(Command::Board(BoardCommand::Reopen(left)));
+		open.world(|world| world.task(left).is_some());
+		tasks_page(&open, |page| page.closed.len() == 1);
 	}
 
 	/// A `gh` that knows of one pull request, with the answers in its folder.

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use astreo_engine::{
-	Agent, Command, Need, Project, ProjectId, Task, TaskId, TaskState, forge,
+	Agent, BoardCommand, Command, Need, Project, ProjectId, Task, TaskId, TaskState, forge,
 	project::{ClosedTask, Closing, Lines, MissingKey, TasksPage},
 };
 use astreo_ui::{
@@ -11,8 +11,9 @@ use astreo_ui::{
 	button, composer, counts, icon, icon_button, menu, menu_item, pane, pill, sheen,
 };
 use gpui::{
-	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, ListAlignment, ListState,
-	Render, Role, SharedString, Subscription, Window, div, list, prelude::*, px,
+	AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, ListAlignment,
+	ListState, Render, Role, SharedString, Stateful, Subscription, Window, div, list, prelude::*,
+	px,
 };
 
 use super::project_bar;
@@ -249,7 +250,7 @@ impl ProjectTasksScreen {
 				None => div(),
 			},
 			Row::Closed(ix, _) => match self.page.closed.get(ix) {
-				Some(task) => self.closed(task, cx),
+				Some(task) => div().child(self.closed(task, cx)),
 				None => div(),
 			},
 			Row::Task(id) => match self.state.read(cx).world.task(id).cloned() {
@@ -510,8 +511,16 @@ impl ProjectTasksScreen {
 			)
 	}
 
-	fn closed(&self, task: &ClosedTask, cx: &App) -> Div {
+	fn closed(&self, task: &ClosedTask, cx: &App) -> Stateful<Div> {
 		let theme = cx.theme();
+		let (id, title) = (task.task, SharedString::from(task.title.clone()));
+		let state = self.state.downgrade();
+		// It is among the open ones again when the engine tells the world with it.
+		let reopen = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+			cx.stop_propagation();
+			let reopen = Command::Board(BoardCommand::Reopen(id));
+			state.read_with(cx, |state, _| state.send(reopen)).ok();
+		};
 		let now = self.state.read(cx).now;
 		let how = match task.how {
 			Closing::ByItself => text::closed_by_itself(cx),
@@ -519,6 +528,10 @@ impl ProjectTasksScreen {
 			Closing::ByPerson => "",
 		};
 		div()
+			.id(("closed", id.0 as u64))
+			.group("closed")
+			.cursor_pointer()
+			.on_click(reopen.clone())
 			.flex()
 			.items_center()
 			.gap(px(13.))
@@ -535,10 +548,17 @@ impl ProjectTasksScreen {
 			)
 			.child(
 				div()
+					.id(("closed-title", id.0 as u64))
+					.role(Role::Link)
+					.aria_label(title.clone())
+					.tab_index(0)
 					.min_w_0()
 					.truncate()
 					.text_color(theme.text_2)
-					.child(task.title.clone()),
+					.group_hover("closed", |style| style.text_color(theme.accent_ink))
+					.focus_visible(|style| style.text_color(theme.accent_ink))
+					.child(title)
+					.on_click(reopen),
 			)
 			.child(
 				div()

@@ -9,7 +9,8 @@ use std::{
 
 use super::{
 	Closing, Lines, Model, Period, Summary, TasksPage, Use, day_of, line_changes,
-	lines::lines_since, summarize,
+	lines::{checked_out, lines_since},
+	summarize,
 };
 use crate::{
 	Agent, Need, ProjectId, StoreError, TaskId, TaskState, Update, agent,
@@ -149,6 +150,7 @@ impl State {
 		{
 			models.clone_from(&kept.models);
 		}
+		let folder = known.path.clone();
 		let mut changed = Vec::new();
 		let mut copies = Vec::new();
 		for task in &known.tasks {
@@ -161,7 +163,7 @@ impl State {
 						removed: lines.removed + file.removed as u64,
 					});
 				changed.push((task.id, lines));
-			} else if let Some(copy) = store.copy_of(task.id)? {
+			} else if let Some(copy) = self.copy_of(task.id)? {
 				copies.push((task.id, copy));
 			}
 		}
@@ -176,9 +178,9 @@ impl State {
 				} else {
 					models
 				};
-				(changed, models)
+				(changed, models, checked_out(&folder))
 			},
-			move |state, (changed, models)| {
+			move |state, (changed, models, branch)| {
 				if let Some(store) = &state.store {
 					for (task, lines) in &changed {
 						// Kept for when it closes and its copy is gone. What matters is in the page.
@@ -189,6 +191,7 @@ impl State {
 					page.changed = changed;
 					page.closed = closed;
 					page.models = models;
+					page.copies = branch;
 				});
 				state.look_at_pull_requests(project);
 			},
@@ -360,10 +363,8 @@ impl State {
 		}
 	}
 
-	/// Notes what a turn of a task's agent spent. Whoever talks with the agents calls it when each
-	/// turn ends.
-	#[allow(dead_code)]
-	pub(crate) fn record_turn(&mut self, task: TaskId, tokens: u64, worked: Duration) {
+	/// Adds to what a task has spent today.
+	pub(crate) fn record_use(&self, task: TaskId, tokens: u64, worked: Duration) {
 		let Some(store) = &self.store else {
 			return;
 		};
@@ -372,9 +373,8 @@ impl State {
 			tokens,
 			worked,
 		};
-		match store.add_use(task, used) {
-			Ok(()) => self.refresh_page(),
-			Err(error) => self.tell(Update::Failed(error.into())),
+		if let Err(error) = store.add_use(task, used) {
+			self.tell(Update::Failed(error.into()));
 		}
 	}
 
@@ -400,7 +400,7 @@ impl State {
 		};
 		let noted = store
 			.note_closing(task, how)
-			.and_then(|()| store.copy_of(task));
+			.and_then(|()| self.copy_of(task));
 		match noted {
 			Ok(Some(copy)) => self.work(
 				"lines of a closed task",

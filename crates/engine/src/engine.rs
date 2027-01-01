@@ -9,8 +9,12 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	Agent, AgentRequest, Agents, Board, BoardCommand, BoardData, BotId, Changes, Conversation,
+	Desk, Entry, Failure, Need, ProjectId, QuestionId, Settings, StoreError, Task, TaskId,
+	TaskState, World,
+	agent::Mode,
+	board::BoardState,
+	desk::Places,
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	store::{Ids, Store},
 };
@@ -24,10 +28,23 @@ pub enum Command {
 	CloseTask(TaskId),
 	/// Bring back the last task that was closed.
 	UndoClose,
-	/// Say something to the agent of a task.
+	/// Say something to the agent of a task, which starts if it is not at work.
 	Say {
 		task: TaskId,
 		text: String,
+	},
+	/// Stop what the agent is doing, or its start. What it did stays.
+	Stop(TaskId),
+	/// Go on after what was in the way: what [`Desk::halt`] says, or the trouble of the agent.
+	Retry(TaskId),
+	SetMode {
+		task: TaskId,
+		mode: Mode,
+	},
+	/// The id of one of [`Desk::models`].
+	SetModel {
+		task: TaskId,
+		model: Arc<str>,
 	},
 	Answer {
 		task: TaskId,
@@ -80,6 +97,8 @@ pub enum Command {
 		text: String,
 		agent: Agent,
 	},
+	Agents(AgentRequest),
+	Board(BoardCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -88,7 +107,10 @@ pub enum Update {
 	World(Arc<World>),
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
+	Desk(TaskId, Arc<Desk>),
 	Settings(Arc<Settings>),
+	Agents(Arc<Agents>),
+	Board(Arc<Board>),
 	Failed(Failure),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
@@ -104,18 +126,22 @@ pub(crate) enum Message {
 	Command(Command),
 	/// What to do with what some work outside the thread found out.
 	Apply(Box<dyn FnOnce(&mut State) + Send>),
+	/// End. What is given goes when all that was running has ended.
+	Close(Sender<()>),
 }
 
 impl Engine {
 	pub fn start(data: Data) -> (Self, Receiver<Update>) {
-		Self::spawn(data, None, Settings::default(), Ids::default())
+		let (settings, ids) = (Settings::default(), Ids::default());
+		Self::spawn(data, None, settings, ids, Places::default())
 	}
 
 	/// Starts with what is kept in the database at `path`, made if it is not there, and keeps it
 	/// saved. The settings are told first, then the world.
 	pub fn open(path: &Path) -> Result<(Self, Receiver<Update>), StoreError> {
 		let (store, data, settings, ids) = Store::open(path)?;
-		Ok(Self::spawn(data, Some(store), settings, ids))
+		let places = path.parent().map(Places::new).unwrap_or_default();
+		Ok(Self::spawn(data, Some(store), settings, ids, places))
 	}
 
 	fn spawn(
@@ -123,6 +149,7 @@ impl Engine {
 		store: Option<Store>,
 		settings: Settings,
 		ids: Ids,
+		places: Places,
 	) -> (Self, Receiver<Update>) {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
@@ -131,10 +158,12 @@ impl Engine {
 			store,
 			settings,
 			ids,
+			places,
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
 			pages: Pages::default(),
+			board: BoardState::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -148,6 +177,16 @@ impl Engine {
 		// The thread only ends after every sender is gone, so there is someone to hear it.
 		self.inbox.try_send(Message::Command(command)).ok();
 	}
+
+	/// Ends the engine, for everyone that has it, and waits until no agent runs and all is saved.
+	pub fn close(&self) -> impl Future<Output = ()> + use<> {
+		let (closing, closed) = async_channel::bounded(1);
+		// If it isn't heard it has already ended, and then `closing` is gone too.
+		self.inbox.try_send(Message::Close(closing)).ok();
+		async move {
+			closed.recv().await.ok();
+		}
+	}
 }
 
 /// All there is when the engine starts.
@@ -158,6 +197,8 @@ pub struct Data {
 	pub changes: HashMap<TaskId, Arc<Changes>>,
 	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
+	pub agents: Agents,
+	pub board: BoardData,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -167,11 +208,13 @@ pub(crate) struct State {
 	pub(crate) store: Option<Store>,
 	pub(crate) settings: Settings,
 	pub(crate) ids: Ids,
+	pub(crate) places: Places,
 	updates: Sender<Update>,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
 	pub(crate) pages: Pages,
+	pub(crate) board: BoardState,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -197,6 +240,7 @@ struct Closed {
 impl State {
 	fn run(mut self, messages: &Receiver<Message>) {
 		if self.store.is_some() {
+			self.rest_tasks();
 			self.tell_settings();
 		}
 		self.tell_world();
@@ -204,15 +248,27 @@ impl State {
 			self.check_folders();
 			self.look_for_merged();
 			self.read_wanted_pages();
+			self.load_board();
 		}
+		// It is let go at the end, after the database.
+		let mut _closing = None;
 		while let Ok(message) = messages.recv_blocking() {
 			match message {
 				Message::Command(command) => self.handle(command),
 				Message::Apply(change) => change(&mut self),
+				Message::Close(closing) => {
+					_closing = Some(closing);
+					break;
+				}
 			}
 			self.save();
 			self.read_wanted_pages();
+			self.tell_board();
 		}
+		// What is said from now on is for nobody.
+		messages.close();
+		self.leave_places();
+		drop(self);
 	}
 
 	pub(crate) fn back(&self) -> Back {
@@ -243,10 +299,15 @@ impl State {
 				self.load_conversation(task);
 				self.tell_conversation(task);
 				self.tell_changes(task);
+				self.open_place(task);
 			}
 			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
 			Command::UndoClose => self.undo_close(),
 			Command::Say { task, text } => self.say(task, text),
+			Command::Stop(task) => self.stop_agent(task),
+			Command::Retry(task) => self.retry_agent(task),
+			Command::SetMode { task, mode } => self.set_agent_mode(task, mode),
+			Command::SetModel { task, model } => self.set_agent_model(task, model),
 			Command::Answer {
 				task,
 				question,
@@ -287,15 +348,20 @@ impl State {
 				text,
 				agent,
 			} => self.start_task(project, text, agent),
+			Command::Agents(request) => self.agents_asked(request),
+			Command::Board(command) => self.board_command(command),
 		}
 	}
 
 	pub(crate) fn close(&mut self, id: TaskId, how: Closing) {
+		self.leave_place(id);
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
+				let project = known.id;
+				self.keep_closed(&task);
 				self.closed = Some(Closed {
-					project: known.id,
+					project,
 					position,
 					task,
 				});
@@ -318,7 +384,9 @@ impl State {
 		let projects = &mut self.data.world.projects;
 		if let Some(project) = projects.iter_mut().find(|known| known.id == project) {
 			let tasks = &mut Arc::make_mut(project).tasks;
+			let id = task.id;
 			tasks.insert(position.min(tasks.len()), task);
+			self.forget_kept(id);
 			self.tell_world();
 			self.refresh_page();
 		}
@@ -327,6 +395,7 @@ impl State {
 	/// The closed task of a project that is gone has nowhere to come back to.
 	pub(crate) fn forget_closed(&mut self, project: ProjectId) {
 		if let Some(closed) = self.closed.take_if(|closed| closed.project == project) {
+			self.forget_place(closed.task.id);
 			self.data.conversations.remove(&closed.task.id);
 			self.data.changes.remove(&closed.task.id);
 		}
@@ -337,13 +406,20 @@ impl State {
 			return;
 		}
 		self.note_changes_asked(task);
+		if self.say_at_work(task, &text) {
+			return;
+		}
 		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());
 		conversation.entries.push(Arc::new(Entry::Person { text }));
 		self.tell_conversation(task);
+		self.start_agent(task);
 	}
 
 	fn answer(&mut self, task: TaskId, question: QuestionId, text: String) {
 		self.load_conversation(task);
+		if self.answer_at_work(task, question, &text) {
+			return;
+		}
 		let Some(conversation) = self.data.conversations.get_mut(&task) else {
 			return;
 		};
@@ -366,6 +442,7 @@ impl State {
 				task.changed_at = SystemTime::now();
 			}
 		});
+		self.start_agent_with(task, question, text);
 	}
 
 	fn mark_read(&mut self, task: TaskId, path: &str, read: bool) {

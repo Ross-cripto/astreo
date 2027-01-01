@@ -26,6 +26,9 @@ pub struct Button {
 	label: SharedString,
 	kind: ButtonKind,
 	height: f32,
+	padding: Option<f32>,
+	corner: Option<f32>,
+	roomy: bool,
 	key: Option<SharedString>,
 	icon: Option<IconName>,
 	on_click: Option<OnClick>,
@@ -37,6 +40,9 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		label: label.into(),
 		kind: ButtonKind::default(),
 		height: 26.,
+		padding: None,
+		corner: None,
+		roomy: false,
 		key: None,
 		icon: None,
 		on_click: None,
@@ -49,10 +55,26 @@ impl Button {
 		self
 	}
 
-	/// 26 without it. From 32 on, it has more room around its words, and from 40 on it is one for
-	/// phones, with bigger words.
+	/// 26 without it. From 40 on it is one for phones, with bigger words.
 	pub fn height(mut self, height: f32) -> Self {
 		self.height = height;
+		self
+	}
+
+	/// The room at each side of the words, where the usual one is short.
+	pub fn padding(mut self, padding: f32) -> Self {
+		self.padding = Some(padding);
+		self
+	}
+
+	pub fn corner(mut self, corner: f32) -> Self {
+		self.corner = Some(corner);
+		self
+	}
+
+	/// For what stands alone in the middle of a screen: wider, with the words of a phone.
+	pub fn roomy(mut self) -> Self {
+		self.roomy = true;
 		self
 	}
 
@@ -80,11 +102,6 @@ impl RenderOnce for Button {
 	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
 		let big = self.height >= 40.;
-		let (room, radius) = match self.height {
-			40.0.. => (16., 12.),
-			32.0.. => (14., 9.),
-			_ => (10., 7.),
-		};
 		let (background, color, over) = match self.kind {
 			ButtonKind::Main => (theme.accent_fill, white(), theme.accent_fill.opacity(0.9)),
 			ButtonKind::Flat => (theme.fill_2, theme.text_1, theme.fill_3),
@@ -102,11 +119,19 @@ impl RenderOnce for Button {
 			.justify_center()
 			.gap(px(6.))
 			.h(px(self.height))
-			.px(px(room))
-			.rounded(px(radius))
+			.px(px(self.padding.unwrap_or(match (self.roomy, big) {
+				(true, _) => 20.,
+				(false, true) => 16.,
+				(false, false) => 10.,
+			})))
+			.rounded(px(self.corner.unwrap_or(match (self.roomy, big) {
+				(true, _) => 10.,
+				(false, true) => 12.,
+				(false, false) => 7.,
+			})))
 			.bg(background)
 			.text_color(color)
-			.type_size(if big { 15. } else { 13. }, 16.)
+			.type_size(if big || self.roomy { 15. } else { 13. }, 16.)
 			.weight(500.)
 			.whitespace_nowrap()
 			.hover(move |style| style.bg(over))

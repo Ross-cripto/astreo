@@ -17,7 +17,7 @@ use super::{
 	Attachment, Trouble,
 	ask::{Asked, What},
 	link::{Failure, Heard, Link},
-	live::{Ask, AskKind, Live, Mode, Model, Now, Start},
+	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start},
 	settings::{Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
@@ -213,6 +213,7 @@ struct Worker<T> {
 	changes: VecDeque<Change>,
 	models: Arc<[Model]>,
 	story: Story,
+	tokens: u64,
 	asks: VecDeque<Asked>,
 	queue: VecDeque<Message>,
 	/// The queue waits until the person says something else.
@@ -254,6 +255,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			changes: VecDeque::new(),
 			models: Arc::default(),
 			story,
+			tokens: 0,
 			asks: VecDeque::new(),
 			queue: VecDeque::new(),
 			held: false,
@@ -269,6 +271,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn run(mut self, events: &Receiver<Event>) {
 		self.begin();
+		for (question, said) in mem::take(&mut self.start.answered) {
+			self.answer_late(question, &said);
+		}
+		for (text, attachments) in mem::take(&mut self.start.said) {
+			self.say(Message { text, attachments });
+		}
 		loop {
 			if !self.publish() {
 				break;
@@ -305,7 +313,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.change_mode();
 			}
 			Event::Retry => self.retry(),
-			Event::Heard(life, heard) if life == self.life => self.hear(heard),
+			// Of one that was let go there is nothing to hear, and its end says nothing new.
+			Event::Heard(life, heard) if life == self.life && self.link.is_some() => {
+				self.hear(heard)
+			}
 			Event::Heard(..) | Event::Close => {}
 		}
 	}
@@ -451,19 +462,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			.front()
 			.is_none_or(|ask| ask.question != Some(question))
 		{
-			// From another day: nobody waits for it, but the agent remembers what it asked.
-			if let Some(asked) = self
+			if self
 				.question(question)
-				.filter(|asked| asked.answer.is_none())
+				.is_some_and(|asked| asked.answer.is_none())
 			{
-				let text = format!("{}\n\n{said}", asked.text);
-				self.story.answer(question, said);
-				if !answers.is_empty() {
-					self.send(Message {
-						text,
-						attachments: Vec::new(),
-					});
-				}
+				self.answer_late(question, &said);
 			}
 			return;
 		}
@@ -492,6 +495,21 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		self.show_ask();
 		if let Some(text) = answered.say {
+			self.send(Message {
+				text,
+				attachments: Vec::new(),
+			});
+		}
+	}
+
+	/// A question from another day: nobody waits for it, but the agent remembers what it asked.
+	fn answer_late(&mut self, question: QuestionId, said: &str) {
+		let Some(asked) = self.question(question) else {
+			return;
+		};
+		let text = format!("{}\n\n{said}", asked.text);
+		self.story.answer(question, said.to_owned());
+		if !said.is_empty() {
 			self.send(Message {
 				text,
 				attachments: Vec::new(),
@@ -686,6 +704,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 					.set_mode(update["currentModeId"].as_str().unwrap_or_default());
 				return self.learn_settings();
 			}
+			// One for each call to the model, also those of its helpers and of a turn that was stopped.
+			Some("token_usage") => {
+				let tokens = update["usage"]["totalTokens"].as_u64().unwrap_or_default();
+				self.tokens = self.tokens.saturating_add(tokens);
+				return;
+			}
 			_ => {}
 		}
 		let Ok(update) = serde_json::from_value::<SessionUpdate>(update) else {
@@ -758,7 +782,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			};
 			let shown = ask.shown();
 			let about = about.or_else(|| self.story.about_text(&shown.text));
-			ask.question = Some(self.story.ask(shown.text, shown.options, about));
+			ask.question = Some(self.story.ask(shown, about));
 		}
 		if matches!(self.phase, Phase::Working { .. }) {
 			self.story.wait(stops);
@@ -1122,6 +1146,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			model: self.start.model.clone(),
 			models: self.models.clone(),
 			unsent: self.queue.len() + steered.sum::<usize>(),
+			spent: Spent {
+				tokens: self.tokens,
+				worked: self.story.worked(),
+			},
 		}
 	}
 
@@ -1168,6 +1196,7 @@ fn hello() -> Value {
 		"clientCapabilities": {
 			// Without forms, the agents have no way to ask and do not.
 			"elicitation": { "form": {} },
+			"session": { "tokenUsage": {} },
 			"_meta": { "terminal_output": true, "terminal_output_delta": true },
 		},
 	})

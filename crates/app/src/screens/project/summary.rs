@@ -139,6 +139,8 @@ impl SummaryScreen {
 				button("new-task", text::new_task(cx))
 					.kind(ButtonKind::Main)
 					.height(32.)
+					.padding(14.)
+					.corner(9.)
 					.on_click(cx.listener(|this, _, _, cx| this.new_task(cx))),
 			);
 		let zero = || figure_value(div().text_color(theme.text_3).child("0"));
@@ -305,6 +307,8 @@ impl SummaryScreen {
 				button("new-task", text::new_task(cx))
 					.kind(ButtonKind::Main)
 					.height(32.)
+					.padding(14.)
+					.corner(9.)
 					.on_click(cx.listener(|this, _, _, cx| this.new_task(cx))),
 			)
 		});

@@ -1,8 +1,10 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use serde::{Deserialize, Serialize};
 
 use crate::{Agent, Conversation, QuestionId};
 
-use super::Trouble;
+use super::{Attachment, Trouble};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +22,16 @@ pub struct Live {
 	pub models: Arc<[Model]>,
 	/// How many messages the person wrote and the agent has not received.
 	pub unsent: usize,
+	pub spent: Spent,
+}
+
+/// What a session has spent since it was opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+	/// All that went in and out of the model, also what it had already read.
+	pub tokens: u64,
+	/// Without the time it waited for the person.
+	pub worked: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,7 +119,8 @@ pub enum Choice {
 }
 
 /// How much it does without asking.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
 	/// Everything: what it cannot do is what the box does not let it. Without a box it is
 	/// [`Mode::Careful`].
@@ -141,4 +154,8 @@ pub struct Start {
 	pub session: Option<Arc<str>>,
 	/// What was said the last time.
 	pub conversation: Arc<Conversation>,
+	/// What the person answered since then to questions of the conversation.
+	pub answered: Vec<(QuestionId, String)>,
+	/// What the person said since then, which is not in the conversation. It gets it first.
+	pub said: Vec<(String, Vec<Attachment>)>,
 }

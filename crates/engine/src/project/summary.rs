@@ -291,7 +291,7 @@ pub struct TasksPage {
 	/// Every closed one, the latest first.
 	pub closed: Vec<ClosedTask>,
 	pub missing_keys: Vec<MissingKey>,
-	/// The branch a new task gets its copy of. None while tasks work in the project's own folder.
+	/// The branch a new task gets its copy of. None when the folder is not on one.
 	pub copies: Option<String>,
 	/// What a new task can start with, what was used last first.
 	pub models: Vec<Model>,

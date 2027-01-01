@@ -44,6 +44,13 @@ pub(super) fn lines_since(folder: &Path, base: &str) -> Result<Lines, Error> {
 	Ok(lines)
 }
 
+/// The branch the person has in the folder.
+pub(super) fn checked_out(folder: &Path) -> Option<String> {
+	let name = git(folder, &["symbolic-ref", "-q", "--short", "HEAD"]).ok()?;
+	let name = String::from_utf8(name).ok()?;
+	Some(name.trim_end().to_owned()).filter(|name| !name.is_empty())
+}
+
 fn lines_of(path: &Path) -> u64 {
 	// A link could lead to anything of the computer, or to something that never ends.
 	let readable =

@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Settings, Task, TaskId,
-	Update, World,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
+	Settings, Task, TaskId, Update, World,
 	project::{Period, Summary, TasksPage},
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
@@ -22,7 +22,11 @@ pub struct AppState {
 	changes: HashMap<TaskId, Arc<Changes>>,
 	summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
+	desks: HashMap<TaskId, Arc<Desk>>,
 	pub settings: Arc<Settings>,
+	pub agents: Arc<Agents>,
+	/// Empty until a screen asks for it.
+	pub board: Arc<Board>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -117,7 +121,11 @@ pub enum Changed {
 	Summary(ProjectId),
 	/// What the list of tasks of a project shows besides the open ones.
 	TasksPage(ProjectId),
+	/// Its agent is not as it was.
+	Desk(TaskId),
 	Settings,
+	Agents,
+	Board,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -147,6 +155,8 @@ impl AppState {
 			}
 		})
 		.detach();
+		// Nothing that runs in a task is left behind.
+		cx.on_app_quit(|state, _| state.engine.close()).detach();
 		Self {
 			engine,
 			world: Arc::default(),
@@ -154,7 +164,10 @@ impl AppState {
 			changes: HashMap::new(),
 			summaries: HashMap::new(),
 			tasks_pages: HashMap::new(),
+			desks: HashMap::new(),
 			settings: Arc::default(),
+			agents: Arc::default(),
+			board: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -190,9 +203,21 @@ impl AppState {
 				self.tasks_pages.insert(project, page);
 				cx.emit(Changed::TasksPage(project));
 			}
+			Update::Desk(task, desk) => {
+				self.desks.insert(task, desk);
+				cx.emit(Changed::Desk(task));
+			}
 			Update::Settings(settings) => {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
+			}
+			Update::Agents(agents) => {
+				self.agents = agents;
+				cx.emit(Changed::Agents);
+			}
+			Update::Board(board) => {
+				self.board = board;
+				cx.emit(Changed::Board);
 			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
@@ -217,6 +242,10 @@ impl AppState {
 
 	pub fn conversation(&self, task: TaskId) -> Arc<Conversation> {
 		self.conversations.get(&task).cloned().unwrap_or_default()
+	}
+
+	pub fn desk(&self, task: TaskId) -> Arc<Desk> {
+		self.desks.get(&task).cloned().unwrap_or_default()
 	}
 
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
