@@ -16,6 +16,18 @@ Two things decide every doubt: it looks and works **exactly** as designed, and i
 - The engine's thread never waits for a disk, a process or the network: `State::work` for one thing, `State::back` for something that keeps telling.
 - Errors are values the window can explain: an enum per part, never a text for the person. What a person reads is written in `crates/app`.
 
+## The window
+- `AppState` (`state.rs`) holds what the engine last said and emits `Changed`; a view asks for the part it shows and is told only about that. Nothing else talks to the engine.
+- A screen is a file or a folder in `screens/`, an entity with its own `render`, and a variant of `Screen`. Long lists are `list` or `uniform_list`, and each screen is `cached`, so a change repaints one piece.
+- Build with the pieces of `crates/ui` (`button`, `icon_button`, `card`, `float`, `chip`, `segmented`, `composer`, `bot`…). A new piece goes there if two screens use it; colours come only from `Theme`.
+- Words: `text/<area>.rs`, with `texts!`, Spanish and English side by side. Keys and their actions: `actions.rs`, always with `key()`, so `secondary` is ⌘ on macOS and Ctrl on Linux.
+- An icon alone has its name in a hint (`.hint(…)`), and everything that is clicked can be reached with the keyboard.
+
+## The drawings
+- `design/<Name>.png` is how a screen looks, at twice its size, and `design/<Name>.html` has every measure and colour. The folder is not in the repo.
+- To compare: add the screen to the list of its area in `boards.rs` and run `cargo run -p astreo --features sample --example capture -- <Name>`. It writes `target/capture/<Name>.png` and `<Name>.diff.png` and says how much differs. A finished screen is under 0.2 %.
+- In the drawings an element with a border is that much bigger than its `height` unless it says `border-box`; here the border is always inside.
+
 ## Commands
 - Check what you touch: `cargo check -p <crate>`, `cargo test -p astreo-engine --features sample <filter>`
 - Format your crate only: `cargo fmt -p <crate>`. Never `cargo fmt --all`: it would rewrite `vendor`.

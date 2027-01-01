@@ -19,8 +19,7 @@ const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
-pub fn data() -> Data {
-	let now = SystemTime::now();
+pub fn data(now: SystemTime) -> Data {
 	let changes: Changes = serde_json::from_str(include_str!("sample/exportar-pdf.json"))
 		.expect("the sample is valid");
 	let conversation = conversation(&changes);

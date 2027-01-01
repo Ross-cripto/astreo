@@ -1,0 +1,84 @@
+//! Every word of the app, in each language.
+//!
+//! A part of the app has its file here with [`texts!`], so two people can add words without
+//! touching the same lines. Each text becomes a function: `text::sidebar::new_task(cx)`.
+
+use gpui::{App, Global};
+
+pub mod common;
+pub mod sidebar;
+pub mod task;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+	#[default]
+	English,
+	Spanish,
+}
+
+impl Global for Language {}
+
+/// Takes the language of the system.
+pub fn init(cx: &mut App) {
+	let spanish = sys_locale::get_locale().is_some_and(|locale| locale.starts_with("es"));
+	set_language(
+		if spanish {
+			Language::Spanish
+		} else {
+			Language::English
+		},
+		cx,
+	);
+}
+
+pub fn set_language(language: Language, cx: &mut App) {
+	cx.set_global(language);
+	cx.refresh_windows();
+}
+
+pub fn language(cx: &App) -> Language {
+	cx.try_global().copied().unwrap_or_default()
+}
+
+/// Texts in English and Spanish:
+///
+/// ```ignore
+/// texts! {
+/// 	search = "Search" / "Buscar";
+/// 	new_task_in(project: &str) = "New task in {project}" / "Nueva tarea en {project}";
+/// 	files[count] = "1 file" | "{count} files" / "1 archivo" | "{count} archivos";
+/// }
+/// ```
+macro_rules! texts {
+	() => {};
+	($name:ident = $en:literal / $es:literal; $($rest:tt)*) => {
+		pub fn $name(cx: &gpui::App) -> &'static str {
+			match $crate::text::language(cx) {
+				$crate::text::Language::English => $en,
+				$crate::text::Language::Spanish => $es,
+			}
+		}
+		$crate::text::texts!($($rest)*);
+	};
+	($name:ident($($arg:ident: $type:ty),+) = $en:literal / $es:literal; $($rest:tt)*) => {
+		pub fn $name($($arg: $type,)+ cx: &gpui::App) -> String {
+			match $crate::text::language(cx) {
+				$crate::text::Language::English => format!($en),
+				$crate::text::Language::Spanish => format!($es),
+			}
+		}
+		$crate::text::texts!($($rest)*);
+	};
+	($name:ident[$count:ident] = $en_one:literal | $en:literal / $es_one:literal | $es:literal; $($rest:tt)*) => {
+		pub fn $name($count: usize, cx: &gpui::App) -> String {
+			match ($crate::text::language(cx), $count) {
+				($crate::text::Language::English, 1) => $en_one.to_owned(),
+				($crate::text::Language::English, _) => format!($en),
+				($crate::text::Language::Spanish, 1) => $es_one.to_owned(),
+				($crate::text::Language::Spanish, _) => format!($es),
+			}
+		}
+		$crate::text::texts!($($rest)*);
+	};
+}
+pub(crate) use texts;

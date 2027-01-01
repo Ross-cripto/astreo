@@ -1,0 +1,186 @@
+//! A task: the conversation with its agent and, beside it, a panel with what came of it.
+
+mod changes;
+mod chat;
+mod panel;
+
+use astreo_engine::TaskId;
+use astreo_ui::{
+	ActiveTheme, HintAlign, HintSide, IconName, TextExt, agent_mark, icon, icon_button, tile,
+};
+use gpui::{
+	App, Context, Div, Entity, Render, StyleRefinement, Subscription, Window, div, prelude::*, px,
+};
+
+use crate::{AppState, Changed, actions::TogglePanel, chrome::top_bar, look, text::task as text};
+
+use chat::Chat;
+use panel::{Panel, PanelEvent};
+
+pub struct TaskScreen {
+	task: TaskId,
+	state: Entity<AppState>,
+	chat: Entity<Chat>,
+	panel: Entity<Panel>,
+	panel_open: bool,
+	_subscriptions: [Subscription; 2],
+}
+
+impl TaskScreen {
+	pub fn new(
+		task: TaskId,
+		state: Entity<AppState>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let chat = cx.new(|cx| Chat::new(task, state.clone(), cx));
+		let panel = cx.new(|cx| Panel::new(task, state.clone(), window, cx));
+		let subscriptions = [
+			cx.subscribe(&state, move |this, _, event, cx| match event {
+				Changed::World | Changed::Layout => cx.notify(),
+				Changed::Conversation(id) | Changed::Changes(id) if *id == task => {
+					this.place_question(cx);
+				}
+				_ => {}
+			}),
+			cx.subscribe(&panel, |this, _, event, cx| match event {
+				PanelEvent::Moved => {
+					this.place_question(cx);
+					cx.notify();
+				}
+			}),
+		];
+		let mut this = Self {
+			task,
+			state,
+			chat,
+			panel,
+			panel_open: true,
+			_subscriptions: subscriptions,
+		};
+		this.place_question(cx);
+		this
+	}
+
+	pub fn panel(&self) -> &Entity<Panel> {
+		&self.panel
+	}
+
+	pub fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
+		self.panel_open = open;
+		self.place_question(cx);
+		cx.notify();
+	}
+
+	/// The question is answered where its line is: in the changes when they show it, in the
+	/// conversation when they don't.
+	fn place_question(&mut self, cx: &mut Context<Self>) {
+		let in_panel = self.panel_open && self.panel.read(cx).shows_question(cx);
+		let alone = !self.panel_open;
+		self.chat.update(cx, |chat, cx| {
+			chat.set_place(alone, in_panel, cx);
+		});
+	}
+
+	fn bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+		let theme = cx.theme();
+		let world = self.state.read(cx).world.clone();
+		let task = world.task(self.task)?;
+		let project = world.project(task.project)?;
+		let (name, glyph) = if self.panel_open {
+			(text::hide_panel(cx), IconName::PanelOpen)
+		} else {
+			(text::show_panel(cx), IconName::Panel)
+		};
+		let open = self.panel_open;
+		Some(
+			top_bar(&self.state)
+				.child(
+					div()
+						.flex_none()
+						.flex()
+						.items_center()
+						.gap(px(7.))
+						.text_color(theme.text_2)
+						.child(tile(look::tile(project.look), 18.))
+						.child(project.name.clone()),
+				)
+				.child(div().text_color(theme.text_3).child("/"))
+				.child(agent_mark(look::mark(task.agent), 15., false, cx))
+				.child(
+					div()
+						.min_w_0()
+						.truncate()
+						.weight(600.)
+						.child(task.title.clone()),
+				)
+				.children(
+					task.branch
+						.clone()
+						.map(|branch| branch_name(branch, cx).ml(px(6.))),
+				)
+				.action(
+					icon_button("toggle-panel", glyph, name)
+						.size(28., 15.)
+						.over(theme.fill_2)
+						.hint(HintSide::Below, HintAlign::Right)
+						.on_click(
+							cx.listener(move |this, _, _, cx| this.set_panel_open(!open, cx)),
+						),
+				)
+				.action(
+					icon_button("more", IconName::More, text::more(cx))
+						.hint(HintSide::Below, HintAlign::Right),
+				),
+		)
+	}
+}
+
+impl Render for TaskScreen {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let fill = StyleRefinement::default().size_full();
+		let expanded = self.panel_open && self.panel.read(cx).is_expanded();
+		let side = |grow: f32| {
+			let mut side = div().min_w_0().h_full().flex_basis(px(0.)).flex_shrink_1();
+			side.style().flex_grow = Some(grow);
+			side
+		};
+		div()
+			.size_full()
+			.flex()
+			.flex_col()
+			.on_action(cx.listener(|this, _: &TogglePanel, _, cx| {
+				this.set_panel_open(!this.panel_open, cx);
+			}))
+			.children(self.bar(cx))
+			.child(
+				div()
+					.flex_1()
+					.min_h_0()
+					.flex()
+					.gap(px(6.))
+					.pl(px(2.))
+					.pr(px(6.))
+					.pb(px(6.))
+					.when(!expanded, |row| {
+						row.child(side(1.).child(self.chat.clone().cached(fill.clone())))
+					})
+					.when(self.panel_open, |row| {
+						row.child(side(1.14).child(self.panel.clone().cached(fill)))
+					}),
+			)
+	}
+}
+
+pub(crate) fn branch_name(name: String, cx: &App) -> Div {
+	let theme = cx.theme();
+	div()
+		.flex_none()
+		.flex()
+		.items_center()
+		.gap(px(5.))
+		.text_color(theme.text_2)
+		.whitespace_nowrap()
+		.child(icon(IconName::Branch).size(13.).color(theme.text_3))
+		.child(name)
+}

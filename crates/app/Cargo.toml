@@ -7,6 +7,25 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# `astreo --sample` opens the app with the data of the design.
+sample = ["astreo-engine/sample"]
+
 [dependencies]
+astreo-engine.workspace = true
+astreo-ui.workspace = true
+async-channel.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+jiff.workspace = true
+smallvec.workspace = true
+sys-locale.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+image.workspace = true
+
+[[example]]
+name = "capture"
+required-features = ["sample"]

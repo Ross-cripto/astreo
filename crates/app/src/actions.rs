@@ -1,0 +1,43 @@
+//! What the keyboard does. A screen adds its actions and keys here and handles them in its view.
+
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
+
+actions!(
+	astreo,
+	[
+		ToggleSidebar,
+		TogglePanel,
+		NextFile,
+		PreviousFile,
+		MarkRead,
+		UndoClose,
+		Quit,
+	]
+);
+
+/// Where the keys of the changed files work, so they don't get in the way of writing.
+pub const CHANGES: &str = "Changes";
+
+pub fn init(cx: &mut App) {
+	cx.bind_keys([
+		key("secondary-b", ToggleSidebar, None, cx),
+		key("secondary-alt-b", TogglePanel, None, cx),
+		key("secondary-q", Quit, None, cx),
+		key("j", NextFile, Some(CHANGES), cx),
+		key("k", PreviousFile, Some(CHANGES), cx),
+		key("v", MarkRead, Some(CHANGES), cx),
+	]);
+	cx.on_action(|_: &Quit, cx| cx.quit());
+}
+
+/// Ties a key to an action, everywhere or only inside `place`. `secondary` is ⌘ on macOS and Ctrl
+/// elsewhere.
+fn key(keys: &str, action: impl Action, place: Option<&str>, cx: &App) -> KeyBinding {
+	let place = place.map(|place| {
+		KeyBindingContextPredicate::parse(place)
+			.expect("the place is a name")
+			.into()
+	});
+	KeyBinding::load(keys, Box::new(action), place, false, None, cx)
+		.expect("the keys are written right")
+}
