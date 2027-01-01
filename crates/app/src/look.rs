@@ -40,22 +40,9 @@ pub fn agent_name(agent: Agent) -> &'static str {
 	}
 }
 
-pub fn shape(shape: astreo_engine::BotShape) -> BotShape {
-	match shape {
-		astreo_engine::BotShape::Ball => BotShape::Ball,
-		astreo_engine::BotShape::Hexagon => BotShape::Hexagon,
-		astreo_engine::BotShape::Drop => BotShape::Drop,
-		astreo_engine::BotShape::Cloud => BotShape::Cloud,
-		astreo_engine::BotShape::Capsule => BotShape::Capsule,
-		astreo_engine::BotShape::Peak => BotShape::Peak,
-		astreo_engine::BotShape::Box => BotShape::Box,
-		astreo_engine::BotShape::Egg => BotShape::Egg,
-	}
-}
-
 /// The bot as it is drawn at a size. `read` is for the one that is open, whose news are seen.
 pub fn bot(bot: &astreo_engine::Bot, size: f32, read: bool) -> astreo_ui::Bot {
-	let shape = shape(bot.shape);
+	let shape = bot_shape(bot.shape);
 	let mood = match bot.state {
 		BotState::News if !read => BotMood::News,
 		BotState::Calm | BotState::News | BotState::Waiting => BotMood::Calm,
@@ -82,4 +69,26 @@ pub fn code(code: &CodeText) -> (SharedString, Vec<(Range<usize>, Token)>) {
 		(span.start as usize..span.end as usize, token)
 	});
 	(SharedString::from(code.text.clone()), tokens.collect())
+}
+
+pub fn bot_shape(shape: astreo_engine::BotShape) -> BotShape {
+	match shape {
+		astreo_engine::BotShape::Ball => BotShape::Ball,
+		astreo_engine::BotShape::Hexagon => BotShape::Hexagon,
+		astreo_engine::BotShape::Drop => BotShape::Drop,
+		astreo_engine::BotShape::Cloud => BotShape::Cloud,
+		astreo_engine::BotShape::Capsule => BotShape::Capsule,
+		astreo_engine::BotShape::Peak => BotShape::Peak,
+		astreo_engine::BotShape::Box => BotShape::Box,
+		astreo_engine::BotShape::Egg => BotShape::Egg,
+	}
+}
+
+/// The bot of an agent for one job.
+pub fn face(
+	id: impl Into<gpui::ElementId>,
+	face: astreo_engine::Face,
+	size: f32,
+) -> astreo_ui::Bot {
+	astreo_ui::bot(id, bot_shape(face.shape), BotColor(face.color), size)
 }

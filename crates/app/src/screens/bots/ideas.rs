@@ -154,7 +154,7 @@ impl Ideas {
 		let theme = cx.theme();
 		let art = match FACES.get(index) {
 			Some(face) => {
-				let (shape, color) = (look::shape(face.shape), BotColor(face.color));
+				let (shape, color) = (look::bot_shape(face.shape), BotColor(face.color));
 				let from = self.before.map_or(0., |before| gaze(index, before));
 				let to = gaze(index, self.chosen);
 				let turned = curve([0.16, 1., 0.3, 1.], moved(0.3));
@@ -163,7 +163,7 @@ impl Ideas {
 				let settled = moved(0.38) >= 1. && entered >= 1.;
 				let drawn = if settled { size } else { ART };
 				bot(("idea-bot", index), shape, color, drawn)
-					.look(x, y)
+					.looking(x, y)
 					.flowing(chosen)
 					.stretched(size)
 					.into_any_element()

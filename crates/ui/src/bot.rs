@@ -67,8 +67,8 @@ struct Face {
 	shape: BotShape,
 	color: BotColor,
 	mood: BotMood,
-	/// Where the eyes look, in tenths of the units a face is drawn in.
-	look: (i8, i8),
+	/// How far the eyes are turned from where the shape has them, in tenths of the 32.
+	gaze: (i8, i8),
 }
 
 pub fn bot(id: impl Into<ElementId>, shape: BotShape, color: BotColor, size: f32) -> Bot {
@@ -78,7 +78,7 @@ pub fn bot(id: impl Into<ElementId>, shape: BotShape, color: BotColor, size: f32
 			shape,
 			color,
 			mood: BotMood::default(),
-			look: (0, 0),
+			gaze: (0, 0),
 		},
 		size,
 		flows: false,
@@ -98,9 +98,9 @@ impl Bot {
 		self
 	}
 
-	/// Turns the eyes to a side, in units of a face 32 wide.
-	pub fn look(mut self, x: f32, y: f32) -> Self {
-		self.face.look = ((x * 10.).round() as i8, (y * 10.).round() as i8);
+	/// Turns its eyes towards something, in units of the square of 32 its shape is drawn in.
+	pub fn looking(mut self, x: f32, y: f32) -> Self {
+		self.face.gaze = ((x * 10.).round() as i8, (y * 10.).round() as i8);
 		self
 	}
 
@@ -440,7 +440,7 @@ impl Painter {
 	}
 
 	fn look(&self) -> (f32, f32) {
-		let (x, y) = self.seen.face.look;
+		let (x, y) = self.seen.face.gaze;
 		(f32::from(x) / 10., f32::from(y) / 10.)
 	}
 
@@ -751,7 +751,7 @@ mod tests {
 				shape,
 				color: BotColor::LAVENDER,
 				mood,
-				look: (0, 0),
+				gaze: (0, 0),
 			},
 			pixels,
 			large: pixels > 80,
@@ -801,19 +801,20 @@ mod tests {
 
 	#[test]
 	fn what_moves_is_small() {
-		for pixels in [50, 60, 104] {
+		for pixels in [50, 60, 104, 240] {
 			let alive = painter(BotShape::Cloud, BotMood::Working, pixels).alive();
-			let bytes: usize = alive
-				.layers
-				.iter()
-				.map(|layer| {
-					let frames = layer.film.steps.iter().max().unwrap() + 1;
-					let frame = layer.film.image.as_bytes(0).unwrap().len();
-					frames * frame
-				})
-				.sum();
-			let most = pixels as usize * pixels as usize * 4 * 24;
-			assert!(bytes < most, "{pixels}: {bytes} of {most}");
+			let picture = (pixels * pixels * 4) as usize;
+			let (mut bytes, mut whole) = (0, 0);
+			for Layer { film, .. } in &alive.layers {
+				let pictures = film.steps.iter().max().unwrap() + 1;
+				bytes += pictures * film.image.as_bytes(0).unwrap().len();
+				whole += film.steps.len() * picture;
+			}
+			assert!(
+				bytes * 5 < whole,
+				"{pixels}: {bytes}, and {whole} with the whole bot at each step"
+			);
 		}
 	}
+
 }
