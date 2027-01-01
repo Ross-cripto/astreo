@@ -10,8 +10,9 @@ use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
 	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	StoreError, Task, TaskId, TaskState, World, Writer,
 	store::{Ids, Store},
+	welcome::Writers,
 };
 
 /// What the window asks for.
@@ -66,6 +67,13 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Look for the agents that write code, and whether the person is signed in to them.
+	FindWriters,
+	/// Open an agent's own page to sign in, because the person asked for it.
+	SignIn(Agent),
+	StopSigningIn(Agent),
+	/// Read the specialists the person had made for these agents, and for no others.
+	ReadOwnAgents(Vec<Agent>),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -75,6 +83,7 @@ pub enum Update {
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
 	Settings(Arc<Settings>),
+	Writers(Arc<Vec<Writer>>),
 	Failed(Failure),
 }
 
@@ -118,6 +127,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			writers: Writers::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -152,6 +162,7 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) writers: Writers,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -253,6 +264,10 @@ impl State {
 			} => self.new_task(project, &title, agent),
 			Command::CheckFolders => self.check_folders(),
 			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::FindWriters => self.find_writers(),
+			Command::SignIn(agent) => self.sign_in(agent),
+			Command::StopSigningIn(agent) => self.stop_signing_in(agent),
+			Command::ReadOwnAgents(agents) => self.read_own_agents(agents),
 		}
 	}
 

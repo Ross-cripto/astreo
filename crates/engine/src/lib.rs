@@ -22,6 +22,7 @@ pub mod plan;
 pub mod sample;
 mod store;
 pub mod terminal;
+mod welcome;
 mod syntax;
 mod world;
 
@@ -36,6 +37,7 @@ pub use ids::{BotId, ProjectId, QuestionId, TaskId};
 pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use syntax::color;
+pub use welcome::{OwnAgents, Welcome, Writer, WriterState};
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,
 };

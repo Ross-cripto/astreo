@@ -62,6 +62,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	) WITHOUT ROWID;",
+	// Who already works here does not get the welcome of the first time.
+	"INSERT OR IGNORE INTO settings (key, value)
+		SELECT 'welcome', '\"done\"' WHERE EXISTS (SELECT 1 FROM projects);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

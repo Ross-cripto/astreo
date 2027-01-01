@@ -15,6 +15,7 @@ mod outcome;
 mod run;
 mod session;
 mod settings;
+mod sign_in;
 mod story;
 #[cfg(test)]
 mod tests;
@@ -25,4 +26,5 @@ pub use attachment::{Attachment, AttachmentError};
 pub use find::{FindError, Installed, SignIn, find};
 pub use live::{Ask, AskKind, Choice, Doing, Live, Mode, Model, Now, Start};
 pub use session::Session;
+pub use sign_in::sign_in;
 pub use trouble::Trouble;
