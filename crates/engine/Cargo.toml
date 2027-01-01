@@ -12,8 +12,11 @@ publish.workspace = true
 sample = []
 
 [dependencies]
+alacritty_terminal = { version = "0.26", default-features = false }
 async-channel.workspace = true
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 chrono.workspace = true
+libc = "0.2"
+polling = "3"
 serde.workspace = true
 serde_json.workspace = true

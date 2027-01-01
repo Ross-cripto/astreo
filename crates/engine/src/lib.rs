@@ -16,6 +16,7 @@ pub mod project;
 #[cfg(feature = "sample")]
 pub mod sample;
 mod store;
+pub mod terminal;
 mod world;
 
 pub use changes::{Changes, FileChange, LineChange, Row, RowLine};

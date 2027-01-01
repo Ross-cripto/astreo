@@ -12,3 +12,12 @@ gpui.workspace = true
 image.workspace = true
 smallvec.workspace = true
 tiny-skia.workspace = true
+
+[dev-dependencies]
+astreo-engine.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform.workspace = true
+
+# Without it a macOS window can't render to a picture, which the examples do.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_macos = { version = "=0.3.0", features = ["test-support"] }
