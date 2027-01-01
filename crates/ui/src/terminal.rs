@@ -19,6 +19,7 @@ use gpui::{
 use crate::{
 	ActiveTheme, Theme,
 	code_look::{code_font, code_scale, code_size},
+	field::actions as field_actions,
 };
 
 /// How tall a row is while the code has the size it is drawn with.
@@ -635,6 +636,15 @@ impl<P: TerminalPicture> Render for TerminalView<P> {
 			.track_focus(&self.focus)
 			.key_context("Terminal")
 			.on_key_down(cx.listener(Self::key_down))
+			// The menu of the system asks with the actions of a field.
+			.on_action(cx.listener(|_, _: &field_actions::Copy, _, cx| {
+				cx.emit(TerminalInput::Copy);
+			}))
+			.on_action(cx.listener(|_, _: &field_actions::Paste, _, cx| {
+				if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+					cx.emit(TerminalInput::Paste(text));
+				}
+			}))
 			.on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, _, cx| {
 				view.hover(event.modifiers, cx);
 			}))

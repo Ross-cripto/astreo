@@ -19,12 +19,15 @@ mod engine;
 mod failure;
 pub mod forge;
 mod git;
+mod harnesses;
 mod ids;
 pub mod limits;
 mod notices;
 mod place;
 pub mod plan;
 pub mod project;
+mod pulls;
+pub mod release;
 mod roles;
 #[cfg(feature = "sample")]
 pub mod sample;
@@ -57,9 +60,11 @@ pub use desk::{Desk, Halt};
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
+pub use harnesses::{HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
 pub use notices::{Channel, Channels, Notice, Notices, Quiet, TimeOfDay};
 pub use place::Place;
+pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use roles::{Effort, Role, Roles};
 pub use store::{
 	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,

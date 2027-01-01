@@ -20,6 +20,7 @@ use crate::{
 	AppState, chrome,
 	look::{agent_name, mark},
 	text::settings::{self as words, Counted},
+	updates,
 };
 
 const MEASURE: Duration = Duration::from_secs(2);
@@ -65,13 +66,20 @@ impl ComputerPage {
 			.radius(6.)
 			.hint(HintSide::Below, HintAlign::Right);
 		if working == 0 || chrome::is_drawing(cx) {
-			return face.on_click(|_, _, cx| cx.restart()).into_any_element();
+			return face
+				.on_click(|_, _, cx| updates::restart(cx))
+				.into_any_element();
 		}
 		menu("confirm-restart", name, face)
 			.roomy()
 			.width(0.)
 			.place(HintSide::Below, HintAlign::Right)
-			.item(menu_item(words::stop_and_restart(working, cx), |_, cx| cx.restart()).danger())
+			.item(
+				menu_item(words::stop_and_restart(working, cx), |_, cx| {
+					updates::restart(cx)
+				})
+				.danger(),
+			)
 			.into_any_element()
 	}
 }

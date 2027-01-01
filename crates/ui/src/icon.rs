@@ -1,6 +1,9 @@
+use std::time::{Duration, Instant};
+
 use gpui::{
-	App, BoxShadow, Hsla, IntoElement, Pixels, RenderOnce, Rgba, SharedString, Window, div,
-	linear_color_stop, linear_gradient, prelude::*, px, svg, white,
+	App, BoxShadow, ElementId, Hsla, IntoElement, Pixels, RenderOnce, Rgba, SharedString,
+	Transformation, Window, div, linear_color_stop, linear_gradient, percentage, prelude::*, px,
+	svg, white,
 };
 
 use crate::{ActiveTheme, AgentMark, IconName, ServiceMark, TileName, assets::ShapeName};
@@ -47,6 +50,61 @@ impl RenderOnce for Icon {
 			.flex_none()
 			.size(self.size)
 			.text_color(color)
+	}
+}
+
+/// The arrow of something that opens in its place: it points at it while it is closed and down once
+/// it is open.
+#[derive(IntoElement)]
+pub struct Arrow {
+	id: ElementId,
+	open: bool,
+	size: f32,
+}
+
+pub fn arrow(id: impl Into<ElementId>, open: bool, size: f32) -> Arrow {
+	Arrow {
+		id: id.into(),
+		open,
+		size,
+	}
+}
+
+const TURN: Duration = Duration::from_millis(120);
+
+impl RenderOnce for Arrow {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		let turned = window.use_keyed_state(self.id, cx, |_, _| (self.open, None::<Instant>));
+		let since = turned.update(cx, |(open, since), _| {
+			if *open != self.open {
+				(*open, *since) = (self.open, Some(Instant::now()));
+			}
+			*since
+		});
+		let passed = since
+			.filter(|_| !cx.reduce_motion())
+			.map(|since| since.elapsed().as_secs_f32() / TURN.as_secs_f32())
+			.filter(|passed| *passed < 1.);
+		let color = window.text_style().color;
+		let arrow = |name: IconName| {
+			svg()
+				.path(name.path())
+				.flex_none()
+				.size(px(self.size))
+				.text_color(color)
+		};
+		let Some(passed) = passed else {
+			return arrow(if self.open {
+				IconName::ChevronDown
+			} else {
+				IconName::ChevronRight
+			});
+		};
+		window.request_animation_frame();
+		let left = (1. - passed).powi(3);
+		let turn = if self.open { 1. - left } else { left };
+		arrow(IconName::ChevronRight)
+			.with_transformation(Transformation::rotate(percentage(turn / 4.)))
 	}
 }
 

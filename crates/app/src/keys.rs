@@ -15,7 +15,7 @@ const FIELD: &str = "Field";
 const ENTER: &str = "enter";
 
 #[derive(Default)]
-struct Keys {
+pub struct Keys {
 	/// What the person chose, by the name of the action.
 	chosen: BTreeMap<String, String>,
 	original: RefCell<HashMap<&'static str, String>>,

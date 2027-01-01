@@ -1,0 +1,166 @@
+name: Release
+
+# Only on purpose: by hand, or by pushing a version tag. It leaves a draft, which reaches nobody
+# until it is published. See docs/releasing.md.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: read
+        run: |
+          version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -n 1)
+          test -n "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME and Cargo.toml says $version"
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-15
+    timeout-minutes: 120
+    environment: release
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      # Without these secrets the app is signed ad hoc.
+      - name: The certificate of Apple
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          if [ -z "$CERTIFICATE" ] || [ -z "$IDENTITY" ]; then
+            echo "::warning::no certificate: signed ad hoc"
+            exit 0
+          fi
+          keychain=$RUNNER_TEMP/release.keychain-db
+          password=$(openssl rand -base64 24)
+          echo "$CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          echo "ASTREO_SIGN_IDENTITY=$IDENTITY" >>"$GITHUB_ENV"
+      - name: Build and package
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: packaging/macos/bundle.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: target/dist/
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          # The oldest systems on offer, so the program runs on as many as it can.
+          - system: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - system: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What the window needs on Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes \
+            libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev pkg-config
+      - name: Build and package
+        run: packaging/linux/package.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: target/dist/
+          if-no-files-found: error
+
+  draft:
+    needs: [version, macos, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Say what is there and sign it
+        env:
+          SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          public=$(grep -v '^untrusted comment' packaging/update.pub | tr -d '[:space:]' || true)
+          if [ -z "$public" ] && [ -z "$SECRET_KEY" ]; then
+            echo "::warning::no key: installed copies will not update to this release"
+            exit 0
+          fi
+          if [ -z "$public" ] || [ -z "$SECRET_KEY" ]; then
+            echo "::error::there is only one half of the key (docs/releasing.md)"
+            exit 1
+          fi
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes minisign
+          python3 packaging/manifest.py "$VERSION" dist
+          key=$RUNNER_TEMP/release.key
+          (umask 077 && printf '%s\n' "$SECRET_KEY" >"$key")
+          # -H: the signature of the hash, the only kind Astreo takes.
+          printf '%s\n' "$PASSWORD" | minisign -S -H -s "$key" -m dist/latest.json
+          rm "$key"
+          # With the key that is inside the program: the wrong secret stops here.
+          minisign -V -P "$public" -m dist/latest.json
+      - name: Leave a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -- * >../SHA256SUMS)
+          mv SHA256SUMS dist/
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$GITHUB_SHA" --title "Astreo $VERSION" --generate-notes dist/*

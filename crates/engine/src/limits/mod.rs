@@ -31,3 +31,4 @@ pub use rule::{
 	Act, Attempt, BranchUse, Branches, Deed, Hit, Limit, Measure, PathUse, Place, SecretKind,
 	Service, Watch,
 };
+pub(crate) use secret::find as secrets;

@@ -17,7 +17,10 @@ use crate::{
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
 	computer::Looks,
 	desk::Places,
+	harnesses::Harnesses,
+	limits::{Area, GuardrailId, Proposal, Scope},
 	project::{Closing, Pages, Period, Summary, TasksPage},
+	pulls::{PullCommand, Pulls},
 	store::{Ids, Store},
 };
 
@@ -118,6 +121,33 @@ pub enum Command {
 	Board(BoardCommand),
 	/// Look at the code of a project or of a task.
 	Code(CodeOf, CodeCommand),
+	Pull(PullCommand),
+	/// Try a guardrail and keep it, in place of another if it says which. When it lets more through
+	/// than that one, it waits for the person's yes.
+	KeepGuardrail {
+		proposal: Proposal,
+		scope: Scope,
+		replaces: Option<GuardrailId>,
+	},
+	/// Take a guardrail out. It waits for the person's yes.
+	RemoveGuardrail(GuardrailId),
+	/// What the person says, in the window, to one of [`Harnesses::softer`], by its number.
+	AnswerSofter {
+		number: u64,
+		yes: bool,
+	},
+	/// The person has seen the guardrails of a kind that hold in a project.
+	SeeGuardrails {
+		project: ProjectId,
+		area: Area,
+	},
+	/// Say something in the conversation where the harness of a project is made.
+	SayOfHarness {
+		project: ProjectId,
+		text: String,
+	},
+	/// Keep looking for a newer Astreo and put it in place of this one.
+	WatchReleases(crate::release::Releases),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -134,9 +164,15 @@ pub enum Update {
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Code(CodeOf, CodeUpdate),
+	Pull(TaskId, Arc<crate::Pull>),
 	Failed(Failure),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
+	Harnesses(Arc<Harnesses>),
+	/// The conversation where the harness of a project is made.
+	HarnessTalk(ProjectId, Arc<Conversation>),
+	/// A newer version is in place, and runs the next time Astreo starts.
+	Release(Arc<str>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -189,6 +225,7 @@ impl Engine {
 			looks: Looks::default(),
 			pages: Pages::default(),
 			board: BoardState::default(),
+			pulls: Pulls::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -228,6 +265,9 @@ pub struct Data {
 	/// Code that is drawn and in no disk.
 	#[cfg(feature = "sample")]
 	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
+	pub harnesses: Harnesses,
+	/// The conversations where the harness of each project is made.
+	pub harness_talks: HashMap<ProjectId, Arc<Conversation>>,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -246,6 +286,7 @@ pub(crate) struct State {
 	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
+	pub(crate) pulls: Pulls,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -274,6 +315,9 @@ impl State {
 			self.rest_tasks();
 			self.tell_settings();
 		}
+		self.read_harnesses();
+		self.tell_harnesses();
+		self.tell_harness_talks();
 		self.tell_world();
 		if *self.data.computer != Computer::default() {
 			self.tell_computer();
@@ -284,6 +328,7 @@ impl State {
 			self.look_for_merged();
 			self.read_wanted_pages();
 			self.load_board();
+			self.load_pulls();
 		}
 		// It is let go at the end, after the database.
 		let mut _closing = None;
@@ -336,6 +381,7 @@ impl State {
 				self.tell_conversation(task);
 				self.tell_changes(task);
 				self.open_place(task);
+				self.show_pull(task);
 			}
 			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
 			Command::UndoClose => self.undo_close(),
@@ -397,11 +443,31 @@ impl State {
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::Code(of, command) => self.browse(of, command),
+			Command::Pull(command) => self.pull_command(command),
+			Command::KeepGuardrail {
+				proposal,
+				scope,
+				replaces,
+			} => self.keep_guardrail(proposal, scope, replaces, |state, kept| {
+				if let Err(failure) = kept {
+					state.tell(Update::Failed(failure));
+				}
+			}),
+			Command::RemoveGuardrail(id) => {
+				if let Err(failure) = self.remove_guardrail(&id) {
+					self.tell(Update::Failed(failure));
+				}
+			}
+			Command::AnswerSofter { number, yes } => self.answer_softer(number, yes),
+			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
+			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
+			Command::WatchReleases(releases) => self.watch_releases(releases),
 		}
 	}
 
 	pub(crate) fn close(&mut self, id: TaskId, how: Closing) {
 		self.leave_place(id);
+		self.leave_pull(id);
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
@@ -417,6 +483,13 @@ impl State {
 				return;
 			}
 		}
+	}
+
+	/// Takes a task out of the list without anybody asking, so there is nothing to undo.
+	pub(crate) fn close_by_itself(&mut self, id: TaskId) {
+		let last = self.closed.take();
+		self.close(id, Closing::ByItself);
+		self.closed = last;
 	}
 
 	fn undo_close(&mut self) {
@@ -436,6 +509,7 @@ impl State {
 			self.forget_kept(id);
 			self.tell_world();
 			self.refresh_page();
+			self.follow_pull(id);
 		}
 	}
 
@@ -581,9 +655,14 @@ mod tests {
 	}
 
 	fn next_titles(updates: &Receiver<Update>) -> Vec<String> {
-		match updates.recv_blocking() {
-			Ok(Update::World(world)) => world.tasks().map(|task| task.title.clone()).collect(),
-			other => panic!("expected the world, got {other:?}"),
+		loop {
+			match updates.recv_blocking() {
+				Ok(Update::World(world)) => {
+					return world.tasks().map(|task| task.title.clone()).collect();
+				}
+				Ok(Update::Harnesses(_)) => {}
+				other => panic!("expected the world, got {other:?}"),
+			}
 		}
 	}
 
