@@ -2,9 +2,11 @@
 
 mod changes;
 pub(crate) mod chat;
+mod empty;
 mod halt;
 mod live;
-mod panel;
+pub(crate) mod panel;
+mod terminal;
 
 use astreo_engine::{Command, TaskId};
 use astreo_ui::{
@@ -17,14 +19,16 @@ use gpui::{
 
 use crate::{
 	AppState, Changed,
-	actions::{StopAgent, TASK, TogglePanel},
+	actions::{
+		ShowAudit, ShowChanges, ShowFiles, ShowPreview, ShowTerminal, StopAgent, TASK, TogglePanel,
+	},
 	chrome::{panes, top_bar},
 	look,
 	text::task as text,
 };
 
 use chat::Chat;
-use panel::{Panel, PanelEvent};
+use panel::{Panel, PanelEvent, PanelView};
 
 pub struct TaskScreen {
 	task: TaskId,
@@ -58,11 +62,12 @@ impl TaskScreen {
 				}
 				_ => {}
 			}),
-			cx.subscribe(&panel, |this, _, event, cx| match event {
+			cx.subscribe_in(&panel, window, |this, _, event, window, cx| match event {
 				PanelEvent::Moved => {
 					this.place_question(cx);
 					cx.notify();
 				}
+				PanelEvent::Left => this.chat.focus_handle(cx).focus(window, cx),
 			}),
 		];
 		let mut this = Self {
@@ -87,6 +92,37 @@ impl TaskScreen {
 		cx.notify();
 	}
 
+	fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.set_panel_open(!self.panel_open, cx);
+		if !self.panel_open {
+			// It may have been in the panel.
+			self.chat.focus_handle(cx).focus(window, cx);
+		}
+	}
+
+	/// Puts a view of the panel in sight, which opens if it has to. In the terminal the person can
+	/// write at once; the same again, from there, opens another one.
+	pub fn show(&mut self, view: PanelView, window: &mut Window, cx: &mut Context<Self>) {
+		let had_terminal = self.panel_open && self.panel.read(cx).has_terminal(window, cx);
+		self.set_panel_open(true, cx);
+		if had_terminal && view == PanelView::Terminal {
+			return self.panel.update(cx, |panel, cx| panel.open_terminal(cx));
+		}
+		self.panel
+			.update(cx, |panel, cx| panel.show(view, window, cx));
+		if had_terminal && view != PanelView::Terminal {
+			self.chat.focus_handle(cx).focus(window, cx);
+		}
+	}
+
+	/// Puts in sight the terminal that another part has just asked the engine for, and the keyboard
+	/// in it as soon as it opens.
+	pub fn await_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.set_panel_open(true, cx);
+		self.panel
+			.update(cx, |panel, cx| panel.await_terminal(window, cx));
+	}
+
 	/// The question is answered where its line is: in the changes when they show it, in the
 	/// conversation when they don't.
 	fn place_question(&mut self, cx: &mut Context<Self>) {
@@ -107,7 +143,6 @@ impl TaskScreen {
 		} else {
 			(text::show_panel(cx), IconName::Panel)
 		};
-		let open = self.panel_open;
 		Some(
 			top_bar(&self.state)
 				.child(
@@ -139,9 +174,7 @@ impl TaskScreen {
 						.size(28., 15.)
 						.over(theme.fill_2)
 						.hint(HintSide::Below, HintAlign::Right)
-						.on_click(
-							cx.listener(move |this, _, _, cx| this.set_panel_open(!open, cx)),
-						),
+						.on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
 				)
 				.action(
 					icon_button("more", IconName::More, text::more(cx))
@@ -168,8 +201,23 @@ impl Render for TaskScreen {
 			.on_action(cx.listener(|this, _: &StopAgent, _, cx| {
 				this.state.read(cx).send(Command::Stop(this.task));
 			}))
-			.on_action(cx.listener(|this, _: &TogglePanel, _, cx| {
-				this.set_panel_open(!this.panel_open, cx);
+			.on_action(cx.listener(|this, _: &TogglePanel, window, cx| {
+				this.toggle_panel(window, cx);
+			}))
+			.on_action(cx.listener(|this, _: &ShowChanges, window, cx| {
+				this.show(PanelView::Changes, window, cx);
+			}))
+			.on_action(cx.listener(|this, _: &ShowAudit, window, cx| {
+				this.show(PanelView::Audit, window, cx);
+			}))
+			.on_action(cx.listener(|this, _: &ShowFiles, window, cx| {
+				this.show(PanelView::Files, window, cx);
+			}))
+			.on_action(cx.listener(|this, _: &ShowPreview, window, cx| {
+				this.show(PanelView::Preview, window, cx);
+			}))
+			.on_action(cx.listener(|this, _: &ShowTerminal, window, cx| {
+				this.show(PanelView::Terminal, window, cx);
 			}))
 			.children(self.bar(cx))
 			.child(

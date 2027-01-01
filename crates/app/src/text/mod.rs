@@ -13,6 +13,7 @@ pub mod halt;
 pub mod project;
 pub mod sidebar;
 pub mod task;
+pub mod terminal;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {

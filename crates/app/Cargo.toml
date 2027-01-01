@@ -25,6 +25,7 @@ sys-locale.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 image.workspace = true
+tempfile = "3"
 
 [[example]]
 name = "capture"

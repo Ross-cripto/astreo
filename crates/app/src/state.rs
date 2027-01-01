@@ -8,7 +8,7 @@ use std::{
 
 use astreo_engine::{
 	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
-	Settings, Task, TaskId, Update, World,
+	Settings, Task, TaskId, Update, World, terminal::Session,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -20,6 +20,7 @@ pub struct AppState {
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
 	desks: HashMap<TaskId, Arc<Desk>>,
+	terminals: HashMap<TaskId, Arc<[Session]>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
 	/// Empty until a screen asks for it.
@@ -116,6 +117,8 @@ pub enum Changed {
 	Changes(TaskId),
 	/// Its agent is not as it was.
 	Desk(TaskId),
+	/// It has one more or one less, or one of them is not as it was.
+	Terminals(TaskId),
 	Settings,
 	Agents,
 	Board,
@@ -156,6 +159,7 @@ impl AppState {
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
 			desks: HashMap::new(),
+			terminals: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
 			board: Arc::default(),
@@ -189,6 +193,10 @@ impl AppState {
 			Update::Desk(task, desk) => {
 				self.desks.insert(task, desk);
 				cx.emit(Changed::Desk(task));
+			}
+			Update::Terminals(task, terminals) => {
+				self.terminals.insert(task, terminals);
+				cx.emit(Changed::Terminals(task));
 			}
 			Update::Settings(settings) => {
 				self.settings = settings;
@@ -231,8 +239,17 @@ impl AppState {
 		self.desks.get(&task).cloned().unwrap_or_default()
 	}
 
+	pub fn terminals(&self, task: TaskId) -> Arc<[Session]> {
+		self.terminals.get(&task).cloned().unwrap_or_default()
+	}
+
 	pub fn changes(&self, task: TaskId) -> Arc<Changes> {
 		self.changes.get(&task).cloned().unwrap_or_default()
+	}
+
+	/// Nothing until the engine has looked at what the task changed.
+	pub fn known_changes(&self, task: TaskId) -> Option<&Arc<Changes>> {
+		self.changes.get(&task)
 	}
 
 	pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
