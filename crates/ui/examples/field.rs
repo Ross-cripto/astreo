@@ -5,8 +5,8 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
 use astreo_ui::{
-	ActiveTheme, Appearance, Assets, BotColor, BotShape, Field, FieldEvent, IconName, Mention,
-	MenuKey, Piece, SANS, TextExt, bot, button, composer, field_area, float, icon, icon_button,
+	ActiveTheme, Appearance, Assets, BotColor, BotShape, Field, FieldEvent, FieldPiece, IconName,
+	Mention, MenuKey, SANS, TextExt, bot, button, composer, field_area, float, icon, icon_button,
 	set_appearance,
 };
 use gpui::{
@@ -428,11 +428,11 @@ fn shots(folder: &Path) {
 				bot("revisor", BotShape::Ball, BotColor(0xe08a5b), 15.)
 			});
 		let file = mention('@', "imprimir.css").detail("40 a 58");
-		let text = |text: &str| Piece::Text(text.to_owned());
+		let text = |text: &str| FieldPiece::Text(text.to_owned());
 		let pieces = [
-			Piece::Mention(bot),
+			FieldPiece::Mention(bot),
 			text(" mira si "),
-			Piece::Mention(file),
+			FieldPiece::Mention(file),
 			text(" recorta las fotos grandes de "),
 		];
 		example
