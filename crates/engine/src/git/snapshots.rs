@@ -12,7 +12,7 @@ use super::{
 	run::Git,
 };
 
-const INDEX: &str = "astreo-snapshot-index";
+const INDEX: &str = "astreo-index";
 /// What a turn leaves over this size is not source code, and copying it each time fills the disk.
 const LARGEST_NEW_FILE: u64 = 64 * 1024 * 1024;
 const MOST_KEPT: usize = 200;
@@ -177,7 +177,7 @@ impl Tree {
 
 	/// An index apart with all that is in the folder.
 	fn index_to_snapshot(&self) -> Result<Git, GitError> {
-		let index = self.own_index(INDEX)?;
+		let index = self.own_index()?;
 		let git = self.git.with_index(&index);
 		// A file can go away between git reading its name and the file.
 		self.stage(&git, LARGEST_NEW_FILE)
@@ -186,12 +186,21 @@ impl Tree {
 	}
 
 	/// A copy of the index of the agent's git, which has what git knows of each file.
-	pub(super) fn own_index(&self, name: &str) -> Result<PathBuf, GitError> {
+	fn own_index(&self) -> Result<PathBuf, GitError> {
 		let failed = |error: io::Error| GitError::Failed(error.to_string());
-		let index = self.own.join(name);
+		let index = self.own.join(INDEX);
 		// Not `fs::copy`: in macOS it tells those who watch the first file that it changed, and we do.
-		match fs::read(self.own.join("index")) {
-			Ok(bytes) => fs::write(&index, bytes).map_err(failed)?,
+		let theirs = self.own.join("index");
+		match fs::read(&theirs) {
+			Ok(bytes) => {
+				fs::write(&index, bytes).map_err(failed)?;
+				// A file that changed in the second when the index was written looks the same as in it. Git
+				// knows by the time of the index, and looks at what those files have.
+				let time = fs::metadata(theirs).and_then(|file| file.modified());
+				let copy = fs::File::options().write(true).open(&index);
+				copy.and_then(|copy| copy.set_modified(time?))
+					.map_err(failed)?;
+			}
 			Err(error) if error.kind() == io::ErrorKind::NotFound => _ = fs::remove_file(&index),
 			Err(error) => return Err(failed(error)),
 		}

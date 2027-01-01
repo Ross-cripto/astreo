@@ -97,6 +97,8 @@ impl Project {
 	}
 }
 
+mod changes;
 mod copies;
 mod hostile;
+mod live;
 mod snapshots;

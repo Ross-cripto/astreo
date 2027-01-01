@@ -220,7 +220,7 @@ fn marked(line: &str, changed: impl Fn(u32) -> bool) -> Words {
 		let trimmed = text.trim_start_matches(edge);
 		word.start += text.len() - trimmed.len();
 		word.end = word.start + trimmed.trim_end_matches(edge).len();
-		!word.is_empty()
+		word.start < word.end
 	});
 	// A line where only spaces or commas changed shows them as they are.
 	if words.is_empty() {

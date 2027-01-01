@@ -80,6 +80,14 @@ fn a_repository_cannot_make_git_run_anything() {
 	write(&copy.root, "src/a.ts", "export const a = 2;\n");
 	write(&copy.root, "src/new.ts", "1");
 	let one = repository.snapshot(&copy).unwrap();
+	assert_eq!(
+		repository
+			.changes(&copy, &Ticks::new())
+			.unwrap()
+			.files
+			.len(),
+		2
+	);
 	repository.state(&copy).unwrap();
 	repository.commit_all(&copy, "one").unwrap().unwrap();
 	repository.go_back(&copy, &one).unwrap();

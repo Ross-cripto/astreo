@@ -7,12 +7,18 @@
 mod commit;
 mod compare;
 mod copies;
+mod files;
+mod live;
+mod reader;
+mod renames;
 mod run;
 mod snapshots;
 mod words;
 
 pub use commit::BranchState;
 pub use copies::{Repository, Start, WorkCopy};
+pub use live::Watching;
+pub use reader::Ticks;
 
 /// Why something about a project's Git could not be done.
 #[derive(Clone, Debug, PartialEq, Eq)]

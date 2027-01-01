@@ -61,10 +61,10 @@ struct Config {
 type Settings = Vec<(OsString, OsString)>;
 
 /// Tells one state of a file from another without reading it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Stamp {
-	size: u64,
-	modified: (i64, i64),
+	pub(super) size: u64,
+	pub(super) modified: (i64, i64),
 	changed: (i64, i64),
 	inode: u64,
 	pub(super) mode: u32,
@@ -85,6 +85,10 @@ impl Stamp {
 		fs::symlink_metadata(path)
 			.ok()
 			.map(|metadata| Self::of(&metadata))
+	}
+
+	pub(super) fn is_folder(&self) -> bool {
+		self.mode & 0o170000 == 0o040000
 	}
 
 	/// When it last changed, in seconds and what is left in nanoseconds.
