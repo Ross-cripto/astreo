@@ -86,10 +86,48 @@ pub(crate) fn raise(job: &Job) -> Result<Enclosure, Halt> {
 	let adapters = job.folders.data.join("adapters");
 	private_folder(&adapters).map_err(|error| Halt::Wall(error.into()))?;
 	let mut wall = wall(job, &account)?;
+	#[cfg(target_os = "macos")]
+	give_tools(&job.folders);
 	wall.hosts = hosts(job.agent);
 	wall.readable.push(adapters);
 	wall.environment.push((variable.into(), account.into()));
 	Enclosure::raise(wall).map_err(Halt::Wall)
+}
+
+/// Where the developer tools of macOS note which Xcode they are of.
+#[cfg(target_os = "macos")]
+const TOOLS: &str = "xcrun_db";
+
+/// Finds the developer tools of macOS once, which takes seconds, so that no task has to.
+#[cfg(target_os = "macos")]
+pub(crate) fn find_tools(data: &Path) {
+	use std::process::Stdio;
+
+	let (found, half) = (data.join(TOOLS), data.join("xcrun_db.half"));
+	if found.exists() {
+		return;
+	}
+	for tool in ["git", "cc", "clang", "make", "python3"] {
+		_ = Command::new("/usr/bin/xcrun")
+			.args(["--find", tool])
+			.env("xcrun_db", &half)
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.status();
+	}
+	// Without it, each task finds its own.
+	_ = fs::rename(half, found);
+}
+
+/// A copy for the task. What the task writes never comes back, because it says what programs to run.
+#[cfg(target_os = "macos")]
+fn give_tools(folders: &Folders) {
+	let own = folders.private.join(TOOLS);
+	// A link that leads nowhere is there too, and nothing is written through it.
+	if own.symlink_metadata().is_err() {
+		_ = fs::copy(folders.data.join(TOOLS), own);
+	}
 }
 
 /// Finds the agent, and brings what it needs to work with Astreo.

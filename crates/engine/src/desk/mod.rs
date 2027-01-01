@@ -112,6 +112,11 @@ pub(crate) struct Places {
 impl Places {
 	/// `data` is the folder of Astreo.
 	pub(crate) fn new(data: &Path) -> Self {
+		#[cfg(target_os = "macos")]
+		if !cfg!(test) {
+			let data = data.to_owned();
+			thread::spawn(move || bring::find_tools(&data));
+		}
 		Self {
 			tools: Some(Tools {
 				data: data.to_owned(),
@@ -495,7 +500,7 @@ impl State {
 		let Some(known) = self.data.world.task(task) else {
 			return;
 		};
-		let (agent, project) = (known.agent, known.project);
+		let agent = known.agent;
 		if known.branch.as_ref() != Some(&copy.branch) {
 			let branch = copy.branch.clone();
 			self.change_task(task, |task| task.branch = Some(branch));
