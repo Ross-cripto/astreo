@@ -13,7 +13,7 @@ use gpui::{
 use crate::{
 	AppState, Changed, Screen,
 	actions::{CloseLayer, LAYER, NewTask, OpenSettings, Search, ToggleSidebar, UndoClose},
-	screens::{self, bots::sidebar::BotsSidebar, task::TaskScreen},
+	screens::{self, bots::sidebar::BotsSidebar, settings::SettingsView, task::TaskScreen},
 	sidebar::Sidebar,
 	state::{Layer, SettingsPage, Side},
 	text,
@@ -56,7 +56,9 @@ impl Workspace {
 			// A folder may have been moved or deleted while the person was in another app.
 			cx.observe_window_activation(window, |this, window, cx| {
 				if window.is_window_active() {
-					this.state.read(cx).send(Command::CheckFolders);
+					let state = this.state.read(cx);
+					state.send(Command::CheckFolders);
+					state.send(Command::LookAtComputer);
 				}
 			}),
 		];
@@ -115,6 +117,13 @@ impl Workspace {
 	}
 
 	fn change_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		// From a page of the settings to another, the dialog stays.
+		if let Some(Layer::Settings(page)) = self.state.read(cx).layer
+			&& let Some(settings) = self.layer::<SettingsView>()
+		{
+			settings.update(cx, |settings, cx| settings.show(page, window, cx));
+			return;
+		}
 		let before = match self.layer.take() {
 			Some(layer) => layer.before,
 			None => window.focused(cx),

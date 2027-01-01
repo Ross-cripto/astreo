@@ -1,7 +1,7 @@
 //! What to say when something did not work, and what the person can do about it.
 
-use astreo_engine::{Failure, ProjectFailure, StoreError};
-use gpui::App;
+use astreo_engine::{ComputerFailure, Failure, ProjectFailure, StoreError};
+use gpui::{App, SharedString};
 
 use super::texts;
 
@@ -24,12 +24,30 @@ texts! {
 	not_a_folder = "That is not a folder" / "Eso no es una carpeta";
 	unreadable = "Astreo can't read that folder" / "Astreo no puede leer esa carpeta";
 	empty_name = "A project needs a name" / "Un proyecto necesita un nombre";
+
+	not_signed_in(name: &str) = "Could not sign in to {name}" / "No se ha podido entrar en {name}";
+	not_signed_out(name: &str) = "Could not sign out of {name}" / "No se ha podido salir de {name}";
+	copies_kept[count] = "1 copy has work that is not saved" | "{count} copies have work that is not saved" / "1 copia tiene trabajo sin guardar" | "{count} copias tienen trabajo sin guardar";
+	copies_kept_do = "They were not deleted." / "No se han borrado.";
+	startup = "Could not change how Astreo starts" / "No se ha podido cambiar el arranque";
 }
 
 /// What happened, in one line, and a second one with what to do or what the system said.
-pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
+pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 	match failure {
-		Failure::Store(error) => say_store(error, cx),
+		Failure::Store(error) => {
+			let (what, more) = say_store(error, cx);
+			(what.into(), more)
+		}
+		Failure::Computer(failure) => match failure {
+			ComputerFailure::SignIn(service) => (not_signed_in(service.name(), cx).into(), None),
+			ComputerFailure::SignOut(service) => (not_signed_out(service.name(), cx).into(), None),
+			ComputerFailure::CopiesKept { count } => (
+				copies_kept(*count, cx).into(),
+				Some(copies_kept_do(cx).into()),
+			),
+			ComputerFailure::Startup { detail } => (startup(cx).into(), Some(detail.clone())),
+		},
 		Failure::Project(failure) => {
 			let (what, path) = match failure {
 				ProjectFailure::NotFound { path } => (not_found(cx), Some(path)),
@@ -37,7 +55,7 @@ pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
 				ProjectFailure::Unreadable { path } => (unreadable(cx), Some(path)),
 				ProjectFailure::EmptyName => (empty_name(cx), None),
 			};
-			(what, path.map(|path| path.display().to_string()))
+			(what.into(), path.map(|path| path.display().to_string()))
 		}
 	}
 }

@@ -1,0 +1,191 @@
+//! The keys of each action, which the person can change.
+
+use std::{
+	cell::RefCell,
+	collections::{BTreeMap, HashMap},
+};
+
+use astreo_ui::field_actions;
+use gpui::{Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, SharedString};
+
+use crate::actions;
+
+/// Where the fields answer to their keys.
+const FIELD: &str = "Field";
+const ENTER: &str = "enter";
+
+#[derive(Default)]
+struct Keys {
+	/// What the person chose, by the name of the action.
+	chosen: BTreeMap<String, String>,
+	original: RefCell<HashMap<&'static str, String>>,
+}
+
+impl Global for Keys {}
+
+/// Call it once, before any window.
+pub fn init(cx: &mut App) {
+	cx.set_global(Keys::default());
+	bind(cx);
+}
+
+/// Uses the keys the person chose, at once.
+pub fn follow(chosen: &BTreeMap<String, String>, cx: &mut App) {
+	if cx.global::<Keys>().chosen == *chosen {
+		return;
+	}
+	cx.global_mut::<Keys>().chosen = chosen.clone();
+	cx.clear_key_bindings();
+	astreo_ui::bind_keys(cx);
+	bind(cx);
+}
+
+fn bind(cx: &mut App) {
+	actions::bind(cx);
+	// The fields come with these two, and here they only get the keys they don't have.
+	let in_field = |action: Box<dyn Action>, cx: &App| {
+		let keys = cx.global::<Keys>().chosen.get(action.name())?;
+		KeyBinding::load(keys, action, place(Some(FIELD)), false, None, cx).ok()
+	};
+	let known = cx.global::<Keys>();
+	known.original.borrow_mut().extend([
+		(field_actions::Send.name(), ENTER.to_owned()),
+		(field_actions::Newline.name(), format!("shift-{ENTER}")),
+	]);
+	let send = in_field(Box::new(field_actions::Send), cx);
+	let newline = in_field(Box::new(field_actions::Newline), cx);
+	astreo_ui::set_enter_sends(send.is_none(), cx);
+	cx.bind_keys(send.into_iter().chain(newline));
+}
+
+/// Ties an action to the keys the person chose, or else to the ones it comes with.
+pub fn binding(keys: &str, action: impl Action, place_name: Option<&str>, cx: &App) -> KeyBinding {
+	let known = cx.global::<Keys>();
+	let name = action.name();
+	known.original.borrow_mut().insert(name, keys.to_owned());
+	let load = |keys: &str| {
+		let action = action.boxed_clone();
+		KeyBinding::load(keys, action, place(place_name), false, None, cx)
+	};
+	// What was saved could be of a version that had other names for the keys.
+	let chosen = known.chosen.get(name).and_then(|keys| load(keys).ok());
+	chosen.unwrap_or_else(|| load(keys).expect("the keys are written right"))
+}
+
+fn place(name: Option<&str>) -> Option<std::rc::Rc<KeyBindingContextPredicate>> {
+	name.map(|name| {
+		KeyBindingContextPredicate::parse(name)
+			.expect("the place is a name")
+			.into()
+	})
+}
+
+pub fn read(keys: &str, cx: &App) -> Option<Keystroke> {
+	Keystroke::parse_with_os(keys, cx.platform_info().os).ok()
+}
+
+/// The keys an action has now. There are none for one that nothing binds.
+pub fn of(action: &str, cx: &App) -> Option<Keystroke> {
+	let known = cx.global::<Keys>();
+	let chosen = known.chosen.get(action).and_then(|keys| read(keys, cx));
+	chosen.or_else(|| original(action, cx))
+}
+
+fn original(action: &str, cx: &App) -> Option<Keystroke> {
+	read(cx.global::<Keys>().original.borrow().get(action)?, cx)
+}
+
+/// Why some keys can't be for an action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+	/// Another action has them in the same place.
+	Taken(&'static str),
+	/// They write something, and the action works while the person writes.
+	Writes,
+}
+
+/// What to keep in the settings so that an action has these keys: nothing when it came with them.
+pub fn choose(action: &str, keys: &Keystroke, cx: &App) -> Result<Option<String>, Refusal> {
+	if original(action, cx).is_some_and(|original| same(&original, keys)) {
+		return Ok(None);
+	}
+	let map = cx.key_bindings();
+	let map = map.borrow();
+	let predicate = if action.starts_with("field::") {
+		place(Some(FIELD))
+	} else {
+		map.bindings()
+			.find(|binding| binding.action().name() == action)
+			.and_then(KeyBinding::predicate)
+	};
+	let in_field = predicate == place(Some(FIELD));
+	if (predicate.is_none() || in_field) && writes(keys) {
+		return Err(Refusal::Writes);
+	}
+	let taken = map.bindings().find(|other| {
+		let here =
+			predicate.is_none() || other.predicate().is_none() || other.predicate() == predicate;
+		here && other.action().name() != action
+			&& matches!(other.keystrokes(), [one] if same(one.inner(), keys))
+	});
+	match taken {
+		Some(other) => Err(Refusal::Taken(other.action().name())),
+		None => Ok(Some(keys.unparse(cx.platform_info().os))),
+	}
+}
+
+fn same(one: &Keystroke, other: &Keystroke) -> bool {
+	one.key == other.key && one.modifiers == other.modifiers
+}
+
+/// Whether the keys, without an action, would put something in a field or move in it.
+fn writes(keys: &Keystroke) -> bool {
+	let held = keys.modifiers;
+	let function =
+		keys.key.len() > 1 && keys.key.starts_with('f') && keys.key[1..].parse::<u8>().is_ok();
+	!(held.platform || held.control || held.alt || function)
+}
+
+/// Each key as it is on the keyboard: «⌘», «N».
+pub fn caps(keys: &Keystroke) -> Vec<SharedString> {
+	let held = keys.modifiers;
+	let mac = cfg!(target_os = "macos");
+	let names = if mac {
+		["⌃", "⌥", "⇧", "⌘"]
+	} else {
+		["Ctrl", "Alt", "⇧", "Super"]
+	};
+	let held = [held.control, held.alt, held.shift, held.platform];
+	let key = match keys.key.as_str() {
+		"enter" => "⏎".into(),
+		"escape" => "esc".into(),
+		"tab" => "⇥".into(),
+		"space" => "␣".into(),
+		"backspace" => "⌫".into(),
+		"delete" => "⌦".into(),
+		"up" => "↑".into(),
+		"down" => "↓".into(),
+		"left" => "←".into(),
+		"right" => "→".into(),
+		other => SharedString::from(other.to_uppercase()),
+	};
+	let held = names
+		.into_iter()
+		.zip(held)
+		.filter_map(|(name, held)| held.then(|| name.into()));
+	held.chain([key]).collect()
+}
+
+/// The keys in one piece, for the name of a button: «⌘N» or «Ctrl+N».
+pub fn joined(keys: &Keystroke) -> String {
+	caps(keys).join(if cfg!(target_os = "macos") { "" } else { "+" })
+}
+
+/// The key that makes another a shortcut: «⌘» or «Ctrl».
+pub fn held() -> &'static str {
+	if cfg!(target_os = "macos") {
+		"⌘"
+	} else {
+		"Ctrl"
+	}
+}

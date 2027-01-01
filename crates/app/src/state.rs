@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	BotId, Changes, Command, Conversation, Engine, Failure, ProjectId, Settings, Task, TaskId,
-	Update, World,
+	BotId, Changes, Command, Computer, Conversation, Engine, Failure, Place, ProjectId, Settings,
+	Task, TaskId, Update, World,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -20,6 +20,7 @@ pub struct AppState {
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
 	pub settings: Arc<Settings>,
+	pub computer: Arc<Computer>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -111,6 +112,8 @@ pub enum Changed {
 	Conversation(TaskId),
 	Changes(TaskId),
 	Settings,
+	/// What is in this computer, or how much of it is in use.
+	Computer,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -146,6 +149,7 @@ impl AppState {
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
 			settings: Arc::default(),
+			computer: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -176,6 +180,17 @@ impl AppState {
 			Update::Settings(settings) => {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
+			}
+			Update::Computer(computer) => {
+				self.computer = computer;
+				cx.emit(Changed::Computer);
+			}
+			Update::Place(place) => {
+				let screen = screen_of(place);
+				// The person may already be somewhere by the time it arrives.
+				if self.screen == Screen::default() && self.exists(screen) {
+					self.open(screen, cx);
+				}
 			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
@@ -212,6 +227,9 @@ impl AppState {
 		}
 		if let Screen::Task(task) = screen {
 			self.send(Command::OpenTask(task));
+		}
+		if let Some(place) = place_of(screen) {
+			self.send(Command::RememberPlace(place));
 		}
 		self.screen = screen;
 		cx.emit(Changed::Screen);
@@ -299,5 +317,35 @@ impl AppState {
 	pub fn set_now(&mut self, now: SystemTime, cx: &mut Context<Self>) {
 		self.now = now;
 		cx.emit(Changed::Time);
+	}
+}
+
+/// The screen the engine keeps as the last place, if it is one to come back to.
+fn place_of(screen: Screen) -> Option<Place> {
+	Some(match screen {
+		Screen::Home => Place::Home,
+		Screen::Task(task) => Place::Task(task),
+		Screen::Tasks => Place::Tasks,
+		Screen::Board => Place::Board,
+		Screen::Project(project, _) => Place::Project(project),
+		Screen::Today => Place::Today,
+		Screen::Agents => Place::Agents,
+		Screen::Market(_) => Place::Market,
+		Screen::Bot(bot) => Place::Bot(bot),
+		Screen::Backgrounds | Screen::Welcome => return None,
+	})
+}
+
+fn screen_of(place: Place) -> Screen {
+	match place {
+		Place::Home => Screen::Home,
+		Place::Task(task) => Screen::Task(task),
+		Place::Tasks => Screen::Tasks,
+		Place::Board => Screen::Board,
+		Place::Project(project) => Screen::Project(project, ProjectPage::default()),
+		Place::Today => Screen::Today,
+		Place::Agents => Screen::Agents,
+		Place::Market => Screen::Market(MarketPage::default()),
+		Place::Bot(bot) => Screen::Bot(bot),
 	}
 }

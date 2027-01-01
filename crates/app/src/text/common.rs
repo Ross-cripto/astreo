@@ -75,7 +75,7 @@ fn local(time: SystemTime) -> Option<ZonedDateTime> {
 	Some(time.to_zoned_datetime(TimeZone::system()))
 }
 
-fn day(at: &ZonedDateTime, cx: &App) -> String {
+pub(super) fn day(at: &ZonedDateTime, cx: &App) -> String {
 	const ENGLISH: [&str; 12] = [
 		"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 	];

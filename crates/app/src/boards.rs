@@ -10,7 +10,7 @@ use astreo_engine::sample;
 use astreo_ui::{Appearance, ShownHint};
 use gpui::{App, AppContext, Entity, Global, Window};
 
-use crate::{Screen, Workspace};
+use crate::{Layer, Screen, SettingsPage, Workspace};
 
 /// There while a board is being captured, for the little that is not the same as in a real window.
 pub struct Drawing;
@@ -30,7 +30,7 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task()].into_iter().flatten().collect()
+	[task(), settings()].into_iter().flatten().collect()
 }
 
 fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App)) -> Board {
@@ -57,6 +57,38 @@ fn task() -> Vec<Board> {
 			cx.set_global(ShownHint("toggle-panel".into()));
 		}),
 	]
+}
+
+fn settings() -> Vec<Board> {
+	vec![
+		board("AjustesGeneral", |workspace, _, cx| {
+			open_settings(SettingsPage::General, workspace, cx);
+		}),
+		board("AjustesAspecto", |workspace, _, cx| {
+			open_settings(SettingsPage::Look, workspace, cx);
+		}),
+		board("AjustesAvisos", |workspace, _, cx| {
+			open_settings(SettingsPage::Notices, workspace, cx);
+		}),
+		board("AjustesAtajos", |workspace, _, cx| {
+			open_settings(SettingsPage::Keys, workspace, cx);
+		}),
+		board("AjustesPC", |workspace, _, cx| {
+			open_settings(SettingsPage::Computer, workspace, cx);
+		}),
+		board("AjustesDispositivos", |workspace, _, cx| {
+			open_settings(SettingsPage::Devices, workspace, cx);
+		}),
+	]
+}
+
+/// Opens a page of the settings over the task most boards start from.
+fn open_settings(page: SettingsPage, workspace: &Entity<Workspace>, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	state.update(cx, |state, cx| {
+		state.change_settings(|settings| *settings = astreo_engine::sample::settings());
+		state.show_layer(Some(Layer::Settings(page)), cx);
+	});
 }
 
 /// Opens the task most boards start from.
