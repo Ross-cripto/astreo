@@ -86,3 +86,9 @@ pub fn keep_selected(text: impl FnOnce() -> String, cx: &App) {
 pub fn selected_elsewhere(cx: &App) -> Option<String> {
 	cx.read_from_primary()?.text()
 }
+
+/// There is no dictation every desktop has.
+pub fn can_dictate() -> bool {
+	false
+}
+pub fn dictate() {}

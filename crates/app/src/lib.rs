@@ -8,7 +8,9 @@ mod backgrounds;
 mod blocked;
 #[cfg(feature = "sample")]
 pub mod boards;
+mod bring;
 mod chrome;
+mod find;
 mod keys;
 mod known_code;
 mod look;
@@ -17,6 +19,7 @@ mod menus;
 mod motion;
 mod place;
 mod projects;
+mod reach;
 mod screens;
 mod sidebar;
 mod single;

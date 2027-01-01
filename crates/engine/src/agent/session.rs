@@ -1,6 +1,7 @@
 use std::{
 	collections::{BTreeMap, VecDeque},
 	mem,
+	path::PathBuf,
 	process::Command,
 	sync::{
 		Arc,
@@ -19,7 +20,7 @@ use super::{
 	codex,
 	judge::{Action, Ruling, Wanted},
 	link::{Failure, Heard, Link},
-	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start},
+	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start, Told},
 	settings::{Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
@@ -63,12 +64,8 @@ impl Session {
 
 	/// What the person writes. While the agent works it gets it without stopping. With a question
 	/// open, it is the answer to it in the person's own words.
-	pub fn say(&self, text: String, attachments: Vec<Attachment>) {
-		self.order(Event::Say(Message {
-			text,
-			attachments,
-			is_note: false,
-		}));
+	pub fn say(&self, told: Told) {
+		self.order(Event::Say(told));
 	}
 
 	/// What Astreo tells it, which is not in the conversation.
@@ -115,7 +112,7 @@ impl Drop for Session {
 
 #[derive(Debug)]
 enum Event {
-	Say(Message),
+	Say(Told),
 	Note(String),
 	Answer(QuestionId, Vec<String>),
 	Stop,
@@ -288,12 +285,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		for (question, said) in mem::take(&mut self.start.answered) {
 			self.answer_late(question, &said);
 		}
-		for (text, attachments) in mem::take(&mut self.start.said) {
-			self.say(Message {
-				text,
-				attachments,
-				is_note: false,
-			});
+		for told in mem::take(&mut self.start.said) {
+			self.say(told);
 		}
 		loop {
 			if !self.publish() {
@@ -318,7 +311,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn take(&mut self, event: Event) {
 		match event {
-			Event::Say(message) => self.say(message),
+			Event::Say(told) => self.say(told),
 			Event::Note(text) => self.send(Message {
 				text,
 				attachments: Vec::new(),
@@ -466,7 +459,24 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	// What the person does.
 
-	fn say(&mut self, message: Message) {
+	fn say(&mut self, told: Told) {
+		let files = told.attachments.iter().map(|it| it.path().to_owned());
+		let files: Vec<PathBuf> = files.collect();
+		let handed = told.source.hand(&told.written);
+		let mut message = Message {
+			text: handed.text,
+			attachments: told.attachments,
+			is_note: false,
+		};
+		for file in handed.files {
+			match Attachment::read(&file, &self.start.folder) {
+				Ok(attachment) => message.attachments.push(attachment),
+				Err(_) => {
+					let name = file.file_name().unwrap_or_default().to_string_lossy();
+					message.text += &format!("\n\n({name} could not be sent with this message.)");
+				}
+			}
+		}
 		if message.text.trim().is_empty() && message.attachments.is_empty() {
 			return;
 		}
@@ -477,18 +487,13 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			match permission {
 				// Saying something else is not a yes nor a no.
 				true => {}
-				false if message.attachments.is_empty() => {
+				false if message.attachments.is_empty() && !told.written.has_brought() => {
 					return self.answer(question, vec![message.text]);
 				}
 				false => self.answer(question, Vec::new()),
 			}
 		}
-		let files = message
-			.attachments
-			.iter()
-			.map(|it| it.path().to_owned())
-			.collect();
-		self.story.person(message.text.clone(), files);
+		self.story.person(told.written, files);
 		self.send(message);
 	}
 

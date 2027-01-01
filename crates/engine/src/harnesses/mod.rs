@@ -330,7 +330,7 @@ impl State {
 	/// Says something in the conversation where the harness of a project is made, if there is one.
 	pub(crate) fn say_of_harness(&mut self, project: ProjectId, text: String) {
 		if let Some(talk) = self.data.harness_talks.get_mut(&project) {
-			let entry = Arc::new(Entry::Person { text });
+			let entry = Arc::new(Entry::Person { text: text.into() });
 			Arc::make_mut(talk).entries.push(entry);
 			let talk: Arc<Conversation> = talk.clone();
 			self.tell(Update::HarnessTalk(project, talk));

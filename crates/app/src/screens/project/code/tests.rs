@@ -72,6 +72,20 @@ fn a_file_is_found_with_the_keyboard_alone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_file_chosen_in_the_search_opens_here(cx: &mut TestAppContext) {
+	let (screen, cx) = open(cx);
+	let state = screen.read_with(cx, |screen, _| screen.state.clone());
+	for path in &sample::OPEN[..2] {
+		state.update(cx, |state, cx| {
+			state.open(Screen::Home, cx);
+			state.open_file(ProjectId(1), (*path).into(), cx);
+		});
+		cx.run_until_parked();
+	}
+	assert_eq!(paths(&screen, cx), sample::OPEN[..2]);
+}
+
+#[gpui::test]
 fn what_is_asked_about_some_lines_goes_to_the_task(cx: &mut TestAppContext) {
 	let (screen, cx) = open(cx);
 	cx.update(|window, cx| {
@@ -95,7 +109,8 @@ fn what_is_asked_about_some_lines_goes_to_the_task(cx: &mut TestAppContext) {
 	};
 	cx.run_until_parked();
 	until(cx, |cx| {
-		said(sample::PDF, cx).contains("src/receta/Pasos.tsx:5-11")
+		said(sample::PDF, cx)
+			.contains(r#"Lines { path: "src/receta/Pasos.tsx", first: 5, last: 11 }"#)
 	});
 	assert!(code.read_with(cx, |code, _| code.selected_rows().is_none()));
 }

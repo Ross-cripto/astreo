@@ -19,6 +19,7 @@ mod hint;
 mod icon;
 mod live_bot;
 mod markdown;
+mod marked;
 mod menu;
 mod motion;
 mod search_field;
@@ -45,8 +46,8 @@ pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,
 };
 pub use field::{
-	Field, FieldEvent, Mention, MenuKey, Piece as FieldPiece, Query, actions as field_actions,
-	field_area, set_enter_sends,
+	Field, FieldEvent, Mention, MentionText, MenuKey, Piece as FieldPiece, Query,
+	actions as field_actions, can_dictate, field_area, mention_text, set_enter_sends,
 };
 pub use form::{
 	FormBox, LevelBars, Section, Stepper, Switch, checkbox, choice, form_box, form_row,
@@ -58,6 +59,7 @@ pub use icon::{
 };
 pub use live_bot::{BotMotion, BotPlace, FULL, HALF, LITTLE, LiveBot, launch, swell};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
+pub use marked::{Marked, marked};
 pub use menu::{Menu, MenuHandle, MenuItem, menu, menu_item};
 pub use motion::curve;
 pub use search_field::{SearchField, Searched};

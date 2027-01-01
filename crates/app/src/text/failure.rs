@@ -1,6 +1,8 @@
 //! What to say when something did not work, and what the person can do about it.
 
-use astreo_engine::{ComputerFailure, Failure, PhotoFailure, ProjectFailure, StoreError};
+use astreo_engine::{
+	ComputerFailure, Failure, PhotoFailure, ProjectFailure, StoreError, reach::CopyFailure,
+};
 use gpui::{App, SharedString};
 
 use super::{harness, texts};
@@ -26,6 +28,10 @@ texts! {
 	empty_name = "A project needs a name" / "Un proyecto necesita un nombre";
 	taken = "That folder is already another project" / "Esa carpeta ya es otro proyecto";
 
+	file_not_found = "That file is not there" / "Ese archivo no está";
+	not_a_file = "A folder can't be brought" / "Una carpeta no se puede traer";
+	too_big = "That file is too big" / "Ese archivo es demasiado grande";
+	not_copied = "It could not be brought" / "No se ha podido traer";
 	not_signed_in(name: &str) = "Could not sign in to {name}" / "No se ha podido entrar en {name}";
 	not_signed_out(name: &str) = "Could not sign out of {name}" / "No se ha podido salir de {name}";
 	copies_kept[count] = "1 copy has work that is not saved" | "{count} copies have work that is not saved" / "1 copia tiene trabajo sin guardar" | "{count} copias tienen trabajo sin guardar";
@@ -64,6 +70,16 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 			};
 			(what.into(), path.map(|path| path.display().to_string()))
 		}
+		Failure::Copy(failure) => match failure {
+			CopyFailure::NotFound { path } => {
+				(file_not_found(cx).into(), Some(path.display().to_string()))
+			}
+			CopyFailure::NotAFile { path } => {
+				(not_a_file(cx).into(), Some(path.display().to_string()))
+			}
+			CopyFailure::TooBig { path } => (too_big(cx).into(), Some(path.display().to_string())),
+			CopyFailure::Failed { detail } => (not_copied(cx).into(), Some(detail.clone())),
+		},
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
 		Failure::Photo(failure) => {
 			let (what, path) = match failure {

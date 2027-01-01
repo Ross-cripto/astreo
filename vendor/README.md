@@ -30,8 +30,9 @@ the same design.
 ## What we changed
 
 - The baseline of a line is rounded like browsers do, in pixels of the screen.
-- Boxes are painted on whole pixels of the screen, but text keeps the fraction where layout put it, also through lists and cached views (`LostBySnapping` in `gpui/src/taffy.rs`). Before, text in the middle or at the end of a row was off by up to a pixel.
+- Boxes are painted on whole pixels of the screen, but text keeps the fraction where layout put it, also through lists, cached views and elements placed by hand (`prepaint_as_root`) (`LostBySnapping` in `gpui/src/taffy.rs`). Before, text in the middle or at the end of a row was off by up to a pixel.
 - A space at the end of a line no longer pushes its word to the next one.
+- Letters of another color in the middle of a word keep the kerning of the word, as in browsers.
 - macOS no longer thickens the glyphs.
 - Letters that differ only in colour are kerned with each other when no ligature can come of it, as in `src/` and `main.rs`.
 - A shadow that is bigger than its box has bigger corners too, so a ring follows a round box.

@@ -14,6 +14,7 @@ mod project_history;
 mod project_summary;
 mod project_tasks;
 pub mod pulls;
+mod reach;
 mod review;
 mod settings;
 #[cfg(test)]
@@ -32,6 +33,7 @@ pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
+pub use reach::{calling, looking_for};
 pub use review::{BIZUM, note, review};
 pub use settings::{computer, settings};
 pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
@@ -80,6 +82,8 @@ pub fn data(now: SystemTime) -> Data {
 		board: Default::default(),
 		available: available(),
 		code: browse::code(now),
+		files: reach::files(),
+		at_hand: HashMap::from([(PDF, Arc::new(reach::at_hand()))]),
 	};
 	board::add(&mut data, now);
 	data

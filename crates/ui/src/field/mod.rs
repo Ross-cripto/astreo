@@ -9,6 +9,7 @@ mod content;
 mod element;
 mod input;
 mod layout;
+mod mention_text;
 mod model;
 mod shape;
 mod spoken;
@@ -17,6 +18,7 @@ mod system;
 mod tests;
 
 pub use content::{Mention, Piece};
+pub use mention_text::{MentionText, mention_text};
 
 use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
 
@@ -33,6 +35,11 @@ use element::FieldElement;
 use layout::{Layout, RowIx};
 use model::{Call, EditKind, Model, Selection};
 use spoken::Spoken;
+
+/// Whether the system can write what the person says, with [`Field::dictate`].
+pub fn can_dictate() -> bool {
+	system::can_dictate()
+}
 
 /// What happens in a field. Who made it reads the rest from the field.
 #[derive(Clone, Debug)]
@@ -85,6 +92,7 @@ struct Options {
 	enter_sends: bool,
 	triggers: SharedString,
 	is_centered: bool,
+	has_plain_caret: bool,
 	is_disabled: bool,
 	is_read_only: bool,
 }
@@ -149,6 +157,8 @@ pub struct Field {
 	scrollbar: Option<Task<()>>,
 	drag: Option<Drag>,
 	menu_is_open: bool,
+	menu_keeps_escape: bool,
+	query_has_spaces: bool,
 	query: Option<Call>,
 	/// Where a name starts that the person doesn't want a menu for.
 	dismissed: Option<usize>,
@@ -187,6 +197,7 @@ impl Field {
 				enter_sends: false,
 				triggers: SharedString::default(),
 				is_centered: false,
+				has_plain_caret: false,
 				is_disabled: false,
 				is_read_only: false,
 			},
@@ -205,6 +216,8 @@ impl Field {
 			scrollbar: None,
 			drag: None,
 			menu_is_open: false,
+			menu_keeps_escape: false,
+			query_has_spaces: false,
 			query: None,
 			dismissed: None,
 			is_focused: false,
@@ -263,6 +276,12 @@ impl Field {
 	/// For short numbers in a form.
 	pub fn centered(mut self) -> Self {
 		self.options.is_centered = true;
+		self
+	}
+
+	/// The caret has the color of the text, for a field where the accent is for what is brought.
+	pub fn plain_caret(mut self) -> Self {
+		self.options.has_plain_caret = true;
 		self
 	}
 
@@ -373,6 +392,44 @@ impl Field {
 		self.menu_is_open = is_open;
 	}
 
+	/// Escape is for something inside of the menu, and the name stays.
+	pub fn set_menu_keeps_escape(&mut self, keeps: bool) {
+		self.menu_keeps_escape = keeps;
+	}
+
+	/// What is being written may be several words, and ends with the line.
+	pub fn set_query_has_spaces(&mut self, has_spaces: bool, cx: &mut Context<Self>) {
+		if self.query_has_spaces != has_spaces {
+			self.query_has_spaces = has_spaces;
+			self.look_for_query(cx);
+		}
+	}
+
+	/// As if the person wrote one of the [`Field::triggers`], apart from the word before.
+	pub fn start_query(&mut self, trigger: char, window: &mut Window, cx: &mut Context<Self>) {
+		let before = self.model.text()[..self.model.selection().range().start]
+			.chars()
+			.next_back();
+		let is_apart = before.is_none_or(|c| c.is_whitespace() || c == MENTION);
+		let space = if is_apart { "" } else { " " };
+		self.insert_text(&format!("{space}{trigger}"), window, cx);
+	}
+
+	/// Leaves the name as text, and doesn't ask for a menu again until another starts.
+	pub fn end_query(&mut self, cx: &mut Context<Self>) {
+		if let Some(query) = self.query.take() {
+			self.dismissed = Some(query.range.start);
+			cx.emit(FieldEvent::Queried);
+			cx.notify();
+		}
+	}
+
+	/// Starts the dictation of the system in this field, where it has one: see [`can_dictate`].
+	pub fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.focus.focus(window, cx);
+		cx.spawn(async |_, _| system::dictate()).detach();
+	}
+
 	pub fn select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let all = Selection::of(0..self.model.text().len());
 		self.has_direction = !system::SELECTIONS_ONLY_GROW;
@@ -417,10 +474,16 @@ impl Field {
 		!self.options.is_disabled && !self.options.is_read_only
 	}
 
+	/// Whether its rows have room for the boxes of the mentions. It is also so from before the
+	/// first is chosen, for the text not to move then.
+	pub(crate) fn is_roomy(&self) -> bool {
+		self.has_mentions() || self.menu_is_open
+	}
+
 	/// With mentions the rows leave room for their boxes.
 	fn row_height(&self) -> Pixels {
-		if self.has_mentions() {
-			(self.options.line_height * self.scale + px(6.)).max(chip::CHIP_HEIGHT)
+		if self.is_roomy() {
+			(self.options.line_height * self.scale + px(6.)).max(chip::chip_height(self.scale))
 		} else {
 			self.options.line_height * self.scale
 		}
@@ -493,7 +556,11 @@ impl Field {
 	}
 
 	fn look_for_query(&mut self, cx: &mut Context<Self>) {
-		let call = self.model.call(&self.options.triggers);
+		let started = self.query.as_ref().filter(|_| self.query_has_spaces);
+		let call = match started {
+			Some(query) => self.model.call_from(query),
+			None => self.model.call(&self.options.triggers),
+		};
 		let start = call.as_ref().map(|call| call.range.start);
 		if self.dismissed.is_some() && self.dismissed != start {
 			self.dismissed = None;
@@ -1007,10 +1074,8 @@ impl Field {
 
 	fn on_cancel(&mut self, _: &actions::Cancel, _: &mut Window, cx: &mut Context<Self>) {
 		if self.give_to_menu(MenuKey::Escape, cx) {
-			if let Some(query) = self.query.take() {
-				self.dismissed = Some(query.range.start);
-				cx.emit(FieldEvent::Queried);
-				cx.notify();
+			if !self.menu_keeps_escape {
+				self.end_query(cx);
 			}
 			return;
 		}

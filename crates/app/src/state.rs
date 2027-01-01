@@ -18,7 +18,13 @@ use astreo_engine::{
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
-use crate::{backgrounds::Behind, known_code::KnownCode, screens::adding::Adding, text};
+use crate::{
+	backgrounds::Behind,
+	known_code::KnownCode,
+	reach::{AtReach, key_of_screen},
+	screens::adding::Adding,
+	text,
+};
 
 /// The one place the views read from. A view subscribes to it and redraws only for the
 /// [`Changed`] that touches what it shows.
@@ -61,6 +67,8 @@ pub struct AppState {
 	pub failure: Option<Failure>,
 	/// The task just closed, while it can be brought back.
 	pub closed: Option<Arc<Task>>,
+	/// What can be looked for or brought into a message.
+	pub reach: AtReach,
 	/// The project being taken out. It is not in `world` any more, and the engine does not know it
 	/// until it can't be brought back.
 	pub removed: Option<Arc<Project>>,
@@ -205,6 +213,8 @@ pub enum Changed {
 	Layer,
 	/// Something did not work, or the person has read it.
 	Failure,
+	/// There is more to look for, or something asked for has arrived.
+	Reach,
 	/// The sidebar was shown or hidden, or lists something else.
 	Layout,
 	/// The times on screen are old.
@@ -286,6 +296,7 @@ impl AppState {
 			side: Side::default(),
 			failure: None,
 			closed: None,
+			reach: AtReach::default(),
 			removed: None,
 			told: Arc::default(),
 			ready: false,
@@ -386,6 +397,7 @@ impl AppState {
 				self.board = board;
 				cx.emit(Changed::Board);
 			}
+			Update::Reached(reached) => self.apply_reached(reached, cx),
 			Update::Writers(writers) => {
 				self.writers = writers;
 				cx.emit(Changed::Writers);
@@ -454,6 +466,7 @@ impl AppState {
 		if !self.exists(self.screen) {
 			self.open(Screen::Home, cx);
 		}
+		self.open_awaited(cx);
 		cx.emit(Changed::World);
 	}
 
@@ -650,7 +663,7 @@ impl AppState {
 			_ => {}
 		}
 		if screen == Screen::Home
-			&& let Some(project) = self.project_in_sight()
+			&& let Some(project) = self.project_on_screen()
 		{
 			self.home_project = Some(project);
 		}
@@ -662,10 +675,11 @@ impl AppState {
 		}
 		self.show_background_menu(false, cx);
 		self.screen = screen;
+		self.used(key_of_screen(screen));
 		cx.emit(Changed::Screen);
 	}
 
-	fn project_in_sight(&self) -> Option<ProjectId> {
+	pub(crate) fn project_on_screen(&self) -> Option<ProjectId> {
 		match self.screen {
 			Screen::Task(task) => Some(self.world.task(task)?.project),
 			Screen::Project(project, _) => Some(project),

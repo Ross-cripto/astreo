@@ -22,12 +22,13 @@ use super::{
 use crate::{
 	Agent, Changes, Command, Conversation, Engine, Entry, Need, Note, ProjectId, Question,
 	QuestionId, Review, ReviewCommand, Row, Sent, Settings, Start, TaskId, TaskState, TasksAtOnce,
-	Update, World,
+	Update, World, Written,
 	agent::{Mode, Now, Trouble},
 	audit::Audit,
 	board::BoardCommand,
 	engine::{Message, State},
 	project::{Period, Summary},
+	reach::{Brought as Thing, Found, Part, Reach, Reached, hand},
 	sandbox::{Enclosure, WallError},
 	terminal::{Exit, Opened, Screen, Session, SessionId, Stage, TerminalCommand},
 };
@@ -115,6 +116,7 @@ struct Seen {
 	reviews: HashMap<TaskId, Arc<Review>>,
 	summary: Option<Arc<Summary>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
+	terminal_at_hand: bool,
 }
 
 struct Trial {
@@ -181,7 +183,7 @@ impl Trial {
 		self.engine.as_ref().unwrap().send(command);
 	}
 
-	fn say(&self, text: &str) {
+	fn say(&self, text: impl Into<Written>) {
 		let task = self.task();
 		let text = text.into();
 		self.send(Command::Say { task, text });
@@ -210,6 +212,9 @@ impl Trial {
 				Ok(Update::Summary(_, it)) => self.seen.summary = Some(it),
 				Ok(Update::Terminals(task, it)) => {
 					self.seen.terminals.insert(task, it);
+				}
+				Ok(Update::Reached(Reached::AtHand(_, it))) => {
+					self.seen.terminal_at_hand = it.terminal;
 				}
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
@@ -251,7 +256,7 @@ impl Trial {
 			.iter()
 			.flat_map(|it| &it.entries)
 			.filter_map(|entry| match &**entry {
-				Entry::Person { text } => Some(format!("> {text}")),
+				Entry::Person { text } => Some(format!("> {}", hand(text, |_| Found::Named).text)),
 				Entry::Agent { text } => Some(text.to_string()),
 				_ => None,
 			})
@@ -362,7 +367,7 @@ fn the_limits_of_the_project_hold_before_the_agent_acts() {
 			.conversations
 			.get(&task)
 			.map_or(0, |it| it.entries.len());
-		trial.say(&format!("RUN {line}"));
+		trial.say(format!("RUN {line}"));
 		let said = |seen: &Seen, word: &str| {
 			let wrote = |entry: &Arc<Entry>| matches!(&**entry, Entry::Agent { text, .. } if text.contains(word));
 			let talk = seen.conversations.get(&task);
@@ -600,6 +605,37 @@ fn another_day_it_goes_on_in_the_same_copy_and_session() {
 }
 
 #[test]
+fn what_is_brought_into_a_message_reaches_the_agent_as_it_is_then() {
+	let mut trial = Trial::new(raise_fake);
+	let file = |path: &str| {
+		let path = path.into();
+		Written::new([
+			Part::Text("mira ".into()),
+			Part::Brought(Thing::File { path }),
+		])
+	};
+	trial.say(file("leeme.txt"));
+	trial.until_state(&REVIEW);
+	// It is only in the copy, which the agent just wrote.
+	trial.say(file("made.txt"));
+	trial.until("the second answer", |seen| {
+		seen.conversations.values().any(|it| it.entries.len() == 4)
+	});
+	assert_eq!(
+		*trial.seen.conversations[&trial.task()].entries[2],
+		Entry::Person {
+			text: file("made.txt")
+		}
+	);
+	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
+	let readme = readme("hola").replace('\n', "\\n");
+	assert!(asked.contains(&format!(
+		r#"mira `leeme.txt`\n\n<brought file=\"leeme.txt\">\n{readme}</brought>"#
+	)));
+	assert!(asked.contains(r#"mira `made.txt`\n\n<brought file=\"made.txt\">\ndone\n</brought>"#));
+}
+
+#[test]
 fn a_closed_task_leaves_the_disk_and_comes_back() {
 	let mut trial = Trial::new(raise_fake);
 	trial.say("uno");
@@ -823,7 +859,10 @@ fn what_it_changed_is_read_and_commented_on_while_it_goes_on() {
 		let conversation = &seen.conversations[&task];
 		let said = conversation.entries.iter().any(|entry| match &**entry {
 			Entry::Person { text } => {
-				matches!(seen.reviews[&task].sent.get(text), Some(Sent::Notes(_)))
+				let sent = text
+					.as_text()
+					.and_then(|text| seen.reviews[&task].sent.get(text));
+				matches!(sent, Some(Sent::Notes(_)))
 			}
 			_ => false,
 		});
@@ -933,6 +972,29 @@ fn the_agent_and_the_terminals_share_one_wall() {
 		.map(|it| it.name.as_deref())
 		.collect();
 	assert_eq!(names, [Some("uno"), Some("dos")]);
+}
+
+#[test]
+fn what_came_out_of_a_terminal_is_brought_to_the_agent() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.run("uno", &["/bin/sh", "-c", "echo primero; cat"]);
+	let (_, first) = trial.until_open(1);
+	until_shown(&first, |_, text| text.contains("primero"));
+	trial.run("dos", &["/bin/sh", "-c", "echo tres errores; cat"]);
+	let (_, second) = trial.until_open(2);
+	until_shown(&second, |_, text| text.contains("tres errores"));
+	trial.send(Command::Reach(Reach::FromTask(task)));
+	trial.until("the terminal at hand", |seen| seen.terminal_at_hand);
+
+	trial.say(Written::new([
+		Part::Text("arregla ".into()),
+		Part::Brought(Thing::Terminal),
+	]));
+	trial.until_state(&REVIEW);
+	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
+	assert!(asked.contains("tres errores"), "{asked}");
+	assert!(!asked.contains("primero"), "{asked}");
 }
 
 #[test]

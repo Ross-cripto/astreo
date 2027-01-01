@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::PDF;
-use crate::{Data, Entry, TaskState, limits::Name};
+use crate::{Data, Entry, Part, TaskState, Written, limits::Name};
 
 const WORDS: [(&str, &str); 59] = [
 	("recetario", "recipes"),
@@ -152,13 +152,22 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 	for conversation in in_front.into_iter().chain(data.harness_talks.values_mut()) {
 		for entry in &mut Arc::make_mut(conversation).entries {
 			match Arc::make_mut(entry) {
-				Entry::Person { text } | Entry::Agent { text } => change(text),
+				Entry::Person { text } => {
+					let mut parts = text.parts().to_vec();
+					for part in &mut parts {
+						if let Part::Text(text) = part {
+							change(text);
+						}
+					}
+					*text = Written::new(parts);
+				}
+				Entry::Agent { text } => change(text),
 				Entry::Result { name, .. } | Entry::Guardrail { name, .. } => change(name),
 				Entry::Question(question) => {
 					change(&mut question.text);
 					question.options.iter_mut().for_each(&mut change);
 				}
-				Entry::Work(_) | Entry::Files { .. } => {}
+				Entry::Work(_) | Entry::Files { .. } | Entry::Called(_) => {}
 			}
 		}
 	}

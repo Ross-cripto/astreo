@@ -4,6 +4,7 @@
 //! first to the last. Only the lines that are asked for are coloured.
 
 mod languages;
+mod names;
 
 use std::{
 	collections::HashMap,
@@ -19,6 +20,8 @@ use tree_sitter::{
 
 use crate::{CodeText, Span, Token};
 use languages::{Id, Language};
+pub(crate) use names::names;
+pub use names::{NameKind, Named};
 
 /// Above this, code is shown without colours.
 const LARGEST: usize = 4 * 1024 * 1024;

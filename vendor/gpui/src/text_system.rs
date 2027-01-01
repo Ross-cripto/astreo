@@ -891,14 +891,18 @@ impl WindowTextSystem {
 
                 let run_len_within_line = cmp::min(line_end - run_start, run.len);
 
-                let decoration_changed = if let Some(last_run) = decoration_runs.last_mut()
+                // A change of color alone keeps the letters as one text, with its kerning.
+                let decoration_changed = decoration_runs.last().is_none_or(|last_run| {
+                    last_run.underline != run.underline
+                        || last_run.strikethrough != run.strikethrough
+                });
+                if let Some(last_run) = decoration_runs.last_mut()
                     && last_run.color == run.color
                     && last_run.underline == run.underline
                     && last_run.strikethrough == run.strikethrough
                     && last_run.background_color == run.background_color
                 {
                     last_run.len += run_len_within_line as u32;
-                    false
                 } else {
                     decoration_runs.push(DecorationRun {
                         len: run_len_within_line as u32,
@@ -907,8 +911,7 @@ impl WindowTextSystem {
                         underline: run.underline,
                         strikethrough: run.strikethrough,
                     });
-                    true
-                };
+                }
 
                 let font_id = self.resolve_font(&run.font);
                 let letter_spacing = font_size * run.letter_spacing;
@@ -1030,11 +1033,9 @@ impl WindowTextSystem {
 
         for run in runs.iter() {
             let decoration_changed = if let Some(last_run) = last_run
-                && last_run.color == run.color
                 && last_run.underline == run.underline
                 && last_run.strikethrough == run.strikethrough
-            // we do not consider differing background color relevant, as it does not affect glyphs
-            // && last_run.background_color == run.background_color
+            // we do not consider differing colors relevant, as they do not affect glyphs
             {
                 false
             } else {

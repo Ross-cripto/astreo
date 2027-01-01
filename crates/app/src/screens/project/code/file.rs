@@ -3,7 +3,7 @@
 use std::{ops::Range, sync::Arc};
 
 use astreo_engine::{
-	Command, TaskId,
+	Brought, Command, Part, TaskId, Written,
 	browse::{Author, CodeCommand, CodeFile, CodeOf, FileBlame, FileContent, Mark},
 	project::Error,
 };
@@ -454,15 +454,17 @@ impl FileView {
 		if asked.trim().is_empty() {
 			return;
 		}
-		let (first, last) = (rows.start + 1, rows.end);
-		let lines = if first == last {
-			first.to_string()
-		} else {
-			format!("{first}-{last}")
+		let lines = Brought::Lines {
+			path: self.path.clone(),
+			first: rows.start as u32 + 1,
+			last: rows.end as u32,
 		};
 		self.state.read(cx).send(Command::Say {
 			task: ask.task,
-			text: format!("`{}:{lines}`\n\n{}", self.path, asked.trim()),
+			text: Written::new([
+				Part::Brought(lines),
+				Part::Text(format!("\n{}", asked.trim())),
+			]),
 		});
 		self.code.update(cx, |code, cx| {
 			window.focus(&code.focus_handle(cx), cx);

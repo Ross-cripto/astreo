@@ -12,7 +12,7 @@ use gpui::{
 
 use super::{
 	Field,
-	chip::{CHIP_HEIGHT, CHIP_MARGIN, chip, chip_width},
+	chip::{chip_height, prepaint_chip},
 	layout::{CARET_WIDTH, Form, Layout, RowIx},
 	shape::{Inline, Shaped, Shaper},
 };
@@ -109,10 +109,12 @@ impl Field {
 }
 
 fn shaper(field: &Entity<Field>, window: &Window, cx: &App) -> Shaper {
+	let text_scale = text_scale(window);
 	Shaper {
 		text_system: window.text_system().clone(),
 		font: window.text_style().font(),
-		size: field.read(cx).options.size * text_scale(window),
+		size: field.read(cx).options.size * text_scale,
+		text_scale,
 		scale: window.scale_factor(),
 	}
 }
@@ -206,17 +208,13 @@ impl Element for FieldElement {
 		});
 		let (baseline, x_height) = shaper.baseline(self.field.read(cx).row_height());
 		// In the middle of the small letters, and a pixel up.
-		let above = baseline - x_height / 2. - CHIP_HEIGHT / 2. - px(1.);
+		let above = baseline - x_height / 2. - chip_height(shaper.text_scale) / 2. - px(1.);
 		let chips = mentions
 			.into_iter()
 			.map(|(mention, span, y)| {
-				let width = span.end - span.start - CHIP_MARGIN * 2.;
-				let is_cut = chip_width(&mention, &shaper) > span.end - span.start + px(0.5);
-				let mut chip = chip(&mention, width, is_cut, is_disabled, cx);
-				let inside = point(span.start + CHIP_MARGIN, y + above);
-				let room = size(width.into(), CHIP_HEIGHT.into());
-				chip.prepaint_as_root(bounds.origin + inside, room, window, cx);
-				chip
+				let origin = bounds.origin + point(span.start, y + above);
+				let width = span.end - span.start;
+				prepaint_chip(&mention, origin, width, is_disabled, &shaper, window, cx)
 			})
 			.collect();
 		Seen {
@@ -434,7 +432,11 @@ impl Field {
 				origin: window.pixel_snap_point(origin),
 				size: size(CARET_WIDTH, height),
 			},
-			cx.theme().accent,
+			if self.options.has_plain_caret {
+				cx.theme().text_1
+			} else {
+				cx.theme().accent
+			},
 		));
 	}
 
@@ -459,7 +461,7 @@ impl Field {
 	}
 }
 
-fn paint_row(
+pub(super) fn paint_row(
 	shaped: &Shaped,
 	origin: Point<Pixels>,
 	row_height: Pixels,

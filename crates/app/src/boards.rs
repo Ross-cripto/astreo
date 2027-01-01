@@ -7,6 +7,7 @@
 //! Each drawing is `design/<name>.png`, at twice its size.
 
 mod home;
+mod search;
 mod terminals;
 
 use std::{
@@ -81,6 +82,7 @@ pub fn all() -> Vec<Board> {
 		backgrounds(),
 		review(),
 		settings(),
+		search::boards(),
 		terminals::boards(),
 		welcome(),
 	]

@@ -34,6 +34,7 @@ use crate::{
 	text::task as text,
 };
 
+pub use halt::is_at_work;
 pub use panel::PanelView;
 
 pub struct TaskScreen {
@@ -273,5 +274,5 @@ pub(crate) fn branch_name(name: String, cx: &App) -> Div {
 		.text_color(theme.text_2)
 		.whitespace_nowrap()
 		.child(icon(IconName::Branch).size(13.).color(theme.text_3))
-		.child(name)
+		.child(div().min_w_0().truncate().child(name))
 }

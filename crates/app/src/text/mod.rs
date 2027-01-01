@@ -19,6 +19,7 @@ pub mod home;
 pub mod project;
 pub mod pull_request;
 pub mod review;
+pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod task;

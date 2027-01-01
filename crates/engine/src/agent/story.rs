@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
 	CodeLine, CodeText, Context, Conversation, Entry, Outcome, PlanStep, Question, QuestionId,
-	Step, Work,
+	Step, Work, Written,
 };
 
 /// Turns what the agent tells into the conversation.
@@ -235,7 +235,7 @@ impl Story {
 		!self.open.is_empty()
 	}
 
-	pub fn person(&mut self, text: String, files: Vec<PathBuf>) {
+	pub fn person(&mut self, text: Written, files: Vec<PathBuf>) {
 		self.count();
 		self.close_work();
 		if !text.is_empty() {

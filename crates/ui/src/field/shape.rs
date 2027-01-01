@@ -18,6 +18,8 @@ pub(super) struct Shaper {
 	pub text_system: Rc<WindowTextSystem>,
 	pub font: Font,
 	pub size: Pixels,
+	/// How many times bigger than drawn the text of the window is.
+	pub text_scale: f32,
 	/// How many pixels of the screen are in one of the window.
 	pub scale: f32,
 }
@@ -26,6 +28,7 @@ impl PartialEq for Shaper {
 	fn eq(&self, other: &Self) -> bool {
 		self.font == other.font
 			&& self.size == other.size
+			&& self.text_scale == other.text_scale
 			&& self.scale == other.scale
 			&& Rc::ptr_eq(&self.text_system, &other.text_system)
 	}

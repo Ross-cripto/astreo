@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, Conversation, Effort, QuestionId};
+use crate::{Agent, Conversation, Effort, QuestionId, Written, reach::Source};
 
 use super::{Attachment, Judge, Trouble};
 
@@ -163,5 +163,23 @@ pub struct Start {
 	/// What the person answered since then to questions of the conversation.
 	pub answered: Vec<(QuestionId, String)>,
 	/// What the person said since then, which is not in the conversation. It gets it first.
-	pub said: Vec<(String, Vec<Attachment>)>,
+	pub said: Vec<Told>,
+}
+
+/// What the person says to an agent.
+#[derive(Clone, Debug, Default)]
+pub struct Told {
+	pub written: Written,
+	/// Where what they brought into it is. It is read when it is said.
+	pub source: Source,
+	pub attachments: Vec<Attachment>,
+}
+
+impl From<&str> for Told {
+	fn from(text: &str) -> Self {
+		Self {
+			written: text.into(),
+			..Self::default()
+		}
+	}
 }

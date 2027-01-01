@@ -321,8 +321,9 @@ impl Open {
 			}
 			match &**last.as_ref()? {
 				Entry::Person { text } => {
+					let text = text.as_text()?;
 					let sent = review.sent.get(text)?.clone();
-					Some((sent, text.clone(), review.clone()))
+					Some((sent, text.to_owned(), review.clone()))
 				}
 				_ => None,
 			}

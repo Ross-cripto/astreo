@@ -6,6 +6,7 @@ use crate::{
 	Conversation, Entry,
 	audit::{HandIn, Note, handed_in, short},
 	limits,
+	reach::{Found, hand},
 };
 
 const TITLE: usize = 72;
@@ -85,7 +86,7 @@ fn asked_first(conversation: &Conversation) -> String {
 		.entries
 		.iter()
 		.find_map(|entry| match &**entry {
-			Entry::Person { text } => Some(text.trim().to_owned()),
+			Entry::Person { text } => Some(hand(text, |_| Found::Named).text.trim().to_owned()),
 			_ => None,
 		});
 	asked.unwrap_or_default()

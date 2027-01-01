@@ -239,7 +239,10 @@ impl CommitView {
 		let commit = &signed.commit;
 		let short = commit.id.get(..10).unwrap_or(&commit.id);
 		let text = format!("`{short}` {}\n\n{}", commit.summary, asked.trim());
-		self.state.read(cx).send(Command::Say { task, text });
+		self.state.read(cx).send(Command::Say {
+			task,
+			text: text.into(),
+		});
 		self.field.update(cx, |field, cx| field.clear(window, cx));
 	}
 

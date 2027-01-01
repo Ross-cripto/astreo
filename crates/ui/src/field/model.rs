@@ -429,6 +429,20 @@ impl Model {
 		}
 		None
 	}
+
+	/// The same call with all that is written after it in its line, whatever it is.
+	pub fn call_from(&self, call: &Call) -> Option<Call> {
+		let caret = self.selection.head;
+		let start = call.range.start;
+		let written = self.text().get(start..caret)?;
+		let is_there = written.starts_with(call.trigger)
+			&& !written.contains(['\n', MENTION])
+			&& (self.selection.is_caret() || self.composition.is_some());
+		is_there.then(|| Call {
+			trigger: call.trigger,
+			range: start..caret,
+		})
+	}
 }
 
 fn is_word(piece: &str) -> bool {
@@ -690,5 +704,21 @@ mod tests {
 		assert_eq!(call("/usr/bin"), None);
 		assert_eq!(call("hola"), None);
 		assert_eq!(call(""), None);
+	}
+
+	#[test]
+	fn a_call_that_takes_spaces_ends_with_its_line() {
+		let mut model = model("see @how to");
+		let call = Call {
+			trigger: '@',
+			range: 4..8,
+		};
+		assert_eq!(model.call_from(&call).unwrap().range, 4..11);
+		type_in(&mut model, " cook");
+		assert_eq!(model.call_from(&call).unwrap().range, 4..16);
+		type_in(&mut model, "\n");
+		assert_eq!(model.call_from(&call), None);
+		model.select(Selection::caret(2));
+		assert_eq!(model.call_from(&call), None);
 	}
 }

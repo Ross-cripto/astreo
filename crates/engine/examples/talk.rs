@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 			}
 			Now::Idle { trouble: None } if !said => {
 				said = true;
-				session.say(message.clone().unwrap_or_default(), Vec::new());
+				session.say(message.as_deref().unwrap_or_default().into());
 			}
 			Now::Working { .. } => worked = true,
 			Now::Idle { trouble } | Now::Gone { trouble }

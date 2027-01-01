@@ -586,7 +586,7 @@ fn open_with(script: &str, change: impl FnOnce(&mut Start), limits: Limits) -> T
 
 impl Trial {
 	fn say(&self, text: &str) {
-		self.session.say(text.into(), Vec::new());
+		self.session.say(text.into());
 	}
 
 	#[track_caller]

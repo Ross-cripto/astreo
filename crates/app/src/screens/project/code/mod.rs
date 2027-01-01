@@ -113,6 +113,7 @@ impl CodeScreen {
 				move |this, state, event, window, cx| match event {
 					Changed::Code(changed) if *changed == of => this.start(window, cx),
 					Changed::World => cx.notify(),
+					Changed::Reach => this.open_found(window, cx),
 					Changed::Screen if state.read(cx).screen == here => this.refresh(cx),
 					_ => {}
 				},
@@ -138,7 +139,7 @@ impl CodeScreen {
 				this.state.update(cx, |state, _| state.close_code(of));
 			}),
 		];
-		let this = Self {
+		let mut this = Self {
 			project,
 			state,
 			branch: None,
@@ -156,7 +157,24 @@ impl CodeScreen {
 			_subscriptions: subscriptions,
 		};
 		this.refresh(cx);
+		this.open_found(window, cx);
 		this
+	}
+
+	/// Opens the file that was chosen in the search.
+	fn open_found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let project = self.project;
+		let found = self
+			.state
+			.update(cx, |state, _| state.reach.take_file(project));
+		if let Some(path) = found {
+			// It was found in the folder, not in the branch that was being read.
+			if self.branch.take().is_some() {
+				self.refresh(cx);
+			}
+			self.show_side(Side::Files, window, cx);
+			self.open(path, window, cx);
+		}
 	}
 
 	fn of(&self) -> CodeOf {
