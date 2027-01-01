@@ -20,6 +20,7 @@ mod icon;
 mod live_bot;
 mod markdown;
 mod menu;
+mod motion;
 mod search_field;
 mod shape;
 mod share_bar;
@@ -58,6 +59,7 @@ pub use icon::{
 pub use live_bot::{BotMotion, BotPlace, FULL, HALF, LITTLE, LiveBot, launch, swell};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
 pub use menu::{Menu, MenuHandle, MenuItem, menu, menu_item};
+pub use motion::curve;
 pub use search_field::{SearchField, Searched};
 pub use shape::{card, dashes, edge, float, pane, ring};
 pub use share_bar::{legend, share_bar};

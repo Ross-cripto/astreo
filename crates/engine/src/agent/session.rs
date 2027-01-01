@@ -70,6 +70,11 @@ impl Session {
 		}));
 	}
 
+	/// What Astreo tells it, which is not in the conversation.
+	pub fn note(&self, text: String) {
+		self.order(Event::Note(text));
+	}
+
 	/// With the texts of the options that were chosen, or something else. With nothing, the
 	/// question is left without an answer and the agent goes on by itself.
 	pub fn answer(&self, question: QuestionId, answers: Vec<String>) {
@@ -110,6 +115,7 @@ impl Drop for Session {
 #[derive(Debug)]
 enum Event {
 	Say(Message),
+	Note(String),
 	Answer(QuestionId, Vec<String>),
 	Stop,
 	Model(Arc<str>),
@@ -312,6 +318,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	fn take(&mut self, event: Event) {
 		match event {
 			Event::Say(message) => self.say(message),
+			Event::Note(text) => self.send(Message {
+				text,
+				attachments: Vec::new(),
+				is_note: true,
+			}),
 			Event::Answer(question, answers) => self.answer(question, answers),
 			Event::Stop => self.stop(),
 			Event::Model(model) => {
@@ -410,6 +421,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			&& let Some(meta) = claude_meta(self.start.boxed, self.start.judge.is_some())
 		{
 			params["_meta"] = meta.into();
+		}
+		if let Some(text) = &self.start.instructions {
+			params["systemPrompt"] = json!({
+				"mode": "append",
+				"content": [{ "type": "text", "text": text }],
+			});
 		}
 		params
 	}

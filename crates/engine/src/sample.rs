@@ -3,6 +3,7 @@
 pub mod agents;
 mod audit;
 mod board;
+mod bots;
 mod browse;
 mod english;
 mod harness;
@@ -22,6 +23,7 @@ mod welcome;
 
 pub use audit::{audit, facts};
 pub use board::empty_board;
+pub use bots::{BotScene, bot_scene, lines};
 pub use browse::DrawnCode;
 pub use english::in_english;
 pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
@@ -67,6 +69,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		bots: bots::kept(now),
 		computer: Arc::new(computer(now)),
 		summaries: [Period::Week, Period::Month, Period::All]
 			.map(|period| ((RECETARIO, period), Arc::new(summary_of(period))))

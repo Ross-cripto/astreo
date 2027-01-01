@@ -386,7 +386,8 @@ impl Element for Img {
                                             .into(),
                                         )
                                     }
-                                    _ => Length::Definite(image_size.height.into()),
+                                    // The layout knows the width, and from it the height.
+                                    _ => Length::Auto,
                                 };
                             }
 

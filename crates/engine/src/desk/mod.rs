@@ -6,6 +6,7 @@
 //! ever runs without its wall, which is only one and stays up until the task or Astreo is closed.
 
 mod bring;
+mod facts;
 mod guard;
 mod shell;
 mod terminals;
@@ -23,6 +24,7 @@ use std::{
 };
 
 use bring::{Brought, Folders, Job, bring, raise};
+use facts::HandedIn;
 use guard::{Guard, Scene};
 use serde::{Deserialize, Serialize};
 use terminals::Held;
@@ -34,6 +36,7 @@ use crate::{
 		AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now, Session,
 		Spent, Start, Trouble,
 	},
+	audit::What,
 	board::places,
 	engine::State,
 	sandbox::{Enclosure, WallError},
@@ -166,6 +169,7 @@ pub(crate) struct Place {
 	terminals: Vec<Held>,
 	watch: Watch,
 	guard: Guard,
+	handed: HandedIn,
 	desk: Arc<Desk>,
 	pub(crate) kept: Kept,
 	/// What of it is in the database.
@@ -244,6 +248,7 @@ impl State {
 				terminals: Vec::new(),
 				watch: Watch::Off,
 				guard: Guard::default(),
+				handed: HandedIn::default(),
 				desk: Arc::new(desk),
 				saved: kept.clone(),
 				kept,
@@ -308,11 +313,12 @@ impl State {
 
 	/// Gives what the person says to the agent, which adds it to the conversation. False if it is not
 	/// at work.
-	pub(crate) fn say_at_work(&self, task: TaskId, text: &str) -> bool {
+	pub(crate) fn say_at_work(&mut self, task: TaskId, text: &str) -> bool {
 		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
 			return false;
 		};
 		session.say(text.to_owned(), Vec::new());
+		self.expect_hand_ins(task);
 		true
 	}
 
@@ -343,11 +349,17 @@ impl State {
 	}
 
 	/// Gives an answer to the agent, which writes it in the conversation. False if it is not at work.
-	pub(crate) fn answer_at_work(&self, task: TaskId, question: QuestionId, text: &str) -> bool {
+	pub(crate) fn answer_at_work(
+		&mut self,
+		task: TaskId,
+		question: QuestionId,
+		text: &str,
+	) -> bool {
 		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
 			return false;
 		};
 		session.answer(question, vec![text.to_owned()]);
+		self.expect_hand_ins(task);
 		true
 	}
 
@@ -363,6 +375,7 @@ impl State {
 	}
 
 	pub(crate) fn stop_agent(&mut self, task: TaskId) {
+		self.expect_nothing(task);
 		match self.places.of.get(&task).map(|place| &place.stage) {
 			Some(Stage::On(session)) => session.stop(),
 			Some(Stage::Starting | Stage::Waiting) => {
@@ -500,6 +513,7 @@ impl State {
 		// From here on it wants a place, and the first that wanted one has it.
 		let doing = String::new();
 		self.set_state(task, TaskState::Working { doing });
+		self.expect_hand_ins(task);
 		let fits = self.running().contains(&task);
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
@@ -697,7 +711,12 @@ impl State {
 		let back = self.back();
 		let project = self.data.world.task(task).map(|task| task.project);
 		let harness = project.and_then(|project| self.harness(project).ok());
+		let plan = self.plan(task);
 		let at = self.copy_at(task);
+		let instructions = at.as_ref().map(|at| {
+			let private = Folders::new(at.data.clone(), task).private;
+			self.instructions(task, &private)
+		});
 		let conversation = self
 			.data
 			.conversations
@@ -718,13 +737,21 @@ impl State {
 		let private = Folders::new(at.data.clone(), task).private;
 		let mut scene = Scene::new(project, &at.copy, &private);
 		scene.place.writable.push(wall.temporary().to_owned());
-		place.guard.change(|rules| rules.harness = harness);
+		place
+			.guard
+			.change(|rules| (rules.harness, rules.plan) = (harness, plan));
 		let adds = move || {
 			let repository = Repository::open(&at.project, &at.data.join("copies"))?;
 			let files = repository.additions(&at.copy)?;
 			Ok(files.into_iter().map(|(_, text)| text).collect())
 		};
-		let judge = place.guard.judge(scene, adds, |_| {});
+		let told = back.clone();
+		let judge = place.guard.judge(scene, adds, move |hit| {
+			let now = SystemTime::now();
+			told.apply(move |state| {
+				state.add_fact(task, now, What::Limit { hit, allowed: None });
+			});
+		});
 		let folder = place
 			.kept
 			.copy
@@ -750,6 +777,7 @@ impl State {
 				folder: folder.clone(),
 				boxed: true,
 				judge: Some(judge),
+				instructions,
 				mode: place.kept.mode,
 				model: (place.kept.model.clone())
 					.or_else(|| writes.as_ref()?.model.as_deref().map(Into::into)),
@@ -803,10 +831,13 @@ impl State {
 			desk.models = live.models;
 			desk.unsent = live.unsent;
 		});
+		let goes_on = self.read_hand_ins(task);
 		if self.set_ready(task) || is_new {
 			self.tell_conversation(task);
 		}
-		self.follow_agent(task);
+		if !goes_on {
+			self.follow_agent(task);
+		}
 		self.note_spent(task, live.spent);
 	}
 
@@ -890,12 +921,16 @@ impl State {
 		match told {
 			_ if matches!(place.watch, Watch::Off) => {}
 			Ok(changes) => {
+				self.note_edits(task, &changes);
 				self.set_changes(task, changes);
+				let goes_on = self.read_hand_ins(task);
 				if self.set_ready(task) {
 					self.tell_conversation(task);
 				}
 				self.look_for_unsent(task);
-				if let Some(Stage::On(_)) = self.places.of.get(&task).map(|place| &place.stage) {
+				if !goes_on
+					&& let Some(Stage::On(_)) = self.places.of.get(&task).map(|place| &place.stage)
+				{
 					self.follow_agent(task);
 				}
 			}
@@ -963,6 +998,11 @@ impl State {
 				_ => Need::Answer,
 			}),
 			Now::Idle { trouble: Some(_) } | Now::Gone { trouble: Some(_) } => TaskState::Paused,
+			Now::Idle { trouble: None } | Now::Gone { trouble: None }
+				if desk.unsent == 0 && self.plan_waits(task) =>
+			{
+				TaskState::Waiting(Need::Plan)
+			}
 			Now::Idle { trouble: None } | Now::Gone { trouble: None } if desk.unsent == 0 => {
 				// With a pull request, what is left to do is there.
 				pull.filter(|_| !asks)

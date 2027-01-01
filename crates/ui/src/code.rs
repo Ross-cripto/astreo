@@ -107,6 +107,7 @@ pub struct CodeLine {
 	found: Arc<[(Range<usize>, bool)]>,
 	change: LineChange,
 	lit: bool,
+	fails: bool,
 	height: f32,
 	slid: Pixels,
 }
@@ -166,6 +167,7 @@ pub fn code_line(
 		found: Arc::default(),
 		change: LineChange::default(),
 		lit: false,
+		fails: false,
 		height: 21.,
 		slid: px(0.),
 	}
@@ -187,6 +189,12 @@ impl CodeLine {
 	/// A note talks about this line.
 	pub fn lit(mut self, lit: bool) -> Self {
 		self.lit = lit;
+		self
+	}
+
+	/// Something goes wrong in this line.
+	pub fn fails(mut self, fails: bool) -> Self {
+		self.fails = fails;
 		self
 	}
 
@@ -239,6 +247,8 @@ impl RenderOnce for CodeLine {
 		};
 		let (ground, gutter, number) = if self.lit {
 			(theme.lit, clear, theme.accent_ink)
+		} else if self.fails {
+			(theme.bad_soft, clear, number)
 		} else {
 			(ground, gutter, number)
 		};

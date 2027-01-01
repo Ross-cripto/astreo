@@ -9,6 +9,7 @@ pub mod agents;
 pub mod app;
 pub mod backgrounds;
 pub mod board;
+pub mod bots;
 pub mod browser;
 pub mod code;
 pub mod common;

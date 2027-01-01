@@ -17,7 +17,7 @@ use crate::{
     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
     MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Glass, MovingSheen, Sheen, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
+    PromptButton, PromptLevel, Film, Glass, MovingSheen, Sheen, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
     RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
     SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
     SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
@@ -1585,6 +1585,8 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// How long films have been moving, and when that was last counted.
+    film_time: (Duration, Instant),
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -2529,6 +2531,8 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        // Films go on from where they stopped.
+                        window.film_time.1 = cx.background_executor().now();
                         if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                             SystemWindowTabController::sync_tab_group(cx, tabs);
                         }
@@ -2790,6 +2794,7 @@ impl Window {
             hovered,
             needs_present,
             scene_animation_interval,
+            film_time: (Duration::ZERO, cx.background_executor().now()),
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -3463,8 +3468,13 @@ impl Window {
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
-        self.rendered_frame.scene.advance_animations(elapsed);
+        let now = cx.background_executor().now();
+        let (film_time, counted) = self.film_time;
+        let passed = now.saturating_duration_since(counted);
+        let film_time = film_time + if self.active.get() { passed } else { Duration::ZERO };
+        self.film_time = (film_time, now);
+        let elapsed = now - cx.synced_animation_epoch;
+        self.rendered_frame.scene.advance_animations(elapsed, film_time);
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -4364,7 +4374,7 @@ impl Window {
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.scene_animation_interval
-            .set(self.rendered_frame.scene.animation_frame_interval());
+            .set(self.rendered_frame.scene.animation_frame_interval(self.active.get()));
         self.next_frame.clear();
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
@@ -5460,6 +5470,8 @@ impl Window {
                 continue;
             }
             let blur_radius = shadow.blur_radius.scale(scale_factor);
+            let shape_corner_radii =
+                corner_radii.map(|radius| spread_radius(*radius, shadow.spread_radius));
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
@@ -5469,7 +5481,7 @@ impl Window {
                 corner_radii: Corners::default(),
                 color: shadow.color.opacity(opacity),
                 shape_bounds,
-                shape_corner_radii: corner_radii.scale(scale_factor),
+                shape_corner_radii: shape_corner_radii.scale(scale_factor),
                 inset: false.into(),
                 pad: 0,
             });
@@ -5905,7 +5917,7 @@ impl Window {
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
-                pad: 0,
+                animation: SpriteAnimationId::NONE,
                 grayscale: false.into(),
                 bounds,
                 corner_radii: Default::default(),
@@ -6084,7 +6096,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
-            pad: 0,
+            animation: SpriteAnimationId::NONE,
             grayscale: grayscale.into(),
             bounds: visible_bounds_snapped,
             content_mask,
@@ -6092,6 +6104,32 @@ impl Window {
             tile: sub_tile,
             opacity,
         });
+        Ok(())
+    }
+
+    /// Paints a picture that the window moves from one frame to the next.
+    pub fn paint_film(&mut self, bounds: Bounds<Pixels>, film: &Film) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        let mut tiles = Vec::with_capacity(film.steps.len());
+        for frame_index in film.steps.iter() {
+            tiles.push(self.image_tile(&film.image, *frame_index)?);
+        }
+        let Some(tile) = tiles.first().copied().filter(|_| !film.period.is_zero()) else {
+            return Ok(());
+        };
+        let sprite = PolychromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::NONE,
+            grayscale: false.into(),
+            bounds: self.snap_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            corner_radii: Corners::default(),
+            tile,
+            opacity: self.element_opacity(),
+        };
+        let film = SpriteAnimation::film(tiles.into(), film.period);
+        self.next_frame.scene.insert_film(sprite, film);
         Ok(())
     }
 
@@ -6114,7 +6152,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
-            pad: 0,
+            animation: SpriteAnimationId::NONE,
             grayscale: false.into(),
             bounds: bounds.scale(self.scale_factor()),
             content_mask,
@@ -12649,4 +12687,15 @@ mod inspector_tests {
         })
         .expect("closed inspector has no bookkeeping and no style overrides");
     }
+}
+
+/// The corner of a shadow that is `spread` bigger than its box, as CSS draws it: round around a
+/// round box, and still square around a square one.
+fn spread_radius(radius: Pixels, spread: Pixels) -> Pixels {
+    let bigger = (radius + spread).max(Pixels::ZERO);
+    if radius >= spread {
+        return bigger;
+    }
+    let share = f32::from(radius) / f32::from(spread);
+    radius + spread * (1. - (1. - share).powi(3))
 }

@@ -21,7 +21,7 @@ use crate::{
 	keys, motion, place,
 	screens::{
 		self,
-		bots::sidebar::BotsSidebar,
+		bots::{chat::BotScreen, sidebar::BotsSidebar},
 		home::HomeScreen,
 		project::{code::CodeScreen, harness::HarnessScreen, tasks::ProjectTasksScreen},
 		settings::SettingsView,
@@ -172,6 +172,10 @@ impl Workspace {
 		// Where a screen has one place to write, the person can write at once.
 		let writes = match screen {
 			Screen::Task(id) => self.task(id).map(|task| task.focus_handle(cx)),
+			Screen::Bot(_) => {
+				let bot = self.screen::<BotScreen>(screen);
+				bot.map(|bot| bot.focus_handle(cx))
+			}
 			Screen::Home if !world.projects.is_empty() => self
 				.screen::<HomeScreen>(screen)
 				.map(|home| home.focus_handle(cx)),

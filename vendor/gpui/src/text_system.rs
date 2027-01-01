@@ -915,7 +915,7 @@ impl WindowTextSystem {
                 if let Some(font_run) = font_runs.last_mut()
                     && font_id == font_run.font_id
                     && letter_spacing == font_run.letter_spacing
-                    && !decoration_changed
+                    && (!decoration_changed || can_kern(&line_text, run_start - line_start))
                 {
                     font_run.len += run_len_within_line;
                 } else {
@@ -1014,7 +1014,7 @@ impl WindowTextSystem {
         Text: AsRef<str>,
         SharedString: From<Text>,
     {
-        let font_runs = self.font_runs(runs, font_size);
+        let font_runs = self.font_runs(text.as_ref(), runs, font_size);
         let layout = self
             .line_layout_cache
             .layout_line(text, font_size, &font_runs, force_width);
@@ -1022,7 +1022,8 @@ impl WindowTextSystem {
         layout
     }
 
-    fn font_runs(&self, runs: &[TextRun], font_size: Pixels) -> Vec<FontRun> {
+    fn font_runs(&self, text: &str, runs: &[TextRun], font_size: Pixels) -> Vec<FontRun> {
+        let mut start = 0;
         let mut last_run = None::<&TextRun>;
         let mut font_runs = self.font_runs_buffer.take();
         font_runs.clear();
@@ -1046,7 +1047,7 @@ impl WindowTextSystem {
             if let Some(font_run) = font_runs.last_mut()
                 && font_id == font_run.font_id
                 && letter_spacing == font_run.letter_spacing
-                && !decoration_changed
+                && (!decoration_changed || can_kern(text, start))
             {
                 font_run.len += run.len;
             } else {
@@ -1056,6 +1057,7 @@ impl WindowTextSystem {
                     letter_spacing,
                 });
             }
+            start += run.len;
         }
 
         font_runs
@@ -1082,6 +1084,19 @@ impl WindowTextSystem {
     /// Returns the shaped layout width of an `em`.
     pub fn em_layout_width(&self, font_id: FontId, font_size: Pixels) -> Pixels {
         self.layout_width(font_id, font_size, 'm')
+    }
+}
+
+/// Whether the letters at both sides of `at` can be set together although their colours differ, as
+/// browsers do. A ligature would have one colour for both, but it is always of letters or of
+/// signs, and never of one of each.
+fn can_kern(text: &str, at: usize) -> bool {
+    let Some((before, after)) = text.split_at_checked(at) else {
+        return false;
+    };
+    match (before.chars().next_back(), after.chars().next()) {
+        (Some(before), Some(after)) => before.is_alphanumeric() != after.is_alphanumeric(),
+        _ => false,
     }
 }
 

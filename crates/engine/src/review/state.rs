@@ -3,7 +3,7 @@ use std::{sync::Arc, time::SystemTime};
 use super::{Note, Review, ReviewCommand, Sent, Standing, message, records};
 use crate::{
 	Changes, Entry, Need, NoteId, Row, StoreError, TaskId, TaskState, Ticks, Update,
-	audit::{Audit, Doubt, Facts, What},
+	audit::{Audit, Doubt, Fact, Facts, What},
 	engine::State,
 	limits::Hit,
 	plan::{Plan, PlanState},
@@ -69,20 +69,23 @@ impl State {
 
 	/// Something happened in a task, and its audit counts it.
 	pub(crate) fn add_fact(&mut self, task: TaskId, at: SystemTime, what: What) {
+		self.add_facts(task, vec![(at, what)]);
+	}
+
+	pub(crate) fn add_facts(&mut self, task: TaskId, new: Vec<(SystemTime, What)>) {
+		if new.is_empty() {
+			return;
+		}
 		self.load_review(task);
 		let facts = &mut self.data.reviews.entry(task).or_default().facts;
-		let before = facts.log.clone();
-		facts.add(at, what);
-		let (new, kept) = facts.log.split_last().expect("it was just added");
-		let (new, old) = (
-			new.clone(),
-			before
-				.into_iter()
-				.filter(|fact| !kept.contains(fact))
-				.collect::<Vec<_>>(),
-		);
+		let count = new.len();
+		let old: Vec<Fact> = new
+			.into_iter()
+			.flat_map(|(at, what)| facts.add(at, what))
+			.collect();
+		let new = facts.log[facts.log.len().saturating_sub(count)..].to_vec();
 		self.save_review(task, |store| {
-			records::save_fact(store.db(), task, &old, &new)
+			records::save_facts(store.db(), task, &old, &new)
 		});
 		self.tell_review(task);
 	}
@@ -108,7 +111,7 @@ impl State {
 	/// The plan an agent handed in, already read with [`Plan::read`] after the one in [`State::plan`].
 	pub(crate) fn set_plan(&mut self, task: TaskId, plan: Plan) {
 		self.load_review(task);
-		if plan.state == PlanState::Waiting {
+		if plan.state == PlanState::Waiting && !self.is_at_work(task) {
 			self.change_task(task, |task| {
 				if task.state != TaskState::Waiting(Need::Plan) {
 					task.state = TaskState::Waiting(Need::Plan);
@@ -439,6 +442,7 @@ impl State {
 	fn keep_plan(&mut self, task: TaskId, plan: Plan) {
 		let plan = Arc::new(plan);
 		self.data.reviews.entry(task).or_default().plan = Some(plan.clone());
+		self.follow_plan(task, &plan);
 		self.save_review(task, |store| records::save_plan(store.db(), task, &plan));
 		self.tell_review(task);
 	}

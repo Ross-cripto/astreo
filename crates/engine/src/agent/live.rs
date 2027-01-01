@@ -151,6 +151,8 @@ pub struct Start {
 	/// With it, whatever the mode, nothing is done before it says so. Codex only asks it for what it
 	/// would ask the person.
 	pub judge: Option<Judge>,
+	/// What it is told once, besides what its maker tells it.
+	pub instructions: Option<String>,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,
 	/// How much it thinks, if it is not for the agent to say.

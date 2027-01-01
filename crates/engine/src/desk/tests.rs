@@ -24,6 +24,7 @@ use crate::{
 	QuestionId, Review, ReviewCommand, Row, Sent, Settings, Start, TaskId, TaskState, TasksAtOnce,
 	Update, World,
 	agent::{Mode, Now, Trouble},
+	audit::Audit,
 	board::BoardCommand,
 	engine::{Message, State},
 	project::{Period, Summary},
@@ -57,6 +58,12 @@ while IFS= read -r line; do
 			case "$answer" in *'"optionId":"yes"'*) said=ran ;; *) said=refused ;; esac
 			update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"'$said'"}}'
 			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'audit.json does not tell'*)
+			printf '{"asked":"print","changed":[{"what":"Print","file":"made.txt"}]}' > "$PRIVATE/audit.json"
+			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'PLAN'*)
+			cp "$ACCOUNT/plan" "$PRIVATE/plan.json"
+			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*)
 			printf 'done\n' >> made.txt
 			if printf 'x' > "$OUTSIDE" 2>/dev/null; then said=escaped; else said=closed; fi
@@ -75,6 +82,7 @@ fn raise_fake(job: &Job) -> Result<Enclosure, Halt> {
 	wall.readable.push(data.join("bin"));
 	wall.environment.extend([
 		("ACCOUNT".into(), account.into()),
+		("PRIVATE".into(), job.folders.private.clone().into()),
 		("OUTSIDE".into(), data.join(OUTSIDE).into()),
 	]);
 	Enclosure::raise(wall).map_err(Halt::Wall)
@@ -370,6 +378,86 @@ fn the_limits_of_the_project_hold_before_the_agent_acts() {
 	};
 	assert!(runs("git status"));
 	assert!(!runs("git push origin main"));
+}
+
+#[test]
+fn a_plan_waits_for_a_yes_and_holds_until_then() {
+	let mut trial = Trial::new(raise_fake);
+	let account = trial.data().join("account");
+	fs::create_dir_all(&account).unwrap();
+	let files = (1..=12).map(|number| format!("src/{number}.ts"));
+	let plan = serde_json::json!({
+		"parts": [{ "what": "Print the recipes" }],
+		"files": files.collect::<Vec<_>>(),
+	});
+	fs::write(account.join("plan"), plan.to_string()).unwrap();
+	trial.say("PLAN");
+	trial.until_state(&TaskState::Waiting(Need::Plan));
+	let task = trial.task();
+	trial.until("the plan", |seen| {
+		seen.reviews
+			.get(&task)
+			.is_some_and(|review| review.plan.is_some())
+	});
+	let version = trial.seen.reviews[&task].plan.as_ref().unwrap().version;
+
+	trial.say("RUN touch src/1.ts");
+	trial.until("the no", |seen| says(seen, task, "refused"));
+	trial.until_state(&TaskState::Waiting(Need::Plan));
+
+	trial.send(Command::Review(
+		task,
+		ReviewCommand::ApprovePlan { version },
+	));
+	trial.until_state(&REVIEW);
+	trial.say("RUN touch made.txt");
+	trial.until("the yes", |seen| says(seen, task, "ran"));
+}
+
+#[test]
+fn the_audit_has_what_was_stopped_and_what_the_agent_tells() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("RUN git push --force");
+	let task = trial.task();
+	trial.until("what was stopped", |seen| {
+		audit(seen, task).is_some_and(|audit| !audit.limits.is_empty())
+	});
+	assert_eq!(audit(&trial.seen, task).unwrap().changed.added, 0);
+
+	// It changes a file and does not say it, so it is asked to, once and out of the conversation.
+	trial.say("imprime las recetas");
+	trial.until("what it changed", |seen| {
+		audit(seen, task).is_some_and(|audit| {
+			audit
+				.changed
+				.notes
+				.iter()
+				.any(|changed| changed.note.what == "Print")
+		})
+	});
+	trial.until_state(&REVIEW);
+	assert_eq!(
+		trial.said(),
+		[
+			"> RUN git push --force",
+			"refused",
+			"> imprime las recetas",
+			"closed"
+		]
+	);
+	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
+	assert_eq!(asked.matches("does not tell what you changed").count(), 1);
+	assert!(asked.contains(r#""mode":"append""#));
+}
+
+fn says(seen: &Seen, task: TaskId, what: &str) -> bool {
+	let entries = seen.conversations.get(&task).map(|it| &*it.entries);
+	let mut entries = entries.unwrap_or_default().iter();
+	entries.any(|entry| matches!(&**entry, Entry::Agent { text } if text == what))
+}
+
+fn audit(seen: &Seen, task: TaskId) -> Option<&Audit> {
+	seen.reviews.get(&task)?.audit.as_deref()
 }
 
 #[test]

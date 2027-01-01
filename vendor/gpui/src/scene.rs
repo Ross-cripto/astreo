@@ -6,12 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
-    NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
-    bounds_tree::BoundsTree,
+    NativeViewId, Path, PathTiles, Pixels, Point, Radians, RenderImage, ScaledPixels, Size,
+    TimedTransformation, bounds_tree::BoundsTree,
 };
 use smallvec::SmallVec;
 use std::{
-    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
+    collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, sync::Arc,
+    time::Duration,
 };
 
 #[expect(missing_docs)]
@@ -106,18 +107,32 @@ impl Scene {
         }
     }
 
+    /// Inserts a sprite that [`Self::advance_animations`] takes from one frame
+    /// of a [`Film`] to the next.
+    pub(crate) fn insert_film(&mut self, mut sprite: PolychromeSprite, film: SpriteAnimation) {
+        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
+        if self.try_insert_primitive(sprite.into()) {
+            self.animations.push(film);
+        }
+    }
+
     /// How long the window may wait between presents of this scene while only
     /// its animations need a frame: `None` when nothing in it animates, and
-    /// zero when an animation wants every frame.
-    pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
+    /// zero when an animation wants every frame. Films only move in the window
+    /// that is `active`.
+    pub(crate) fn animation_frame_interval(&self, active: bool) -> Option<Duration> {
         self.animations
             .iter()
+            .filter(|animation| active || !matches!(animation.motion, SpriteMotion::Film { .. }))
             .map(|animation| {
-                match animation.motion {
+                match &animation.motion {
                     SpriteMotion::Pose { transformation, .. } => {
                         transformation.min_frame_interval()
                     }
                     SpriteMotion::Sheen(sheen) => sheen.min_frame_interval,
+                    SpriteMotion::Film { tiles, period } => {
+                        Some(*period / tiles.len().max(1) as u32)
+                    }
                 }
                 .unwrap_or_default()
             })
@@ -125,14 +140,23 @@ impl Scene {
     }
 
     /// Moves every animated sprite to its pose at `elapsed` time on the app's
-    /// synced animation clock, without the scene being rebuilt.
-    pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
+    /// synced animation clock, without the scene being rebuilt. Films have a
+    /// clock of their own, which stops while the window is not active.
+    pub(crate) fn advance_animations(&mut self, elapsed: Duration, film_elapsed: Duration) {
         for animation in &self.animations {
+            if let SpriteMotion::Film { tiles, period } = &animation.motion {
+                if let Some(sprite) = self.polychrome_sprites.get_mut(animation.sprite_index) {
+                    let share = film_elapsed.as_secs_f64() / period.as_secs_f64();
+                    let step = (share.fract() * tiles.len() as f64) as usize;
+                    sprite.tile = tiles.get(step).copied().unwrap_or(sprite.tile);
+                }
+                continue;
+            }
             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                 continue;
             };
-            match animation.motion {
-                SpriteMotion::Pose {
+            match &animation.motion {
+                &SpriteMotion::Pose {
                     transformation,
                     center,
                     scale_factor,
@@ -143,6 +167,7 @@ impl Scene {
                     sprite.color = base_color.opacity(pose.alpha_factor());
                 }
                 SpriteMotion::Sheen(sheen) => sprite.sheen.offset = sheen.offset_at(elapsed),
+                SpriteMotion::Film { .. } => {}
             }
         }
     }
@@ -319,7 +344,11 @@ impl Scene {
                         && let Some(animation) =
                             prev_scene.animations.get(sprite.animation.0 as usize)
                     {
-                        self.insert_animated_sprite(*sprite, *animation);
+                        self.insert_animated_sprite(*sprite, animation.clone());
+                    } else if let Primitive::PolychromeSprite(sprite) = primitive
+                        && let Some(film) = prev_scene.animations.get(sprite.animation.0 as usize)
+                    {
+                        self.insert_film(*sprite, film.clone());
                     } else {
                         self.insert_primitive(primitive.clone());
                     }
@@ -357,6 +386,11 @@ impl Scene {
             for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
                 if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
                     animation.sprite_index = index;
+                }
+            }
+            for (index, sprite) in self.polychrome_sprites.iter().enumerate() {
+                if let Some(film) = self.animations.get_mut(sprite.animation.0 as usize) {
+                    film.sprite_index = index;
                 }
             }
         }
@@ -1170,13 +1204,13 @@ impl Default for SpriteAnimationId {
 
 /// A motion the window applies to a sprite right before every present, so the
 /// scene can be presented again without being redrawn.
-#[derive(Copy, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct SpriteAnimation {
     motion: SpriteMotion,
     sprite_index: usize,
 }
 
-#[derive(Copy, Clone, Debug)]
+#[derive(Clone, Debug)]
 enum SpriteMotion {
     Pose {
         transformation: TimedTransformation,
@@ -1185,6 +1219,10 @@ enum SpriteMotion {
         base_color: Hsla,
     },
     Sheen(MovingSheen),
+    Film {
+        tiles: Arc<[AtlasTile]>,
+        period: Duration,
+    },
 }
 
 impl SpriteAnimation {
@@ -1207,6 +1245,13 @@ impl SpriteAnimation {
     pub(crate) fn sheen(sheen: MovingSheen) -> Self {
         Self {
             motion: SpriteMotion::Sheen(sheen),
+            sprite_index: usize::MAX,
+        }
+    }
+
+    pub(crate) fn film(tiles: Arc<[AtlasTile]>, period: Duration) -> Self {
+        Self {
+            motion: SpriteMotion::Film { tiles, period },
             sprite_index: usize::MAX,
         }
     }
@@ -1311,6 +1356,19 @@ impl From<Sheen> for MovingSheen {
     }
 }
 
+/// A picture that moves: its frames, one after another, and again. The window
+/// goes from one to the next before each present, so no view is rendered again.
+/// It stays still while the window is not the active one.
+#[derive(Clone)]
+pub struct Film {
+    /// Where the frames are, all of the same size.
+    pub image: Arc<RenderImage>,
+    /// The frame that shows at each step. All the steps last the same.
+    pub steps: Arc<[usize]>,
+    /// How long all the steps take.
+    pub period: Duration,
+}
+
 #[derive(Copy, Clone, Debug)]
 #[repr(C)]
 #[expect(missing_docs)]
@@ -1336,7 +1394,7 @@ impl From<SubpixelSprite> for Primitive {
 #[expect(missing_docs)]
 pub struct PolychromeSprite {
     pub order: DrawOrder,
-    pub pad: u32,
+    pub animation: SpriteAnimationId,
     pub tile: AtlasTile,
     pub grayscale: PaddedBool32,
     pub opacity: f32,
