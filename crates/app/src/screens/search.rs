@@ -23,7 +23,8 @@ use crate::{
 	AppState, Changed, ProjectPage, Screen, SettingsPage,
 	find::{self, Finder, Hit, Label, Place, Question, Shelf, bytes_of},
 	look,
-	reach::{Thing, key_of_bot, key_of_project, key_of_task},
+	reach::{Setting, Thing, key_of_bot, key_of_project, key_of_task},
+	screens::settings::listed,
 	state::{Layer, Side},
 	text::search as text,
 };
@@ -126,7 +127,7 @@ impl Search {
 		});
 		let subscriptions = [
 			cx.subscribe_in(&state, window, |this, _, event, window, cx| match event {
-				Changed::World | Changed::Settings | Changed::Reach => {
+				Changed::World | Changed::Settings | Changed::Computer | Changed::Reach => {
 					this.known = None;
 					this.ask(window, cx);
 				}
@@ -176,16 +177,7 @@ impl Search {
 		let known = self.known.clone();
 		let (world, closed) = (state.world.clone(), state.reach.closed.clone());
 		let orders = self.orders.clone();
-		let settings: Vec<_> = PAGES
-			.iter()
-			.map(|page| {
-				(
-					*page,
-					text::setting(*page, cx),
-					text::setting_words(*page, cx),
-				)
-			})
-			.collect();
+		let settings = settings(&self.state, cx);
 		let group_of = move |kind: Kind| if is_empty { 0 } else { kind as usize };
 		let files: Vec<_> = state
 			.world
@@ -413,7 +405,7 @@ impl Search {
 				state.used(thing.key());
 			}
 			let layer = match thing {
-				Thing::Setting(page) => Some(Layer::Settings(*page)),
+				Thing::Setting(setting) => Some(Layer::Settings(setting.page)),
 				_ => None,
 			};
 			state.show_layer(layer, cx);
@@ -497,7 +489,7 @@ impl Known {
 		world: &World,
 		closed: &[Arc<Task>],
 		orders: &[Arc<Order>],
-		settings: &[(SettingsPage, &str, &str)],
+		settings: &[(Arc<Setting>, String)],
 		in_sight: Option<ProjectId>,
 	) -> Self {
 		let mut projects = Shelf::default();
@@ -547,14 +539,14 @@ impl Known {
 			bots.add(label, Thing::Bot(bot.clone()));
 		}
 		let mut pages = Shelf::default();
-		for (page, name, more) in settings {
-			let thing = Thing::Setting(*page);
+		for (rank, (setting, more)) in settings.iter().enumerate() {
+			let thing = Thing::Setting(setting.clone());
 			let key = thing.key();
 			let label = Label {
-				name,
+				name: &setting.name,
 				more,
 				key: &key,
-				rank: 0,
+				rank: rank as u32,
 			};
 			pages.add(label, thing);
 		}
@@ -579,20 +571,42 @@ impl Known {
 	}
 }
 
-const PAGES: [SettingsPage; 12] = [
-	SettingsPage::General,
-	SettingsPage::Look,
-	SettingsPage::Notices,
-	SettingsPage::Keys,
-	SettingsPage::Usage,
-	SettingsPage::Harness,
-	SettingsPage::Permissions,
-	SettingsPage::Limits,
-	SettingsPage::Memory,
-	SettingsPage::Secrets,
-	SettingsPage::Computer,
-	SettingsPage::Devices,
-];
+/// The settings, each with what else it is looked for by.
+fn settings(state: &Entity<AppState>, cx: &App) -> Vec<(Arc<Setting>, String)> {
+	let mut all = Vec::new();
+	let mut parts = Vec::new();
+	for listed in listed(state, cx) {
+		let (page, icon) = (listed.page, listed.icon);
+		let mut more = text::setting_words(page, cx).to_owned();
+		if page == SettingsPage::Keys {
+			// These are called like the actions, which are what the person wants most of the time.
+			for name in &listed.settings {
+				more.push(' ');
+				more.push_str(name);
+			}
+		} else {
+			parts.extend(listed.settings.into_iter().map(|name| {
+				let inside = Some(listed.name.clone());
+				let setting = Setting {
+					page,
+					icon,
+					name,
+					inside,
+				};
+				(Arc::new(setting), listed.name.to_string())
+			}));
+		}
+		let setting = Setting {
+			page,
+			icon,
+			name: listed.name,
+			inside: None,
+		};
+		all.push((Arc::new(setting), more));
+	}
+	all.append(&mut parts);
+	all
+}
 
 /// What shows of something that was found.
 struct Shown {
@@ -644,10 +658,10 @@ impl Shown {
 				detail: bot.purpose.clone(),
 				end: String::new(),
 			},
-			Thing::Setting(page) => Self {
-				start: plain(IconName::Settings),
-				name: text::setting(*page, cx).to_owned(),
-				detail: String::new(),
+			Thing::Setting(setting) => Self {
+				start: plain(setting.icon),
+				name: setting.name.to_string(),
+				detail: setting.inside.as_deref().unwrap_or_default().to_owned(),
 				end: String::new(),
 			},
 			Thing::Order(order) => Self {
@@ -732,19 +746,14 @@ impl Search {
 					.child(shown.start),
 			)
 			.child(marked(shown.name, marks))
-			.child(
-				detail
-					.text_size(px(12.))
-					.text_color(quiet)
-					.child(shown.detail),
-			)
+			.child(detail.small().text_color(quiet).child(shown.detail))
 			.child(
 				div()
 					.ml_auto()
 					.flex_none()
 					.flex()
 					.gap(px(8.))
-					.text_size(px(12.))
+					.small()
 					.text_color(quiet)
 					.children(end)
 					.when(is_chosen, |end| end.child("⏎")),
@@ -759,7 +768,7 @@ impl Search {
 				.pt(px(10.))
 				.px(px(16.))
 				.pb(px(5.))
-				.text_size(px(12.))
+				.small()
 				.weight(500.)
 				.text_color(theme.text_3)
 				.child(kind.name(cx))
@@ -793,7 +802,7 @@ impl Search {
 				.pt(px(14.))
 				.px(px(16.))
 				.pb(px(6.))
-				.text_size(px(12.))
+				.small()
 				.text_color(theme.text_2)
 				.child(
 					div()
@@ -891,7 +900,7 @@ impl Render for Search {
 			.child(
 				div()
 					.flex_none()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(text::escape(cx)),
 			);

@@ -1,7 +1,9 @@
 //! What to say when something did not work, and what the person can do about it.
 
-use astreo_engine::{Failure, PhotoFailure, ProjectFailure, StoreError, reach::CopyFailure};
-use gpui::App;
+use astreo_engine::{
+	ComputerFailure, Failure, PhotoFailure, ProjectFailure, StoreError, reach::CopyFailure,
+};
+use gpui::{App, SharedString};
 
 use super::{harness, texts};
 
@@ -30,6 +32,12 @@ texts! {
 	not_a_file = "A folder can't be brought" / "Una carpeta no se puede traer";
 	too_big = "That file is too big" / "Ese archivo es demasiado grande";
 	not_copied = "It could not be brought" / "No se ha podido traer";
+	not_signed_in(name: &str) = "Could not sign in to {name}" / "No se ha podido entrar en {name}";
+	not_signed_out(name: &str) = "Could not sign out of {name}" / "No se ha podido salir de {name}";
+	copies_kept[count] = "1 copy has work that is not saved" | "{count} copies have work that is not saved" / "1 copia tiene trabajo sin guardar" | "{count} copias tienen trabajo sin guardar";
+	copies_kept_do = "They were not deleted." / "No se han borrado.";
+	startup = "Could not change how Astreo starts" / "No se ha podido cambiar el arranque";
+
 	no_photo = "That photo is not there" / "Esa foto no está";
 	photo_unreadable = "Astreo can't read that photo" / "Astreo no puede leer esa foto";
 	not_a_picture = "Astreo can't open that as a picture" / "Astreo no puede abrir eso como imagen";
@@ -37,9 +45,21 @@ texts! {
 }
 
 /// What happened, in one line, and a second one with what to do or what the system said.
-pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
+pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 	match failure {
-		Failure::Store(error) => say_store(error, cx),
+		Failure::Store(error) => {
+			let (what, more) = say_store(error, cx);
+			(what.into(), more)
+		}
+		Failure::Computer(failure) => match failure {
+			ComputerFailure::SignIn(service) => (not_signed_in(service.name(), cx).into(), None),
+			ComputerFailure::SignOut(service) => (not_signed_out(service.name(), cx).into(), None),
+			ComputerFailure::CopiesKept { count } => (
+				copies_kept(*count, cx).into(),
+				Some(copies_kept_do(cx).into()),
+			),
+			ComputerFailure::Startup { detail } => (startup(cx).into(), Some(detail.clone())),
+		},
 		Failure::Project(failure) => {
 			let (what, path) = match failure {
 				ProjectFailure::NotFound { path } => (not_found(cx), Some(path)),
@@ -48,17 +68,19 @@ pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
 				ProjectFailure::EmptyName => (empty_name(cx), None),
 				ProjectFailure::Taken { path } => (taken(cx), Some(path)),
 			};
-			(what, path.map(|path| path.display().to_string()))
+			(what.into(), path.map(|path| path.display().to_string()))
 		}
 		Failure::Copy(failure) => match failure {
 			CopyFailure::NotFound { path } => {
-				(file_not_found(cx), Some(path.display().to_string()))
+				(file_not_found(cx).into(), Some(path.display().to_string()))
 			}
-			CopyFailure::NotAFile { path } => (not_a_file(cx), Some(path.display().to_string())),
-			CopyFailure::TooBig { path } => (too_big(cx), Some(path.display().to_string())),
-			CopyFailure::Failed { detail } => (not_copied(cx), Some(detail.clone())),
+			CopyFailure::NotAFile { path } => {
+				(not_a_file(cx).into(), Some(path.display().to_string()))
+			}
+			CopyFailure::TooBig { path } => (too_big(cx).into(), Some(path.display().to_string())),
+			CopyFailure::Failed { detail } => (not_copied(cx).into(), Some(detail.clone())),
 		},
-		Failure::Harness(failure) => (harness::failure(failure, cx), None),
+		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
 		Failure::Photo(failure) => {
 			let (what, path) = match failure {
 				PhotoFailure::NotFound { path } => (no_photo(cx), path),
@@ -66,7 +88,7 @@ pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
 				PhotoFailure::NotAPicture { path } => (not_a_picture(cx), path),
 				PhotoFailure::TooBig { path } => (photo_too_big(cx), path),
 			};
-			(what, Some(path.display().to_string()))
+			(what.into(), Some(path.display().to_string()))
 		}
 	}
 }

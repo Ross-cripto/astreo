@@ -2,13 +2,12 @@
 
 use astreo_ui::{ActiveTheme, IconName, dot, icon_button, pane};
 use gpui::{
-	Action, AnyElement, App, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
-	MouseButton, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Window, div,
-	prelude::*, px,
+	AnyElement, App, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
+	RenderOnce, StatefulInteractiveElement, Window, div, prelude::*, px,
 };
 use smallvec::SmallVec;
 
-use crate::{AppState, text};
+use crate::{AppState, actions::ToggleSidebar, keys, text};
 
 /// The height of the bars on top of the sidebar and of the main area.
 pub const BAR: f32 = 40.;
@@ -128,7 +127,7 @@ impl RenderOnce for TopBar {
 				.child(window_buttons(cx))
 				.child(
 					icon_button("show-sidebar", IconName::Sidebar, text::sidebar::show(cx))
-						.key(key_name("B"))
+						.key(keys::name(&ToggleSidebar, cx))
 						.on_click(move |_, _, cx| {
 							state.update(cx, |state, cx| state.toggle_sidebar(cx));
 						}),
@@ -173,51 +172,4 @@ pub fn blank_screen(state: &Entity<AppState>, cx: &App) -> Div {
 		.flex_col()
 		.child(top_bar(state))
 		.child(panes().child(pane(false, cx).flex_1()))
-}
-
-/// A key with the one each system uses for commands: «⌘N» or «Ctrl+N».
-pub fn key_name(key: &str) -> SharedString {
-	if cfg!(target_os = "macos") {
-		format!("⌘{key}").into()
-	} else {
-		format!("Ctrl+{key}").into()
-	}
-}
-
-/// The keys that do an action from where `place` is, as they are now.
-pub fn keys_of(
-	action: &dyn Action,
-	place: Option<&FocusHandle>,
-	window: &Window,
-) -> Option<String> {
-	let binding = match place {
-		Some(place) => window.highest_precedence_binding_for_action_in(action, place),
-		None => window.highest_precedence_binding_for_action(action),
-	}?;
-	let names = binding.keystrokes().iter().map(|stroke| {
-		let held = stroke.modifiers();
-		let mac = cfg!(target_os = "macos");
-		let mut name = String::new();
-		for (is_held, sign, word) in [
-			(held.control, "⌃", "Ctrl+"),
-			(held.alt, "⌥", "Alt+"),
-			(held.shift, "⇧", "Shift+"),
-			(held.platform, "⌘", "Super+"),
-		] {
-			if is_held {
-				name.push_str(if mac { sign } else { word });
-			}
-		}
-		name.push_str(&match stroke.key() {
-			"enter" => "⏎".to_owned(),
-			"up" => "↑".to_owned(),
-			"down" => "↓".to_owned(),
-			"left" => "←".to_owned(),
-			"right" => "→".to_owned(),
-			"escape" => "esc".to_owned(),
-			key => key.to_uppercase(),
-		});
-		name
-	});
-	Some(names.collect::<Vec<_>>().join(" "))
 }

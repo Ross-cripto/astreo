@@ -8,13 +8,13 @@ use gpui::{
 };
 
 use super::{
-	chip::{CHIP_HEIGHT, chip_width, prepaint_chip},
+	chip::{chip_height, chip_width, prepaint_chip},
 	content::{Content, Piece},
 	element::paint_row,
 	layout::{Form, Layout, RowIx},
 	shape::Shaper,
 };
-use crate::ActiveTheme;
+use crate::{ActiveTheme, text::text_scale};
 
 /// As wide as what it says, up to the room there is.
 pub struct MentionText {
@@ -24,7 +24,8 @@ pub struct MentionText {
 	layout: Rc<RefCell<Option<Layout>>>,
 }
 
-/// `size` and `line` are those of the letters and of each row, in pixels.
+/// `size` and `line` are those of the letters and of each row, in pixels, and grow with the size the
+/// person chose.
 pub fn mention_text(pieces: impl IntoIterator<Item = Piece>, size: f32, line: f32) -> MentionText {
 	MentionText {
 		content: Content::from_pieces(pieces),
@@ -35,11 +36,17 @@ pub fn mention_text(pieces: impl IntoIterator<Item = Piece>, size: f32, line: f3
 }
 
 impl MentionText {
+	fn row_height(&self, window: &Window) -> Pixels {
+		self.row_height * text_scale(window)
+	}
+
 	fn shaper(&self, window: &Window) -> Shaper {
+		let text_scale = text_scale(window);
 		Shaper {
 			text_system: window.text_system().clone(),
 			font: window.text_style().font(),
-			size: self.size,
+			size: self.size * text_scale,
+			text_scale,
 			scale: window.scale_factor(),
 		}
 	}
@@ -100,8 +107,8 @@ impl Element for MentionText {
 		_: &mut App,
 	) -> (LayoutId, ()) {
 		let shaper = self.shaper(window);
-		let (layout, content, row_height) =
-			(self.layout.clone(), self.content.clone(), self.row_height);
+		let row_height = self.row_height(window);
+		let (layout, content) = (self.layout.clone(), self.content.clone());
 		let id = window.request_measured_layout(Style::default(), move |known, available, _, _| {
 			let width = known.width.unwrap_or(match available.width {
 				AvailableSpace::Definite(width) => width,
@@ -132,14 +139,15 @@ impl Element for MentionText {
 		let mut layout = self.layout.borrow_mut();
 		// The room was rounded to whole pixels of the screen, which must not break another row.
 		let width = bounds.size.width + px(1.);
-		arrange(&mut layout, &self.content, &shaper, width, self.row_height);
+		let row_height = self.row_height(window);
+		arrange(&mut layout, &self.content, &shaper, width, row_height);
 		let Some(layout) = &*layout else {
 			return Default::default();
 		};
 		let rows = layout.seen(bounds.size.height);
 		let origin = point(window.text_left(bounds), bounds.top());
-		let (baseline, x_height) = shaper.baseline(self.row_height);
-		let above = baseline - x_height / 2. - CHIP_HEIGHT / 2. - px(1.);
+		let (baseline, x_height) = shaper.baseline(row_height);
+		let above = baseline - x_height / 2. - chip_height(shaper.text_scale) / 2. - px(1.);
 		let mut chips = Vec::new();
 		for (row, y) in &rows {
 			for (at, mention) in self.content.mentions_in(&layout.range(*row)) {
@@ -178,15 +186,10 @@ impl Element for MentionText {
 			return;
 		};
 		let color = cx.theme().text_1;
+		let row_height = self.row_height(window);
 		for (row, y) in rows {
 			let origin = *origin + point(layout.lead(*row), *y);
-			paint_row(
-				layout.shaped(*row),
-				origin,
-				self.row_height,
-				|_| color,
-				window,
-			);
+			paint_row(layout.shaped(*row), origin, row_height, |_| color, window);
 		}
 		for chip in chips {
 			chip.paint(window, cx);

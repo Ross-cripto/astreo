@@ -3,7 +3,7 @@
 use std::{ops::Range, sync::Arc};
 
 use astreo_engine::{Brought, CodeText};
-use astreo_ui::{ActiveTheme, IconName, MONO, TextExt, code_text, icon_button};
+use astreo_ui::{ActiveTheme, IconName, TextExt, code_text, icon_button};
 use gpui::{
 	AnyElement, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Role, ScrollStrategy,
 	UniformListScrollHandle, div, prelude::*, px, uniform_list,
@@ -125,7 +125,7 @@ impl Bring {
 						.ml_auto()
 						.flex_none()
 						.tabular()
-						.text_size(px(12.))
+						.small()
 						.text_color(theme.text_2)
 						.child(chosen),
 				)
@@ -247,7 +247,7 @@ fn line(
 		.h(px(LINE))
 		.w_full()
 		.pr(px(10.))
-		.font_family(MONO)
+		.mono()
 		.type_size(12.5, LINE)
 		.whitespace_nowrap()
 		.overflow_hidden()

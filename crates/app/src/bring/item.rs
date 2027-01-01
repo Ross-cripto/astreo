@@ -260,7 +260,7 @@ impl Item {
 				.ml_auto()
 				.flex_none()
 				.tabular()
-				.text_size(px(12.))
+				.small()
 				.text_color(quiet)
 				.children(end)
 				.into_any_element(),

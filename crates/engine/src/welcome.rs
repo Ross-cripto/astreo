@@ -142,6 +142,7 @@ impl State {
 				let is_in = matches!(writer.state, WriterState::Ready { .. });
 				state.put_writer(writer, program);
 				state.tell_writers();
+				state.look_again();
 				if is_in {
 					state.start_signed_out(agent);
 				}

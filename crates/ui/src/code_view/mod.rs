@@ -18,6 +18,7 @@ use gpui::{
 use self::{element::CodeElement, line::Shown};
 use crate::{
 	LineChange, Token,
+	code_look::{code_family, code_scale},
 	markdown::select::{Place, Selection},
 };
 
@@ -82,18 +83,30 @@ pub enum CodeShape {
 
 impl CodeShape {
 	fn size(self) -> Pixels {
-		match self {
+		let drawn = match self {
 			// 13 px, with the letter as wide as in a browser, which counts it in 256ths rounded up.
-			Self::File => px(13.0013),
-			Self::Change => px(12.5),
-		}
+			Self::File => 13.0013,
+			Self::Change => 12.5,
+		};
+		px(drawn * code_scale())
+	}
+
+	/// The size of the numbers beside the lines.
+	fn number_size() -> Pixels {
+		px(11.5 * code_scale())
 	}
 
 	fn row(self) -> f64 {
-		match self {
+		let drawn = match self {
 			Self::File => 21.,
 			Self::Change => 20.,
-		}
+		};
+		f64::from((drawn * code_scale()).round())
+	}
+
+	/// How high a line is, with the size of code that the person chose.
+	pub fn line_height(self) -> Pixels {
+		px(self.row() as f32)
 	}
 
 	/// What is over the first line.
@@ -106,10 +119,13 @@ impl CodeShape {
 
 	/// Where the numbers end and where the code starts, with numbers of up to three figures.
 	fn columns(self) -> (Pixels, Pixels) {
-		match self {
-			Self::File => (px(34.), px(66.)),
-			Self::Change => (px(36.), px(72.)),
-		}
+		let (number, code) = match self {
+			Self::File => (34., 66.),
+			Self::Change => (36., 72.),
+		};
+		// Bigger numbers need more room, and smaller ones stay where they are drawn.
+		let more = (number * (code_scale() - 1.).max(0.)).ceil();
+		(px(number + more), px(code + more))
 	}
 }
 
@@ -185,6 +201,8 @@ pub struct CodeView {
 	/// Where it was painted last, and how many points of the screen a pixel has.
 	bounds: Bounds<Pixels>,
 	scale: f32,
+	/// The letters that the lines were measured with, and how high a line was.
+	letters: (SharedString, f64),
 	shown: RefCell<HashMap<usize, Rc<Shown>>>,
 	/// Where the pieces of the long lines seen end, as far as they were measured.
 	ends: RefCell<HashMap<usize, Vec<f64>>>,
@@ -224,6 +242,7 @@ impl CodeView {
 			holds_bar: None,
 			bounds: Bounds::default(),
 			scale: 1.,
+			letters: (code_family(), shape.row()),
 			shown: RefCell::default(),
 			ends: RefCell::default(),
 			shows_bar: false,
@@ -255,6 +274,21 @@ impl CodeView {
 		self.select(Selection::default(), cx);
 		(self.scroll, self.scroll_x, self.widest) = (0., 0., 0.);
 		self.drag = None;
+		cx.notify();
+	}
+
+	/// Measures the lines again if the person chose other letters for code. What was at the top
+	/// stays there.
+	fn follow_letters(&mut self, cx: &mut Context<Self>) {
+		let letters = (code_family(), self.shape.row());
+		if self.letters == letters {
+			return;
+		}
+		let (_, before) = std::mem::replace(&mut self.letters, letters);
+		self.ends.borrow_mut().clear();
+		(self.widest, self.scroll_x) = (0., 0.);
+		self.scroll_to(self.scroll * self.shape.row() / before, cx);
+		// What goes among the lines was placed for the height before.
 		cx.notify();
 	}
 

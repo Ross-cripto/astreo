@@ -49,6 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 			})
 		}),
 		model: env::var("TALK_MODEL").ok().map(Into::into),
+		effort: None,
 		session: env::var("TALK_SESSION").ok().map(Into::into),
 		conversation: Default::default(),
 		answered: Vec::new(),

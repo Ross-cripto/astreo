@@ -30,7 +30,8 @@ pub(super) fn is_fixed(choice: &Choice) -> bool {
 	}
 }
 
-fn choices(state: &AppState) -> Vec<Choice> {
+/// The few that show where there is no room for all.
+pub fn choices(state: &AppState) -> Vec<Choice> {
 	let few = FEW.iter().filter_map(|id| catalog::find(id));
 	let chosen = state.background();
 	let last = (!is_fixed(&chosen))

@@ -2,11 +2,32 @@ use std::sync::Arc;
 
 use gpui::{
 	App, Font, FontFallbacks, FontFeatures, FontWeight, Hsla, IntoElement, RenderOnce,
-	SharedString, Styled, StyledText, Window, font, px,
+	SharedString, Styled, StyledText, Window, font, px, rems,
 };
+
+use crate::code_look::code_family;
 
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Ioskeley Mono Term";
+
+/// What a window takes as a rem, until the person wants other text.
+const REM: f32 = 16.;
+/// The size of the text as it is drawn.
+const TEXT: f32 = 13.;
+
+/// Makes the text of a window as big as if its usual size was `size`.
+pub fn set_text_size(size: f32, window: &mut Window) {
+	let rem = px(REM * size / TEXT);
+	if window.rem_size() != rem {
+		window.set_rem_size(rem);
+		window.refresh();
+	}
+}
+
+/// How many times bigger than drawn the text of a window is.
+pub(crate) fn text_scale(window: &Window) -> f32 {
+	f32::from(window.rem_size()) / REM
+}
 
 /// The ways text is written, on any element.
 pub trait TextExt: Styled + Sized {
@@ -16,12 +37,12 @@ pub trait TextExt: Styled + Sized {
 			fallbacks: Some(FontFallbacks::from_fonts(vec![".SystemUIFont".into()])),
 			..font(SANS)
 		};
-		self.font(font).text_size(px(13.)).line_height(px(16.))
+		self.font(font).type_size(13., 16.)
 	}
 
 	/// Code and paths.
 	fn mono(self) -> Self {
-		self.font_family(MONO)
+		self.font_family(code_family())
 	}
 
 	/// Digits of the same width, for what changes in place or lines up.
@@ -33,9 +54,19 @@ pub trait TextExt: Styled + Sized {
 		self.font_weight(FontWeight(weight))
 	}
 
-	/// Font size and line height, in that order.
+	/// Font size and line height, in that order. They grow with the size the person chose, as do the
+	/// pixels of [`TextExt::text_px`].
 	fn type_size(self, size: f32, line: f32) -> Self {
-		self.text_size(px(size)).line_height(px(line))
+		self.text_px(size).line_height(rems(line / REM))
+	}
+
+	fn text_px(self, size: f32) -> Self {
+		self.text_size(rems(size / REM))
+	}
+
+	/// What goes beside something else and weighs less.
+	fn small(self) -> Self {
+		self.text_px(12.)
 	}
 }
 

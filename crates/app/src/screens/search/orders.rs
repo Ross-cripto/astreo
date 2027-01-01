@@ -11,7 +11,7 @@ use crate::{
 		PreviousFile, Quit, ReportProblem, ShowAudit, ShowChanges, ShowFiles, ShowNotices,
 		ShowPreview, ShowTerminal, StopAgent, TogglePanel, ToggleSidebar, UndoClose,
 	},
-	chrome::keys_of,
+	keys,
 	screens::{about::NOTICES, task::is_at_work},
 	text::{app as words, search as text, sidebar, task},
 };
@@ -50,7 +50,7 @@ pub fn orders(
 			icon: IconName::Plus,
 			name: text::new_task_in(&project.name, cx),
 			keys: (Some(project.id) == in_sight)
-				.then(|| keys_of(&NewTask, before, window))
+				.then(|| keys_of(&NewTask, cx))
 				.flatten(),
 			act: Act::StartTask(project.id),
 		});
@@ -63,7 +63,7 @@ pub fn orders(
 			key: action().name().to_owned(),
 			icon,
 			name,
-			keys: keys_of(&*action(), before, window),
+			keys: keys_of(&*action(), cx),
 			act: Act::Dispatch(action),
 		});
 	};
@@ -141,4 +141,8 @@ pub fn orders(
 		dispatch(icon, name.to_owned(), action);
 	}
 	orders
+}
+
+fn keys_of(action: &dyn Action, cx: &App) -> Option<String> {
+	keys::of(action.name(), cx).map(|keys| keys::joined(&keys))
 }

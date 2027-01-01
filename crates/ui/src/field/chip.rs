@@ -1,15 +1,20 @@
 use gpui::{
-	AnyElement, App, Div, FontWeight, Pixels, Point, Window, div, point, prelude::*, px, size,
+	AnyElement, App, Div, FontWeight, Pixels, Point, Size, Window, div, point, prelude::*, px, size,
 };
 
 use super::{content::Mention, shape::Shaper};
 use crate::{ActiveTheme, TextExt};
 
-pub(super) const CHIP_HEIGHT: Pixels = px(22.);
+const CHIP_HEIGHT: Pixels = px(22.);
 const CHIP_MARGIN: Pixels = px(1.);
 const GAP: Pixels = px(5.);
 const RIGHT: Pixels = px(7.);
 const TEXT_SIZE: Pixels = px(13.);
+
+/// Its box grows with the text, and with a smaller one it still has room for what is before it.
+pub(super) fn chip_height(text_scale: f32) -> Pixels {
+	CHIP_HEIGHT * text_scale.max(1.)
+}
 
 fn left_of(mention: &Mention) -> Pixels {
 	match &mention.mark {
@@ -22,11 +27,12 @@ fn left_of(mention: &Mention) -> Pixels {
 
 /// The room a mention takes in its row, with what separates it from the text.
 pub(super) fn chip_width(mention: &Mention, shaper: &Shaper) -> Pixels {
+	let text_size = TEXT_SIZE * shaper.text_scale;
 	let mark = mention.mark.as_ref().map_or(px(0.), |mark| mark.size + GAP);
 	let detail = mention.detail.as_ref().map_or(px(0.), |detail| {
-		GAP + shaper.width_of(detail, TEXT_SIZE, FontWeight::NORMAL)
+		GAP + shaper.width_of(detail, text_size, FontWeight::NORMAL)
 	});
-	let label = shaper.width_of(&mention.label, TEXT_SIZE, FontWeight::MEDIUM);
+	let label = shaper.width_of(&mention.label, text_size, FontWeight::MEDIUM);
 	CHIP_MARGIN * 2. + left_of(mention) + mark + label + detail + RIGHT
 }
 
@@ -43,20 +49,21 @@ pub(super) fn prepaint_chip(
 ) -> AnyElement {
 	let is_cut = chip_width(mention, shaper) > width + px(0.5);
 	let width = width - CHIP_MARGIN * 2.;
-	let mut chip = chip(mention, width, is_cut, is_dimmed, cx).into_any_element();
-	let room = size(width.into(), CHIP_HEIGHT.into());
+	let box_size = size(width, chip_height(shaper.text_scale));
+	let mut chip = chip(mention, box_size, is_cut, is_dimmed, cx).into_any_element();
+	let room = box_size.map(Into::into);
 	chip.prepaint_as_root(origin + point(CHIP_MARGIN, px(0.)), room, window, cx);
 	chip
 }
 
-fn chip(mention: &Mention, width: Pixels, is_cut: bool, is_dimmed: bool, cx: &App) -> Div {
+fn chip(mention: &Mention, box_size: Size<Pixels>, is_cut: bool, is_dimmed: bool, cx: &App) -> Div {
 	let theme = cx.theme();
 	div()
 		.flex()
 		.items_center()
 		.gap(GAP)
-		.h(CHIP_HEIGHT)
-		.w(width)
+		.h(box_size.height)
+		.w(box_size.width)
 		.pl(left_of(mention))
 		.pr(RIGHT)
 		.rounded(px(6.))

@@ -185,7 +185,7 @@ impl Render for TaskPane {
 					.child(
 						div()
 							.mr(px(4.))
-							.text_size(px(12.))
+							.small()
 							.text_color(if waiting {
 								theme.warn_ink
 							} else {

@@ -312,7 +312,7 @@ impl ProjectTasksScreen {
 				div()
 					.min_w_0()
 					.truncate()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(problem)
 			});
@@ -381,7 +381,8 @@ impl ProjectTasksScreen {
 			// The name of the section already says it.
 			TaskState::Paused => None,
 			TaskState::Sent | TaskState::Done => pull_request.map(|pull_request| {
-				let (note, warns) = pull_request_note(pull_request, now, cx);
+				let keep = self.state.read(cx).settings.close_after_days;
+				let (note, warns) = pull_request_note(pull_request, keep, now, cx);
 				let color = if warns { theme.warn_ink } else { theme.text_3 };
 				div().text_color(color).child(note).into_any_element()
 			}),
@@ -495,7 +496,7 @@ impl ProjectTasksScreen {
 									.min_w_0()
 									.truncate()
 									.mono()
-									.text_size(px(12.5))
+									.text_px(12.5)
 									.weight(400.)
 									.line_height(px(15.))
 									.mt(px(1.))
@@ -577,7 +578,7 @@ impl ProjectTasksScreen {
 					.flex_1()
 					.flex_shrink_0()
 					.whitespace_nowrap()
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(how),
 			)
@@ -743,6 +744,7 @@ fn asks(state: &Entity<AppState>, project: ProjectId, cx: &App) -> String {
 /// How a pull request is doing, and whether it asks for something.
 fn pull_request_note(
 	pull_request: &forge::PullRequest,
+	close_after_days: u32,
 	now: std::time::SystemTime,
 	cx: &App,
 ) -> (String, bool) {
@@ -751,7 +753,7 @@ fn pull_request_note(
 	let warns = |note: &str| (note.to_owned(), true);
 	match pull_request.state {
 		State::Merged { at } => {
-			let closes = forge::closes_at(at);
+			let closes = forge::closes_at(at, close_after_days);
 			if closes > now {
 				(
 					text::merged_closes(&text::closes_on(closes, now, cx), cx),
@@ -820,7 +822,7 @@ fn time_box(time: String, cx: &App) -> Div {
 		.justify_end()
 		.w(px(56.))
 		.tabular()
-		.text_size(px(12.))
+		.small()
 		.whitespace_nowrap()
 		.text_color(cx.theme().text_3)
 		.child(time)

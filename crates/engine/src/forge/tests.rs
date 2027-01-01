@@ -66,16 +66,18 @@ fn a_recorded_draft_is_read_whole() {
 }
 
 #[test]
-fn a_recorded_merge_says_when_and_closes_three_days_later() {
+fn a_recorded_merge_says_when_and_closes_days_later() {
 	let pr = read(MERGED);
 	let State::Merged { at } = pr.state else {
 		panic!("{:?}", pr.state);
 	};
+	let days = std::time::Duration::from_secs(3 * 24 * 60 * 60);
 	assert!(!is_due(
 		at,
-		at + CLOSES_AFTER - std::time::Duration::from_secs(1)
+		3,
+		at + days - std::time::Duration::from_secs(1)
 	));
-	assert!(is_due(at, at + CLOSES_AFTER));
+	assert!(is_due(at, 3, at + days));
 	assert!(at < SystemTime::now());
 	// A thread on a line that changed, and two comments of people.
 	assert_eq!(pr.to_answer.len(), 3);

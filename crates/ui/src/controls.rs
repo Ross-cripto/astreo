@@ -43,7 +43,7 @@ pub fn chip(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
 		.rounded(px(6.))
 		.bg(background)
 		.text_color(color)
-		.text_size(px(12.))
+		.small()
 		.whitespace_nowrap()
 		.child(text.into())
 }
@@ -60,7 +60,7 @@ pub fn dot(color: Hsla, size: f32) -> Div {
 /// A key or a number beside a label.
 pub fn kbd(text: impl Into<SharedString>, cx: &App) -> Div {
 	div()
-		.text_size(px(12.))
+		.small()
 		.weight(400.)
 		.text_color(cx.theme().text_3)
 		.child(text.into())
@@ -89,7 +89,7 @@ pub fn counts(added: usize, removed: usize, cx: &App) -> Div {
 	div()
 		.flex_none()
 		.tabular()
-		.text_size(px(12.))
+		.small()
 		.whitespace_nowrap()
 		.child(rich(pieces))
 }
@@ -102,7 +102,7 @@ pub fn row_label(text: impl Into<SharedString>, cx: &App) -> Div {
 		.h(px(24.))
 		.pl(px(8.))
 		.pr(px(3.))
-		.text_size(px(12.))
+		.small()
 		.weight(500.)
 		.text_color(cx.theme().text_3)
 		.child(div().flex_1().child(text.into()))
@@ -145,6 +145,19 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 	on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
 	cx: &App,
 ) -> Stateful<Div> {
+	choices_in_sight(id, name, choices, chosen, on_choose, 8., cx)
+}
+
+/// The same with the room each choice has at its sides.
+pub(crate) fn choices_in_sight<T: Copy + PartialEq + 'static>(
+	id: impl Into<ElementId>,
+	name: impl Into<SharedString>,
+	choices: impl IntoIterator<Item = (T, SharedString, Option<(usize, Hsla)>)>,
+	chosen: T,
+	on_choose: impl Fn(T, &mut Window, &mut App) + 'static,
+	room: f32,
+	cx: &App,
+) -> Stateful<Div> {
 	let theme = cx.theme();
 	let on_choose = Rc::new(on_choose);
 	div()
@@ -174,9 +187,9 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 						.justify_center()
 						.gap(px(5.))
 						.h(px(24.))
-						.px(px(8.))
+						.px(px(room))
 						.rounded(px(6.))
-						.text_size(px(12.))
+						.small()
 						.weight(500.)
 						.whitespace_nowrap()
 						.text_color(if on { theme.text_1 } else { theme.text_2 })

@@ -340,7 +340,7 @@ fn written(by: &Author, cx: &App) -> gpui::Div {
 		.flex()
 		.items_center()
 		.gap(px(7.))
-		.h(px(21.))
+		.h(CodeShape::File.line_height())
 		.w(px(190.))
 		.pl(px(14.))
 		.sans()

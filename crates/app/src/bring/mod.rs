@@ -882,7 +882,7 @@ fn hints(cx: &App) -> Div {
 		.px(px(10.))
 		.border_t_1()
 		.border_color(theme.line_1)
-		.text_size(px(12.))
+		.small()
 		.text_color(theme.text_3)
 }
 
@@ -949,7 +949,7 @@ impl Bring {
 					.min_w_0()
 					.truncate()
 					.pr(px(8.))
-					.text_size(px(12.))
+					.small()
 					.text_color(theme.text_3)
 					.child(format!("⇥ {}", text::change(cx))),
 			)

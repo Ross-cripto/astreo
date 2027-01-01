@@ -71,27 +71,6 @@ texts! {
 	not_text = "It is not text" / "No es texto";
 }
 
-pub fn setting(page: SettingsPage, cx: &App) -> &'static str {
-	let (english, spanish) = match page {
-		SettingsPage::General => ("General", "General"),
-		SettingsPage::Look => ("Appearance", "Aspecto"),
-		SettingsPage::Notices => ("Notifications", "Avisos"),
-		SettingsPage::Keys => ("Shortcuts", "Atajos"),
-		SettingsPage::Usage => ("Usage", "Uso"),
-		SettingsPage::Harness => ("Harness", "Harness"),
-		SettingsPage::Permissions => ("Permissions", "Permisos"),
-		SettingsPage::Limits => ("Limits", "Límites"),
-		SettingsPage::Memory => ("Memory", "Memoria"),
-		SettingsPage::Secrets => ("Secrets", "Claves"),
-		SettingsPage::Computer => ("This computer", "Este PC"),
-		SettingsPage::Devices => ("Devices", "Dispositivos"),
-	};
-	match language(cx) {
-		Language::English => english,
-		Language::Spanish => spanish,
-	}
-}
-
 /// What else a page of the settings is looked for by.
 pub fn setting_words(page: SettingsPage, cx: &App) -> &'static str {
 	let (english, spanish) = match page {

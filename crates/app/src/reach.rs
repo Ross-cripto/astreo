@@ -6,7 +6,8 @@ use astreo_engine::{
 	BoardCommand, Bot, BotId, Command, Project, ProjectId, Reach, Reached, Task, TaskId,
 	reach::{AtHand, Beside, Brought, Dropped, ProjectFile, Who},
 };
-use gpui::{AppContext, Context, TaskExt};
+use astreo_ui::IconName;
+use gpui::{AppContext, Context, SharedString, TaskExt};
 
 use crate::{
 	AppState, Changed, ProjectPage, Screen, SettingsPage,
@@ -23,11 +24,20 @@ pub enum Thing {
 	Closed(Arc<Task>),
 	File(FileAt),
 	Bot(Arc<Bot>),
-	Setting(SettingsPage),
+	Setting(Arc<Setting>),
 	/// Something to do.
 	Order(Arc<Order>),
 	/// What only a message can use.
 	Bring(Brought),
+}
+
+/// A page of the settings, or something that is changed in one.
+pub struct Setting {
+	pub page: SettingsPage,
+	pub icon: IconName,
+	pub name: SharedString,
+	/// The name of its page, if it is not the page.
+	pub inside: Option<SharedString>,
 }
 
 /// A file in the list of its project, which it shares with the rest.
@@ -58,7 +68,10 @@ impl Thing {
 			Self::Task(task) | Self::Closed(task) => key_of_task(task.id),
 			Self::File(at) => key_of_file(at.project, &at.file().path),
 			Self::Bot(bot) => key_of_bot(bot.id),
-			Self::Setting(page) => format!("setting:{page:?}"),
+			Self::Setting(setting) => match setting.inside {
+				Some(_) => format!("setting:{:?}:{}", setting.page, setting.name),
+				None => format!("setting:{:?}", setting.page),
+			},
 			Self::Order(order) => format!("order:{}", order.key),
 			Self::Bring(Brought::Bot { who, .. }) => match who {
 				Who::Bot(id) => key_of_bot(*id),

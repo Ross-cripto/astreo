@@ -12,11 +12,11 @@ use gpui::{
 
 use super::{
 	Field,
-	chip::{CHIP_HEIGHT, prepaint_chip},
+	chip::{chip_height, prepaint_chip},
 	layout::{CARET_WIDTH, Form, Layout, RowIx},
 	shape::{Inline, Shaped, Shaper},
 };
-use crate::ActiveTheme;
+use crate::{ActiveTheme, text::text_scale};
 
 /// What the letters may take out of their box, such as the tail of a cursive one.
 const OVERHANG: Pixels = px(3.);
@@ -109,10 +109,12 @@ impl Field {
 }
 
 fn shaper(field: &Entity<Field>, window: &Window, cx: &App) -> Shaper {
+	let text_scale = text_scale(window);
 	Shaper {
 		text_system: window.text_system().clone(),
 		font: window.text_style().font(),
-		size: field.read(cx).options.size,
+		size: field.read(cx).options.size * text_scale,
+		text_scale,
 		scale: window.scale_factor(),
 	}
 }
@@ -138,6 +140,10 @@ impl Element for FieldElement {
 	) -> (LayoutId, ()) {
 		let mut style = Style::default();
 		style.size.width = relative(1.).into();
+		let scale = text_scale(window);
+		if self.field.read(cx).scale != scale {
+			self.field.update(cx, |field, _| field.scale = scale);
+		}
 		let options = &self.field.read(cx).options;
 		if options.min_rows == options.max_rows {
 			let height = self.field.read(cx).row_height() * options.max_rows as f32;
@@ -202,7 +208,7 @@ impl Element for FieldElement {
 		});
 		let (baseline, x_height) = shaper.baseline(self.field.read(cx).row_height());
 		// In the middle of the small letters, and a pixel up.
-		let above = baseline - x_height / 2. - CHIP_HEIGHT / 2. - px(1.);
+		let above = baseline - x_height / 2. - chip_height(shaper.text_scale) / 2. - px(1.);
 		let chips = mentions
 			.into_iter()
 			.map(|(mention, span, y)| {

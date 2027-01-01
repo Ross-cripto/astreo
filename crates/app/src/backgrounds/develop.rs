@@ -92,7 +92,7 @@ pub fn develop(source: &Source, dark: bool, svg: &SvgRenderer) -> io::Result<Dev
 }
 
 /// Tiles narrower than this get the closer cut of a picture.
-const CLOSER: u32 = 240;
+const CLOSER: u32 = 200;
 
 /// One of a gallery, for a tile of this many pixels.
 pub fn develop_small(

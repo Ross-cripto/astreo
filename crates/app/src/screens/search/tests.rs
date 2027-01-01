@@ -199,3 +199,37 @@ fn only_what_can_be_done_from_there_is_offered(cx: &mut TestAppContext) {
 	assert!(!at_home.contains_key("astreo::ShowTerminal"));
 	assert!(at_home.contains_key("astreo::ToggleSidebar"));
 }
+
+#[gpui::test]
+fn a_setting_is_found_by_its_name_and_opens_its_page(cx: &mut TestAppContext) {
+	let mut desk = open(cx);
+	let size = desk
+		.cx
+		.update(|_, cx| crate::text::settings::text_size(cx).to_owned());
+	desk.cx.simulate_input(&size);
+	assert_eq!(desk.shown()[0], format!("setting:Look:{size}"));
+	desk.cx.simulate_keystrokes("enter");
+	desk.state.read_with(desk.cx, |state, _| {
+		assert_eq!(state.layer, Some(Layer::Settings(SettingsPage::Look)));
+	});
+}
+
+#[gpui::test]
+fn the_keys_beside_an_action_are_the_ones_the_person_chose(cx: &mut TestAppContext) {
+	let mut desk = open(cx);
+	let keys = |desk: &mut Desk| {
+		desk.cx.update(|window, cx| {
+			let orders = orders(desk.state.read(cx), None, window, cx);
+			let sidebar = orders
+				.into_iter()
+				.find(|order| order.key == "astreo::ToggleSidebar");
+			sidebar.and_then(|order| order.keys)
+		})
+	};
+	let before = keys(&mut desk);
+	let chosen = [("astreo::ToggleSidebar".to_owned(), "f6".to_owned())];
+	desk.cx
+		.update(|_, cx| crate::keys::follow(&chosen.into(), cx));
+	assert_ne!(before.as_deref(), Some("F6"));
+	assert_eq!(keys(&mut desk).as_deref(), Some("F6"));
+}

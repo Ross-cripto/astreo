@@ -41,6 +41,7 @@ macro_rules! drawings {
 drawings!(/// An icon, drawn with a line on a 16 by 16 grid. A new one is a file in `assets/icons` and a line here.
 IconName, ICONS, {
 	Audit => "icons/audit.svg",
+	Bars => "icons/bars.svg",
 	Bell => "icons/bell.svg",
 	Board => "icons/board.svg",
 	Book => "icons/book.svg",
@@ -70,6 +71,7 @@ IconName, ICONS, {
 	Folder => "icons/folder.svg",
 	Globe => "icons/globe.svg",
 	Half => "icons/half.svg",
+	Harness => "icons/harness.svg",
 	Home => "icons/home.svg",
 	Key => "icons/key.svg",
 	Laptop => "icons/laptop.svg",
@@ -79,6 +81,7 @@ IconName, ICONS, {
 	Market => "icons/market.svg",
 	Mention => "icons/mention.svg",
 	Microphone => "icons/microphone.svg",
+	Minus => "icons/minus.svg",
 	More => "icons/more.svg",
 	Note => "icons/note.svg",
 	Open => "icons/open.svg",
@@ -98,6 +101,7 @@ IconName, ICONS, {
 	Question => "icons/question.svg",
 	Reload => "icons/reload.svg",
 	Popout => "icons/popout.svg",
+	Restore => "icons/restore.svg",
 	Rows => "icons/rows.svg",
 	Search => "icons/search.svg",
 	Settings => "icons/settings.svg",
@@ -124,6 +128,11 @@ AgentMark, MARKS, {
 	Cursor => "marks/cursor.svg",
 });
 
+drawings!(/// The mark of a service that is not an agent.
+ServiceMark, SERVICES, {
+	GitHub => "marks/github.svg",
+});
+
 drawings!(/// What is drawn on the tile of a project.
 TileName, TILES, {
 	Bag => "projects/bag.svg",
@@ -141,6 +150,8 @@ ShapeName, SHAPES, {
 	Box => "shapes/box.svg",
 	Done => "shapes/done.svg",
 	Tick => "shapes/tick.svg",
+	Ticked => "shapes/ticked.svg",
+	Unticked => "shapes/unticked.svg",
 });
 
 /// Hands GPUI the drawings by path. `name.svg?stroke=1.5` is the same drawing with another line.
@@ -152,7 +163,7 @@ impl AssetSource for Assets {
 			Some((path, stroke)) => (path, Some(stroke)),
 			None => (path, None),
 		};
-		let file = [ICONS, MARKS, TILES, SHAPES]
+		let file = [ICONS, MARKS, SERVICES, TILES, SHAPES]
 			.into_iter()
 			.flatten()
 			.find(|(name, _)| *name == path);
@@ -173,7 +184,9 @@ impl AssetSource for Assets {
 	}
 
 	fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-		let files = [ICONS, MARKS, TILES, SHAPES].into_iter().flatten();
+		let files = [ICONS, MARKS, SERVICES, TILES, SHAPES]
+			.into_iter()
+			.flatten();
 		Ok(files
 			.filter(|(name, _)| name.starts_with(path))
 			.map(|(name, _)| (*name).into())

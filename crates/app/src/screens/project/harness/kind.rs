@@ -4,7 +4,7 @@ use astreo_engine::{
 	CodeText,
 	limits::{Area, Check, Guardrail, Harness},
 };
-use astreo_ui::{ActiveTheme, IconName, MONO, TextExt, arrow, card, code_text, icon};
+use astreo_ui::{ActiveTheme, IconName, TextExt, arrow, card, code_text, icon};
 use gpui::{AnyElement, App, Context, Div, Role, Stateful, div, prelude::*, px};
 
 use super::{
@@ -75,7 +75,7 @@ impl HarnessScreen {
 		let file = match &guardrail.check {
 			Check::Script(script) => Some(
 				div()
-					.font_family(MONO)
+					.mono()
 					.type_size(12., 16.)
 					.text_color(theme.text_3)
 					.child(script.file.clone()),
@@ -213,7 +213,7 @@ fn code(lines: &[CodeText], id: u64, cx: &App) -> Div {
 				.overflow_x_scroll()
 				.py(px(10.))
 				.px(px(13.))
-				.font_family(MONO)
+				.mono()
 				.type_size(12., 19.)
 				.whitespace_nowrap()
 				.children(lines.iter().map(|line| {
