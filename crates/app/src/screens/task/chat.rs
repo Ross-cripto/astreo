@@ -617,7 +617,8 @@ impl Chat {
 			.as_ref()
 			.and_then(|task| task.branch.clone())
 			.map(|branch| {
-				branch_name(branch, cx).when(changed > 0, |branch| {
+				let branch = branch_name(branch, cx).flex_shrink_1().min_w_0();
+				branch.when(changed > 0, |branch| {
 					branch.child(div().text_color(theme.ok_ink).child(format!("+{changed}")))
 				})
 			});

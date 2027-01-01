@@ -116,14 +116,26 @@ impl RenderOnce for Composer {
 						div()
 							.flex()
 							.items_center()
-							.gap(px(10.))
 							.pr(px(10.))
 							.pb(px(10.))
-							.pl(px(14.))
-							.children(self.children)
+							// With little room it is what is on the left that is cut, and a pill
+							// starts a little before the text.
+							.pl(px(8.))
 							.child(
 								div()
-									.ml_auto()
+									.flex_1()
+									.min_w_0()
+									.overflow_x_hidden()
+									.flex()
+									.items_center()
+									.gap(px(10.))
+									.pl(px(6.))
+									.children(self.children),
+							)
+							.child(
+								div()
+									.flex_none()
+									.pl(px(10.))
 									.flex()
 									.items_center()
 									.gap(px(4.))
