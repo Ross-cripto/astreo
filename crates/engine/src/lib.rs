@@ -9,9 +9,11 @@ mod changes;
 mod code;
 mod conversation;
 mod engine;
+mod failure;
 mod ids;
 #[cfg(feature = "sample")]
 pub mod sample;
+mod store;
 mod world;
 
 pub use changes::{Changes, FileChange, LineChange, Row, RowLine};
@@ -20,7 +22,9 @@ pub use conversation::{
 	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
 };
 pub use engine::{Command, Data, Engine, Update};
+pub use failure::Failure;
 pub use ids::{BotId, ProjectId, QuestionId, TaskId};
+pub use store::{Appearance, Language, ProjectFailure, Settings, StoreError, default_database};
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,
 };
