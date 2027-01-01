@@ -1,5 +1,6 @@
 //! What the keyboard does. A screen adds its actions and keys here and handles them in its view.
 
+use astreo_ui::{MARKDOWN, markdown_keys};
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
 
 actions!(
@@ -36,6 +37,11 @@ pub fn init(cx: &mut App) {
 		key("j", NextFile, Some(CHANGES), cx),
 		key("k", PreviousFile, Some(CHANGES), cx),
 		key("v", MarkRead, Some(CHANGES), cx),
+		key("secondary-c", markdown_keys::Copy, Some(MARKDOWN), cx),
+		key("secondary-a", markdown_keys::SelectAll, Some(MARKDOWN), cx),
+		key("right", markdown_keys::NextLink, Some(MARKDOWN), cx),
+		key("left", markdown_keys::PreviousLink, Some(MARKDOWN), cx),
+		key("enter", markdown_keys::OpenLink, Some(MARKDOWN), cx),
 	]);
 	cx.on_action(|_: &Quit, cx| cx.quit());
 }
