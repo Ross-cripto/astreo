@@ -64,6 +64,8 @@ pub enum Command {
 	AddProject {
 		path: PathBuf,
 	},
+	/// The same with several, in this order.
+	AddProjects(Vec<PathBuf>),
 	/// Say where the folder of a project is now.
 	PointProject {
 		project: ProjectId,
@@ -333,7 +335,8 @@ impl State {
 					self.tell_world();
 				}
 			}
-			Command::AddProject { path } => self.add_project(path),
+			Command::AddProject { path } => self.add_projects(vec![path]),
+			Command::AddProjects(paths) => self.add_projects(paths),
 			Command::RemoveProject(project) => self.remove_project(project),
 			Command::RenameProject { project, name } => self.rename_project(project, &name),
 			Command::MoveProject { project, to } => self.move_project(project, to),

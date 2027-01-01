@@ -22,9 +22,6 @@ use crate::{
 	text,
 };
 
-/// The group of the whole window, where folders are dropped.
-const WINDOW: &str = "window";
-
 pub struct Workspace {
 	state: Entity<AppState>,
 	sidebar: Entity<Sidebar>,
@@ -35,7 +32,7 @@ pub struct Workspace {
 	focus: FocusHandle,
 	/// The engine has not told what there is, so nobody knows where the keyboard goes.
 	waits: bool,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 4],
 }
 
 struct OpenLayer {
@@ -72,6 +69,12 @@ impl Workspace {
 				if window.is_window_active() {
 					this.state.read(cx).send(Command::CheckFolders);
 				}
+			}),
+			// What had the keyboard is gone, like the button of a task that was closed with it. With the
+			// keyboard nowhere, no key would work.
+			cx.on_focus_lost(window, |this, window, cx| {
+				let near = window.focus_lost_restore_target(cx);
+				near.unwrap_or(this.focus.clone()).focus(window, cx);
 			}),
 		];
 		astreo_ui::system_appearance_changed(window, cx);
@@ -264,7 +267,6 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
 				this.toggle_layer(Layer::Settings(SettingsPage::default()), cx);
 			}))
-			.group(WINDOW)
 			.on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| {
 				let paths = dropped.paths().to_vec();
 				this.state
@@ -282,7 +284,7 @@ impl Render for Workspace {
 			.child(
 				div()
 					.invisible()
-					.group_drag_over::<ExternalPaths>(WINDOW, |over| over.visible())
+					.drag_over::<ExternalPaths>(|over, _, _, _| over.visible())
 					.absolute()
 					.inset_0()
 					.border_2()

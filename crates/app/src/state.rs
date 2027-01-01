@@ -467,11 +467,7 @@ impl AppState {
 		});
 		cx.spawn(async move |state, cx| {
 			let folders = folders.await;
-			state.update(cx, |state, _| {
-				for path in folders {
-					state.send(Command::AddProject { path });
-				}
-			})
+			state.update(cx, |state, _| state.send(Command::AddProjects(folders)))
 		})
 		.detach_and_log_err(cx);
 	}

@@ -120,15 +120,24 @@ fn next_look(world: &World) -> Look {
 
 impl State {
 	/// Makes a folder a project, and tells which one it is now, also when it already was.
-	pub(crate) fn add_project(&mut self, path: PathBuf) {
+	pub(crate) fn add_projects(&mut self, paths: Vec<PathBuf>) {
 		let known = self.folders();
 		self.work(
-			"add project",
-			move || bring(&path, &known),
-			|state, found| match found {
-				Ok(Brought::New(path, folder)) => state.insert_project(path, folder),
-				Ok(Brought::Known(project)) => state.tell(Update::Added(project)),
-				Err(failure) => state.tell(Update::Failed(failure.into())),
+			"add projects",
+			move || {
+				paths
+					.iter()
+					.map(|path| bring(path, &known))
+					.collect::<Vec<_>>()
+			},
+			|state, found| {
+				for found in found {
+					match found {
+						Ok(Brought::New(path, folder)) => state.insert_project(path, folder),
+						Ok(Brought::Known(project)) => state.tell(Update::Added(project)),
+						Err(failure) => state.tell(Update::Failed(failure.into())),
+					}
+				}
 			},
 		);
 	}
@@ -196,6 +205,10 @@ impl State {
 
 	/// Looks again at every project's folder, which may have been moved, deleted or put back.
 	pub(crate) fn check_folders(&self) {
+		// The projects of the drawings have none.
+		if self.store.is_none() {
+			return;
+		}
 		let paths = self.folders();
 		self.work(
 			"check folders",

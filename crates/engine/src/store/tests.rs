@@ -378,6 +378,19 @@ fn a_folder_is_added_once_and_kept_when_it_is_gone() {
 }
 
 #[test]
+fn folders_added_together_keep_their_order() {
+	let temp = Temp::new();
+	let asked = ["c", "a", "b", "a"];
+	let open = Open::new(&temp.database());
+	open.send(Command::AddProjects(
+		asked.map(|name| temp.folder(name)).into(),
+	));
+	let world = open.world(|world| world.projects.len() == 3);
+	assert_eq!(names(&world), ["c", "a", "b"]);
+	open.close();
+}
+
+#[test]
 fn what_is_not_a_folder_is_not_added() {
 	let temp = Temp::new();
 	let file = temp.0.join("file");
