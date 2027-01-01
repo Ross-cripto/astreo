@@ -29,6 +29,7 @@ the same design.
 - The baseline of a line is rounded like browsers do, in pixels of the screen.
 - Boxes are painted on whole pixels of the screen, but text keeps the fraction where layout put it, also through lists and cached views (`LostBySnapping` in `gpui/src/taffy.rs`). Before, text in the middle or at the end of a row was off by up to a pixel.
 - A space at the end of a line no longer pushes its word to the next one.
+- Letters of another color in the middle of a word keep the kerning of the word, as in browsers.
 - macOS no longer thickens the glyphs.
 - Quitting waits for what has to end for up to 3 seconds, not 0.2.
 - `.SystemUIFont` also works as a fallback font on macOS, in every weight.
