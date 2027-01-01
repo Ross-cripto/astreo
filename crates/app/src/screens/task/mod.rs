@@ -1,8 +1,9 @@
 //! A task: the conversation with its agent and, beside it, a panel with what came of it.
 
 mod changes;
-mod chat;
+pub(crate) mod chat;
 mod halt;
+mod live;
 mod panel;
 
 use astreo_engine::{Command, TaskId};

@@ -9,9 +9,11 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, AgentRequest, Agents, BotId, Changes, Conversation, Desk, Entry, Failure, Need,
-	ProjectId, QuestionId, Settings, StoreError, Task, TaskId, TaskState, World,
+	Agent, AgentRequest, Agents, Board, BoardCommand, BoardData, BotId, Changes, Conversation,
+	Desk, Entry, Failure, Need, ProjectId, QuestionId, Settings, StoreError, Task, TaskId,
+	TaskState, World,
 	agent::Mode,
+	board::BoardState,
 	desk::Places,
 	store::{Ids, Store},
 };
@@ -82,6 +84,7 @@ pub enum Command {
 	CheckFolders,
 	SetSettings(Settings),
 	Agents(AgentRequest),
+	Board(BoardCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -93,6 +96,7 @@ pub enum Update {
 	Desk(TaskId, Arc<Desk>),
 	Settings(Arc<Settings>),
 	Agents(Arc<Agents>),
+	Board(Arc<Board>),
 	Failed(Failure),
 }
 
@@ -142,6 +146,7 @@ impl Engine {
 			updates,
 			inbox: inbox.downgrade(),
 			closed: None,
+			board: BoardState::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -174,6 +179,7 @@ pub struct Data {
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
 	pub agents: Agents,
+	pub board: BoardData,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -188,6 +194,7 @@ pub(crate) struct State {
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
+	pub(crate) board: BoardState,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -219,6 +226,7 @@ impl State {
 		self.tell_world();
 		if self.store.is_some() {
 			self.check_folders();
+			self.load_board();
 		}
 		// It is let go at the end, after the database.
 		let mut _closing = None;
@@ -232,6 +240,7 @@ impl State {
 				}
 			}
 			self.save();
+			self.tell_board();
 		}
 		// What is said from now on is for nobody.
 		messages.close();
@@ -306,6 +315,7 @@ impl State {
 			Command::CheckFolders => self.check_folders(),
 			Command::SetSettings(settings) => self.set_settings(settings),
 			Command::Agents(request) => self.agents_asked(request),
+			Command::Board(command) => self.board_command(command),
 		}
 	}
 
@@ -314,8 +324,10 @@ impl State {
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
+				let id = known.id;
+				self.keep_closed(&task);
 				self.closed = Some(Closed {
-					project: known.id,
+					project: id,
 					position,
 					task,
 				});
@@ -337,7 +349,9 @@ impl State {
 		let projects = &mut self.data.world.projects;
 		if let Some(project) = projects.iter_mut().find(|known| known.id == project) {
 			let tasks = &mut Arc::make_mut(project).tasks;
+			let id = task.id;
 			tasks.insert(position.min(tasks.len()), task);
+			self.forget_kept(id);
 			self.tell_world();
 		}
 	}

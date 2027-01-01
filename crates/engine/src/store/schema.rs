@@ -74,6 +74,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
 		content TEXT NOT NULL
 	);",
+	"CREATE TABLE side_by_side (id INTEGER PRIMARY KEY CHECK (id = 0), value TEXT NOT NULL);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

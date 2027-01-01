@@ -17,7 +17,7 @@ use astreo_ui::{Appearance, ShownHint};
 use gpui::{App, AppContext, Entity, Global, Window};
 
 use crate::{
-	Screen, Workspace,
+	Changed, Screen, Workspace,
 	screens::bots::market::MarketScreen,
 	state::{MarketPage, Side},
 };
@@ -40,7 +40,10 @@ const WINDOW: (f32, f32) = (1440., 900.);
 
 /// Every screen that is built. A part of the app adds its list here.
 pub fn all() -> Vec<Board> {
-	[task(), agents()].into_iter().flatten().collect()
+	[task(), agents(), board_screens()]
+		.into_iter()
+		.flatten()
+		.collect()
 }
 
 fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App)) -> Board {
@@ -153,6 +156,39 @@ fn on_market(
 			market.update(cx, set);
 		}
 	});
+}
+
+fn board_screens() -> Vec<Board> {
+	vec![
+		board("Tablero", |workspace, _, cx| {
+			open(workspace, Screen::Board, cx);
+		}),
+		board("VacioTablero", |workspace, _, cx| {
+			let state = workspace.read(cx).state().clone();
+			let (world, empty) = sample::empty_board(state.read(cx).now);
+			let (world, empty) = (Arc::new(world), Arc::new(empty));
+			// The engine still tells the board of its sample, which is not the one in this drawing.
+			cx.subscribe(&state, move |state, event, cx| {
+				if *event == Changed::Board && state.read(cx).board != empty {
+					let (world, empty) = (world.clone(), empty.clone());
+					state.update(cx, |state, cx| {
+						state.apply(Update::World(world), cx);
+						state.apply(Update::Board(empty), cx);
+					});
+				}
+			})
+			.detach();
+			cx.update_entity(&state, |state, cx| state.open(Screen::Board, cx));
+		}),
+		board("Varias", |workspace, _, cx| {
+			open(workspace, Screen::Tasks, cx);
+		}),
+	]
+}
+
+fn open(workspace: &Entity<Workspace>, screen: Screen, cx: &mut App) {
+	let state = workspace.read(cx).state().clone();
+	cx.update_entity(&state, |state, cx| state.open(screen, cx));
 }
 
 /// Opens the task most boards start from.

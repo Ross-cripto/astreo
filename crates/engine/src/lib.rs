@@ -8,6 +8,7 @@
 pub mod agent;
 mod agents;
 pub mod audit;
+mod board;
 mod changes;
 mod code;
 mod conversation;
@@ -33,10 +34,15 @@ pub use agents::{
 	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
 	Trial, TrialRow, compare,
 };
+pub use board::{
+	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, Places, SideBySide,
+	TasksAtOnce, places,
+};
 pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};
 pub use conversation::{
-	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready, Step, Work,
+	CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Proposal, ProposedStep,
+	Question, Ready, Step, Work,
 };
 pub use desk::{Desk, Halt};
 pub use engine::{Command, Data, Engine, Update};

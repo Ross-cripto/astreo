@@ -173,6 +173,7 @@ fn everything_is_the_same_the_next_time() {
 				id: QuestionId(1),
 				text: "which?".into(),
 				options: vec!["a".into()],
+				details: Vec::new(),
 				about: None,
 				answer: None,
 			})));
@@ -208,6 +209,7 @@ fn everything_is_the_same_the_next_time() {
 	open.send(Command::SetSettings(Settings {
 		appearance: Appearance::Light,
 		language: Language::Es,
+		tasks_at_once: Default::default(),
 	}));
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
 	// The answer starts the agent, which can't make a copy of something that isn't a repository.

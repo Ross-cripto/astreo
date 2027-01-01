@@ -7,8 +7,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId, Settings,
-	Task, TaskId, Update, World,
+	Agents, Board, BotId, Changes, Command, Conversation, Desk, Engine, Failure, ProjectId,
+	Settings, Task, TaskId, Update, World,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -22,6 +22,8 @@ pub struct AppState {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	pub settings: Arc<Settings>,
 	pub agents: Arc<Agents>,
+	/// Empty until a screen asks for it.
+	pub board: Arc<Board>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -116,6 +118,7 @@ pub enum Changed {
 	Desk(TaskId),
 	Settings,
 	Agents,
+	Board,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -155,6 +158,7 @@ impl AppState {
 			desks: HashMap::new(),
 			settings: Arc::default(),
 			agents: Arc::default(),
+			board: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -193,6 +197,10 @@ impl AppState {
 			Update::Agents(agents) => {
 				self.agents = agents;
 				cx.emit(Changed::Agents);
+			}
+			Update::Board(board) => {
+				self.board = board;
+				cx.emit(Changed::Board);
 			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);

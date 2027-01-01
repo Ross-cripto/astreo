@@ -774,7 +774,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			};
 			let shown = ask.shown();
 			let about = about.or_else(|| self.story.about_text(&shown.text));
-			ask.question = Some(self.story.ask(shown.text, shown.options, about));
+			ask.question = Some(self.story.ask(shown, about));
 		}
 		if matches!(self.phase, Phase::Working { .. }) {
 			self.story.wait(stops);
