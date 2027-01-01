@@ -6394,13 +6394,16 @@ impl Window {
         self.invalidator.debug_assert_prepaint();
 
         let scale_factor = self.scale_factor();
+        let offset = self.element_offset();
+        let snapped_offset = self.pixel_snap_point(offset);
+        // What is placed at a fraction of a pixel keeps it for its text.
+        let lost_by_root = self.lost_by_root + offset.x - snapped_offset.x;
         let mut bounds = self
             .layout_engine
             .as_mut()
             .unwrap()
-            .layout_bounds(layout_id, self.lost_by_root, scale_factor)
+            .layout_bounds(layout_id, lost_by_root, scale_factor)
             .map(Into::into);
-        let snapped_offset = self.pixel_snap_point(self.element_offset());
         bounds.origin += snapped_offset;
         bounds
     }
