@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Bounds, DevicePixels, Hsla, Pixels, PlatformTextSystem, Point, Result, SharedString, Size,
-    StrikethroughStyle, TextRenderingMode, UnderlineStyle, px,
+    StrikethroughStyle, TextRenderingMode, TextWrap, UnderlineStyle, px,
 };
 use anyhow::Context as _;
 use core::fmt;
@@ -55,13 +55,19 @@ pub const SUBPIXEL_VARIANTS_X: u8 = 4;
 /// Number of subpixel glyph variants along the Y axis.
 pub const SUBPIXEL_VARIANTS_Y: u8 = 1;
 
+/// The distance from the top of a line to its baseline, rounded the way browsers do: whole-pixel
+/// font metrics and the spare height above the text rounded down.
+pub fn baseline_in_line(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
+    let (ascent, descent) = (ascent.round(), descent.round());
+    ((line_height - ascent - descent) / 2.).floor() + ascent
+}
+
 // Leave enough room below the underline for its stroke while keeping it below the baseline.
 const UNDERLINE_DESCENT_OFFSET_FACTOR: f32 = 0.618;
 
 /// Returns the vertical offset used to paint an underline within a line.
 pub fn underline_y_offset(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
-    let padding_top = (line_height - ascent - descent) / 2.;
-    padding_top + ascent + descent * UNDERLINE_DESCENT_OFFSET_FACTOR
+    baseline_in_line(line_height, ascent, descent) + descent * UNDERLINE_DESCENT_OFFSET_FACTOR
 }
 
 const MAX_REPORTED_MISSING_GLYPHS: usize = 1024;
@@ -426,6 +432,7 @@ impl TextSystem {
                 &[FontRun {
                     len: buffer.len(),
                     font_id,
+                    letter_spacing: px(0.),
                 }],
             )
             .width
@@ -833,6 +840,26 @@ impl WindowTextSystem {
         wrap_width: Option<Pixels>,
         line_clamp: Option<usize>,
     ) -> Result<SmallVec<[WrappedLine; 1]>> {
+        self.shape_text_with_wrap(
+            text,
+            font_size,
+            runs,
+            wrap_width,
+            line_clamp,
+            TextWrap::Greedy,
+        )
+    }
+
+    /// Like [`Self::shape_text`], choosing how the line breaks are distributed.
+    pub fn shape_text_with_wrap(
+        &self,
+        text: SharedString,
+        font_size: Pixels,
+        runs: &[TextRun],
+        wrap_width: Option<Pixels>,
+        line_clamp: Option<usize>,
+        text_wrap: TextWrap,
+    ) -> Result<SmallVec<[WrappedLine; 1]>> {
         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
         let mut font_runs = self.font_runs_buffer.take();
 
@@ -873,8 +900,10 @@ impl WindowTextSystem {
                 };
 
                 let font_id = self.resolve_font(&run.font);
+                let letter_spacing = font_size * run.letter_spacing;
                 if let Some(font_run) = font_runs.last_mut()
                     && font_id == font_run.font_id
+                    && letter_spacing == font_run.letter_spacing
                     && !decoration_changed
                 {
                     font_run.len += run_len_within_line;
@@ -882,6 +911,7 @@ impl WindowTextSystem {
                     font_runs.push(FontRun {
                         len: run_len_within_line,
                         font_id,
+                        letter_spacing,
                     });
                 }
 
@@ -899,6 +929,7 @@ impl WindowTextSystem {
                 &font_runs,
                 wrap_width,
                 max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
+                text_wrap,
             );
             wrapped_lines += layout.wrap_boundaries.len();
 
@@ -972,7 +1003,7 @@ impl WindowTextSystem {
         Text: AsRef<str>,
         SharedString: From<Text>,
     {
-        let font_runs = self.font_runs(runs);
+        let font_runs = self.font_runs(runs, font_size);
         let layout = self
             .line_layout_cache
             .layout_line(text, font_size, &font_runs, force_width);
@@ -980,7 +1011,7 @@ impl WindowTextSystem {
         layout
     }
 
-    fn font_runs(&self, runs: &[TextRun]) -> Vec<FontRun> {
+    fn font_runs(&self, runs: &[TextRun], font_size: Pixels) -> Vec<FontRun> {
         let mut last_run = None::<&TextRun>;
         let mut font_runs = self.font_runs_buffer.take();
         font_runs.clear();
@@ -1000,8 +1031,10 @@ impl WindowTextSystem {
             };
 
             let font_id = self.resolve_font(&run.font);
+            let letter_spacing = font_size * run.letter_spacing;
             if let Some(font_run) = font_runs.last_mut()
                 && font_id == font_run.font_id
+                && letter_spacing == font_run.letter_spacing
                 && !decoration_changed
             {
                 font_run.len += run.len;
@@ -1009,6 +1042,7 @@ impl WindowTextSystem {
                 font_runs.push(FontRun {
                     len: run.len,
                     font_id,
+                    letter_spacing,
                 });
             }
         }
@@ -1027,6 +1061,7 @@ impl WindowTextSystem {
                 &[FontRun {
                     len: buffer.len(),
                     font_id,
+                    letter_spacing: px(0.),
                 }],
                 None,
             )
@@ -1182,12 +1217,14 @@ impl Display for FontStyle {
 }
 
 /// A styled run of text, for use in [`crate::TextLayout`].
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct TextRun {
     /// A number of utf8 bytes
     pub len: usize,
     /// The font to use for this run.
     pub font: Font,
+    /// Extra space after each character, as a fraction of the font size. It may be negative.
+    pub letter_spacing: f32,
     /// The color
     pub color: Hsla,
     /// The background color (if any)
@@ -1197,6 +1234,8 @@ pub struct TextRun {
     /// The strikethrough style (if any)
     pub strikethrough: Option<StrikethroughStyle>,
 }
+
+impl Eq for TextRun {}
 
 #[cfg(all(target_os = "macos", test))]
 impl TextRun {
@@ -1376,8 +1415,7 @@ impl FontMetrics {
     pub fn baseline_offset(&self, font_size: Pixels, line_height: Pixels) -> Pixels {
         let ascent = self.ascent(font_size);
         let descent = self.descent(font_size);
-        let padding_top = (line_height - ascent - descent) / 2.;
-        padding_top + ascent
+        baseline_in_line(line_height, ascent, descent)
     }
 }
 

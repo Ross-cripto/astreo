@@ -48,6 +48,7 @@ struct PreparedBackground {
   uint tag [[flat]];
 };
 
+float4 gradient_stop_color(Background background, uint index);
 PreparedBackground prepare_background(Background background);
 float dither_offset(float2 position);
 float4 background_color(PreparedBackground prepared, Background background,
@@ -669,6 +670,9 @@ struct MonochromeSpriteFragmentInput {
   float2 tile_position;
   float4 color [[flat]];
   float4 clip_distance;
+  float4 sheen_color [[flat]];
+  // 0 at the middle of the band of light, 1 or -1 at its edges.
+  float sheen_position;
 };
 
 vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
@@ -686,11 +690,18 @@ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
                                                  sprite.content_mask.bounds, sprite.transformation);
   float2 tile_position = to_tile_position(unit_vertex, sprite.tile, atlas_size);
   float4 color = hsla_to_rgba(sprite.color);
+  float2 position = float2(sprite.bounds.origin.x, sprite.bounds.origin.y) +
+                    unit_vertex * float2(sprite.bounds.size.width, sprite.bounds.size.height);
+  float4 sheen_color = sprite.sheen.enabled == 0.0 ? color : hsla_to_rgba(sprite.sheen.color);
+  float sheen_position =
+      position.x * sprite.sheen.direction[0] + position.y * sprite.sheen.direction[1] + sprite.sheen.offset;
   return MonochromeSpriteFragmentInput{
       device_position,
       tile_position,
       color,
-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w},
+      sheen_color,
+      sheen_position};
 }
 
 fragment float4 monochrome_sprite_fragment(
@@ -705,7 +716,7 @@ fragment float4 monochrome_sprite_fragment(
                                           min_filter::linear);
   float4 sample =
       atlas_texture.sample(atlas_texture_sampler, input.tile_position);
-  float4 color = input.color;
+  float4 color = mix(input.color, input.sheen_color, saturate(1.0 - abs(input.sheen_position)));
   color.a *= sample.a;
   return color;
 }
@@ -990,6 +1001,98 @@ fragment float4 native_view_fragment(NativeViewVertexOutput input [[stage_in]]) 
   return float4(0.);
 }
 
+struct BlurVertexOutput {
+  float4 position [[position]];
+  float2 unit_position;
+};
+
+vertex BlurVertexOutput blur_vertex(uint vertex_id [[vertex_id]]) {
+  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  return BlurVertexOutput{
+      float4(unit_vertex * float2(2., -2.) + float2(-1., 1.), 0., 1.),
+      unit_vertex};
+}
+
+// One pass of a separable Gaussian, or a plain copy when `radius` is 0. Its
+// input is the part of the source that `source_origin` and `source_size` give
+// as fractions of it.
+fragment float4 blur_fragment(
+    BlurVertexOutput input [[stage_in]],
+    constant BlurParams &params [[buffer(BlurInputIndex_Params)]],
+    texture2d<float> source [[texture(BlurInputIndex_Source)]]) {
+  // Past its edges the backdrop is mirrored, as browsers do, so that what lies
+  // outside the sheet never bleeds into it.
+  constexpr sampler source_sampler(mag_filter::linear, min_filter::linear,
+                                   address::mirrored_repeat);
+  float2 center = float2(params.source_origin[0], params.source_origin[1]) +
+                  input.unit_position * float2(params.source_size[0], params.source_size[1]);
+  float2 texel = float2(params.step[0], params.step[1]);
+  float4 color = source.sample(source_sampler, center);
+  float total = 1.0;
+  float falloff = -0.5 / (params.sigma * params.sigma);
+  // Each pair of neighboring texels is read with one filtered sample.
+  for (int i = 1; i <= params.radius; i += 2) {
+    float near = exp(float(i * i) * falloff);
+    float far = exp(float((i + 1) * (i + 1)) * falloff);
+    float weight = near + far;
+    float2 offset = texel * (float(i) + far / weight);
+    color += weight * (source.sample(source_sampler, center + offset) +
+                       source.sample(source_sampler, center - offset));
+    total += 2.0 * weight;
+  }
+  return color / total;
+}
+
+struct GlassVertexOutput {
+  float4 position [[position]];
+  uint glass_id [[flat]];
+};
+
+vertex GlassVertexOutput glass_vertex(
+    uint vertex_id [[vertex_id]], uint glass_id [[instance_id]],
+    constant Glass *glasses [[buffer(GlassInputIndex_Glasses)]],
+    constant Size_DevicePixels *viewport_size
+    [[buffer(GlobalInputIndex_ViewportSize)]]) {
+  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  Glass glass = glasses[glass_id];
+  ClippedVertex clipped = clip_to_mask(unit_vertex, glass.bounds, glass.content_mask.bounds);
+  return GlassVertexOutput{
+      to_device_position_impl(clipped.position, viewport_size), glass_id};
+}
+
+fragment float4 glass_fragment(
+    GlassVertexOutput input [[stage_in]],
+    constant Glass *glasses [[buffer(GlassInputIndex_Glasses)]],
+    constant Bounds_ScaledPixels &backdrop_bounds [[buffer(GlassInputIndex_BackdropBounds)]],
+    texture2d<float> backdrop [[texture(GlassInputIndex_Backdrop)]]) {
+  Glass glass = glasses[input.glass_id];
+  float2 position = input.position.xy;
+
+  float alpha = saturate(0.5 - quad_sdf(position, glass.bounds, glass.corner_radii));
+  if (glass.hole_bounds.size.width > 0.0 && glass.hole_bounds.size.height > 0.0) {
+    alpha *= saturate(0.5 + quad_sdf(position, glass.hole_bounds, glass.hole_corner_radii));
+  }
+  alpha *= glass.opacity *
+           background_color(prepare_background(glass.mask), glass.mask, glass.bounds, position).a;
+  if (alpha <= 0.0) {
+    return float4(0.0);
+  }
+
+  constexpr sampler backdrop_sampler(mag_filter::linear, min_filter::linear,
+                                     address::mirrored_repeat);
+  float2 backdrop_position =
+      (position - float2(backdrop_bounds.origin.x, backdrop_bounds.origin.y)) /
+      float2(backdrop_bounds.size.width, backdrop_bounds.size.height);
+  float4 color = backdrop.sample(backdrop_sampler, backdrop_position);
+  color.rgb /= color.a == 0.0 ? 1.0 : color.a;
+  float luminance = dot(color.rgb, float3(0.213, 0.715, 0.072));
+  color.rgb = saturate(luminance + (color.rgb - luminance) * glass.saturation);
+  color = over(color, hsla_to_rgba(glass.tint));
+  color.rgb += dither_offset(position) * 0.5 / 255.0;
+  color.a *= alpha;
+  return color;
+}
+
 float4 hsla_to_rgba(Hsla hsla) {
   float h = hsla.h * 6.0; // Now, it's an angle but scaled in [0, 6) range
   float s = hsla.s;
@@ -1225,20 +1328,25 @@ float4 over(float4 below, float4 above) {
   return float4(premultiplied / (alpha == 0.0 ? 1.0 : alpha), alpha);
 }
 
+// A stop's color in the space the gradient interpolates in, premultiplied.
+float4 gradient_stop_color(Background background, uint index) {
+  float4 color = hsla_to_rgba(background.colors[index].color);
+  if (background.color_space == 1u) {
+    color = srgb_to_oklab(color);
+  }
+  return float4(color.rgb * color.a, color.a);
+}
+
 PreparedBackground prepare_background(Background background) {
   PreparedBackground prepared;
   prepared.tag = background.tag;
   prepared.color1 = float4(0.0);
 
+  // With two stops the colors are converted once per vertex. With more, the
+  // fragment converts the pair it lies between.
   if (background.tag == 1u) {
-    prepared.color0 = hsla_to_rgba(background.colors[0].color);
-    prepared.color1 = hsla_to_rgba(background.colors[1].color);
-    // Interpolating in Oklab means converting the endpoints once rather
-    // than at every stop evaluation.
-    if (background.color_space == 1u) {
-      prepared.color0 = srgb_to_oklab(prepared.color0);
-      prepared.color1 = srgb_to_oklab(prepared.color1);
-    }
+    prepared.color0 = gradient_stop_color(background, 0u);
+    prepared.color1 = gradient_stop_color(background, 1u);
   } else {
     prepared.color0 = hsla_to_rgba(background.solid);
   }
@@ -1272,33 +1380,26 @@ float4 background_color(PreparedBackground prepared, Background background,
                       (M_PI_F / 180.0);
       float2 direction = float2(cos(radians), sin(radians));
 
-      // Expand the short side to be the same as the long side
-      if (size.x > size.y) {
-        direction.y *= size.y / size.x;
-      } else {
-        direction.x *= size.x / size.y;
-      }
-
-      float extent = abs(direction.x) > abs(direction.y) ? size.x : size.y;
-      float direction_length = length(direction);
-      float span = background.colors[1].percentage - background.colors[0].percentage;
-      // The half-extent term is exactly half of `extent`, so the
-      // position-independent part reduces to this.
-      float offset = 0.5 - background.colors[0].percentage;
-
-      // t = dot(position - center, gradient.xy) + gradient.z
-      float3 gradient = float3(0.0);
-      if (direction_length != 0.0 && extent != 0.0) {
-        if (span == 0.0) {
-          const float STEP = 1e30;
-          gradient = float3(direction / (direction_length * extent) * STEP, offset * STEP);
-        } else {
-          gradient = float3(direction / (direction_length * extent * span), offset / span);
-        }
-      }
+      // As in CSS, the corners the gradient line points at get the first and
+      // last positions.
+      float extent = abs(size.x * direction.x) + abs(size.y * direction.y);
       float2 center = origin + size * 0.5;
-      float t = saturate(dot(position - center, gradient.xy) + gradient.z);
-      color = mix(prepared.color0, prepared.color1, t);
+      float t = extent == 0.0 ? 0.0 : dot(position - center, direction) / extent + 0.5;
+
+      uint last = 1u;
+      while (last + 1u < background.stop_count && t > background.colors[last].percentage) {
+        last += 1u;
+      }
+      float4 from = prepared.color0;
+      float4 to = prepared.color1;
+      if (last > 1u) {
+        from = gradient_stop_color(background, last - 1u);
+        to = gradient_stop_color(background, last);
+      }
+      float start = background.colors[last - 1u].percentage;
+      float span = background.colors[last].percentage - start;
+      color = mix(from, to, span > 0.0 ? saturate((t - start) / span) : step(start, t));
+      color.rgb /= color.a == 0.0 ? 1.0 : color.a;
       if (background.color_space == 1u) {
         color = oklab_to_srgb(color);
       }

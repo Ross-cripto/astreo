@@ -1,4 +1,4 @@
-use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
+use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, TextWrap, point, px};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
 use smallvec::SmallVec;
@@ -448,7 +448,8 @@ impl LineLayout {
             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
             let width = next_x - last_boundary_x;
 
-            if width > wrap_width && boundary > last_boundary {
+            // A space at the end of a line hangs past the edge instead of pushing its word down.
+            if byte != b' ' && width > wrap_width && boundary > last_boundary {
                 // When used line_clamp, we should limit the number of lines.
                 if let Some(max_lines) = max_lines
                     && boundaries.len() >= max_lines.saturating_sub(1)
@@ -469,6 +470,150 @@ impl LineLayout {
 
         boundaries
     }
+
+    fn compute_styled_wrap_boundaries(
+        &self,
+        text: &str,
+        wrap_width: Pixels,
+        max_lines: Option<usize>,
+        text_wrap: TextWrap,
+        scratch: &mut WrapScratch,
+    ) -> SmallVec<[WrapBoundary; 1]> {
+        let greedy = self.compute_wrap_boundaries(text, wrap_width, max_lines, scratch);
+        if text_wrap == TextWrap::Greedy || greedy.is_empty() || max_lines.is_some() {
+            return greedy;
+        }
+        let Some(words) = self.words(text, scratch) else {
+            return greedy;
+        };
+        if words.iter().any(|word| word.end - word.start > wrap_width) {
+            return greedy;
+        }
+        match text_wrap {
+            TextWrap::Greedy => greedy,
+            TextWrap::Balance => balance(&words, wrap_width).unwrap_or(greedy),
+            TextWrap::Pretty => avoid_lone_last_word(&words, wrap_width).unwrap_or(greedy),
+        }
+    }
+
+    /// The unbreakable pieces of the line, or `None` when the text isn't simply left to right.
+    fn words(&self, text: &str, scratch: &mut WrapScratch) -> Option<Vec<Word>> {
+        let bytes = text.as_bytes();
+        let mut breaks = scratch.break_indices.iter().copied().peekable();
+        let mut previous_index = 0;
+        let mut words = Vec::new();
+        for (run_ix, run) in self.runs.iter().enumerate() {
+            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+                if glyph.index < previous_index {
+                    return None;
+                }
+                previous_index = glyph.index;
+                let x = glyph.position.x;
+                while breaks.peek().is_some_and(|index| *index < glyph.index) {
+                    breaks.next();
+                }
+                let starts_word = words.is_empty() || breaks.next_if_eq(&glyph.index).is_some();
+                if starts_word {
+                    if let Some(Word { end, .. }) = words.last_mut()
+                        && *end < px(0.)
+                    {
+                        *end = x;
+                    }
+                    words.push(Word {
+                        boundary: WrapBoundary { run_ix, glyph_ix },
+                        start: x,
+                        end: px(-1.),
+                    });
+                }
+                let word = words.last_mut()?;
+                if bytes[glyph.index] == b' ' {
+                    if word.end < px(0.) {
+                        word.end = x;
+                    }
+                } else {
+                    word.end = px(-1.);
+                }
+            }
+        }
+        if let Some(Word { end, .. }) = words.last_mut()
+            && *end < px(0.)
+        {
+            *end = self.width;
+        }
+        Some(words)
+    }
+}
+
+/// An unbreakable piece of a line. `end` leaves out the spaces that follow it.
+#[derive(Clone, Copy, Debug)]
+struct Word {
+    boundary: WrapBoundary,
+    start: Pixels,
+    end: Pixels,
+}
+
+const MAX_BALANCED_LINES: usize = 6;
+
+/// The index of the first word of each line.
+fn greedy_line_starts(words: &[Word], wrap_width: Pixels) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (ix, word) in words.iter().enumerate() {
+        let start = starts[starts.len() - 1];
+        if ix > start && word.end - words[start].start > wrap_width {
+            starts.push(ix);
+        }
+    }
+    starts
+}
+
+fn boundaries_of(words: &[Word], starts: &[usize]) -> SmallVec<[WrapBoundary; 1]> {
+    starts.iter().skip(1).map(|ix| words[*ix].boundary).collect()
+}
+
+fn balance(words: &[Word], wrap_width: Pixels) -> Option<SmallVec<[WrapBoundary; 1]>> {
+    let mut starts = greedy_line_starts(words, wrap_width);
+    let lines = starts.len();
+    if lines > MAX_BALANCED_LINES {
+        return None;
+    }
+    let widest_word = words
+        .iter()
+        .map(|word| word.end - word.start)
+        .fold(px(0.), Pixels::max);
+    let (mut too_narrow, mut fits) = (widest_word.floor() - px(1.), wrap_width);
+    while fits - too_narrow > px(1.) {
+        let width = ((too_narrow + fits) / 2.).ceil().min(fits - px(0.5));
+        let attempt = greedy_line_starts(words, width);
+        if width >= widest_word && attempt.len() <= lines {
+            starts = attempt;
+            fits = width;
+        } else {
+            too_narrow = width;
+        }
+    }
+    Some(boundaries_of(words, &starts))
+}
+
+fn avoid_lone_last_word(
+    words: &[Word],
+    wrap_width: Pixels,
+) -> Option<SmallVec<[WrapBoundary; 1]>> {
+    let mut starts = greedy_line_starts(words, wrap_width);
+    let last = words.last()?;
+    let [.., previous_start, last_start] = starts.as_mut_slice() else {
+        return None;
+    };
+    let is_lone_word = *last_start == words.len() - 1;
+    let is_short = last.end - last.start < wrap_width / 3.;
+    if !is_lone_word || !is_short || *last_start - *previous_start < 2 {
+        return None;
+    }
+    let moved = *last_start - 1;
+    if last.end - words[moved].start > wrap_width {
+        return None;
+    }
+    *last_start = moved;
+    Some(boundaries_of(words, &starts))
 }
 
 /// A line of text that has been wrapped to fit a given width
@@ -802,6 +947,7 @@ impl LineLayoutCache {
         runs: &[FontRun],
         wrap_width: Option<Pixels>,
         max_lines: Option<usize>,
+        text_wrap: TextWrap,
     ) -> Arc<WrappedLineLayout>
     where
         Text: AsRef<str>,
@@ -814,6 +960,7 @@ impl LineLayoutCache {
             runs,
             wrap_width,
             max_lines,
+            text_wrap,
             force_width: None,
         } as &dyn AsCacheKeyRef;
 
@@ -837,10 +984,11 @@ impl LineLayoutCache {
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
             let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(
+                unwrapped_layout.compute_styled_wrap_boundaries(
                     text.as_ref(),
                     wrap_width,
                     max_lines,
+                    text_wrap,
                     &mut self.wrap_scratch.borrow_mut(),
                 )
             } else {
@@ -857,6 +1005,7 @@ impl LineLayoutCache {
                 runs: SmallVec::from(runs),
                 wrap_width,
                 max_lines,
+                text_wrap,
                 force_width: None,
             });
 
@@ -889,6 +1038,7 @@ impl LineLayoutCache {
             runs,
             wrap_width: None,
             max_lines: None,
+            text_wrap: TextWrap::Greedy,
             force_width,
         } as &dyn AsCacheKeyRef;
 
@@ -923,6 +1073,7 @@ impl LineLayoutCache {
                 runs: SmallVec::from(runs),
                 wrap_width: None,
                 max_lines: None,
+                text_wrap: TextWrap::Greedy,
                 force_width,
             });
             let layout = Arc::new(layout);
@@ -986,6 +1137,8 @@ fn apply_force_width_to_layout(layout: &mut LineLayout, force_width: Pixels) {
 pub struct FontRun {
     pub len: usize,
     pub font_id: FontId,
+    /// Extra space after each character.
+    pub letter_spacing: Pixels,
 }
 
 trait AsCacheKeyRef {
@@ -999,6 +1152,7 @@ struct CacheKey {
     runs: SmallVec<[FontRun; 1]>,
     wrap_width: Option<Pixels>,
     max_lines: Option<usize>,
+    text_wrap: TextWrap,
     force_width: Option<Pixels>,
 }
 
@@ -1009,6 +1163,7 @@ struct CacheKeyRef<'a> {
     runs: &'a [FontRun],
     wrap_width: Option<Pixels>,
     max_lines: Option<usize>,
+    text_wrap: TextWrap,
     force_width: Option<Pixels>,
 }
 
@@ -1034,6 +1189,7 @@ impl AsCacheKeyRef for CacheKey {
             runs: self.runs.as_slice(),
             wrap_width: self.wrap_width,
             max_lines: self.max_lines,
+            text_wrap: self.text_wrap,
             force_width: self.force_width,
         }
     }
@@ -1358,14 +1514,15 @@ mod tests {
         let runs = [FontRun {
             len: 2,
             font_id: FontId(1),
+            letter_spacing: px(0.),
         }];
 
         let cold_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
-        let cold = cold_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
+        let cold = cold_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None, TextWrap::Greedy);
 
         let warm_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
-        warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(-px(0.)), None);
-        let warm = warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
+        warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(-px(0.)), None, TextWrap::Greedy);
+        let warm = warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None, TextWrap::Greedy);
 
         assert_eq!(warm.wrap_boundaries, cold.wrap_boundaries);
     }
@@ -1376,13 +1533,14 @@ mod tests {
         let runs = [FontRun {
             len: text.len(),
             font_id: FontId(1),
+            letter_spacing: px(0.),
         }];
         let cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
 
-        let unclamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), None);
+        let unclamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), None, TextWrap::Greedy);
         assert!(unclamped.wrap_boundaries.len() > 1);
 
-        let clamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), Some(1));
+        let clamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), Some(1), TextWrap::Greedy);
         assert!(clamped.wrap_boundaries.is_empty());
     }
 }

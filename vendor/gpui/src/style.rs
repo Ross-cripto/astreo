@@ -392,6 +392,18 @@ impl BoxShadow {
     }
 }
 
+/// How the lines of a paragraph are broken when it wraps.
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum TextWrap {
+    /// Every line takes as many words as fit.
+    #[default]
+    Greedy,
+    /// Lines of similar length, for headings. Same as CSS `text-wrap: balance`.
+    Balance,
+    /// Avoids leaving a single word in the last line. Same as CSS `text-wrap: pretty`.
+    Pretty,
+}
+
 /// How to handle whitespace in text
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum WhiteSpace {
@@ -460,6 +472,9 @@ pub struct TextStyle {
     /// The font style, e.g. italic
     pub font_style: FontStyle,
 
+    /// Extra space after each character, as a fraction of the font size.
+    pub letter_spacing: f32,
+
     /// The background color of the text
     pub background_color: Option<Hsla>,
 
@@ -471,6 +486,9 @@ pub struct TextStyle {
 
     /// How to handle whitespace in the text
     pub white_space: WhiteSpace,
+
+    /// How lines are broken when the text wraps
+    pub text_wrap: TextWrap,
 
     /// The text should be truncated if it overflows the width of the element
     pub text_overflow: Option<TextOverflow>,
@@ -494,10 +512,12 @@ impl Default for TextStyle {
             line_height: phi(),
             font_weight: FontWeight::default(),
             font_style: FontStyle::default(),
+            letter_spacing: 0.,
             background_color: None,
             underline: None,
             strikethrough: None,
             white_space: WhiteSpace::Normal,
+            text_wrap: TextWrap::Greedy,
             text_overflow: None,
             text_align: TextAlign::default(),
             line_clamp: None,
@@ -566,6 +586,7 @@ impl TextStyle {
                 weight: self.font_weight,
                 style: self.font_style,
             },
+            letter_spacing: self.letter_spacing,
             color: self.color,
             background_color: self.background_color,
             underline: self.underline,

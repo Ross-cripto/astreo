@@ -64,6 +64,11 @@ mod apple_build {
             "SurfaceInputIndex".into(),
             "SurfaceBounds".into(),
             "TransformationMatrix".into(),
+            "Sheen".into(),
+            "Glass".into(),
+            "GlassInputIndex".into(),
+            "BlurParams".into(),
+            "BlurInputIndex".into(),
         ]);
         config.no_includes = true;
         config.enumeration.prefix_with_name = true;

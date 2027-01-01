@@ -109,7 +109,10 @@ fn generate_fallback_array(fallbacks: &FontFallbacks, font: &mut FontKitFont) ->
 
         let fallback_array = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
         for user_fallback in fallbacks.fallback_list() {
-            let name = CFString::from(user_fallback.as_str());
+            let name = CFString::from(gpui::font_name_with_fallbacks(
+                user_fallback.as_str(),
+                ".AppleSystemUIFont",
+            ));
 
             let traits_keys = [kCTFontWeightTrait, kCTFontSlantTrait];
             let weight_value = CFNumber::from(all_traits.normalized_weight());

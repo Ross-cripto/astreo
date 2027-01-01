@@ -17,7 +17,7 @@ use crate::{
     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
     MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
+    PromptButton, PromptLevel, Glass, Sheen, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
     RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
     SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
     SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
@@ -1552,6 +1552,7 @@ pub struct Window {
     pub(crate) next_frame: Frame,
     next_hitbox_id: HitboxId,
     native_views: Vec<std::rc::Weak<NativeViewState>>,
+    sheen: Option<Sheen>,
     next_native_view_id: u64,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
@@ -2757,6 +2758,7 @@ impl Window {
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
             native_views: Vec::new(),
+            sheen: None,
             next_native_view_id: 0,
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
@@ -5695,6 +5697,10 @@ impl Window {
         );
         let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
         let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
+        let sheen = self
+            .sheen
+            .map(|sheen| sheen.scale(scale_factor, element_opacity))
+            .unwrap_or_default();
         let dilation = self.text_system().glyph_dilation_for_color(color);
         let params = RenderGlyphParams {
             font_id,
@@ -5726,6 +5732,7 @@ impl Window {
                     color: color.opacity(element_opacity),
                     tile,
                     transformation: TransformationMatrix::unit(),
+                    sheen,
                 });
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
@@ -5736,6 +5743,7 @@ impl Window {
                     color: color.opacity(element_opacity),
                     tile,
                     transformation: TransformationMatrix::unit(),
+                    sheen,
                 });
             }
         }
@@ -5894,6 +5902,7 @@ impl Window {
             color: color.opacity(element_opacity),
             tile,
             transformation,
+            sheen: Sheen::default(),
         };
         match animation {
             Some(animation) => self
@@ -6049,6 +6058,43 @@ impl Window {
             content_mask,
             image_buffer,
         });
+    }
+
+    /// Paints a sheet of frosted glass over everything painted so far.
+    pub fn paint_glass(&mut self, glass: PaintGlass) {
+        self.invalidator.debug_assert_paint();
+
+        let opacity = self.element_opacity();
+        let scale_factor = self.scale_factor();
+        let bounds = self.snap_bounds(glass.bounds);
+        let content_mask = self.snapped_content_mask();
+        let (hole_bounds, hole_corner_radii) = match glass.hole {
+            Some((bounds, radii)) => (self.snap_bounds(bounds), radii.scale(scale_factor)),
+            None => Default::default(),
+        };
+        self.next_frame.scene.insert_primitive(Glass {
+            order: 0,
+            pad: 0,
+            bounds,
+            content_mask,
+            corner_radii: glass.corner_radii.scale(scale_factor),
+            hole_bounds,
+            hole_corner_radii,
+            tint: glass.tint,
+            mask: glass.mask,
+            blur_radius: glass.blur_radius.scale(scale_factor),
+            saturation: glass.saturation,
+            opacity,
+            pad2: 0,
+        });
+    }
+
+    /// Paints the text drawn by `f` with a band of light across it.
+    pub fn with_sheen<R>(&mut self, sheen: Option<Sheen>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = std::mem::replace(&mut self.sheen, sheen);
+        let result = f(self);
+        self.sheen = previous;
+        result
     }
 
     /// Removes an image from the sprite atlas.
@@ -8808,6 +8854,25 @@ pub struct PaintQuad {
     pub border_color: Hsla,
     /// The style of the quad's borders.
     pub border_style: BorderStyle,
+}
+
+/// A sheet of frosted glass to be painted with [`Window::paint_glass`].
+#[derive(Clone, Debug)]
+pub struct PaintGlass {
+    /// The bounds of the sheet within the window.
+    pub bounds: Bounds<Pixels>,
+    /// The radii of the sheet's corners.
+    pub corner_radii: Corners<Pixels>,
+    /// A rounded rectangle to leave out of the sheet.
+    pub hole: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+    /// How much to blur what is beneath, as the radius of `blur()` in CSS.
+    pub blur_radius: Pixels,
+    /// How saturated what is beneath looks; 1 leaves it as it is.
+    pub saturation: f32,
+    /// The color painted over the blur.
+    pub tint: Hsla,
+    /// The sheet shows as much as this background is opaque at each point.
+    pub mask: Background,
 }
 
 impl PaintQuad {

@@ -3,7 +3,7 @@ use crate::{
     Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle, FontWeight,
     GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, SharedString,
     StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow, TextStyleRefinement,
-    UnderlineStyle, WhiteSpace, px, relative, rems,
+    TextWrap, UnderlineStyle, WhiteSpace, px, relative, rems,
 };
 pub use gpui_macros::{
     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
@@ -81,6 +81,20 @@ pub trait Styled: Sized {
     /// [Docs](https://tailwindcss.com/docs/whitespace#nowrap)
     fn whitespace_nowrap(mut self) -> Self {
         self.text_style().white_space = Some(WhiteSpace::Nowrap);
+        self
+    }
+
+    /// Breaks the lines so that they have a similar length.
+    /// [Docs](https://tailwindcss.com/docs/text-wrap#balanced-text-wrapping)
+    fn text_balance(mut self) -> Self {
+        self.text_style().text_wrap = Some(TextWrap::Balance);
+        self
+    }
+
+    /// Breaks the lines so that the last one isn't left with a single short word.
+    /// [Docs](https://tailwindcss.com/docs/text-wrap#pretty-text-wrapping)
+    fn text_pretty(mut self) -> Self {
+        self.text_style().text_wrap = Some(TextWrap::Pretty);
         self
     }
 
@@ -521,6 +535,15 @@ pub trait Styled: Sized {
     /// This value cascades to its child elements.
     fn font_weight(mut self, weight: FontWeight) -> Self {
         self.text_style().font_weight = Some(weight);
+        self
+    }
+
+    /// Sets the space added after each character, as a fraction of the font size
+    /// (`em` in CSS). It may be negative.
+    ///
+    /// This value cascades to its child elements.
+    fn letter_spacing(mut self, em: f32) -> Self {
+        self.text_style().letter_spacing = Some(em);
         self
     }
 

@@ -781,9 +781,9 @@ pub struct Background {
     pub(crate) color_space: ColorSpace,
     pub(crate) solid: Hsla,
     pub(crate) gradient_angle_or_pattern_height: f32,
-    pub(crate) colors: [LinearColorStop; 2],
-    /// Padding for alignment for repr(C) layout.
-    pad: u32,
+    pub(crate) colors: [LinearColorStop; 4],
+    /// How many of `colors` are in use when this is a gradient.
+    pub(crate) stop_count: u32,
 }
 
 impl std::fmt::Debug for Background {
@@ -817,8 +817,8 @@ impl Default for Background {
             solid: Hsla::default(),
             color_space: ColorSpace::default(),
             gradient_angle_or_pattern_height: 0.0,
-            colors: [LinearColorStop::default(), LinearColorStop::default()],
-            pad: 0,
+            colors: [LinearColorStop::default(); 4],
+            stop_count: 0,
         }
     }
 }
@@ -867,10 +867,28 @@ pub fn linear_gradient(
     from: impl Into<LinearColorStop>,
     to: impl Into<LinearColorStop>,
 ) -> Background {
+    linear_gradient_stops(angle, &[from.into(), to.into()])
+}
+
+/// The most stops a gradient can have.
+pub const MAX_GRADIENT_STOPS: usize = 4;
+
+/// Creates a linear gradient background with two to [`MAX_GRADIENT_STOPS`] stops,
+/// in order along the gradient line. The angle and the positions mean the same as
+/// in [`linear_gradient`]; a position may lie outside `0.` to `1.`.
+pub fn linear_gradient_stops(angle: f32, stops: &[LinearColorStop]) -> Background {
+    assert!(
+        (2..=MAX_GRADIENT_STOPS).contains(&stops.len()),
+        "a gradient has two to {MAX_GRADIENT_STOPS} stops, not {}",
+        stops.len()
+    );
+    let mut colors = [stops[stops.len() - 1]; MAX_GRADIENT_STOPS];
+    colors[..stops.len()].copy_from_slice(stops);
     Background {
         tag: BackgroundTag::LinearGradient,
         gradient_angle_or_pattern_height: angle,
-        colors: [from.into(), to.into()],
+        colors,
+        stop_count: stops.len() as u32,
         ..Default::default()
     }
 }
@@ -929,10 +947,7 @@ impl Background {
     pub fn opacity(&self, factor: f32) -> Self {
         let mut background = *self;
         background.solid = background.solid.opacity(factor);
-        background.colors = [
-            self.colors[0].opacity(factor),
-            self.colors[1].opacity(factor),
-        ];
+        background.colors = self.colors.map(|stop| stop.opacity(factor));
         background
     }
 

@@ -46,6 +46,8 @@ struct Layer {
     /// Whether a native view was painted in the layer, which then can't be
     /// drawn as one: what was painted after the view has to cover it.
     has_native_view: bool,
+    /// Whether glass was painted in the layer: it needs what is beneath it drawn first.
+    has_glass: bool,
 }
 
 #[derive(Default)]
@@ -64,6 +66,7 @@ pub struct Scene {
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
+    pub glasses: Vec<Glass>,
     animations: Vec<SpriteAnimation>,
 }
 
@@ -83,6 +86,7 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.native_views.clear();
+        self.glasses.clear();
         self.animations.clear();
     }
 
@@ -138,8 +142,9 @@ impl Scene {
             primitives: SmallVec::new(),
             bounds: Bounds::default(),
             max_kind: PrimitiveKind::Shadow,
-            max_shared_kind: PrimitiveKind::NativeView,
+            max_shared_kind: PrimitiveKind::Glass,
             has_native_view: false,
+            has_glass: false,
         });
         self.paint_operations.push(PaintOperation::StartLayer);
     }
@@ -158,7 +163,7 @@ impl Scene {
         if layer.primitives.is_empty() {
             return;
         }
-        if layer.has_native_view {
+        if layer.has_native_view || layer.has_glass {
             self.insert_layer_around_native_views(layer);
             return;
         }
@@ -186,7 +191,7 @@ impl Scene {
                 continue;
             };
             let primitive = primitive.clone();
-            if primitive.kind() == PrimitiveKind::NativeView {
+            if matches!(primitive.kind(), PrimitiveKind::NativeView | PrimitiveKind::Glass) {
                 self.insert_layer_part(std::mem::take(&mut part));
                 self.insert_layer_part(vec![primitive]);
             } else {
@@ -202,7 +207,7 @@ impl Scene {
         };
         let mut bounds = first.clipped_bounds();
         let mut max_kind = PrimitiveKind::Shadow;
-        let mut max_shared_kind = PrimitiveKind::NativeView;
+        let mut max_shared_kind = PrimitiveKind::Glass;
         for primitive in &primitives {
             let kind = primitive.kind();
             bounds = bounds.join(&primitive.clipped_bounds());
@@ -236,6 +241,7 @@ impl Scene {
             layer.max_kind = layer.max_kind.max(kind);
             layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
             layer.has_native_view |= kind == PrimitiveKind::NativeView;
+            layer.has_glass |= kind == PrimitiveKind::Glass;
             let index = self.paint_operations.len();
             match layer.primitives.last_mut() {
                 Some(range) if range.end == index => range.end += 1,
@@ -280,6 +286,7 @@ impl Scene {
                 order,
                 ..native_view
             }),
+            Primitive::Glass(glass) => self.glasses.push(Glass { order, ..glass }),
         }
     }
 
@@ -323,6 +330,7 @@ impl Scene {
         self.native_views
             .sort_by_key(|native_view| native_view.order);
         self.keep_first_painted_native_views();
+        self.glasses.sort_by_key(|glass| glass.order);
 
         // Sorting moved the sprites, so animations learn where theirs ended up.
         if !self.animations.is_empty() {
@@ -389,6 +397,8 @@ impl Scene {
             surfaces_iter: self.surfaces.iter().peekable(),
             native_views_start: 0,
             native_views_iter: self.native_views.iter().peekable(),
+            glasses_start: 0,
+            glasses_iter: self.glasses.iter().peekable(),
         }
     }
 }
@@ -463,6 +473,7 @@ pub(crate) enum PrimitiveKind {
     PolychromeSprite,
     Surface,
     NativeView,
+    Glass,
 }
 
 impl PrimitiveKind {
@@ -500,6 +511,7 @@ pub enum Primitive {
     PolychromeSprite(PolychromeSprite),
     Surface(PaintSurface),
     NativeView(PaintNativeView),
+    Glass(Glass),
 }
 
 #[expect(missing_docs)]
@@ -515,6 +527,7 @@ impl Primitive {
             Primitive::PolychromeSprite(_) => PrimitiveKind::PolychromeSprite,
             Primitive::Surface(_) => PrimitiveKind::Surface,
             Primitive::NativeView(_) => PrimitiveKind::NativeView,
+            Primitive::Glass(_) => PrimitiveKind::Glass,
         }
     }
 
@@ -529,6 +542,7 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.bounds,
             Primitive::Surface(surface) => &surface.bounds,
             Primitive::NativeView(native_view) => &native_view.bounds,
+            Primitive::Glass(glass) => &glass.bounds,
         }
     }
 
@@ -557,6 +571,7 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::NativeView(native_view) => &native_view.content_mask,
+            Primitive::Glass(glass) => &glass.content_mask,
         }
     }
 }
@@ -587,6 +602,8 @@ struct BatchIterator<'a> {
     surfaces_iter: Peekable<slice::Iter<'a, PaintSurface>>,
     native_views_start: usize,
     native_views_iter: Peekable<slice::Iter<'a, PaintNativeView>>,
+    glasses_start: usize,
+    glasses_iter: Peekable<slice::Iter<'a, Glass>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -628,6 +645,10 @@ impl<'a> Iterator for BatchIterator<'a> {
                     .peek()
                     .map(|native_view| native_view.order),
                 PrimitiveKind::NativeView,
+            ),
+            (
+                self.glasses_iter.peek().map(|glass| glass.order),
+                PrimitiveKind::Glass,
             ),
         ];
         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
@@ -790,6 +811,22 @@ impl<'a> Iterator for BatchIterator<'a> {
                     native_views_start..native_views_end,
                 ))
             }
+            PrimitiveKind::Glass => {
+                let glasses_start = self.glasses_start;
+                let mut glasses_end = glasses_start + 1;
+                self.glasses_iter.next();
+                while self
+                    .glasses_iter
+                    .next_if(|glass| (glass.order, batch_kind) < max_order_and_kind)
+                    .is_some()
+                {
+                    glasses_end += 1;
+                }
+                self.glasses_start = glasses_end;
+                Some(PrimitiveBatch::Glasses(
+                    glasses_start..glasses_end,
+                ))
+            }
         }
     }
 }
@@ -823,6 +860,8 @@ pub enum PrimitiveBatch {
     },
     Surfaces(Range<usize>),
     NativeViews(Range<usize>),
+    /// Each one reads what is drawn beneath it, so they are drawn one by one.
+    Glasses(Range<usize>),
 }
 
 impl PrimitiveBatch {
@@ -856,6 +895,7 @@ impl PrimitiveBatch {
             }
             Self::Surfaces(range) => format!("surfaces ({})", range.len()),
             Self::NativeViews(range) => format!("native views ({})", range.len()),
+            Self::Glasses(range) => format!("glasses ({})", range.len()),
         }
     }
 }
@@ -1071,6 +1111,7 @@ pub struct MonochromeSprite {
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+    pub sheen: Sheen,
 }
 
 /// Refers to an animation of the scene a sprite is inserted into.
@@ -1125,6 +1166,46 @@ impl From<MonochromeSprite> for Primitive {
     }
 }
 
+/// A band of another color across text, which fades into the text's own color on
+/// both sides: a three-stop gradient used as the color of the glyphs.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct Sheen {
+    /// The color at the middle of the band.
+    pub color: Hsla,
+    /// `dot(position, direction) + offset` is 0 at the middle of the band and 1
+    /// (or -1) where the text has its own color again, in window pixels.
+    pub direction: [f32; 2],
+    /// See `direction`.
+    pub offset: f32,
+    /// Whether there is a band, as 0 or 1.
+    pub enabled: f32,
+}
+
+impl Sheen {
+    /// A band whose middle crosses `center`, `half_width` wide on each side,
+    /// moving along `angle` degrees as gradients measure it.
+    pub fn new(color: Hsla, center: Point<Pixels>, half_width: Pixels, angle: f32) -> Self {
+        let (y, x) = (angle - 90.).to_radians().sin_cos();
+        let width = f32::from(half_width).max(f32::EPSILON);
+        let direction = [x / width, y / width];
+        Self {
+            color,
+            direction,
+            offset: -(f32::from(center.x) * direction[0] + f32::from(center.y) * direction[1]),
+            enabled: 1.,
+        }
+    }
+
+    pub(crate) fn scale(self, factor: f32, opacity: f32) -> Self {
+        Self {
+            color: self.color.opacity(opacity),
+            direction: self.direction.map(|d| d / factor),
+            ..self
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug)]
 #[repr(C)]
 #[expect(missing_docs)]
@@ -1136,6 +1217,7 @@ pub struct SubpixelSprite {
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+    pub sheen: Sheen,
 }
 
 impl From<SubpixelSprite> for Primitive {
@@ -1177,6 +1259,80 @@ pub struct PaintSurface {
 impl From<PaintSurface> for Primitive {
     fn from(surface: PaintSurface) -> Self {
         Primitive::Surface(surface)
+    }
+}
+
+/// A sheet of frosted glass: what was painted beneath it is shown blurred, as with
+/// `backdrop-filter` in CSS, and then tinted.
+#[derive(Copy, Clone, Debug)]
+#[repr(C)]
+#[expect(missing_docs)]
+pub struct Glass {
+    pub order: DrawOrder,
+    pub pad: u32, // align to 8 bytes
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub corner_radii: Corners<ScaledPixels>,
+    /// A rounded rectangle cut out of the sheet; empty when there is none.
+    pub hole_bounds: Bounds<ScaledPixels>,
+    pub hole_corner_radii: Corners<ScaledPixels>,
+    pub tint: Hsla,
+    /// The sheet shows as much as this background is opaque at each point.
+    pub mask: Background,
+    /// The standard deviation of the blur.
+    pub blur_radius: ScaledPixels,
+    pub saturation: f32,
+    pub opacity: f32,
+    pub pad2: u32,
+}
+
+impl From<Glass> for Primitive {
+    fn from(glass: Glass) -> Self {
+        Primitive::Glass(glass)
+    }
+}
+
+/// How to blur a region: the region is first drawn smaller, in steps, since a wide
+/// blur leaves no detail that full size would keep, and then blurred there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlurPlan {
+    /// The size to draw the region at in each step, in texels, largest first.
+    pub sizes: SmallVec<[[usize; 2]; 6]>,
+    /// The standard deviations of the blur across and down the last size, in its
+    /// texels; 0 when there is nothing to blur.
+    pub sigma: [f32; 2],
+}
+
+impl BlurPlan {
+    /// The blur of a region of `size` by a standard deviation of `radius`.
+    pub fn new(size: Size<ScaledPixels>, radius: ScaledPixels) -> Self {
+        // Under this many texels per deviation, the steps of the small image show.
+        const FINEST_SIGMA: f32 = 3.;
+        let width = size.width.as_f32().ceil().max(1.);
+        let height = size.height.as_f32().ceil().max(1.);
+        let radius = radius.as_f32().max(0.);
+        let halvings = (radius / FINEST_SIGMA).log2().floor().max(0.) as i32;
+        let scaled = |halvings: i32| {
+            let scale = 0.5f32.powi(halvings);
+            [width, height].map(|length| (length * scale).ceil().max(1.) as usize)
+        };
+        let sizes: SmallVec<[[usize; 2]; 6]> = if halvings == 0 {
+            SmallVec::from_slice(&[scaled(0)])
+        } else {
+            (1..=halvings).map(scaled).collect()
+        };
+        // Drawing the region smaller and then large again blurs it too: by half a
+        // texel's box per step and by the linear filter at the end.
+        let smallest = sizes[sizes.len() - 1];
+        let sigma = [width / smallest[0] as f32, height / smallest[1] as f32].map(|ratio| {
+            let added = if halvings == 0 {
+                0.
+            } else {
+                (1. - ratio.powi(-2)) / 12. + 1. / 6.
+            };
+            ((radius / ratio).powi(2) - added).max(0.).sqrt()
+        });
+        Self { sizes, sigma }
     }
 }
 
