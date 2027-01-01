@@ -78,7 +78,9 @@ pub(crate) fn raise(job: &Job) -> Result<Enclosure, Halt> {
 	let account = Account::of(job.agent, &job.folders.data);
 	let adapters = job.folders.data.join("adapters");
 	private_folder(&adapters).map_err(|error| Halt::Wall(error.into()))?;
+	let sealed = account.settle().map_err(|error| Halt::Wall(error.into()))?;
 	let mut wall = wall(job, &account.folder)?;
+	wall.sealed = sealed;
 	#[cfg(target_os = "macos")]
 	give_tools(&job.folders);
 	wall.hosts = hosts(job.agent);

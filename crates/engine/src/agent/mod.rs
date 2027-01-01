@@ -8,6 +8,7 @@ mod account;
 mod adapter;
 mod ask;
 mod attachment;
+mod codex;
 mod find;
 mod judge;
 mod lines;

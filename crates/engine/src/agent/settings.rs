@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::live::{Mode, Model};
+use super::{
+	codex,
+	live::{Mode, Model},
+};
 use crate::Agent;
 
 /// What can be changed in a session, as the agent last told it.
@@ -109,7 +112,15 @@ impl Settings {
 		Some((model.id.clone(), name.to_owned()))
 	}
 
-	pub fn mode(&self, agent: Agent, boxed: bool) -> Option<Mode> {
+	/// Codex asks before each thing it does.
+	pub fn codex_asks(&self) -> bool {
+		self.0
+			.iter()
+			.any(|setting| setting.id == MODE && setting.now == codex::ASKS)
+	}
+
+	/// `before` is the one that was wanted, for when the agent has only one way for several.
+	pub fn mode(&self, agent: Agent, boxed: bool, before: Mode) -> Option<Mode> {
 		let now = |id| {
 			self.0
 				.iter()
@@ -122,6 +133,7 @@ impl Settings {
 		};
 		Some(match now(MODE)? {
 			_ if plans => Mode::Plan,
+			codex::ASKS if before == Mode::Free && boxed => Mode::Free,
 			"bypassPermissions" | "auto" | "acceptEdits" | "agent" | "agent-full-access"
 				if boxed =>
 			{
@@ -137,7 +149,7 @@ impl Change {
 		Self::new(MODEL, &[id])
 	}
 
-	pub fn mode(agent: Agent, mode: Mode, boxed: bool) -> Vec<Self> {
+	pub fn mode(agent: Agent, mode: Mode, boxed: bool, judged: bool) -> Vec<Self> {
 		if agent != Agent::Codex {
 			let values: &[&str] = match mode {
 				Mode::Free => &["bypassPermissions", "auto", "acceptEdits"],
@@ -147,6 +159,8 @@ impl Change {
 			return vec![Self::new(MODE, values)];
 		}
 		let access: &[&str] = match mode {
+			// Who judges it knows the mode too.
+			_ if judged => &[codex::ASKS],
 			Mode::Free => &["agent-full-access", "agent", "workspace-write"],
 			Mode::Careful => &["workspace-write", "read-only"],
 			// It is told not to change anything. In the box it can look at all there is to do it.
@@ -189,7 +203,7 @@ pub(super) fn claude_meta(boxed: bool, judged: bool) -> Option<Map<String, Value
 }
 
 /// Claude's tools that do something a [`Judge`](super::Judge) has to hear of first.
-const JUDGED: &[&str] = &[
+pub(super) const JUDGED: &[&str] = &[
 	"Bash",
 	"Edit",
 	"NotebookEdit",
@@ -220,7 +234,7 @@ mod tests {
 
 	#[test]
 	fn a_mode_that_is_not_there_gives_way_to_the_next() {
-		let free = &Change::mode(Agent::Claude, Mode::Free, true)[0];
+		let free = &Change::mode(Agent::Claude, Mode::Free, true, true)[0];
 		let left = settings("default", &["default", "auto", "acceptEdits"]).left(free);
 		assert_eq!(
 			left,
@@ -235,8 +249,31 @@ mod tests {
 	#[test]
 	fn without_a_box_it_is_never_free() {
 		let settings = settings("auto", &["auto"]);
-		assert_eq!(settings.mode(Agent::Claude, true), Some(Mode::Free));
-		assert_eq!(settings.mode(Agent::Claude, false), Some(Mode::Careful));
+		assert_eq!(
+			settings.mode(Agent::Claude, true, Mode::Plan),
+			Some(Mode::Free)
+		);
+		assert_eq!(
+			settings.mode(Agent::Claude, false, Mode::Free),
+			Some(Mode::Careful)
+		);
+	}
+
+	#[test]
+	fn codex_asks_in_every_mode_when_it_is_judged() {
+		for mode in [Mode::Free, Mode::Careful, Mode::Plan] {
+			let access = &Change::mode(Agent::Codex, mode, true, true)[0];
+			assert_eq!(access.values, [codex::ASKS]);
+			let settings = settings(codex::ASKS, &[codex::ASKS]);
+			assert!(settings.codex_asks());
+			let same = if mode == Mode::Free {
+				mode
+			} else {
+				Mode::Careful
+			};
+			assert_eq!(settings.mode(Agent::Codex, true, mode), Some(same));
+		}
+		assert!(!settings("agent-full-access", &[codex::ASKS]).codex_asks());
 	}
 
 	#[test]

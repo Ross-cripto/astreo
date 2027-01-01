@@ -81,6 +81,7 @@ struct Call {
 	what: Option<String>,
 	paths: Vec<PathBuf>,
 	changes: Vec<(String, Lines)>,
+	erases: Vec<PathBuf>,
 	output: String,
 	said: String,
 	exit: Option<i64>,
@@ -289,6 +290,11 @@ impl Story {
 				return;
 			}
 		}
+	}
+
+	/// The files that a call deletes, or will.
+	pub fn erases(&self, call: &str) -> &[PathBuf] {
+		self.calls.get(call).map_or(&[], |call| &call.erases)
 	}
 
 	pub fn refuse(&mut self, call: String) {
@@ -865,11 +871,16 @@ impl Call {
 
 	fn learn_content(&mut self, content: Vec<ToolCallContent>, folder: &Folder) {
 		let mut changes: Vec<(String, Lines)> = Vec::new();
+		let mut erases = Vec::new();
 		let mut said = String::new();
 		for content in content {
 			match content {
 				ToolCallContent::Diff(diff) => {
 					let path = folder.show(&diff.path);
+					let kind = diff.meta.as_ref().and_then(|meta| meta.get("kind"));
+					if kind.and_then(Value::as_str) == Some("delete") {
+						erases.push(diff.path.clone());
+					}
 					let old = diff.old_text.as_deref().unwrap_or_default();
 					let lines = Lines::between(old, &diff.new_text);
 					// An edit in several places of a file comes in pieces.
@@ -889,6 +900,7 @@ impl Call {
 		}
 		if !changes.is_empty() {
 			self.changes = changes;
+			self.erases = erases;
 		}
 		if !said.is_empty() {
 			keep_end(&mut said, OUTPUT);

@@ -148,8 +148,7 @@ pub struct Start {
 	/// Whether the command closes the agent in. Only then it works without asking.
 	pub boxed: bool,
 	pub mode: Mode,
-	/// With it, whatever the mode, nothing is done before it says so. Codex only asks it for what it
-	/// would ask the person.
+	/// With it, whatever the mode, nothing is done before it says so.
 	pub judge: Option<Judge>,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,

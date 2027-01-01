@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 use super::{
 	Attachment, Trouble,
 	ask::{Asked, What},
-	judge::Ruling,
+	codex,
+	judge::{Action, Ruling, Wanted},
 	link::{Failure, Heard, Link},
 	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start},
 	settings::{Change, Settings, claude_meta},
@@ -341,6 +342,13 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		self.ready = false;
 		self.closed = false;
 		self.greeting = None;
+		if self.start.agent == Agent::Codex
+			&& let Some(judge) = &self.start.judge
+		{
+			let search = Action::Search(String::new());
+			let searches = judge.about(&search, self.start.mode) == Ruling::Go;
+			codex::guard(&mut self.command, &self.start.folder, searches);
+		}
 		let (events, life) = (self.events.clone(), self.life);
 		let hear = move |heard| events.send(Event::Heard(life, heard)).is_ok();
 		match Link::open(&mut self.command, hear) {
@@ -498,6 +506,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 					&& !answered.yes
 				{
 					self.story.refuse(permission.call.tool_call_id.to_string());
+					self.closed |= ends_turn(&reply);
 				}
 				if let Some(link) = &self.link {
 					link.reply(&ask.request, &reply);
@@ -773,19 +782,27 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		if let What::Permission(permission) = &asked.what {
 			self.story.hear_asked((*permission.call).clone());
+			let wanted = Wanted {
+				agent: self.start.agent,
+				folder: &self.start.folder,
+				call: &permission.call,
+				erases: self.story.erases(&permission.call.tool_call_id.0),
+			};
 			let ruling = self
 				.start
 				.judge
 				.as_ref()
 				.filter(|_| !asked.is_plan())
-				.and_then(|judge| judge.rule(&permission.call.fields, self.start.mode));
+				.map(|judge| judge.rule(&wanted, self.start.mode));
 			let yes = matches!(ruling, Some(Ruling::Go));
 			let reply = permission.reply(yes);
 			match (ruling, reply) {
 				(Some(Ruling::Go), Some(reply)) => return link.reply(&id, &reply),
 				(Some(Ruling::Stop { why }), reply) => {
 					self.story.refuse(permission.call.tool_call_id.to_string());
-					link.reply(&id, &reply.unwrap_or_else(|| asked.nobody()));
+					let reply = reply.unwrap_or_else(|| asked.nobody());
+					link.reply(&id, &reply);
+					self.closed |= ends_turn(&reply);
 					// The answer has no place for a reason, and without it the agent gives up.
 					self.queue.push_back(Message {
 						text: why,
@@ -878,7 +895,16 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let Start {
 			agent, mode, boxed, ..
 		} = self.start;
-		self.changes.extend(Change::mode(agent, mode, boxed));
+		let judged = self.start.judge.is_some();
+		self.changes
+			.extend(Change::mode(agent, mode, boxed, judged));
+	}
+
+	/// It would do things without asking, and nobody would judge them.
+	fn is_loose(&self) -> bool {
+		self.start.agent == Agent::Codex
+			&& self.start.judge.is_some()
+			&& !self.settings.codex_asks()
 	}
 
 	fn is_changing(&self) -> bool {
@@ -933,7 +959,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			self.start.model = Some(id);
 			self.story.set_model(name);
 		}
-		if let Some(mode) = self.settings.mode(self.start.agent, self.start.boxed) {
+		let Start {
+			agent, mode, boxed, ..
+		} = self.start;
+		if let Some(mode) = self.settings.mode(agent, boxed, mode) {
 			self.start.mode = mode;
 		}
 	}
@@ -951,6 +980,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	fn advance(&mut self) {
 		self.change_next();
 		let settled = self.ready && self.changes.is_empty() && !self.is_changing();
+		if settled && self.is_loose() {
+			let said = "it does not ask before what it does".into();
+			return self.lose(Some(Trouble::NotStarted { said }));
+		}
 		if settled && matches!(self.phase, Phase::Starting { .. }) {
 			self.learn_settings();
 			self.phase = Phase::Idle {
@@ -970,7 +1003,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn prompt(&mut self) {
 		let messages: Vec<_> = self.queue.drain(..).collect();
-		let params = json!({ "sessionId": self.start.session, "prompt": blocks(&messages) });
+		let params = json!({ "sessionId": self.start.session, "prompt": blocks(&messages, self.start.agent) });
 		self.last = messages;
 		self.progress = false;
 		self.spoken = true;
@@ -988,7 +1021,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let messages: Vec<_> = self.queue.drain(..).collect();
 		let params = json!({
 			"sessionId": self.start.session,
-			"prompt": blocks(&messages),
+			"prompt": blocks(&messages, self.start.agent),
 			"_meta": { "steering": { "idleBehavior": "promptRequired" } },
 		});
 		self.ask("_session/steering", &params, Expected::Steer(messages));
@@ -1244,6 +1277,12 @@ fn hello() -> Value {
 	})
 }
 
+/// The only no that Codex takes to a change of files. What is said to it after that is lost, until
+/// there is another turn.
+fn ends_turn(reply: &Value) -> bool {
+	reply["outcome"]["optionId"] == "cancel"
+}
+
 fn is_not_found(failure: &Failure) -> bool {
 	let said = failure.message.to_lowercase();
 	failure.code == NOT_FOUND
@@ -1252,11 +1291,15 @@ fn is_not_found(failure: &Failure) -> bool {
 		|| said.contains("session not found")
 }
 
-fn blocks(messages: &[Message]) -> Vec<ContentBlock> {
+fn blocks(messages: &[Message], agent: Agent) -> Vec<ContentBlock> {
 	let mut blocks = Vec::new();
 	for message in messages {
-		if !message.text.trim().is_empty() {
-			blocks.push(ContentBlock::Text(TextContent::new(message.text.clone())));
+		let text = match agent {
+			Agent::Codex => codex::words(&message.text),
+			_ => &message.text,
+		};
+		if !text.trim().is_empty() {
+			blocks.push(ContentBlock::Text(TextContent::new(text)));
 		}
 		blocks.extend(message.attachments.iter().map(Attachment::block));
 	}
