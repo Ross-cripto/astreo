@@ -262,7 +262,8 @@ impl Enclosure {
 		Ok(command)
 	}
 
-	fn find(&self, program: &Path) -> Result<PathBuf, WallError> {
+	/// Where a program is, as [`Self::command`] looks for it.
+	pub fn find(&self, program: &Path) -> Result<PathBuf, WallError> {
 		let missing = || WallError::NoProgram(program.to_owned());
 		if program.is_absolute() {
 			return program

@@ -1,0 +1,9 @@
+# The shell of a terminal of Astreo. What is yours goes in ~/.bashrc, which is of this task.
+HISTFILE=$HOME/.bash_history
+HISTSIZE=10000
+shopt -s histappend checkwinsize
+
+PS1='\[\e[90m\]$ASTREO_BRANCH $\[\e[0m\] '
+
+[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+true

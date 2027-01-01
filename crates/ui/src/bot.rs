@@ -403,8 +403,21 @@ fn blend(color: [f32; 3], under: [f32; 3], share: f32) -> Color {
 	Color::from_rgba(r, g, b, 1.).unwrap_or(Color::BLACK)
 }
 
-const NIGHT: u32 = 0x0b0914;
-const DEPTH: u32 = 0x120a3c;
+/// `share` of the colour of a bot over another.
+pub(crate) fn blend_over(color: BotColor, under: Hsla, share: f32) -> Hsla {
+	let Rgba { r, g, b, .. } = under.into();
+	let mixed = blend(rgb(color.0), [r, g, b], share);
+	Rgba {
+		r: mixed.red(),
+		g: mixed.green(),
+		b: mixed.blue(),
+		a: 1.,
+	}
+	.into()
+}
+
+pub(crate) const NIGHT: u32 = 0x0b0914;
+pub(crate) const DEPTH: u32 = 0x120a3c;
 
 /// A still bot as a picture on its own, for the icon of the app: dark glass, red, green, blue and
 /// alpha. `large` adds the details only a big one has room for.

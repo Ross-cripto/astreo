@@ -1,6 +1,9 @@
 //! What is in the way of the agent of a task, in a line over the writer.
 
-use astreo_engine::{Agent, Command, Desk, TaskId, agent::Now};
+use astreo_engine::{
+	Agent, Command, Desk, TaskId, WriterState,
+	agent::{Now, Trouble},
+};
 use astreo_ui::{ActiveTheme, IconName, TextExt, button, card, icon};
 use gpui::{App, Div, Entity, div, prelude::*, px};
 
@@ -36,6 +39,31 @@ pub fn row(
 		}
 		_ => return None,
 	};
+	let is_signed_out = desk.halt.is_none()
+		&& matches!(
+			&desk.now,
+			Now::Idle {
+				trouble: Some(Trouble::SignedOut)
+			} | Now::Gone {
+				trouble: Some(Trouble::SignedOut)
+			}
+		);
+	let writers = &state.read(cx).writers;
+	let writer = (writers.iter()).find(|writer| is_signed_out && writer.agent == agent);
+	let (detail, again, command) = match writer.map(|writer| &writer.state) {
+		Some(WriterState::SigningIn) => (
+			Some(text::waiting(cx).to_owned()),
+			Some(text::stop_waiting(cx)),
+			Command::StopSigningIn(agent),
+		),
+		Some(WriterState::SignedOut { tried: true }) => (
+			Some(text::not_signed_in(cx).to_owned()),
+			again,
+			Command::SignIn(agent),
+		),
+		_ if is_signed_out => (detail, again, Command::SignIn(agent)),
+		_ => (detail, again, Command::Retry(task)),
+	};
 	let state = state.clone();
 	Some(
 		card(cx)
@@ -58,7 +86,7 @@ pub fn row(
 			.children(again.map(|again| {
 				button("again", again)
 					.height(28.)
-					.on_click(move |_, _, cx| state.read(cx).send(Command::Retry(task)))
+					.on_click(move |_, _, cx| state.read(cx).send(command.clone()))
 			})),
 	)
 }

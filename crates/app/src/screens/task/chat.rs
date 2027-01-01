@@ -30,6 +30,7 @@ use super::{
 };
 use crate::{
 	AppState, Changed, look,
+	marks::{self, Mark},
 	screens::project::harness::pieces::made,
 	text::{board as words, common, task as text},
 };
@@ -100,6 +101,7 @@ impl Chat {
 				Changed::Changes(_) => cx.notify(),
 				Changed::Desk(id) if *id == task => cx.notify(),
 				Changed::Pull(id) if *id == task => cx.notify(),
+				Changed::Writers => cx.notify(),
 				Changed::Settings => this.name_field(cx),
 				_ => {}
 			}),
@@ -573,7 +575,10 @@ impl Chat {
 					}
 				})),
 			);
-		self.column(div().child(writer)).pt(px(26.)).pb(px(14.))
+		let writer = div()
+			.child(writer)
+			.children(marks::mark(Mark::Composer, 0, cx));
+		self.column(writer).pt(px(26.)).pb(px(14.))
 	}
 
 	/// Where the open question is in the conversation, on a scale at the right.
@@ -629,7 +634,7 @@ impl Render for Chat {
 		let root = if self.beside {
 			div().size_full().min_h_0().flex().flex_col()
 		} else {
-			pane(true, cx).size_full()
+			pane(!marks::is_touring(cx), cx).size_full()
 		};
 		root.child(
 			list(

@@ -1,6 +1,9 @@
 //! What to say when the agent of a task can't start or can't go on.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+	io::ErrorKind,
+	time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use astreo_engine::{
 	GitError, Halt,
@@ -13,6 +16,10 @@ use super::{common, texts};
 
 texts! {
 	again = "Try again" / "Probar otra vez";
+	sign_in = "Sign in" / "Entrar";
+	waiting = "Waiting for the browser" / "Esperando al navegador";
+	stop_waiting = "Stop waiting" / "Dejar de esperar";
+	not_signed_in = "It didn't work" / "No ha salido bien";
 	go_on = "Go on" / "Seguir";
 
 	no_git = "Git is not installed" / "Falta instalar Git";
@@ -33,6 +40,9 @@ texts! {
 
 	no_wall = "The task can't be closed in" / "No se puede aislar la tarea";
 	no_wall_tool(tool: &str) = "{tool} has to be installed to close tasks in" / "Falta instalar {tool} para aislar las tareas";
+
+	no_terminal = "The terminal did not start" / "La terminal no arrancó";
+	no_program = "Its program is not on this computer" / "Su programa no está en este ordenador";
 
 	signed_out(agent: &str) = "Nobody is signed in to {agent}" / "Falta entrar en {agent}";
 	no_quota = "You have used all your plan" / "Has gastado todo tu plan";
@@ -121,13 +131,15 @@ pub fn say_halt(halt: &Halt, agent: &str, cx: &App) -> Said {
 			| WallError::Leaks
 			| WallError::UnknownRepository => said(no_wall(cx)),
 		},
+		Halt::Terminal(ErrorKind::NotFound) => said(no_terminal(cx)).detail(no_program(cx)),
+		Halt::Terminal(kind) => said(no_terminal(cx)).detail(kind.to_string()),
 	}
 }
 
 pub fn say_trouble(trouble: &Trouble, agent: &str, now: SystemTime, cx: &App) -> Said {
 	let said = |what: &str| Said::new(what, again(cx));
 	match trouble {
-		Trouble::SignedOut => said(&signed_out(agent, cx)),
+		Trouble::SignedOut => Said::new(signed_out(agent, cx), sign_in(cx)),
 		Trouble::NoQuota { resets_at } => {
 			let at = resets_at.and_then(|at| u64::try_from(at).ok());
 			let at = at.map(|at| UNIX_EPOCH + Duration::from_secs(at));

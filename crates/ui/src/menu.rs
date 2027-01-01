@@ -5,7 +5,9 @@ use gpui::{
 	Role, SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 
-use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, float, icon};
+use crate::{
+	ActiveTheme, HintAlign, HintSide, IconName, TextExt, button::focus as focus_ring, float, icon,
+};
 
 type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -22,6 +24,7 @@ pub struct Menu {
 	side: HintSide,
 	align: HintAlign,
 	width: f32,
+	by_keyboard: bool,
 }
 
 pub fn menu(
@@ -37,6 +40,7 @@ pub fn menu(
 		side: HintSide::Below,
 		align: HintAlign::Left,
 		width: 180.,
+		by_keyboard: false,
 	}
 }
 
@@ -102,6 +106,12 @@ impl Menu {
 	/// Where the list opens. Without it, below and from the left edge.
 	pub fn place(mut self, side: HintSide, align: HintAlign) -> Self {
 		(self.side, self.align) = (side, align);
+		self
+	}
+
+	/// For a trigger that is not a button: the keyboard reaches it and opens the list.
+	pub fn by_keyboard(mut self) -> Self {
+		self.by_keyboard = true;
 		self
 	}
 
@@ -321,6 +331,11 @@ impl RenderOnce for Menu {
 			.role(Role::Button)
 			.aria_label(self.name)
 			.aria_expanded(has_items)
+			.when(self.by_keyboard, |menu| {
+				menu.tab_index(0)
+					.rounded(px(6.))
+					.focus_visible(|style| style.shadow(focus_ring(theme.accent)))
+			})
 			.child(self.trigger)
 			.children(list)
 			// A click with the keys is only for what has the focus, which is inside the trigger.

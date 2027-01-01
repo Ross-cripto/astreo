@@ -11,7 +11,7 @@ mod links;
 mod members;
 mod pty;
 mod screen;
-mod sessions;
+mod session;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -28,7 +28,7 @@ pub use screen::{
 	Attrs, Color, Cursor, CursorShape, Exit, Link, LinkSpan, Screen, ScreenLine, ScreenRun,
 	Selected,
 };
-pub use sessions::{Session, SessionId, Sessions};
+pub use session::{Opened, Session, SessionId, Stage, TerminalCommand};
 
 /// How big the screen is, in cells, and each cell in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +151,14 @@ impl Terminal {
 		self.send(worker::Message::Colors(foreground, background));
 	}
 
+	/// Ends everything it started, which has a moment to leave by itself. The screens end too. The
+	/// same happens when this is dropped.
+	pub fn close(&self) {
+		// Said here and not only by the thread: the app may be quitting.
+		pty::hang_up(self.process);
+		self.send(worker::Message::Close);
+	}
+
 	fn send(&self, message: worker::Message) {
 		// The thread is gone only after `Close`; there is nobody left to tell.
 		if self.messages.send(message).is_ok() {
@@ -159,10 +167,14 @@ impl Terminal {
 	}
 }
 
+impl std::fmt::Debug for Terminal {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_tuple("Terminal").field(&self.process).finish()
+	}
+}
+
 impl Drop for Terminal {
 	fn drop(&mut self) {
-		// Said here and not only by the thread: the app may be quitting.
-		pty::hang_up(self.process);
-		self.send(worker::Message::Close);
+		self.close();
 	}
 }

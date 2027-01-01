@@ -9,7 +9,7 @@ use std::{
 
 use serde_json::Value;
 
-use super::run::run;
+use super::{account::Account, run::run};
 use crate::Agent;
 
 /// An agent of this computer that Astreo can work with.
@@ -18,7 +18,6 @@ pub struct Installed {
 	pub agent: Agent,
 	pub program: PathBuf,
 	pub version: String,
-	pub sign_in: SignIn,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,15 +76,10 @@ pub fn find(agent: Agent) -> Result<Installed, FindError> {
 			}
 			continue;
 		}
-		let sign_in = match agent {
-			Agent::Claude => claude_sign_in(&program),
-			_ => codex_sign_in(&program),
-		};
 		return Ok(Installed {
 			agent,
 			program,
 			version,
-			sign_in,
 		});
 	}
 	Err(error)
@@ -211,7 +205,7 @@ pub(super) fn numbers(version: &str) -> [u32; 3] {
 }
 
 /// A program installed with npm is a script of the `node` that is next to it.
-fn ask(program: &Path) -> Command {
+pub(super) fn ask(program: &Path) -> Command {
 	let mut command = Command::new(program);
 	command.env("PATH", path_with(program.parent()));
 	command
@@ -227,12 +221,28 @@ pub(super) fn path_with<'a>(folders: impl IntoIterator<Item = &'a Path>) -> OsSt
 	env::join_paths(folders).unwrap_or(path)
 }
 
-/// The answer has the person's email too: only what is needed is taken from it.
-fn claude_sign_in(program: &Path) -> SignIn {
-	let Ok(output) = run(ask(program).args(["auth", "status"]), ANSWER) else {
-		return SignIn::Unknown;
-	};
-	read_claude_status(&output.stdout)
+impl Account {
+	/// Whether the person is signed in to it. It runs the program: never on the engine's thread.
+	pub fn status(&self, program: &Path) -> SignIn {
+		let steps: &[&str] = match self.agent {
+			Agent::Claude => &["auth", "status"],
+			Agent::Codex => &["login", "status"],
+			Agent::Cursor => return SignIn::Unknown,
+		};
+		let mut command = ask(program);
+		let Ok(output) = run(command.args(steps).envs([self.variable()]), ANSWER) else {
+			return SignIn::Unknown;
+		};
+		// Claude says the person's email too, and Codex can print a piece of the key: only what is
+		// needed is taken, and nothing of what they say is kept.
+		if self.agent == Agent::Claude {
+			read_claude_status(&output.stdout)
+		} else {
+			read_codex_status(&String::from_utf8_lossy(
+				&[output.stdout, output.stderr].concat(),
+			))
+		}
+	}
 }
 
 fn read_claude_status(answer: &[u8]) -> SignIn {
@@ -246,15 +256,6 @@ fn read_claude_status(answer: &[u8]) -> SignIn {
 		Some(false) => SignIn::Out,
 		None => SignIn::Unknown,
 	}
-}
-
-/// It can print a piece of the key, so nothing of what it says is kept.
-fn codex_sign_in(program: &Path) -> SignIn {
-	let Ok(output) = run(ask(program).args(["login", "status"]), ANSWER) else {
-		return SignIn::Unknown;
-	};
-	let said = [output.stdout, output.stderr].concat();
-	read_codex_status(&String::from_utf8_lossy(&said))
 }
 
 fn read_codex_status(said: &str) -> SignIn {

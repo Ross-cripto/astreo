@@ -4,6 +4,7 @@
 //! Client Protocol, and [`Session::open`] starts it and turns what it says into a [`Live`]
 //! picture each time something changes. The session lives in a thread of its own.
 
+mod account;
 mod adapter;
 mod ask;
 mod attachment;
@@ -21,6 +22,7 @@ mod story;
 mod tests;
 mod trouble;
 
+pub use account::Account;
 pub use adapter::{Adapter, AdapterError, prepare};
 pub use attachment::{Attachment, AttachmentError};
 pub use find::{FindError, Installed, SignIn, find};
