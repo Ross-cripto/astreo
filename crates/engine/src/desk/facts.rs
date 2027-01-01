@@ -18,9 +18,9 @@ pub(super) struct HandedIn {
 	plan: Option<Version>,
 	audit: Option<Version>,
 	/// When the agent came to rest, while it does.
-	rested: Option<SystemTime>,
+	pub rested: Option<SystemTime>,
 	/// It is not told again that something is missing until the person says something.
-	told: bool,
+	pub told: bool,
 }
 
 /// It is another file when it has another time or another size.
@@ -34,7 +34,7 @@ impl State {
 		format!("{plan}\n\n{audit}")
 	}
 
-	fn plan_rule(&self, task: TaskId) -> PlanRule {
+	pub(super) fn plan_rule(&self, task: TaskId) -> PlanRule {
 		let project = self.data.world.task(task).map(|task| task.project);
 		project
 			.and_then(|project| self.harness(project).ok())
@@ -162,11 +162,17 @@ impl State {
 	/// The person said something: what was missing before it does not count, and what will be does.
 	pub(super) fn expect_hand_ins(&mut self, task: TaskId) {
 		self.handed(task, |handed| (handed.rested, handed.told) = (None, false));
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.finish.expect();
+		}
 	}
 
 	/// The person stopped it, so it is left alone.
 	pub(super) fn expect_nothing(&mut self, task: TaskId) {
 		self.handed(task, |handed| handed.told = true);
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.finish.expect_nothing();
+		}
 	}
 
 	fn read_plan(&mut self, task: TaskId, folder: &Path) -> Result<(), BadHandIn> {

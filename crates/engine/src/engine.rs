@@ -21,6 +21,7 @@ use crate::{
 	desk::Places,
 	harnesses::Harnesses,
 	limits::{Area, GuardrailId, Proposal, Scope},
+	permissions::Permissions,
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
 	reach::{self, AtHand, Beside, ProjectFile},
@@ -153,7 +154,7 @@ pub enum Command {
 	Code(CodeOf, CodeCommand),
 	Pull(PullCommand),
 	/// Try a guardrail and keep it, in place of another if it says which. When it lets more through
-	/// than that one, it waits for the person's yes.
+	/// than that one, or it is a program, it waits for the person's yes.
 	KeepGuardrail {
 		proposal: Proposal,
 		scope: Scope,
@@ -166,10 +167,18 @@ pub enum Command {
 		number: u64,
 		yes: bool,
 	},
+	/// Leave out of a project what of its harness can't be read, so that it can be worked in again.
+	RepairHarness(ProjectId),
 	/// The person has seen the guardrails of a kind that hold in a project.
 	SeeGuardrails {
 		project: ProjectId,
 		area: Area,
+	},
+	/// What the agents have to ask in a project, besides what the settings say for all. The stricter of
+	/// the two holds. Nothing leaves only the one of all.
+	SetPermissions {
+		project: ProjectId,
+		own: Option<Permissions>,
 	},
 	/// Say something in the conversation where the harness of a project is made.
 	SayOfHarness {
@@ -400,6 +409,7 @@ impl State {
 			self.tell_settings();
 		}
 		self.read_harnesses();
+		self.read_permissions();
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
@@ -521,6 +531,7 @@ impl State {
 			Command::SetSettings(settings) => {
 				let photo = self.settings.photo.clone();
 				self.set_settings(Settings { photo, ..settings });
+				self.change_limits();
 				self.start_waiting();
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
@@ -560,7 +571,9 @@ impl State {
 				}
 			}
 			Command::AnswerSofter { number, yes } => self.answer_softer(number, yes),
+			Command::RepairHarness(project) => self.repair_harness(project),
 			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
+			Command::SetPermissions { project, own } => self.set_permissions(project, own),
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
 			Command::Terminal(task, command) => self.terminal_command(task, command),

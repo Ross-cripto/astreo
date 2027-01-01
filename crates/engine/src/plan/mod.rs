@@ -146,7 +146,10 @@ impl Plan {
 			plan.comments.clone_from(&before.comments);
 			if plan.says_the_same(before) {
 				plan.version = before.version;
-				plan.state = before.state;
+				// What went ahead alone can need a yes now: the person changed what is asked for.
+				if before.state != PlanState::Free {
+					plan.state = before.state;
+				}
 			} else {
 				plan.version = before.version + 1;
 			}
@@ -161,7 +164,11 @@ impl Plan {
 			.iter()
 			.filter(|delicate| rule.touches.contains(delicate))
 			.map(|delicate| Reason::Touches(*delicate));
-		let big = (self.files.len() >= rule.files).then_some(Reason::Files(self.files.len()));
+		let count = self.files.len();
+		let big = rule
+			.files
+			.is_some_and(|files| count >= files)
+			.then_some(Reason::Files(count));
 		delicate.chain(big).collect()
 	}
 

@@ -321,8 +321,11 @@ impl State {
 					&& read.working == working
 			});
 			if !known {
+				let asks = data
+					.harnesses
+					.permissions_in(task.project, &self.settings.permissions);
 				let card = Card {
-					plan: plan.and_then(|plan| waits(plan)),
+					plan: plan.and_then(|plan| waits(plan, &asks.plan_rule())),
 					..card_of(conversation, changes.map(|it| &**it), working)
 				};
 				let card = Arc::new(card);
@@ -386,9 +389,16 @@ impl State {
 }
 
 /// Why a plan needs a yes, while it can be given.
-fn waits(plan: &Plan) -> Option<Vec<Reason>> {
-	matches!(plan.state, PlanState::Waiting | PlanState::Later)
-		.then(|| plan.reasons(&PlanRule::default()))
+fn waits(plan: &Plan, rule: &PlanRule) -> Option<Vec<Reason>> {
+	matches!(plan.state, PlanState::Waiting | PlanState::Later).then(|| {
+		let reasons = plan.reasons(rule);
+		if reasons.is_empty() {
+			// It was asked for before the person changed what needs one.
+			plan.reasons(&PlanRule::default())
+		} else {
+			reasons
+		}
+	})
 }
 
 fn card_of(conversation: &Conversation, changes: Option<&Changes>, working: bool) -> Card {

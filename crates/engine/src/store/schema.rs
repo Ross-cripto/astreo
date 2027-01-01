@@ -149,6 +149,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		thing TEXT PRIMARY KEY,
 		used_at INTEGER NOT NULL
 	) WITHOUT ROWID;",
+	// What each project asks for besides what holds in all.
+	"CREATE TABLE permissions (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
