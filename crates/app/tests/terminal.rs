@@ -10,7 +10,7 @@ use std::{
 
 use astreo::{AppState, Screen, Workspace};
 use astreo_engine::{
-	Agent, Command, Engine, TaskId,
+	Agent, Command, Engine, Start, TaskId,
 	terminal::{Session, Stage},
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
@@ -99,8 +99,11 @@ fn open_task(state: &Entity<AppState>, project: &Path, cx: &mut VisualTestContex
 	state.read_with(cx, |state, _| {
 		state.send(Command::NewTask {
 			project: state.world.projects[0].id,
-			title: "Imprimir".into(),
-			agent: Agent::Claude,
+			text: "Imprimir".into(),
+			// Astreo can't start this one, so nothing of the person's runs here.
+			agent: Agent::Cursor,
+			model: None,
+			base: Start::DefaultBranch,
 		});
 	});
 	let first = |cx: &mut VisualTestContext| {

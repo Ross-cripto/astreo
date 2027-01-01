@@ -282,9 +282,10 @@ impl Element for MarkdownElement {
 		_: Option<&GlobalElementId>,
 		_: Option<&InspectorElementId>,
 		window: &mut Window,
-		_: &mut App,
+		cx: &mut App,
 	) -> (LayoutId, ()) {
-		let look = Look::of(&window.text_style(), window);
+		let mut look = Look::of(&window.text_style(), window);
+		look.strong_links = self.view.read(cx).strong_links;
 		let view = self.view.clone();
 		let layout = window.request_measured_layout(
 			Style::default(),
@@ -322,7 +323,8 @@ impl Element for MarkdownElement {
 	) -> Painted {
 		let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
 		let seen = window.content_mask().bounds;
-		let look = Look::of(&window.text_style(), window);
+		let mut look = Look::of(&window.text_style(), window);
+		look.strong_links = self.view.read(cx).strong_links;
 		let theme = cx.theme();
 		let rows = self.view.update(cx, |view, _| {
 			view.shown = view.arrange(bounds.size.width, &look, theme, window);

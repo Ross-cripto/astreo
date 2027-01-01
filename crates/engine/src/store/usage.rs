@@ -257,11 +257,7 @@ mod tests {
 	}
 
 	fn start(open: &Open, project: ProjectId, title: &str) -> TaskId {
-		open.send(Command::NewTask {
-			project,
-			title: title.into(),
-			agent: Agent::Claude,
-		});
+		open.make_task(project, title, Agent::Claude);
 		let world = open.world(|world| world.tasks().any(|task| task.title == title));
 		world.tasks().find(|task| task.title == title).unwrap().id
 	}

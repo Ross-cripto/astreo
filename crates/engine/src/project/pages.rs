@@ -21,7 +21,6 @@ use crate::{
 /// How often a pull request no one is looking at is asked about.
 const SELDOM: Duration = Duration::from_secs(15 * 60);
 const MINUTE: Duration = Duration::from_secs(60);
-const LONGEST_TITLE: usize = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Page {
@@ -420,18 +419,6 @@ impl State {
 		}
 		self.refresh_page();
 	}
-
-	pub(crate) fn start_task(&mut self, project: ProjectId, text: String, agent: Agent) {
-		let last = |state: &Self| {
-			let project = state.data.world.project(project)?;
-			project.tasks.last().map(|task| task.id)
-		};
-		let before = last(self);
-		self.new_task(project, &title_of(&text), agent);
-		if let Some(task) = last(self).filter(|task| Some(*task) != before) {
-			self.say(task, text);
-		}
-	}
 }
 
 fn look(github: &GitHub, folder: &Path, branch: &str) -> Look {
@@ -452,22 +439,4 @@ fn installed() -> Vec<Model> {
 			name: String::new(),
 		})
 		.collect()
-}
-
-/// The first line of what the person wrote, cut between words.
-fn title_of(text: &str) -> String {
-	let line = text.lines().find(|line| !line.trim().is_empty());
-	let mut title = String::new();
-	for word in line.unwrap_or_default().split_whitespace() {
-		let long = title.chars().count() + word.chars().count() > LONGEST_TITLE;
-		if long && !title.is_empty() {
-			title.push('…');
-			break;
-		}
-		if !title.is_empty() {
-			title.push(' ');
-		}
-		title.extend(word.chars().take(LONGEST_TITLE));
-	}
-	title
 }

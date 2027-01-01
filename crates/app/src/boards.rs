@@ -6,6 +6,7 @@
 //!
 //! Each drawing is `design/<name>.png`, at twice its size.
 
+mod home;
 mod terminals;
 
 use std::{cell::Cell, sync::Arc, time::SystemTime};
@@ -57,6 +58,7 @@ const WINDOW: (f32, f32) = (1440., 900.);
 pub fn all() -> Vec<Board> {
 	[
 		task(),
+		home::boards(),
 		pull_request(),
 		agents(),
 		board_screens(),

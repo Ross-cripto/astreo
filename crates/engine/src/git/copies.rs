@@ -110,6 +110,11 @@ impl Repository {
 		})
 	}
 
+	/// The branch a task would start from, if it is one and not only a commit.
+	pub fn branch_of(&self, start: Start) -> Result<Option<String>, GitError> {
+		Ok(self.start(start)?.1)
+	}
+
 	/// Makes a copy of the project for a task, on a branch of its own.
 	pub fn create(&self, title: &str, start: Start) -> Result<WorkCopy, GitError> {
 		let (base, onto) = self.start(start)?;

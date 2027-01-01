@@ -33,6 +33,8 @@ pub(super) struct Look {
 	pub wrap: TextWrap,
 	pub color: Hsla,
 	pub scale: f32,
+	/// Links are heavier than the words around.
+	pub strong_links: bool,
 }
 
 impl Look {
@@ -46,6 +48,7 @@ impl Look {
 			wrap: style.text_wrap,
 			color: style.color,
 			scale: window.scale_factor(),
+			strong_links: false,
 		}
 	}
 
@@ -211,6 +214,9 @@ fn runs(row: &Row, range: Range<usize>, look: &Look, ink: &Ink, base: &TextRun) 
 			&& (ink.files || matches!(row.links[usize::from(link)], Target::Web(_)))
 		{
 			text.color = ink.theme.accent_ink;
+			if look.strong_links {
+				text.font.weight = FontWeight(text.font.weight.0.max(500.));
+			}
 			if ink.lit == Some(link) {
 				text.underline = Some(UnderlineStyle {
 					thickness: px(1.),

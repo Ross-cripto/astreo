@@ -186,7 +186,7 @@ impl RenderOnce for Button {
 
 /// The ring around what the keyboard is on. It is inside the edge: one outside is painted under the
 /// whole box too, and would fill a button without background.
-pub(crate) fn focus(color: Hsla) -> Vec<gpui::BoxShadow> {
+pub fn focus(color: Hsla) -> Vec<gpui::BoxShadow> {
 	vec![
 		gpui::BoxShadow::new(px(0.), px(0.), color)
 			.spread_radius(px(2.))
@@ -211,6 +211,8 @@ pub struct IconButton {
 	side: HintSide,
 	align: HintAlign,
 	over: Option<Hsla>,
+	note: Option<SharedString>,
+	tab_stop: bool,
 	count: Option<(SharedString, Hsla, SharedString)>,
 	on_click: Option<OnClick>,
 }
@@ -235,6 +237,8 @@ pub fn icon_button(
 		side: HintSide::default(),
 		align: HintAlign::default(),
 		over: None,
+		note: None,
+		tab_stop: true,
 		count: None,
 		on_click: None,
 	}
@@ -280,6 +284,18 @@ impl IconButton {
 	/// Where its name shows. Without it, below and centred.
 	pub fn hint(mut self, side: HintSide, align: HintAlign) -> Self {
 		(self.side, self.align) = (side, align);
+		self
+	}
+
+	/// A few quiet words after its name.
+	pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+		self.note = Some(note.into());
+		self
+	}
+
+	/// Whether the tab key stops at it, for buttons that are not always in sight.
+	pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+		self.tab_stop = tab_stop;
 		self
 	}
 
@@ -338,6 +354,7 @@ impl RenderOnce for IconButton {
 			.role(Role::Button)
 			.aria_label(said)
 			.tab_index(0)
+			.tab_stop(self.tab_stop)
 			.flex()
 			.items_center()
 			.justify_center()
@@ -353,6 +370,7 @@ impl RenderOnce for IconButton {
 		let named = hint(self.id, self.name)
 			.side(self.side)
 			.align(self.align)
+			.when_some(self.note, |named, note| named.note(note))
 			.child(button);
 		let named = match self.count {
 			Some((count, color, _)) => named.count(count, color),

@@ -6,6 +6,7 @@ mod board;
 mod browse;
 mod english;
 mod harness;
+mod home;
 mod plan;
 mod project_code;
 mod project_history;
@@ -21,6 +22,7 @@ pub use board::empty_board;
 pub use browse::DrawnCode;
 pub use english::in_english;
 pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
+pub use home::{ADDED, available, empty_project, first_day, lost, others_added};
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
@@ -67,6 +69,7 @@ pub fn data(now: SystemTime) -> Data {
 		harnesses: harnesses(now),
 		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness_talk()))]),
 		board: Default::default(),
+		available: available(),
 		code: browse::code(now),
 	};
 	board::add(&mut data, now);

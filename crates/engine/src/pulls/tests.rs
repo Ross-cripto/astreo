@@ -92,11 +92,8 @@ impl Trial {
 			path: project.clone(),
 		});
 		trial.until("the project", |it| !it.world.projects.is_empty());
-		trial.send(Command::NewTask {
-			project: trial.world.projects[0].id,
-			title: "Export to PDF".into(),
-			agent: Agent::Claude,
-		});
+		let id = trial.world.projects[0].id;
+		trial.apply(move |state| state.make_task(id, "Export to PDF".into(), Agent::Claude));
 		trial.until("the task", |it| it.world.tasks().next().is_some());
 
 		let copies = path.join("data/copies");

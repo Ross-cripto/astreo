@@ -95,6 +95,8 @@ pub(crate) struct Kept {
 	session: Option<Arc<str>>,
 	mode: Mode,
 	model: Option<Arc<str>>,
+	/// What the copy is made from.
+	base: Option<crate::Start>,
 	/// How many of the last messages of the person the agent never received.
 	unsent: usize,
 	/// What was answered with no agent at work, until one has it.
@@ -312,6 +314,21 @@ impl State {
 		if let Some(place) = self.place(task) {
 			place.kept.unsent += 1;
 			self.start(task);
+		}
+	}
+
+	/// Starts the agent of a new task for its first message, in a copy made from `base`.
+	pub(crate) fn start_agent_from(
+		&mut self,
+		task: TaskId,
+		base: crate::Start,
+		model: Option<Arc<str>>,
+	) {
+		if let Some(place) = self.place(task) {
+			place.kept.base = Some(base);
+			place.kept.model.clone_from(&model);
+			self.show_desk(task, |desk| desk.model = model);
+			self.start_agent(task);
 		}
 	}
 
@@ -540,12 +557,13 @@ impl State {
 		place.wall = Barrier::Rising;
 		place.rise = rise;
 		let known = place.kept.copy.clone();
+		let base = place.kept.base.unwrap_or(crate::Start::CheckedOut);
 		self.places.turns = rise;
 		let folders = Folders::new(data, task);
 		let copies = folders.copies.clone();
 		self.work(
 			"copy",
-			move || bring::copy(&project, &copies, &title, known),
+			move || bring::copy(&project, &copies, &title, base, known),
 			move |state, copy| state.copied(task, rise, folders, copy),
 		);
 	}

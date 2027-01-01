@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
 	Agent, Changes, Command, Conversation, Engine, Entry, Need, ProjectId, Question, QuestionId,
-	Settings, TaskId, TaskState, TasksAtOnce, Update, World,
+	Settings, Start, TaskId, TaskState, TasksAtOnce, Update, World,
 	agent::{Mode, Now, Trouble},
 	board::BoardCommand,
 	engine::{Message, State},
@@ -139,10 +139,9 @@ impl Trial {
 		};
 		trial.send(Command::AddProject { path: project });
 		trial.until("the project", |seen| !seen.world.projects.is_empty());
-		trial.send(Command::NewTask {
-			project: trial.seen.world.projects[0].id,
-			title: "Imprimir".into(),
-			agent: Agent::Claude,
+		let project = trial.project();
+		change(trial.engine.as_ref().unwrap(), move |state| {
+			state.make_task(project, "Imprimir".into(), Agent::Claude);
 		});
 		trial.until("the task", |seen| seen.world.tasks().next().is_some());
 		trial
@@ -248,17 +247,21 @@ fn wait_for(what: impl Future<Output = ()>) {
 	}
 }
 
+fn change(engine: &Engine, change: impl FnOnce(&mut State) + Send + 'static) {
+	let change = Message::Apply(Box::new(change));
+	engine.inbox.try_send(change).ok().unwrap();
+}
+
 fn open(folder: &Path, raise: fn(&Job) -> Result<Enclosure, Halt>) -> (Engine, Receiver<Update>) {
 	let data = folder.join("data");
 	let (engine, updates) = Engine::open(&data.join("astreo.db")).unwrap();
-	let change = Message::Apply(Box::new(move |state| {
+	change(&engine, move |state| {
 		state.places.tools = Some(Tools {
 			data,
 			raise,
 			bring: bring_fake,
 		});
-	}));
-	engine.inbox.try_send(change).ok().unwrap();
+	});
 	(engine, updates)
 }
 
@@ -284,6 +287,48 @@ fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
 			.ready
 			.is_some_and(|ready| ready.files == 1)
 	});
+}
+
+#[test]
+fn a_new_task_starts_by_itself_from_the_branch_it_was_told() {
+	let mut trial = Trial::new(raise_fake);
+	let project = trial.folder.path().join("recetario");
+	fs::write(project.join("mine.txt"), "half done\n").unwrap();
+	for arguments in [
+		&["switch", "-q", "-c", "mine"][..],
+		&["add", "."],
+		&["commit", "-q", "-m", "half"],
+	] {
+		let done = Program::new("git")
+			.arg("-C")
+			.arg(&project)
+			.args(arguments)
+			.status();
+		assert!(done.unwrap().success());
+	}
+	let old = trial.task();
+	trial.send(Command::NewTask {
+		project: trial.project(),
+		text: "# Exportar a PDF\ncon fotos".into(),
+		agent: Agent::Claude,
+		model: None,
+		base: Start::DefaultBranch,
+	});
+	trial.until_state(&REVIEW);
+	assert_ne!(trial.task(), old, "the new one is the first");
+	assert_eq!(
+		trial.seen.world.task(trial.task()).unwrap().title,
+		"Exportar a PDF"
+	);
+	assert_eq!(trial.said(), ["> # Exportar a PDF\ncon fotos", "closed"]);
+	let copies = trial.data().join("copies/recetario");
+	let copy = fs::read_dir(copies)
+		.unwrap()
+		.next()
+		.unwrap()
+		.unwrap()
+		.path();
+	assert!(copy.join("leeme.txt").exists() && !copy.join("mine.txt").exists());
 }
 
 #[test]
@@ -357,10 +402,12 @@ fn a_task_waits_for_a_place_and_starts_by_itself() {
 			.get(&first)
 			.is_some_and(|desk| desk.now == Now::Starting)
 	});
-	let other = |text: &str| Command::StartTask {
+	let other = |text: &str| Command::NewTask {
 		project: trial.project(),
 		text: text.into(),
 		agent: Agent::Claude,
+		model: None,
+		base: crate::Start::CheckedOut,
 	};
 	trial.send(other("second"));
 	trial.until("the second waits", |seen| {
@@ -382,10 +429,12 @@ fn what_an_agent_spends_is_in_its_project() {
 	let (project, period) = (trial.project(), Period::Month);
 	trial.send(Command::CloseTask(trial.task()));
 	trial.send(Command::OpenSummary { project, period });
-	trial.send(Command::StartTask {
+	trial.send(Command::NewTask {
 		project,
 		text: "Ordena las recetas".into(),
 		agent: Agent::Claude,
+		model: None,
+		base: Start::DefaultBranch,
 	});
 	trial.until_state(&REVIEW);
 	let spent = |tokens| {
@@ -468,10 +517,12 @@ fn a_task_closed_days_ago_leaves_the_disk_and_comes_back() {
 	assert_eq!((copies(&folders), folders.private.is_dir()), (1, true));
 
 	trial.send(Command::CloseTask(task));
-	trial.send(Command::StartTask {
+	trial.send(Command::NewTask {
 		project,
 		text: "another, so there is one to open with".into(),
 		agent: Agent::Claude,
+		model: None,
+		base: crate::Start::CheckedOut,
 	});
 	trial.until("the other ends", |seen| {
 		seen.world
