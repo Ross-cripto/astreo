@@ -1,4 +1,4 @@
-use gpui::{AnyElement, App, FontWeight, IntoElement, ParentElement, Pixels, Styled, div, px};
+use gpui::{AnyElement, App, FontWeight, Pixels, div, prelude::*, px};
 
 use super::{content::Mention, shape::Shaper};
 use crate::{ActiveTheme, TextExt};
@@ -28,7 +28,14 @@ pub(super) fn chip_width(mention: &Mention, shaper: &Shaper) -> Pixels {
 	CHIP_MARGIN * 2. + left_of(mention) + mark + label + detail + RIGHT
 }
 
-pub(super) fn chip(mention: &Mention, width: Pixels, is_dimmed: bool, cx: &App) -> AnyElement {
+/// `is_cut` when the mention is wider than the room there is for it.
+pub(super) fn chip(
+	mention: &Mention,
+	width: Pixels,
+	is_cut: bool,
+	is_dimmed: bool,
+	cx: &App,
+) -> AnyElement {
 	let theme = cx.theme();
 	div()
 		.flex()
@@ -58,7 +65,11 @@ pub(super) fn chip(mention: &Mention, width: Pixels, is_dimmed: bool, cx: &App) 
 				.justify_center()
 				.child((mark.render)(cx))
 		}))
-		.child(div().min_w_0().truncate().child(mention.label.clone()))
+		.child(
+			div()
+				.when(is_cut, |label| label.min_w_0().truncate())
+				.child(mention.label.clone()),
+		)
 		.children(
 			mention
 				.detail

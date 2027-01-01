@@ -12,7 +12,7 @@ use gpui::{
 
 use super::{
 	Field,
-	chip::{CHIP_HEIGHT, CHIP_MARGIN, chip},
+	chip::{CHIP_HEIGHT, CHIP_MARGIN, chip, chip_width},
 	layout::{CARET_WIDTH, Form, Layout, RowIx},
 	shape::{Inline, Shaped, Shaper},
 };
@@ -202,7 +202,8 @@ impl Element for FieldElement {
 			.into_iter()
 			.map(|(mention, span, y)| {
 				let width = span.end - span.start - CHIP_MARGIN * 2.;
-				let mut chip = chip(&mention, width, is_disabled, cx);
+				let is_cut = chip_width(&mention, &shaper) > span.end - span.start + px(0.5);
+				let mut chip = chip(&mention, width, is_cut, is_disabled, cx);
 				let inside = point(span.start + CHIP_MARGIN, y + above);
 				let room = size(width.into(), CHIP_HEIGHT.into());
 				chip.prepaint_as_root(bounds.origin + inside, room, window, cx);

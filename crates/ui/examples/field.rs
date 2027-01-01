@@ -442,6 +442,13 @@ fn shots(folder: &Path) {
 	shots.write("@foto");
 	shots.take("drawn");
 	shots.with(|example, window, cx| {
+		let long = mention('@', &"a/very/long/path/".repeat(8));
+		example
+			.message
+			.update(cx, |field, cx| field.insert_mention(long, window, cx));
+	});
+	shots.take("cut");
+	shots.with(|example, window, cx| {
 		example.width = 490.5;
 		example
 			.message
