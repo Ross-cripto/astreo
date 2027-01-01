@@ -1,6 +1,8 @@
 //! Time and the ways things move.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use gpui::{EntityId, Window};
 
 /// Seconds that only pass while the window is in front.
 #[derive(Default)]
@@ -22,6 +24,24 @@ impl Clock {
 	pub fn runs(&self) -> bool {
 		self.since.is_some()
 	}
+}
+
+/// Two frames closer than this look the same as one, and cost the double.
+const CLOSEST: Duration = Duration::from_millis(10);
+
+/// Paints the view again in a moment, 60 times per second or so, also where the screen has 120.
+pub fn paint_again(view: EntityId, window: &Window) {
+	wait_for_frame(view, Instant::now(), window);
+}
+
+fn wait_for_frame(view: EntityId, painted: Instant, window: &Window) {
+	window.on_next_frame(move |window, cx| {
+		if painted.elapsed() < CLOSEST {
+			wait_for_frame(view, painted, window);
+		} else {
+			cx.notify(view);
+		}
+	});
 }
 
 /// Fast at first and soft at the end: how everything arrives in these screens.

@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::{
-	motion::{Clock, Glide, soften},
+	motion::{Clock, Glide, paint_again, soften},
 	steps::AYUDANTE,
 };
 use crate::{
@@ -361,7 +361,7 @@ impl Tour {
 			|| now - self.view_since < FADES
 			|| self.bot.moves(now)
 		{
-			window.request_animation_frame();
+			paint_again(cx.entity_id(), window);
 		} else if let Some(next) = self.bot.wakes_at() {
 			let wait = Duration::from_secs_f32((next - now).max(0.));
 			self.wake = Some(cx.spawn(async move |this, cx| {

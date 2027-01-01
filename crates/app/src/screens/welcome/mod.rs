@@ -37,7 +37,7 @@ pub struct WelcomeScreen {
 	forgets: Task<()>,
 	looks: Task<()>,
 	focus: FocusHandle,
-	_subscriptions: [Subscription; 2],
+	_subscriptions: [Subscription; 3],
 }
 
 /// What of it is in sight.
@@ -62,6 +62,12 @@ impl WelcomeScreen {
 			cx.observe_window_activation(window, |this, window, cx| {
 				if window.is_window_active() && matches!(this.page, Page::Writers) {
 					this.state.read(cx).send(Command::FindWriters);
+				}
+			}),
+			// The button that was pressed may be gone, and Enter still has to go on.
+			cx.on_focus_lost(window, |this, window, cx| {
+				if this.state.read(cx).screen == Screen::Welcome {
+					this.focus.focus(window, cx);
 				}
 			}),
 		];

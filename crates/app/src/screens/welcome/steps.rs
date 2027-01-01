@@ -60,15 +60,17 @@ pub fn step(
 }
 
 pub fn question(title: impl Into<SharedString>, detail: Option<&'static str>, cx: &App) -> Div {
+	let title = title.into();
 	div()
 		.child(
 			div()
 				.id("question")
 				.role(Role::Heading)
+				.aria_label(title.clone())
 				.type_size(28., 34.)
 				.weight(600.)
 				.letter_spacing(-0.02)
-				.child(title.into()),
+				.child(title),
 		)
 		.children(detail.map(|detail| {
 			div()

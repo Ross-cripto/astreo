@@ -11,7 +11,7 @@ use gpui::{
 
 use super::{
 	constellation::{Constellation, Figure, Stage, circle},
-	motion::{Clock, Glide},
+	motion::{Clock, Glide, paint_again},
 };
 use crate::{chrome::is_drawing, text::welcome as text};
 
@@ -223,7 +223,7 @@ impl Intro {
 			return;
 		}
 		if self.constellation.moves(now) || self.bot.moves(now) || self.button_size.moves(now) {
-			window.request_animation_frame();
+			paint_again(cx.entity_id(), window);
 			return;
 		}
 		let next = self
