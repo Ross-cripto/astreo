@@ -55,6 +55,7 @@ fn main() {
 				}
 			}
 			Update::Failed(failure) => println!("{failure:?}"),
+			Update::Accounts(accounts) => println!("{accounts:?}"),
 			_ => {}
 		}
 	}
