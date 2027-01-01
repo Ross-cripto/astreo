@@ -1,12 +1,20 @@
 //! The projects, bots and tasks drawn in the design.
 
+mod audit;
 mod bots;
+mod harness;
+mod plan;
 mod project_code;
 mod project_history;
 mod project_summary;
 mod project_tasks;
+#[cfg(test)]
+mod tests;
 
+pub use audit::{audit, facts};
 pub use bots::{BotScene, bot_scene, lines};
+pub use harness::harness;
+pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::summary;
@@ -32,8 +40,7 @@ const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
 pub fn data(now: SystemTime) -> Data {
-	let changes: Changes = serde_json::from_str(include_str!("sample/exportar-pdf.json"))
-		.expect("the sample is valid");
+	let changes = changes();
 	let conversation = conversation(&changes);
 	Data {
 		world: world(now),
@@ -41,6 +48,10 @@ pub fn data(now: SystemTime) -> Data {
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
 		bots: bots::kept(now),
 	}
+}
+
+fn changes() -> Changes {
+	serde_json::from_str(include_str!("sample/exportar-pdf.json")).expect("the sample is valid")
 }
 
 fn world(now: SystemTime) -> World {

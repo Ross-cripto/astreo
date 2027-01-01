@@ -1,0 +1,144 @@
+use std::{sync::Arc, time::SystemTime};
+
+use serde::{Deserialize, Serialize};
+
+use super::{HandIn, Run};
+use crate::{Preview, limits::Hit};
+
+/// What happened in a task that its audit is made from, in order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Facts {
+	/// The first message of the person.
+	pub asked: String,
+	/// How long the agent has worked, in seconds.
+	pub worked: u64,
+	pub log: Vec<Fact>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Fact {
+	pub at: SystemTime,
+	pub what: What,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum What {
+	Ran(Arc<Run>),
+	/// A file of the project was written or deleted, whoever did it. The time is the one of the file.
+	Edited {
+		path: String,
+	},
+	Opened(Opened),
+	HandedIn(Arc<HandIn>),
+	/// The person wants something of «sin comprobar» to be checked. Nothing is all of it.
+	AskedToCheck {
+		key: Option<String>,
+	},
+	/// A limit acted. What the person answered, if it asked and there is an answer.
+	Limit {
+		hit: Hit,
+		allowed: Option<bool>,
+	},
+}
+
+/// A page or a file that was opened and looked at, by a tool whose result we see.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Opened {
+	/// Its address, or its path from the project's folder.
+	pub name: String,
+	/// It opened without errors.
+	pub good: bool,
+	pub previews: Vec<Preview>,
+}
+
+/// What a file of a project is for. What was checked before a change is only worth again if the
+/// change could not alter it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+	/// Only people read it.
+	Prose,
+	/// The tools write it while they run: lock files, snapshots of tests.
+	Written,
+	Test,
+	Code,
+}
+
+impl Role {
+	pub fn of(path: &str) -> Self {
+		let whole = path.rsplit('/').next().unwrap_or_default();
+		let name = whole.to_lowercase();
+		let (stem, end) = name.rsplit_once('.').unwrap_or((&name, ""));
+		if matches!(end, "lock" | "lockb" | "snap" | "tsbuildinfo")
+			|| matches!(
+				name.as_str(),
+				"package-lock.json" | "pnpm-lock.yaml" | "go.sum" | "next-env.d.ts"
+			) {
+			return Self::Written;
+		}
+		let test = path.split(['/', '.', '_', '-']).any(|part| {
+			matches!(
+				part.to_lowercase().as_str(),
+				"test" | "tests" | "spec" | "specs" | "e2e" | "fixtures" | "stories"
+			)
+		});
+		// `RecetaTest.php`, and not `latest.ts`.
+		if test || whole.contains("Test.") || whole.contains("Tests.") {
+			return Self::Test;
+		}
+		let about = ["license", "changelog", "authors", "notice", "readme"].contains(&stem)
+			&& matches!(end, "" | "txt");
+		if about || matches!(end, "md" | "markdown" | "rst" | "adoc") {
+			Self::Prose
+		} else {
+			Self::Code
+		}
+	}
+}
+
+impl Facts {
+	pub fn add(&mut self, at: SystemTime, what: What) {
+		// Only the last time matters of what is done over and over, or a long task would keep a hundred
+		// outputs of the same tests.
+		self.log.retain(|fact| match (&fact.what, &what) {
+			(What::Ran(old), What::Ran(new)) => old.line != new.line || old.folder != new.folder,
+			(What::Edited { path: old }, What::Edited { path: new }) => old != new,
+			(What::Opened(old), What::Opened(new)) => old.name != new.name,
+			_ => true,
+		});
+		self.log.push(Fact { at, what });
+	}
+
+	/// What the person said to the last time that this limit asked.
+	pub fn answer(&mut self, hit: &Hit, yes: bool) {
+		let last = self
+			.log
+			.iter_mut()
+			.rev()
+			.find_map(|fact| match &mut fact.what {
+				What::Limit {
+					hit: asked,
+					allowed,
+				} if asked == hit => Some(allowed),
+				_ => None,
+			});
+		if let Some(allowed) = last {
+			*allowed = Some(yes);
+		}
+	}
+
+	/// The agent changed something after it told what it did, or never told it.
+	pub fn is_behind(&self) -> bool {
+		let last = |is: fn(&What) -> bool| {
+			self.log
+				.iter()
+				.filter(|fact| is(&fact.what))
+				.map(|fact| fact.at)
+				.max()
+		};
+		let edit =
+			last(|what| matches!(what, What::Edited { path } if Role::of(path) != Role::Written));
+		let told = last(|what| matches!(what, What::HandedIn(_)));
+		edit.is_some_and(|edit| told.is_none_or(|told| edit > told))
+	}
+}

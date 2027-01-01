@@ -1,0 +1,28 @@
+
+Running 4 tests using 2 workers
+
+  ✘  1 pw/falla.spec.ts:2:1 › the photo (6ms)
+  ✓  2 pw/pasos.spec.ts:2:1 › one sheet (5ms)
+  ✓  3 pw/pasos.spec.ts:3:1 › two sheets (0ms)
+  -  4 pw/pasos.spec.ts:4:6 › later
+
+
+  1) pw/falla.spec.ts:2:1 › the photo ──────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "foto"
+    Received: "hueco"
+
+      1 | import {test,expect} from '@playwright/test'
+    > 2 | test('the photo',async()=>{expect('hueco').toBe('foto')})
+        |                                            ^
+      3 |
+        at /home/ana/recetario/pw/falla.spec.ts:2:44
+
+    Error Context: test-results/pw-falla-the-photo/error-context.md
+
+  1 failed
+    pw/falla.spec.ts:2:1 › the photo ───────────────────────────────────────────────────────────────
+  1 skipped
+  2 passed (579ms)
