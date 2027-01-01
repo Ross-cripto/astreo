@@ -1,6 +1,6 @@
 //! What to say when something did not work, and what the person can do about it.
 
-use astreo_engine::{Failure, ProjectFailure, StoreError};
+use astreo_engine::{Failure, ProjectFailure, StoreError, reach::CopyFailure};
 use gpui::App;
 
 use super::texts;
@@ -24,6 +24,11 @@ texts! {
 	not_a_folder = "That is not a folder" / "Eso no es una carpeta";
 	unreadable = "Astreo can't read that folder" / "Astreo no puede leer esa carpeta";
 	empty_name = "A project needs a name" / "Un proyecto necesita un nombre";
+
+	file_not_found = "That file is not there" / "Ese archivo no está";
+	not_a_file = "A folder can't be brought" / "Una carpeta no se puede traer";
+	too_big = "That file is too big" / "Ese archivo es demasiado grande";
+	not_copied = "It could not be brought" / "No se ha podido traer";
 }
 
 /// What happened, in one line, and a second one with what to do or what the system said.
@@ -39,6 +44,14 @@ pub fn say(failure: &Failure, cx: &App) -> (&'static str, Option<String>) {
 			};
 			(what, path.map(|path| path.display().to_string()))
 		}
+		Failure::Copy(failure) => match failure {
+			CopyFailure::NotFound { path } => {
+				(file_not_found(cx), Some(path.display().to_string()))
+			}
+			CopyFailure::NotAFile { path } => (not_a_file(cx), Some(path.display().to_string())),
+			CopyFailure::TooBig { path } => (too_big(cx), Some(path.display().to_string())),
+			CopyFailure::Failed { detail } => (not_copied(cx), Some(detail.clone())),
+		},
 	}
 }
 

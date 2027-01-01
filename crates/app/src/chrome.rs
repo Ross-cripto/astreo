@@ -2,8 +2,9 @@
 
 use astreo_ui::{ActiveTheme, IconName, dot, icon_button, pane};
 use gpui::{
-	AnyElement, App, Div, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement,
-	RenderOnce, SharedString, StatefulInteractiveElement, Window, div, prelude::*, px,
+	Action, AnyElement, App, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
+	MouseButton, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Window, div,
+	prelude::*, px,
 };
 use smallvec::SmallVec;
 
@@ -181,4 +182,42 @@ pub fn key_name(key: &str) -> SharedString {
 	} else {
 		format!("Ctrl+{key}").into()
 	}
+}
+
+/// The keys that do an action from where `place` is, as they are now.
+pub fn keys_of(
+	action: &dyn Action,
+	place: Option<&FocusHandle>,
+	window: &Window,
+) -> Option<String> {
+	let binding = match place {
+		Some(place) => window.highest_precedence_binding_for_action_in(action, place),
+		None => window.highest_precedence_binding_for_action(action),
+	}?;
+	let names = binding.keystrokes().iter().map(|stroke| {
+		let held = stroke.modifiers();
+		let mac = cfg!(target_os = "macos");
+		let mut name = String::new();
+		for (is_held, sign, word) in [
+			(held.control, "⌃", "Ctrl+"),
+			(held.alt, "⌥", "Alt+"),
+			(held.shift, "⇧", "Shift+"),
+			(held.platform, "⌘", "Super+"),
+		] {
+			if is_held {
+				name.push_str(if mac { sign } else { word });
+			}
+		}
+		name.push_str(&match stroke.key() {
+			"enter" => "⏎".to_owned(),
+			"up" => "↑".to_owned(),
+			"down" => "↓".to_owned(),
+			"left" => "←".to_owned(),
+			"right" => "→".to_owned(),
+			"escape" => "esc".to_owned(),
+			key => key.to_uppercase(),
+		});
+		name
+	});
+	Some(names.collect::<Vec<_>>().join(" "))
 }

@@ -17,6 +17,7 @@ actions!(
 		MarkRead,
 		UndoClose,
 		Quit,
+		OpenTerminal,
 	]
 );
 
@@ -34,6 +35,7 @@ pub fn init(cx: &mut App) {
 		key("secondary-b", ToggleSidebar, None, cx),
 		key("secondary-alt-b", TogglePanel, None, cx),
 		key("secondary-q", Quit, None, cx),
+		key("secondary-t", OpenTerminal, None, cx),
 		key("j", NextFile, Some(CHANGES), cx),
 		key("k", PreviousFile, Some(CHANGES), cx),
 		key("v", MarkRead, Some(CHANGES), cx),

@@ -12,6 +12,8 @@ use astreo_engine::{
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
+use crate::reach::{AtReach, key_of_screen};
+
 /// The one place the views read from. A view subscribes to it and redraws only for the
 /// [`Changed`] that touches what it shows.
 pub struct AppState {
@@ -29,6 +31,10 @@ pub struct AppState {
 	pub failure: Option<Failure>,
 	/// The task just closed, while it can be brought back.
 	pub closed: Option<Arc<Task>>,
+	/// What can be looked for or brought into a message.
+	pub reach: AtReach,
+	/// The project of the last screen that was about one.
+	pub(crate) in_sight: Option<ProjectId>,
 	/// What the times on screen count from. It moves on its own.
 	pub now: SystemTime,
 }
@@ -117,6 +123,8 @@ pub enum Changed {
 	Layer,
 	/// Something did not work, or the person has read it.
 	Failure,
+	/// There is more to look for, or something asked for has arrived.
+	Reach,
 	/// The sidebar was shown or hidden, or lists something else.
 	Layout,
 	/// The times on screen are old.
@@ -152,6 +160,8 @@ impl AppState {
 			side: Side::default(),
 			failure: None,
 			closed: None,
+			reach: AtReach::default(),
+			in_sight: None,
 			now: SystemTime::now(),
 		}
 	}
@@ -163,6 +173,7 @@ impl AppState {
 				if !self.exists(self.screen) {
 					self.open(Screen::Home, cx);
 				}
+				self.open_awaited(cx);
 				cx.emit(Changed::World);
 			}
 			Update::Conversation(task, conversation) => {
@@ -177,6 +188,7 @@ impl AppState {
 				self.settings = settings;
 				cx.emit(Changed::Settings);
 			}
+			Update::Reached(reached) => self.apply_reached(reached, cx),
 			Update::Failed(failure) => {
 				self.failure = Some(failure);
 				cx.emit(Changed::Failure);
@@ -214,6 +226,8 @@ impl AppState {
 			self.send(Command::OpenTask(task));
 		}
 		self.screen = screen;
+		self.keep_in_sight(screen);
+		self.used(key_of_screen(screen));
 		cx.emit(Changed::Screen);
 	}
 

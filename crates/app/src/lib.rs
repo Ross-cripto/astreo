@@ -7,8 +7,11 @@ mod actions;
 mod blocked;
 #[cfg(feature = "sample")]
 pub mod boards;
+mod bring;
 mod chrome;
+mod find;
 mod look;
+mod reach;
 mod screens;
 mod sidebar;
 mod state;

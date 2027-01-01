@@ -25,7 +25,6 @@ texts! {
 	unchecked[count] = "1 not checked" | "{count} not checked" / "1 sin comprobar" | "{count} sin comprobar";
 	open_pull_request = "Open the PR" / "Abrir el PR";
 	placeholder = "Ask for another change or a question" / "Pide otro cambio o pregunta";
-	bring = "Bring something" / "Traer algo";
 	dictate = "Dictate" / "Dictar";
 	send = "Send" / "Enviar";
 	copy_code = "Copy the code" / "Copiar el código";

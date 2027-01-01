@@ -1,0 +1,115 @@
+//! What can be done from the search: the actions of the keyboard that work at this moment.
+
+use astreo_engine::ProjectId;
+use astreo_ui::IconName;
+use gpui::{Action, App, FocusHandle, Window};
+
+use crate::{
+	AppState,
+	actions::{
+		MarkRead, NewTask, NextFile, OpenSettings, OpenTerminal, PreviousFile, Quit, TogglePanel,
+		ToggleSidebar, UndoClose,
+	},
+	chrome::keys_of,
+	text::{search as text, sidebar},
+};
+
+pub struct Order {
+	/// How its uses are remembered.
+	pub key: String,
+	pub icon: IconName,
+	pub name: String,
+	/// The keys that do the same.
+	pub keys: Option<String>,
+	pub act: Act,
+}
+
+pub enum Act {
+	StartTask(ProjectId),
+	AddProject,
+	/// It is done where the keyboard was before looking for it.
+	Dispatch(fn() -> Box<dyn Action>),
+}
+
+/// The ones that can be done now, `before` being where the keyboard was.
+pub fn orders(
+	state: &AppState,
+	before: Option<&FocusHandle>,
+	window: &Window,
+	cx: &App,
+) -> Vec<Order> {
+	let in_sight = state.project_in_sight();
+	let named = |id| state.world.project(id).map(|project| project.name.clone());
+	let mut orders = Vec::new();
+	let mut projects: Vec<_> = state.world.projects.iter().collect();
+	projects.sort_by_key(|project| Some(project.id) != in_sight);
+	for project in projects.into_iter().filter(|project| !project.missing) {
+		orders.push(Order {
+			key: format!("new-task:{}", project.id.0),
+			icon: IconName::Plus,
+			name: text::new_task_in(&project.name, cx),
+			keys: (Some(project.id) == in_sight)
+				.then(|| keys_of(&NewTask, before, window))
+				.flatten(),
+			act: Act::StartTask(project.id),
+		});
+	}
+	let can = |action: fn() -> Box<dyn Action>| {
+		before.is_some_and(|before| window.is_action_available_in(&*action(), before, cx))
+	};
+	let mut dispatch = |icon, name: String, action: fn() -> Box<dyn Action>| {
+		orders.push(Order {
+			key: action().name().to_owned(),
+			icon,
+			name,
+			keys: keys_of(&*action(), before, window),
+			act: Act::Dispatch(action),
+		});
+	};
+	if let Some(project) = in_sight.and_then(named)
+		&& can(|| Box::new(OpenTerminal))
+	{
+		let name = text::terminal_in(&project, cx);
+		dispatch(IconName::Terminal, name, || Box::new(OpenTerminal));
+	}
+	let of_the_screen: [(IconName, &str, fn() -> Box<dyn Action>); 4] = [
+		(IconName::Panel, text::toggle_panel(cx), || {
+			Box::new(TogglePanel)
+		}),
+		(IconName::Unfold, text::next_file(cx), || Box::new(NextFile)),
+		(IconName::Unfold, text::previous_file(cx), || {
+			Box::new(PreviousFile)
+		}),
+		(IconName::Check, text::mark_read(cx), || Box::new(MarkRead)),
+	];
+	for (icon, name, action) in of_the_screen {
+		if can(action) {
+			dispatch(icon, name.to_owned(), action);
+		}
+	}
+	if let Some(closed) = &state.closed {
+		let name = text::reopen(&closed.title, cx);
+		dispatch(IconName::Undo, name, || Box::new(UndoClose));
+	}
+	let sidebar = if state.sidebar_open {
+		text::hide_sidebar(cx)
+	} else {
+		text::show_sidebar(cx)
+	};
+	dispatch(IconName::Sidebar, sidebar.to_owned(), || {
+		Box::new(ToggleSidebar)
+	});
+	let settings = text::open_settings(cx).to_owned();
+	dispatch(IconName::Settings, settings, || Box::new(OpenSettings));
+	dispatch(IconName::Close, text::quit(cx).to_owned(), || {
+		Box::new(Quit)
+	});
+	orders.push(Order {
+		key: "add-project".to_owned(),
+		icon: IconName::Folder,
+		name: sidebar::add_project(cx).to_owned(),
+		keys: None,
+		act: Act::AddProject,
+	});
+	orders
+}

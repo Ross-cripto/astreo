@@ -40,9 +40,8 @@ pub fn agent_name(agent: Agent) -> &'static str {
 	}
 }
 
-/// The bot as it is drawn at a size. `read` is for the one that is open, whose news are seen.
-pub fn bot(bot: &astreo_engine::Bot, size: f32, read: bool) -> astreo_ui::Bot {
-	let shape = match bot.shape {
+pub fn shape(shape: astreo_engine::BotShape) -> BotShape {
+	match shape {
 		astreo_engine::BotShape::Ball => BotShape::Ball,
 		astreo_engine::BotShape::Hexagon => BotShape::Hexagon,
 		astreo_engine::BotShape::Drop => BotShape::Drop,
@@ -51,7 +50,12 @@ pub fn bot(bot: &astreo_engine::Bot, size: f32, read: bool) -> astreo_ui::Bot {
 		astreo_engine::BotShape::Peak => BotShape::Peak,
 		astreo_engine::BotShape::Box => BotShape::Box,
 		astreo_engine::BotShape::Egg => BotShape::Egg,
-	};
+	}
+}
+
+/// The bot as it is drawn at a size. `read` is for the one that is open, whose news are seen.
+pub fn bot(bot: &astreo_engine::Bot, size: f32, read: bool) -> astreo_ui::Bot {
+	let shape = shape(bot.shape);
 	let mood = match bot.state {
 		BotState::News if !read => BotMood::News,
 		BotState::Calm | BotState::News | BotState::Waiting => BotMood::Calm,

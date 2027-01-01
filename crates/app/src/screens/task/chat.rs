@@ -6,11 +6,14 @@ use std::{
 	sync::Arc,
 };
 
-use astreo_engine::{Command, Conversation, Entry, Preview, Question, Ready, Step, TaskId, Work};
+use astreo_engine::{
+	Called, Command, Conversation, Entry, Preview, Question, Ready, Said, Step, TaskId, Work,
+	Written, reach::Beside,
+};
 use astreo_ui::{
-	ActiveTheme, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, MONO,
-	Markdown, TextExt, Tone, agent_mark, button, card, chip, code_text, composer, counts,
-	done_ring, file_path, icon, icon_button, inline_code, pane, pill,
+	ActiveTheme, BotColor, Button, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName,
+	MONO, Markdown, TextExt, Tone, agent_mark, bot, button, card, chip, code_text, composer,
+	counts, done_ring, file_path, icon, icon_button, inline_code, mention_text, pane, pill, tile,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, Entity, FocusHandle, Focusable,
@@ -21,7 +24,9 @@ use gpui::{
 
 use super::{branch_name, changes::answers};
 use crate::{
-	AppState, Changed, look,
+	AppState, Changed,
+	bring::{self, Bring, mention},
+	look,
 	text::{common, task as text},
 };
 
@@ -30,9 +35,10 @@ pub struct Chat {
 	state: Entity<AppState>,
 	conversation: Arc<Conversation>,
 	list: ListState,
-	/// The views of what the agent said, by its place in the conversation. Each keeps what it
-	/// has read of its message and what is selected in it.
-	said: HashMap<usize, Entity<Markdown>>,
+	/// The views of what the agent said, by its place in the conversation and, for an agent that
+	/// was called, the piece of what it said. Each keeps what it has read of its message and what
+	/// is selected in it.
+	said: HashMap<(usize, usize), Entity<Markdown>>,
 	/// Which pieces of work are open, by their place in the conversation.
 	opened: HashSet<usize>,
 	/// It has the whole window, so it keeps to a column that can be read.
@@ -41,7 +47,12 @@ pub struct Chat {
 	question_in_panel: bool,
 	/// What the person is writing. It stays there while they look at another task.
 	field: Entity<Field>,
-	_subscriptions: [Subscription; 2],
+	bring: Entity<Bring>,
+	/// It goes as soon as what was pasted in it is there.
+	is_going: bool,
+	/// It is on its own, with the name of its task, and not beside the panel.
+	is_framed: bool,
+	_subscriptions: [Subscription; 3],
 }
 
 impl Focusable for Chat {
@@ -66,7 +77,15 @@ impl Chat {
 				.enter_sends()
 				.triggers("@/")
 		});
+		let bring =
+			cx.new(|cx| Bring::new(state.clone(), field.clone(), Beside::Task(task), window, cx));
 		let subscriptions = [
+			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
+				if std::mem::take(&mut this.is_going) {
+					this.say(window, cx);
+				}
+				cx.notify();
+			}),
 			cx.subscribe(&state, move |this: &mut Self, _, event, cx| match event {
 				Changed::Conversation(id) if *id == task => this.load(cx),
 				Changed::World | Changed::Changes(_) => cx.notify(),
@@ -93,6 +112,9 @@ impl Chat {
 			alone: false,
 			question_in_panel: false,
 			field,
+			bring,
+			is_going: false,
+			is_framed: false,
 			_subscriptions: subscriptions,
 		};
 		this.load(cx);
@@ -118,23 +140,29 @@ impl Chat {
 		self.list.remeasure_items(same..same + kept);
 		self.list
 			.splice(same + kept..old.len(), new.entries.len() - same - kept);
-		self.said
-			.retain(|index, view| match new.entries.get(*index) {
-				Some(entry) => match &**entry {
-					Entry::Agent { text } => {
-						view.update(cx, |view, cx| view.set_text(text, cx));
-						true
-					}
-					_ => false,
+		self.said.retain(|(index, piece), view| {
+			let text = match new.entries.get(*index).map(|entry| &**entry) {
+				Some(Entry::Agent { text }) => text,
+				Some(Entry::Called(called)) => match called.said.get(*piece) {
+					Some(Said::Text(text)) => text,
+					_ => return false,
 				},
-				None => false,
-			});
+				_ => return false,
+			};
+			view.update(cx, |view, cx| view.set_text(text, cx));
+			true
+		});
 		self.conversation = new;
 		cx.notify();
 	}
 
 	fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let text = self.field.read(cx).text().trim().to_owned();
+		let bring = self.bring.read(cx);
+		if bring.is_waiting() {
+			self.is_going = true;
+			return;
+		}
+		let text = bring.written(cx);
 		if text.is_empty() {
 			return;
 		}
@@ -158,29 +186,40 @@ impl Chat {
 			return div().into_any_element();
 		};
 		let content = match &*entry {
-			Entry::Person { text } => bubble(text, cx).into_any_element(),
+			Entry::Person { text } => bubble(text, self.is_framed, cx).into_any_element(),
 			Entry::Files { paths } => attached(paths, cx).into_any_element(),
-			Entry::Agent { text } => self.said(index, text, cx).into_any_element(),
+			Entry::Agent { text } => self.said((index, 0), text, cx).into_any_element(),
+			Entry::Called(called) => self.called(index, called, cx).into_any_element(),
 			Entry::Work(work) => self.work(index, work, cx),
 			Entry::Result { name, previews } => result(name, previews, cx).into_any_element(),
 			Entry::Question(question) => self.question(question, cx).into_any_element(),
 		};
-		let row = div().pt(px(if index == 0 { 14. } else { 12. }));
-		if self.alone {
+		let row = div().pt(px(if index == 0 || self.is_framed {
+			14.
+		} else {
+			12.
+		}));
+		let has_face = matches!(&*entry, Entry::Called(_));
+		if self.is_framed {
+			row.pl(px(54.))
+				.pr(px(28.))
+				.child(content)
+				.into_any_element()
+		} else if self.alone {
 			row.flex()
 				.justify_center()
 				.child(div().w_full().max_w(px(700.)).child(content))
 				.into_any_element()
 		} else {
-			row.pl(px(18.))
+			row.pl(px(if has_face { 54. } else { 18. }))
 				.pr(px(26.))
 				.child(content)
 				.into_any_element()
 		}
 	}
 
-	fn said(&mut self, index: usize, text: &str, cx: &mut Context<Self>) -> Div {
-		let view = self.said.entry(index).or_insert_with(|| {
+	fn said(&mut self, place: (usize, usize), text: &str, cx: &mut Context<Self>) -> Div {
+		let view = self.said.entry(place).or_insert_with(|| {
 			cx.new(|cx| {
 				let mut view = Markdown::new(text::copy_code(cx), cx);
 				view.set_text(text, cx);
@@ -192,6 +231,37 @@ impl Chat {
 			.type_size(14., 21.)
 			.text_pretty()
 			.child(view.clone())
+	}
+
+	/// What an agent or a bot that was called answered, with its face at the left.
+	fn called(&mut self, index: usize, called: &Called, cx: &mut Context<Self>) -> Div {
+		let (shape, color) = (look::shape(called.shape), BotColor(called.color));
+		let said: Vec<_> = called
+			.said
+			.iter()
+			.enumerate()
+			.map(|(piece, said)| match said {
+				Said::Text(text) => self.said((index, piece), text, cx).into_any_element(),
+				Said::Picture(preview) => picture(preview, cx).into_any_element(),
+			})
+			.collect();
+		div()
+			.relative()
+			.flex()
+			.flex_col()
+			.items_start()
+			.gap(px(12.))
+			.child(
+				div()
+					.id(("called", index))
+					.absolute()
+					.left(px(-38.))
+					.top(px(-2.))
+					.role(Role::Image)
+					.aria_label(called.name.clone())
+					.child(bot("face", shape, color, 25.)),
+			)
+			.children(said)
 	}
 
 	/// What the agent did in one go, in a line that opens.
@@ -382,7 +452,9 @@ impl Chat {
 	/// What sits under the conversation, as wide as it reads well.
 	fn column(&self, content: Div) -> Div {
 		let row = div().flex_none();
-		if self.alone {
+		if self.is_framed {
+			row.pl(px(54.)).pr(px(28.)).child(content)
+		} else if self.alone {
 			row.flex()
 				.justify_center()
 				.child(content.w_full().max_w(px(720.)))
@@ -405,26 +477,16 @@ impl Chat {
 		});
 		let mark = agent_mark(look::mark(agent), 13., false, cx).into_any_element();
 		let model = self.conversation.model.clone();
-		let field = self.field.clone();
 		let writer = composer(text::placeholder(cx))
 			.field(&self.field)
-			.when(context.total > 0, |composer| {
+			.when(context.total > 0 && !self.is_framed, |composer| {
 				composer.context(context.share(), common::thousands(context.total))
 			})
 			.when(!model.is_empty(), |composer| {
 				composer.child(pill("model", model, Some(mark), cx).ml(px(-4.)))
 			})
-			.children(branch)
-			.action(
-				icon_button("bring", IconName::Mention, text::bring(cx))
-					.size(30., 14.)
-					.key("@")
-					.hint(HintSide::Above, HintAlign::Right)
-					.on_click(move |_, window, cx| {
-						field.update(cx, |field, cx| field.insert_text("@", window, cx));
-						field.focus_handle(cx).focus(window, cx);
-					}),
-			)
+			.children(branch.filter(|_| !self.is_framed))
+			.action(bring::button(&self.bring, cx))
 			.action(
 				icon_button("dictate", IconName::Microphone, text::dictate(cx))
 					.size(30., 14.)
@@ -439,7 +501,58 @@ impl Chat {
 					.hint(HintSide::Above, HintAlign::Right)
 					.on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
 			);
-		self.column(div().child(writer)).pt(px(26.)).pb(px(14.))
+		let (above, below) = match (self.bring.read(cx).is_open(), self.is_framed) {
+			(true, _) => (8., if self.is_framed { 22. } else { 14. }),
+			(false, true) => (8., 22.),
+			(false, false) => (26., 14.),
+		};
+		self.column(bring::lit_by_files(div(), cx).child(writer))
+			.pt(px(above))
+			.pb(px(below))
+	}
+
+	/// What is over the conversation when it is on its own.
+	fn frame(&self, cx: &App) -> Option<Div> {
+		let theme = cx.theme();
+		let world = &self.state.read(cx).world;
+		let task = world.task(self.task)?;
+		let project = world.project(task.project)?;
+		Some(
+			div()
+				.flex_none()
+				.flex()
+				.items_center()
+				.gap(px(8.))
+				.h(px(41.))
+				.px(px(14.))
+				.border_b_1()
+				.border_color(theme.line_1)
+				.text_color(theme.text_2)
+				.child(tile(look::tile(project.look), 18.))
+				.child(project.name.clone())
+				.child(div().text_color(theme.text_3).child("/"))
+				.child(agent_mark(look::mark(task.agent), 15., false, cx))
+				.child(
+					div()
+						.min_w_0()
+						.truncate()
+						.weight(600.)
+						.text_color(theme.text_1)
+						.child(task.title.clone()),
+				),
+		)
+	}
+
+	#[cfg(feature = "sample")]
+	pub fn set_framed(&mut self, cx: &mut Context<Self>) {
+		self.is_framed = true;
+		self.list.remeasure();
+		cx.notify();
+	}
+
+	#[cfg(feature = "sample")]
+	pub fn field(&self) -> &Entity<Field> {
+		&self.field
 	}
 
 	/// Where the open question is in the conversation, on a scale at the right.
@@ -490,8 +603,16 @@ fn place_in(list: &ListState, index: usize) -> f32 {
 
 impl Render for Chat {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		pane(true, cx)
+		let menu = self.bring.clone();
+		let menu = self
+			.column(div().min_h_0().flex().flex_col().child(menu))
+			.flex_shrink_1()
+			.min_h_0()
+			.flex()
+			.flex_col();
+		bring::takes_files(pane(true, cx), &self.bring)
 			.size_full()
+			.children(self.frame(cx).filter(|_| self.is_framed))
 			.child(
 				list(
 					self.list.clone(),
@@ -505,16 +626,28 @@ impl Render for Chat {
 				.flex_1()
 				.min_h_0(),
 			)
-			.child(self.ruler(cx))
-			.children(self.conversation.ready.map(|ready| self.ready(ready, cx)))
+			.when(!self.is_framed, |pane| {
+				pane.child(self.ruler(cx))
+					.children(self.conversation.ready.map(|ready| self.ready(ready, cx)))
+			})
+			.child(menu)
 			.child(self.writer(cx))
 	}
 }
 
-fn bubble(text: &str, cx: &App) -> Div {
+/// What the person said. `is_airy` when it has the whole width of a column.
+fn bubble(said: &Written, is_airy: bool, cx: &App) -> Div {
+	let has_brought = mention::has_brought(said);
+	// The boxes of what was brought need room between the lines.
+	let line = if has_brought || is_airy { 25. } else { 20. };
+	let content = if has_brought {
+		mention_text(mention::pieces(said, cx), 14., line).into_any_element()
+	} else {
+		mention::text_of(said).into_any_element()
+	};
 	div().flex().justify_end().child(
 		div()
-			.max_w(px(440.))
+			.max_w(px(if is_airy { 500. } else { 440. }))
 			.mt(px(8.))
 			.mb(px(4.))
 			.px(px(16.))
@@ -522,10 +655,26 @@ fn bubble(text: &str, cx: &App) -> Div {
 			.rounded(px(18.))
 			.rounded_br(px(6.))
 			.bg(cx.theme().bubble)
-			.type_size(14., 20.)
+			.type_size(14., line)
 			.text_pretty()
-			.child(text.to_owned()),
+			.child(content),
 	)
+}
+
+/// What an agent that was called shows, as wide as it reads well.
+fn picture(preview: &Preview, cx: &App) -> Div {
+	let theme = cx.theme();
+	let ring = gpui::BoxShadow::new(px(0.), px(0.), theme.fill_3).spread_radius(px(1.));
+	match preview {
+		Preview::Image(path) => div().rounded(px(12.)).shadow(vec![ring]).child(
+			img(path.clone())
+				.w(px(236.))
+				.max_h(px(320.))
+				.object_fit(gpui::ObjectFit::Cover)
+				.rounded(px(12.)),
+		),
+		Preview::Page { photo, lines } => div().child(page(sheet(cx), *photo, lines, cx)),
+	}
 }
 
 /// What the person sent with their message, under it.
@@ -730,23 +879,12 @@ fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
 		.items_end()
 		.gap(px(8.))
 		.children(previews.iter().map(|preview| {
-			let sheet = || {
-				div()
-					.flex_none()
-					.w(px(74.))
-					.h(px(104.))
-					.rounded(px(4.))
-					.bg(theme.paper)
-					.shadow(vec![
-						gpui::BoxShadow::new(px(0.), px(0.), theme.line_2).spread_radius(px(1.)),
-					])
-			};
 			match preview {
-				Preview::Image(path) => sheet()
+				Preview::Image(path) => sheet(cx)
 					.overflow_hidden()
 					.child(img(path.clone()).size_full())
 					.into_any_element(),
-				Preview::Page { photo, lines } => page(sheet(), *photo, lines, cx),
+				Preview::Page { photo, lines } => page(sheet(cx), *photo, lines, cx),
 			}
 		}))
 		.child(
@@ -756,6 +894,18 @@ fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
 				.text_color(theme.text_3)
 				.child(name.to_owned()),
 		)
+}
+
+fn sheet(cx: &App) -> Div {
+	let theme = cx.theme();
+	let ring = gpui::BoxShadow::new(px(0.), px(0.), theme.line_2).spread_radius(px(1.));
+	div()
+		.flex_none()
+		.w(px(74.))
+		.h(px(104.))
+		.rounded(px(4.))
+		.bg(theme.paper)
+		.shadow(vec![ring])
 }
 
 fn page(sheet: Div, photo: bool, lines: &[u8], cx: &App) -> AnyElement {

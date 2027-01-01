@@ -1,0 +1,357 @@
+//! Finds things by a few letters of their name.
+//!
+//! What can be found is on shelves, read once. Each question goes through them in a thread of its
+//! own, and a newer one makes the older ones stop.
+
+use std::{
+	collections::HashMap,
+	hash::{DefaultHasher, Hash, Hasher},
+	ops::Range,
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
+	time::SystemTime,
+};
+
+use astreo_engine::reach::Lately;
+use nucleo_matcher::{
+	Config, Matcher, Utf32Str, Utf32String, chars,
+	pattern::{Atom, AtomKind, CaseMatching, Normalization},
+};
+
+/// Things of a kind, with what each is called.
+pub struct Shelf<T> {
+	entries: Vec<Entry<T>>,
+}
+
+struct Entry<T> {
+	thing: T,
+	name: Utf32String,
+	/// Where it is or what else it is called. Letters found here are worth less.
+	more: Utf32String,
+	key: u64,
+	rank: u32,
+}
+
+/// What a shelf keeps of a thing.
+pub struct Label<'a> {
+	/// What shows.
+	pub name: &'a str,
+	/// The folder of a file, the other words for a setting.
+	pub more: &'a str,
+	/// How its uses are remembered.
+	pub key: &'a str,
+	/// Between two that match as well, the one with less goes first.
+	pub rank: u32,
+}
+
+impl<T> Default for Shelf<T> {
+	fn default() -> Self {
+		Self {
+			entries: Vec::new(),
+		}
+	}
+}
+
+impl<T> Shelf<T> {
+	pub fn add(&mut self, label: Label, thing: T) {
+		self.entries.push(Entry {
+			thing,
+			name: letters(label.name),
+			more: letters(label.more),
+			key: hash(label.key),
+			rank: label.rank,
+		});
+	}
+
+	/// What was used last first, and then the rest as it was put.
+	pub fn lately(&self, recent: &Recent, now: SystemTime, most: usize) -> Vec<T>
+	where
+		T: Clone,
+	{
+		let mut used: Vec<_> = self
+			.entries
+			.iter()
+			.map(|entry| (recent.of(entry.key, now), entry))
+			.filter(|(value, _)| *value > 0.)
+			.collect();
+		used.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+		let unused = self
+			.entries
+			.iter()
+			.filter(|entry| recent.of(entry.key, now) == 0.);
+		let all = used.into_iter().map(|(_, entry)| entry).chain(unused);
+		all.take(most).map(|entry| entry.thing.clone()).collect()
+	}
+}
+
+/// When each thing was last used, by the hash of its key.
+#[derive(Default)]
+pub struct Recent(HashMap<u64, SystemTime>);
+
+impl Recent {
+	pub fn new(lately: &Lately) -> Self {
+		Self(lately.iter().map(|(key, at)| (hash(key), *at)).collect())
+	}
+
+	/// From 0, never or long ago, to 1, now.
+	fn of(&self, key: u64, now: SystemTime) -> f32 {
+		const DAY: f32 = 24. * 60. * 60.;
+		self.0.get(&key).map_or(0., |at| {
+			let days = now.duration_since(*at).unwrap_or_default().as_secs_f32() / DAY;
+			1. / (1. + days)
+		})
+	}
+}
+
+/// Where to look, and for what.
+pub struct Question<T> {
+	pub shelves: Vec<Place<T>>,
+	/// What the person wrote. With nothing, only what they used lately is found.
+	pub text: String,
+	pub recent: Arc<Recent>,
+	pub now: SystemTime,
+	/// How many of each group are wanted.
+	pub most: usize,
+}
+
+/// A shelf, and how its things are told.
+#[derive(Clone)]
+pub struct Place<T> {
+	pub shelf: Arc<Shelf<T>>,
+	/// In which list of the answer they go.
+	pub group: usize,
+	/// How much they go before those of other shelves, from 0 to 1.
+	pub pull: f32,
+}
+
+#[derive(Debug, Default)]
+pub struct Group<T> {
+	pub hits: Vec<Hit<T>>,
+	/// How many there are, with those that are not in `hits`.
+	pub total: usize,
+}
+
+#[derive(Debug)]
+pub struct Hit<T> {
+	pub thing: T,
+	/// What matched of its name, in bytes.
+	pub marks: Vec<Range<usize>>,
+	/// How well it matches, 1 being the same letters at the start.
+	pub value: f32,
+}
+
+/// Answers the newest question and forgets the others.
+#[derive(Clone, Default)]
+pub struct Finder {
+	asked: Arc<AtomicUsize>,
+}
+
+/// What matches worse than this is not what the person is looking for.
+const LEAST: f32 = 0.5;
+/// What a use of this moment is worth, next to a perfect match.
+const RECENT: f32 = 0.3;
+/// How often it looks whether there is a newer question.
+const STRETCH: usize = 1024;
+
+impl Finder {
+	/// The turn of a question made now, which ends when another is made.
+	pub fn turn(&self) -> Turn {
+		Turn {
+			asked: self.asked.clone(),
+			number: self.asked.fetch_add(1, Ordering::Relaxed) + 1,
+		}
+	}
+}
+
+pub struct Turn {
+	asked: Arc<AtomicUsize>,
+	number: usize,
+}
+
+impl Turn {
+	fn is_over(&self) -> bool {
+		self.asked.load(Ordering::Relaxed) != self.number
+	}
+
+	/// The best of each group, or nothing if somebody asked again meanwhile.
+	pub fn find<T: Clone>(&self, question: &Question<T>) -> Option<Vec<Group<T>>> {
+		let words = Words::new(&question.text);
+		let mut matcher = Matcher::new(config());
+		let groups = question.shelves.iter().map(|place| place.group + 1).max();
+		let mut found: Vec<Vec<Candidate<T>>> = Vec::new();
+		found.resize_with(groups.unwrap_or(0), Vec::new);
+		for place in &question.shelves {
+			for (index, entry) in place.shelf.entries.iter().enumerate() {
+				if index % STRETCH == 0 && self.is_over() {
+					return None;
+				}
+				let Some((score, by_name)) = words.score(entry, &mut matcher) else {
+					continue;
+				};
+				let recent = question.recent.of(entry.key, question.now);
+				if words.0.is_empty() && recent == 0. {
+					continue;
+				}
+				found[place.group].push(Candidate {
+					entry,
+					by_name,
+					score,
+					value: score + place.pull + RECENT * recent,
+				});
+			}
+		}
+		let groups = found.into_iter().map(|mut all| {
+			// When the letters are in some name, those that only have them in their folder are noise.
+			if all.iter().any(|it| it.by_name) {
+				all.retain(|it| it.by_name);
+			}
+			let total = all.len();
+			let best = question.most.min(total);
+			if best < total {
+				all.select_nth_unstable_by(best, Candidate::order);
+				all.truncate(best);
+			}
+			all.sort_by(Candidate::order);
+			Group {
+				hits: all
+					.iter()
+					.map(|it| Hit {
+						thing: it.entry.thing.clone(),
+						marks: words.marks(&it.entry.name, &mut matcher),
+						value: it.score,
+					})
+					.collect(),
+				total,
+			}
+		});
+		let groups = groups.collect();
+		(!self.is_over()).then_some(groups)
+	}
+}
+
+struct Candidate<'a, T> {
+	entry: &'a Entry<T>,
+	by_name: bool,
+	score: f32,
+	value: f32,
+}
+
+impl<T> Candidate<'_, T> {
+	/// The best first. The address settles the rest as they were put on the shelf.
+	fn order(a: &Self, b: &Self) -> std::cmp::Ordering {
+		b.value
+			.total_cmp(&a.value)
+			.then_with(|| a.entry.rank.cmp(&b.entry.rank))
+			.then_with(|| std::ptr::from_ref(a.entry).cmp(&std::ptr::from_ref(b.entry)))
+	}
+}
+
+/// What the person wrote, word by word: all have to be there, in any order.
+struct Words(Vec<(Atom, f32)>);
+
+impl Words {
+	fn new(text: &str) -> Self {
+		let mut matcher = Matcher::new(config());
+		// An accent in what is written also finds the name without it, and the other way round.
+		let text: String = base_letters(text)
+			.map(|(_, letter)| chars::normalize(letter))
+			.collect();
+		let words = text.split_whitespace().map(|word| {
+			let atom = Atom::new(
+				word,
+				CaseMatching::Ignore,
+				Normalization::Smart,
+				AtomKind::Fuzzy,
+				false,
+			);
+			let perfect = atom.score(Utf32String::from(word).slice(..), &mut matcher);
+			(atom, f32::from(perfect.unwrap_or(1)))
+		});
+		Self(words.collect())
+	}
+
+	/// How well it matches, and whether some of the letters are in its name.
+	fn score<T>(&self, entry: &Entry<T>, matcher: &mut Matcher) -> Option<(f32, bool)> {
+		const IN_MORE: f32 = 0.6;
+		if self.0.is_empty() {
+			return Some((0., true));
+		}
+		let (mut sum, mut by_name) = (0., false);
+		for (atom, perfect) in &self.0 {
+			let mut score = |text: Utf32Str| {
+				let score = f32::from(atom.score(text, matcher)?) / perfect;
+				(score >= LEAST).then_some(score)
+			};
+			sum += match score(entry.name.slice(..)) {
+				Some(score) => {
+					by_name = true;
+					score
+				}
+				None => score(entry.more.slice(..))? * IN_MORE,
+			};
+		}
+		// A letter further from the start is not worth more than having been used yesterday.
+		let score = (sum / self.0.len() as f32 * 20.).round() / 20.;
+		Some((score, by_name))
+	}
+
+	fn marks(&self, name: &Utf32String, matcher: &mut Matcher) -> Vec<Range<usize>> {
+		let mut places = Vec::new();
+		for (atom, perfect) in &self.0 {
+			let before = places.len();
+			let score = atom.indices(name.slice(..), matcher, &mut places);
+			if score.is_none_or(|score| f32::from(score) / perfect < LEAST) {
+				places.truncate(before);
+			}
+		}
+		places.sort_unstable();
+		places.dedup();
+		let mut marks: Vec<Range<usize>> = Vec::new();
+		for place in places {
+			let place = place as usize;
+			match marks.last_mut() {
+				Some(last) if last.end == place => last.end += 1,
+				_ => marks.push(place..place + 1),
+			}
+		}
+		marks
+	}
+}
+
+/// From the letters that matched to their bytes in the name they are of.
+pub fn bytes_of(name: &str, marks: &[Range<usize>]) -> Vec<Range<usize>> {
+	let starts: Vec<usize> = base_letters(name).map(|(at, _)| at).collect();
+	let at = |letter: usize| starts.get(letter).copied().unwrap_or(name.len());
+	marks
+		.iter()
+		.map(|mark| at(mark.start)..at(mark.end))
+		.collect()
+}
+
+fn config() -> Config {
+	let mut config = Config::DEFAULT.match_paths();
+	config.prefer_prefix = true;
+	config
+}
+
+fn letters(text: &str) -> Utf32String {
+	if text.is_ascii() {
+		Utf32String::Ascii(text.into())
+	} else {
+		Utf32String::Unicode(base_letters(text).map(|(_, letter)| letter).collect())
+	}
+}
+
+/// The letters without the accents that come apart from them, as macOS writes file names.
+fn base_letters(text: &str) -> impl Iterator<Item = (usize, char)> {
+	text.char_indices()
+		.filter(|(_, letter)| !('\u{300}'..='\u{36f}').contains(letter))
+}
+
+fn hash(key: &str) -> u64 {
+	let mut hasher = DefaultHasher::new();
+	key.hash(&mut hasher);
+	hasher.finish()
+}
