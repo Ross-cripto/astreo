@@ -192,8 +192,9 @@ fn only_what_can_be_done_from_there_is_offered(cx: &mut TestAppContext) {
 	};
 	assert_eq!(in_a_task["astreo::ShowTerminal"].as_deref(), Some(keys));
 	assert!(in_a_task.contains_key("astreo::ShowChanges"));
-	// Its agent is not at work.
+	// Its agent is not at work, and there is no comment that it does not have.
 	assert!(!in_a_task.contains_key("astreo::StopAgent"));
+	assert!(!in_a_task.contains_key("astreo::SendComments"));
 
 	let at_home = orders_from(Screen::Home, &workspace, cx);
 	assert!(!at_home.contains_key("astreo::ShowTerminal"));

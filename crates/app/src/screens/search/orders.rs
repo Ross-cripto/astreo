@@ -7,13 +7,14 @@ use gpui::{Action, App, FocusHandle, Window};
 use crate::{
 	AppState, Screen,
 	actions::{
-		About, AddProject, ChooseBackground, MarkRead, NewTask, NextFile, OpenHelp, OpenSettings,
-		PreviousFile, Quit, ReportProblem, ShowAudit, ShowChanges, ShowFiles, ShowNotices,
-		ShowPreview, ShowTerminal, StopAgent, TogglePanel, ToggleSidebar, UndoClose,
+		About, AddProject, ChooseBackground, FindInChanges, MarkRead, NewTask, NextFile, OpenHelp,
+		OpenSettings, PreviousFile, Quit, ReportProblem, SendComments, ShowAudit, ShowChanges,
+		ShowFiles, ShowNotices, ShowPreview, ShowTerminal, StopAgent, TogglePanel, ToggleSidebar,
+		UndoClose,
 	},
 	keys,
 	screens::{about::NOTICES, task::is_at_work},
-	text::{app as words, search as text, sidebar, task},
+	text::{app as words, review, search as text, settings, sidebar, task},
 };
 
 pub struct Order {
@@ -80,7 +81,14 @@ pub fn orders(
 		let name = text::stop_agent(cx).to_owned();
 		dispatch(IconName::Stop, name, || Box::new(StopAgent));
 	}
-	let of_the_screen: [(IconName, &str, fn() -> Box<dyn Action>); 8] = [
+	if let Screen::Task(task) = state.screen
+		&& state.review(task).notes.iter().any(|note| !note.sent)
+		&& can(|| Box::new(SendComments))
+	{
+		let name = settings::send_comments(cx).to_owned();
+		dispatch(IconName::Comment, name, || Box::new(SendComments));
+	}
+	let of_the_screen: [(IconName, &str, fn() -> Box<dyn Action>); 9] = [
 		(IconName::Branch, task::changes(cx), || {
 			Box::new(ShowChanges)
 		}),
@@ -97,6 +105,9 @@ pub fn orders(
 			Box::new(PreviousFile)
 		}),
 		(IconName::Check, text::mark_read(cx), || Box::new(MarkRead)),
+		(IconName::Search, review::search_changes(cx), || {
+			Box::new(FindInChanges)
+		}),
 	];
 	for (icon, name, action) in of_the_screen {
 		if can(action) {
