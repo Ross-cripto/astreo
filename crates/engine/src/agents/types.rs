@@ -1,0 +1,245 @@
+use std::{path::PathBuf, sync::Arc, time::SystemTime};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Agent, BotShape, Look, ProjectId};
+
+#[derive(
+	Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(transparent)]
+pub struct SpecialistId(pub i64);
+
+/// The agents that come with the app. Their names are words of the interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Included {
+	Reviewer,
+	Security,
+	Interface,
+	Tests,
+	Documentation,
+	Performance,
+}
+
+/// What an agent is called and what it does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Title {
+	Included(Included),
+	Own {
+		name: String,
+		summary: String,
+		/// A longer line for where there is room.
+		#[serde(default)]
+		pitch: Option<String>,
+	},
+}
+
+/// How its bot looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Face {
+	pub shape: BotShape,
+	/// As 0xRRGGBB.
+	pub color: u32,
+}
+
+/// What an agent is told and what it asks to use.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Manual {
+	pub instructions: String,
+	pub model: Option<String>,
+	/// The tools it names. `None` when it names none, which asks for all.
+	pub tools: Option<Vec<String>>,
+	pub read_only: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Machine {
+	Mac,
+	Pc,
+}
+
+impl Machine {
+	pub const HERE: Self = if cfg!(target_os = "macos") {
+		Self::Mac
+	} else {
+		Self::Pc
+	};
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+	Included,
+	Found {
+		tool: Agent,
+		path: PathBuf,
+		/// The path as it is shown, from `~` or from the project.
+		shown: String,
+		machine: Machine,
+	},
+}
+
+/// An agent the person uses.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Specialist {
+	/// 0 until it is saved.
+	#[serde(default)]
+	pub id: SpecialistId,
+	pub title: Title,
+	pub face: Face,
+	pub manual: Manual,
+	pub source: Source,
+	/// The agent of the market it is the same as.
+	#[serde(default)]
+	pub listing: Option<String>,
+	/// When it is called by itself. Nothing calls agents by itself yet.
+	#[serde(default)]
+	pub when: Option<String>,
+	#[serde(default)]
+	pub uses: Option<u32>,
+	/// What it is doing now.
+	#[serde(skip)]
+	pub doing: Option<(String, SystemTime)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+	/// Nothing breaks.
+	Unbroken,
+	/// Nobody gets in.
+	Safe,
+	/// It is a pleasure to use.
+	Pleasant,
+}
+
+/// Something an agent may or may not do while it works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+	ReadsCode,
+	RunsTests,
+	ChangesNothing,
+	StaysOffline,
+}
+
+/// An agent that can be added.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listing {
+	pub key: String,
+	pub title: Title,
+	pub face: Face,
+	pub section: Section,
+	pub manual: Manual,
+	/// The person uses it.
+	pub added: bool,
+	/// The agent of the market it does the job of.
+	pub instead_of: Option<String>,
+	/// Who made it and which version, when it is not ours.
+	pub byline: Option<String>,
+	pub trial: Option<Trial>,
+	/// What it is held to. Empty while nothing holds agents to it.
+	pub touches: Vec<Touch>,
+}
+
+/// What two agents found in the same task.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trial {
+	pub task: String,
+	pub rival: (String, Face),
+	pub rows: Vec<TrialRow>,
+	pub rival_seconds: u32,
+	pub seconds: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrialRow {
+	pub text: String,
+	pub rival: bool,
+	pub found: bool,
+	/// Pictures of what goes wrong: a title, a note and whether the photo is there.
+	pub shots: Vec<(String, String, bool)>,
+}
+
+/// An agent file of one of the tools the person has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+	pub path: PathBuf,
+	pub shown: String,
+	/// The folder it was found in, as it is shown.
+	pub folder: String,
+	pub tool: Agent,
+	/// The project whose folder it is in, with its name and how it looks.
+	pub project: Option<(ProjectId, String, Look)>,
+	pub machine: Machine,
+	pub name: String,
+	pub summary: String,
+	pub manual: Manual,
+	pub modified: Option<SystemTime>,
+	pub in_use: bool,
+	pub face: Face,
+	/// The whole file, as it was when it was read.
+	pub(crate) original: Arc<str>,
+}
+
+/// A coding agent installed here, which may have agents of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Installed {
+	pub tool: Agent,
+	/// Where it keeps them, as it is shown.
+	pub folder: String,
+	/// The person said its agents may be read.
+	pub allowed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindingStatus {
+	Fixed,
+	Asks,
+}
+
+/// Something an agent saw in a task.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+	pub face: Face,
+	pub text: String,
+	pub project: Look,
+	pub task: String,
+	pub status: FindingStatus,
+	pub at: SystemTime,
+}
+
+/// Why an agent of the market would help one of the person's projects.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spotlight {
+	pub project: String,
+	pub look: Look,
+	pub headline: String,
+	pub body: String,
+	pub listing: String,
+}
+
+/// All there is about agents for one job.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Agents {
+	/// Where the tools keep their things. `None` without a database, which reads nothing.
+	pub(crate) home: Option<PathBuf>,
+	/// Which reading of the folders is the last one asked for.
+	pub(crate) pass: u64,
+	/// False until the engine has read what there is.
+	pub ready: bool,
+	pub mine: Vec<Arc<Specialist>>,
+	pub market: Vec<Arc<Listing>>,
+	pub found: Vec<Arc<Found>>,
+	pub installed: Vec<Installed>,
+	/// Files that look like agents and could not be read.
+	pub skipped: usize,
+	/// The folders are being read.
+	pub looking: bool,
+	pub findings: Vec<Finding>,
+	pub spotlight: Option<Spotlight>,
+	/// Ayudante can make an agent the person describes.
+	pub helper_makes: bool,
+}

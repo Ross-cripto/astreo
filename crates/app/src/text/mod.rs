@@ -5,6 +5,7 @@
 
 use gpui::{App, Global};
 
+pub mod agents;
 pub mod common;
 pub mod failure;
 pub mod project;

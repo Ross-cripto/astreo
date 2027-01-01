@@ -6,6 +6,7 @@
 //! window, a phone or a test.
 
 pub mod agent;
+mod agents;
 pub mod audit;
 mod changes;
 mod code;
@@ -26,6 +27,11 @@ mod syntax;
 pub mod terminal;
 mod world;
 
+pub use agents::{
+	AgentRequest, Agents, Face, Finding, FindingStatus, Found, Included, Installed, Listing,
+	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
+	Trial, TrialRow, compare,
+};
 pub use changes::{Changes, Fate, FileChange, LineChange, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};
 pub use conversation::{

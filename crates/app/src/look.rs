@@ -79,3 +79,25 @@ pub fn code(code: &CodeText) -> (SharedString, Vec<(Range<usize>, Token)>) {
 	});
 	(SharedString::from(code.text.clone()), tokens.collect())
 }
+
+pub fn bot_shape(shape: astreo_engine::BotShape) -> BotShape {
+	match shape {
+		astreo_engine::BotShape::Ball => BotShape::Ball,
+		astreo_engine::BotShape::Hexagon => BotShape::Hexagon,
+		astreo_engine::BotShape::Drop => BotShape::Drop,
+		astreo_engine::BotShape::Cloud => BotShape::Cloud,
+		astreo_engine::BotShape::Capsule => BotShape::Capsule,
+		astreo_engine::BotShape::Peak => BotShape::Peak,
+		astreo_engine::BotShape::Box => BotShape::Box,
+		astreo_engine::BotShape::Egg => BotShape::Egg,
+	}
+}
+
+/// The bot of an agent for one job.
+pub fn face(
+	id: impl Into<gpui::ElementId>,
+	face: astreo_engine::Face,
+	size: f32,
+) -> astreo_ui::Bot {
+	astreo_ui::bot(id, bot_shape(face.shape), BotColor(face.color), size)
+}

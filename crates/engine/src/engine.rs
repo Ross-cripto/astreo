@@ -9,8 +9,8 @@ use std::{
 use async_channel::{Receiver, Sender, WeakSender};
 
 use crate::{
-	Agent, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId, QuestionId, Settings,
-	StoreError, Task, TaskId, TaskState, World,
+	Agent, AgentRequest, Agents, BotId, Changes, Conversation, Entry, Failure, Need, ProjectId,
+	QuestionId, Settings, StoreError, Task, TaskId, TaskState, World,
 	harnesses::Harnesses,
 	limits::{Area, GuardrailId, Proposal, Scope},
 	store::{Ids, Store},
@@ -68,6 +68,7 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	Agents(AgentRequest),
 	/// Try a guardrail and keep it, in place of another if it says which. When it lets more through
 	/// than that one, it waits for the person's yes.
 	KeepGuardrail {
@@ -101,6 +102,7 @@ pub enum Update {
 	Conversation(TaskId, Arc<Conversation>),
 	Changes(TaskId, Arc<Changes>),
 	Settings(Arc<Settings>),
+	Agents(Arc<Agents>),
 	Failed(Failure),
 	Harnesses(Arc<Harnesses>),
 	/// The conversation where the harness of a project is made.
@@ -168,6 +170,7 @@ pub struct Data {
 	pub world: World,
 	pub conversations: HashMap<TaskId, Arc<Conversation>>,
 	pub changes: HashMap<TaskId, Arc<Changes>>,
+	pub agents: Agents,
 	pub harnesses: Harnesses,
 	/// The conversations where the harness of each project is made.
 	pub harness_talks: HashMap<ProjectId, Arc<Conversation>>,
@@ -288,6 +291,7 @@ impl State {
 			} => self.new_task(project, &title, agent),
 			Command::CheckFolders => self.check_folders(),
 			Command::SetSettings(settings) => self.set_settings(settings),
+			Command::Agents(request) => self.agents_asked(request),
 			Command::KeepGuardrail {
 				proposal,
 				scope,

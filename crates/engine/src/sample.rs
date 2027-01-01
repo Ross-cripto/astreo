@@ -1,5 +1,6 @@
 //! The projects, bots and tasks drawn in the design.
 
+pub mod agents;
 mod audit;
 mod harness;
 mod plan;
@@ -44,6 +45,7 @@ pub fn data(now: SystemTime) -> Data {
 		world: world(now),
 		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
 		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		agents: agents::sample(now),
 		harnesses: harnesses(now),
 		harness_talks: HashMap::from([(ProjectId(1), Arc::new(harness_talk()))]),
 	}
