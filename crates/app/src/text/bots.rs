@@ -1,0 +1,442 @@
+use std::time::SystemTime;
+
+use astreo_engine::{
+	BotShape,
+	bots::{Day, Hour, Measure, Schedule},
+};
+use gpui::App;
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+
+use super::{Language, language, texts};
+
+texts! {
+	bots = "Bots" / "Bots";
+	back = "Projects" / "Proyectos";
+	back_waiting[count] = "Back to the projects: 1 task is your turn" | "Back to the projects: {count} tasks are your turn" / "Volver a los proyectos: te toca 1 tarea" | "Volver a los proyectos: te tocan {count} tareas";
+	new_bot = "New bot" / "Nuevo bot";
+	search = "Search for a bot" / "Buscar un bot";
+	stop_searching = "Stop searching" / "Dejar de buscar";
+	none_found = "No bot is called that" / "Ningún bot se llama así";
+	agents = "Agents" / "Agentes";
+	market = "Marketplace" / "Marketplace";
+	pinned = "Pinned" / "Fijados";
+	others = "The others" / "Los demás";
+	pin = "Pin to the sidebar" / "Fijar en la barra";
+	unpin = "Take out of the sidebar" / "Quitar de la barra";
+	unread = "Not read" / "Sin leer";
+
+	today = "Today" / "Hoy";
+	tomorrow = "Tomorrow" / "Mañana";
+	brought = "What they bring you" / "Lo que te traen";
+	next = "Coming up" / "Lo próximo";
+	needs_answer = "A question" / "Una pregunta";
+	needs_plan = "Approve the plan" / "Aprobar el plan";
+	needs_review = "Review it" / "Revisarla";
+	open_bot = "See it" / "Verlo";
+	every_minutes[count] = "every minute" | "every {count} minutes" / "cada minuto" | "cada {count} minutos";
+	in_hours_and_minutes(hours: u64, minutes: u64) = "in {hours} h {minutes} min" / "en {hours} h {minutes} min";
+	in_hours(hours: u64) = "in {hours} h" / "en {hours} h";
+	in_minutes(minutes: u64) = "in {minutes} min" / "en {minutes} min";
+	do_now(job: &str) = "Do it now: {job}" / "Hacerlo ahora: {job}";
+	skip(job: &str) = "Skip this time: {job}" / "Saltar esta vez: {job}";
+
+	what_do_you_want = "What should happen without asking?" / "¿Qué quieres que pase sin pedirlo?";
+	watch_name = "Lookout" / "Vigía";
+	watch_says = "Tell me if the website stops working" / "Avísame si la web deja de funcionar";
+	compass_name = "Compass" / "Brújula";
+	compass_says = "Watch the flights and tell me when they drop" / "Mira los vuelos y dime cuándo bajan";
+	teller_name = "Chronicler" / "Cronista";
+	teller_says = "Every Friday, tell me what has changed" / "Cada viernes, cuéntame lo que ha cambiado";
+	scout_name = "Scout" / "Ojeador";
+	scout_says = "Find me something to fix in other people's projects" / "Búscame algo que arreglar en proyectos de otros";
+	quoted(words: &str) = "“{words}”" / "«{words}»";
+	other = "Another" / "Otro";
+	other_says = "Whatever you say" / "Lo que tú digas";
+
+	helper_name = "Helper" / "Ayudante";
+	helper_purpose = "Whatever you ask, in any project" / "Lo que le pidas, en cualquier proyecto";
+	helper_hello = "Where do we start?" / "¿Por dónde empezamos?";
+	new_bot_hello = "Hello. What do I take care of?" / "Hola. ¿De qué me encargo?";
+}
+
+texts! {
+	talk_with(bot: &str) = "Conversation with {bot}" / "Conversación con {bot}";
+	write_to(bot: &str) = "Write to {bot}" / "Escribe a {bot}";
+	show_panel = "Show the panel" / "Enseñar el panel";
+	hide_panel = "Hide the panel" / "Esconder el panel";
+	more = "More" / "Más";
+	remove_bot = "Remove the bot" / "Quitar el bot";
+	remove_sure = "Remove it with all it knows" / "Quitarlo con todo lo que sabe";
+	change_face = "Change its name or face" / "Cambiar nombre o cara";
+	bring = "Bring something" / "Traer algo";
+	bring_what = "Bring a file, an agent or something else" / "Traer un archivo, un agente u otra cosa";
+	dictate = "Dictate" / "Dictar";
+	send = "Send" / "Enviar";
+	stop = "Stop" / "Parar";
+	model = "The model it thinks with" / "El modelo con el que piensa";
+
+	steps[count] = "1 step" | "{count} steps" / "1 paso" | "{count} pasos";
+	asked(asks: &str, answers: &str) = "{asks} asked {answers}" / "{asks} preguntó a {answers}";
+	messages[count] = "1 message" | "{count} messages" / "1 mensaje" | "{count} mensajes";
+	new_finding = "new" / "nuevo";
+	open_task = "Open the task" / "Abrir la tarea";
+	open_link = "Open" / "Abrir";
+	new_job = "New task" / "Tarea nueva";
+	remembers = "Remembers" / "Recuerda";
+	tonight = "last night" / "esta noche";
+	retry = "Try again" / "Probar otra vez";
+	not_finished = "It could not finish" / "No ha podido terminar";
+	per_day = "How many it can open in a day" / "Las que puede abrir en un día";
+	any_number = "Any" / "Las que quiera";
+	give_yes = "Yes, do it" / "Sí, hazlo tú";
+	give_no = "Keep asking" / "Sigue preguntando";
+
+	its_browser = "Its browser" / "Su navegador";
+	live = "Live" / "En directo";
+	take_control = "Take control" / "Tomar el control";
+	give_control = "Give control back" / "Devolver el control";
+	open_beside = "Open beside" / "Abrir al lado";
+	bring_to_chat = "Bring to the chat" / "Traer al chat";
+	go_back = "Back" / "Atrás";
+	go_forward = "Forward" / "Adelante";
+	reload = "Load again" / "Volver a cargar";
+}
+
+texts! {
+	panel_tabs = "What the panel shows" / "Qué enseña el panel";
+	jobs = "Tasks" / "Tareas";
+	browser = "Browser" / "Navegador";
+	terminal = "Terminal" / "Terminal";
+	profile = "Profile" / "Ficha";
+
+	change_bot = "Change its name, face or what it is for" / "Cambiar nombre, cara o para qué está";
+	can = "Can" / "Puede";
+	since = "since" / "desde";
+	asks_first = "It asks you first" / "Te pregunta antes";
+	not_its_thing = "Not its thing" / "No es lo suyo";
+	correct = "Correct" / "Corregir";
+	forget = "Forget" / "Olvidar";
+	done_correcting = "Done" / "Hecho";
+	has_talked_with = "Has talked with" / "Ha hablado con";
+	knows_nothing = "Nothing yet" / "Nada todavía";
+}
+
+texts! {
+	jobs_of(bot: &str) = "Tasks of {bot}" / "Tareas de {bot}";
+	no_jobs = "It has no tasks. Ask it for one, or add it." / "No tiene tareas. Pídele una o añádela.";
+	add = "Add" / "Añadir";
+	job_name = "New task" / "Tarea nueva";
+	what_it_does = "What it does" / "Qué hace";
+	what_to_do = "What should it do?" / "¿Qué tiene que hacer?";
+	when = "When" / "Cuándo";
+	shows_it_in = "Shows it in" / "La enseña en";
+	how_it_shows = "How it shows the result" / "Cómo enseña el resultado";
+	tells_me = "Tells me" / "Me avisa";
+	view_chart = "Chart" / "Gráfica";
+	view_card = "Card" / "Tarjeta";
+	view_sentence = "Sentence" / "Frase";
+	tells_always = "Always" / "Siempre";
+	tells_failing = "Only if it fails" / "Solo si falla";
+	tells_over(limit: &str) = "If it goes over {limit}" / "Si pasa de {limit}";
+	last_times = "Last times" / "Últimas veces";
+	do_job_now = "Do it now" / "Hacerla ahora";
+	remove = "Remove" / "Quitar";
+	failed = "Failed" / "Falló";
+	done = "Done" / "Hecha";
+
+	on_demand = "Only when you ask" / "Solo cuando se lo pides";
+	each_minutes[count] = "Every minute" | "Every {count} minutes" / "Cada minuto" | "Cada {count} minutos";
+	each_hours[count] = "Every hour" | "Every {count} hours" / "Cada hora" | "Cada {count} horas";
+	each_day(time: &str) = "Every day at {time}" / "Cada día a las {time}";
+	each_day_at_one(time: &str) = "Every day at {time}" / "Cada día a la {time}";
+	each_night(time: &str) = "Every night at {time}" / "Cada noche a las {time}";
+	each_night_at_one(time: &str) = "Every night at {time}" / "Cada noche a la {time}";
+	on_weekdays(time: &str) = "Monday to Friday at {time}" / "De lunes a viernes a las {time}";
+	on_a_day(day: &str, time: &str) = "{day}, {time}" / "{day}, {time}";
+
+	its_face = "Its face and its name" / "Su cara y su nombre";
+	change_name = "Change the name" / "Cambiar el nombre";
+	color = "Colour" / "Color";
+	shape = "Shape" / "Forma";
+
+	no_commands = "It has run no commands" / "No ha usado ningún comando";
+}
+
+/// Its name as people say it, for who can't see the drawing.
+pub fn shape_name(shape: BotShape, cx: &App) -> &'static str {
+	let (english, spanish) = match shape {
+		BotShape::Ball => ("Ball", "Bola"),
+		BotShape::Hexagon => ("Hexagon", "Hexágono"),
+		BotShape::Drop => ("Drop", "Gota"),
+		BotShape::Cloud => ("Cloud", "Nube"),
+		BotShape::Capsule => ("Pill", "Píldora"),
+		BotShape::Peak => ("Triangle", "Triángulo"),
+		BotShape::Box => ("Square", "Cuadrado"),
+		BotShape::Egg => ("Egg", "Huevo"),
+	};
+	match language(cx) {
+		Language::English => english,
+		Language::Spanish => spanish,
+	}
+}
+
+/// The colours a bot can have, in the order they are offered.
+pub const COLORS: [u32; 8] = [
+	0xededed, 0xe2689f, 0xe8824a, 0xcfa63a, 0x45b07f, 0x3f9fd8, 0xb866cb, 0x858b99,
+];
+
+pub fn color_name(index: usize, cx: &App) -> &'static str {
+	const ENGLISH: [&str; 8] = [
+		"Light", "Pink", "Orange", "Ochre", "Green", "Blue", "Purple", "Grey",
+	];
+	const SPANISH: [&str; 8] = [
+		"Claro", "Rosa", "Naranja", "Ocre", "Verde", "Azul", "Morado", "Gris",
+	];
+	match language(cx) {
+		Language::English => ENGLISH[index],
+		Language::Spanish => SPANISH[index],
+	}
+}
+
+const DAYS: [[&str; 7]; 2] = [
+	[
+		"Monday",
+		"Tuesday",
+		"Wednesday",
+		"Thursday",
+		"Friday",
+		"Saturday",
+		"Sunday",
+	],
+	[
+		"lunes",
+		"martes",
+		"miércoles",
+		"jueves",
+		"viernes",
+		"sábado",
+		"domingo",
+	],
+];
+const MONTHS: [[&str; 12]; 2] = [
+	[
+		"January",
+		"February",
+		"March",
+		"April",
+		"May",
+		"June",
+		"July",
+		"August",
+		"September",
+		"October",
+		"November",
+		"December",
+	],
+	[
+		"enero",
+		"febrero",
+		"marzo",
+		"abril",
+		"mayo",
+		"junio",
+		"julio",
+		"agosto",
+		"septiembre",
+		"octubre",
+		"noviembre",
+		"diciembre",
+	],
+];
+
+fn in_language<const N: usize>(
+	names: &[[&'static str; N]; 2],
+	index: usize,
+	cx: &App,
+) -> &'static str {
+	names[usize::from(language(cx) == Language::Spanish)][index]
+}
+
+fn local(time: SystemTime) -> Option<ZonedDateTime> {
+	let time = Timestamp::try_from(time).ok()?;
+	Some(time.to_zoned_datetime(TimeZone::system()))
+}
+
+fn capital(text: &str) -> String {
+	let mut letters = text.chars();
+	letters
+		.next()
+		.map(|first| first.to_uppercase().chain(letters).collect())
+		.unwrap_or_default()
+}
+
+fn weekday(at: &ZonedDateTime, cx: &App) -> &'static str {
+	in_language(&DAYS, at.weekday().to_monday_zero_offset() as usize, cx)
+}
+
+fn day_and_month(at: &ZonedDateTime, cx: &App) -> String {
+	let month = in_language(&MONTHS, at.month() as usize - 1, cx);
+	match language(cx) {
+		Language::English => format!("{month} {}", at.day()),
+		Language::Spanish => format!("{} de {month}", at.day()),
+	}
+}
+
+/// «jueves, 31 de diciembre».
+pub fn date(at: SystemTime, cx: &App) -> String {
+	local(at).map_or_else(String::new, |at| {
+		format!("{}, {}", weekday(&at, cx), day_and_month(&at, cx))
+	})
+}
+
+/// «18 dic».
+pub fn short_date(at: SystemTime, cx: &App) -> String {
+	local(at).map_or_else(String::new, |at| short_day(&at, cx))
+}
+
+fn short_day(at: &ZonedDateTime, cx: &App) -> String {
+	let month: String = in_language(&MONTHS, at.month() as usize - 1, cx)
+		.chars()
+		.take(3)
+		.collect();
+	match language(cx) {
+		Language::English => format!("{month} {}", at.day()),
+		Language::Spanish => format!("{} {month}", at.day()),
+	}
+}
+
+/// «9:47».
+pub fn clock(at: SystemTime) -> String {
+	local(at).map_or_else(String::new, |at| {
+		format!("{}:{:02}", at.hour(), at.minute())
+	})
+}
+
+/// How many days from the one of `now` to the one of `at`.
+pub fn days_between(now: SystemTime, at: SystemTime) -> i32 {
+	let (Some(now), Some(at)) = (local(now), local(at)) else {
+		return 0;
+	};
+	now.date()
+		.until(at.date())
+		.map_or(0, |passed| passed.get_days())
+}
+
+/// When a bot said something: «ahora», «3 min», «9:00», «ayer».
+pub fn said_at(at: SystemTime, now: SystemTime, cx: &App) -> String {
+	let minutes = now.duration_since(at).unwrap_or_default().as_secs() / 60;
+	if (30..60).contains(&minutes) && days_between(now, at) == 0 {
+		return clock(at);
+	}
+	super::common::ago(at, now, cx)
+}
+
+/// The day something is, as a heading: «Hoy», «Mañana», «Viernes», «18 dic».
+pub fn coming_day(at: SystemTime, now: SystemTime, cx: &App) -> String {
+	match (days_between(now, at), local(at)) {
+		(0, _) => today(cx).to_owned(),
+		(1, _) => tomorrow(cx).to_owned(),
+		(2..=6, Some(at)) => capital(weekday(&at, cx)),
+		(_, Some(at)) => short_day(&at, cx),
+		(_, None) => String::new(),
+	}
+}
+
+/// When something was said, or done: «Hoy, 8:02», «Ayer, 8:05», «Lunes, 21:40», «29 dic, 3:00».
+/// `names` says whether the days of the week have their name.
+pub fn day_and_time(at: SystemTime, now: SystemTime, names: bool, cx: &App) -> String {
+	let Some(then) = local(at) else {
+		return String::new();
+	};
+	let day = match days_between(now, at) {
+		0 => today(cx).to_owned(),
+		-1 => capital(super::common::yesterday(cx)),
+		-6..=-2 if names => capital(weekday(&then, cx)),
+		_ => short_day(&then, cx),
+	};
+	format!("{day}, {}:{:02}", then.hour(), then.minute())
+}
+
+fn hour(at: Hour) -> String {
+	format!("{}:{:02}", at.hour, at.minute)
+}
+
+/// «Cada noche a las 3:00».
+pub fn schedule(schedule: Schedule, cx: &App) -> String {
+	match schedule {
+		Schedule::OnDemand => on_demand(cx).to_owned(),
+		Schedule::Every { minutes } if minutes >= 60 && minutes % 60 == 0 => {
+			each_hours(minutes as usize / 60, cx)
+		}
+		Schedule::Every { minutes } => each_minutes(minutes as usize, cx),
+		Schedule::Daily { at } => {
+			let night = at.hour >= 21 || at.hour < 6;
+			let one = at.hour == 1;
+			let say = match (night, one) {
+				(true, true) => each_night_at_one,
+				(true, false) => each_night,
+				(false, true) => each_day_at_one,
+				(false, false) => each_day,
+			};
+			say(&hour(at), cx)
+		}
+		Schedule::Weekdays { at } => on_weekdays(&hour(at), cx),
+		Schedule::Weekly { day, at } => on_a_day(&day_name(day, cx), &hour(at), cx),
+	}
+}
+
+pub fn day_name(day: Day, cx: &App) -> String {
+	capital(in_language(&DAYS, day as usize, cx))
+}
+
+/// How long is left: «en 4 h 20 min».
+pub fn time_left(at: SystemTime, now: SystemTime, cx: &App) -> String {
+	let minutes = at
+		.duration_since(now)
+		.unwrap_or_default()
+		.as_secs()
+		.div_ceil(60);
+	match (minutes / 60, minutes % 60) {
+		(0, minutes) => in_minutes(minutes.max(1), cx),
+		(hours, 0) => in_hours(hours, cx),
+		(hours, minutes) => in_hours_and_minutes(hours, minutes, cx),
+	}
+}
+
+/// How long some steps took: «14 s», «1 min 12 s».
+pub fn took(seconds: f32, cx: &App) -> String {
+	let seconds = seconds.round().max(0.) as u64;
+	match (seconds / 60, seconds % 60) {
+		(minutes @ 1..60, seconds @ 1..) => format!("{minutes} min {seconds} s"),
+		_ => super::common::lasted(seconds, cx),
+	}
+}
+
+/// «1,8 s», «62 €», «3 s».
+pub fn measure(measure: &Measure, cx: &App) -> String {
+	number(measure, measure.amount.fract() != 0., cx)
+}
+
+/// The same with a decimal always, for what stands beside others that have one.
+pub fn exact(measure: &Measure, cx: &App) -> String {
+	number(measure, true, cx)
+}
+
+fn number(measure: &Measure, decimal: bool, cx: &App) -> String {
+	let number = if decimal {
+		format!("{:.1}", measure.amount)
+	} else {
+		format!("{:.0}", measure.amount)
+	};
+	let number = match language(cx) {
+		Language::English => number,
+		Language::Spanish => number.replace('.', ","),
+	};
+	format!("{number} {}", measure.unit).trim_end().to_owned()
+}
+
+/// A bar of a chart, for who can't see it: «18 de diciembre: 2,1 s».
+pub fn point(at: SystemTime, value: &Measure, cx: &App) -> String {
+	let day = local(at).map_or_else(String::new, |at| day_and_month(&at, cx));
+	format!("{day}: {}", exact(value, cx))
+}

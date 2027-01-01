@@ -17,6 +17,7 @@ use crate::{
 	actions::{NewTask, OpenSettings, Search},
 	chrome::{key_name, title_bar, window_buttons},
 	look,
+	screens::bots::make_new_bot,
 	state::{ProjectPage, Side},
 	text::{common, failure, sidebar as text},
 };
@@ -196,7 +197,10 @@ impl Sidebar {
 		let label = row_label(text::bots(cx), cx).mt(px(6.)).mb(px(1.)).child(
 			icon_button("new-bot", IconName::Plus, text::new_bot(cx))
 				.size(22., 13.)
-				.hint(HintSide::Below, HintAlign::Right),
+				.hint(HintSide::Below, HintAlign::Right)
+				.on_click(cx.listener(|this, _, _, cx| {
+					make_new_bot(&this.state, cx);
+				})),
 		);
 		Some(
 			div()
@@ -573,9 +577,11 @@ impl Sidebar {
 		)
 	}
 
-	fn failed_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+	/// What did not work, at the bottom of either column.
+	pub fn failed_notice(state: &Entity<AppState>, cx: &App) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
-		let (what, detail) = failure::say(self.state.read(cx).failure.as_ref()?, cx);
+		let (what, detail) = failure::say(state.read(cx).failure.as_ref()?, cx);
+		let state = state.clone();
 		Some(
 			div()
 				.id("failed")
@@ -609,14 +615,15 @@ impl Sidebar {
 					icon_button("forget-failure", IconName::Close, failure::close(cx))
 						.size(24., 12.)
 						.hint(HintSide::Above, HintAlign::Right)
-						.on_click(cx.listener(|this, _, _, cx| {
-							this.state.update(cx, |state, cx| state.forget_failure(cx));
-						})),
+						.on_click(move |_, _, cx| {
+							state.update(cx, |state, cx| state.forget_failure(cx));
+						}),
 				),
 		)
 	}
 
-	fn settings_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+	/// The way in to the settings, at the bottom of either column.
+	pub fn settings_row(cx: &App) -> impl IntoElement + use<> {
 		let theme = cx.theme();
 		div()
 			.flex_none()
@@ -707,9 +714,9 @@ impl Render for Sidebar {
 							.children(others)
 					}),
 			)
-			.children(self.failed_notice(cx))
+			.children(Self::failed_notice(&self.state, cx))
 			.children(self.closed_notice(cx))
-			.child(self.settings_row(cx))
+			.child(Self::settings_row(cx))
 	}
 }
 
