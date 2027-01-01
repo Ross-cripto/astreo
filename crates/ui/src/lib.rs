@@ -11,6 +11,7 @@ mod composer;
 mod controls;
 mod hint;
 mod icon;
+mod menu;
 mod shape;
 mod sheen;
 mod terminal;
@@ -27,6 +28,7 @@ pub use controls::{
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{Icon, Tile, TileLook, agent_mark, done_ring, icon, tile};
+pub use menu::{Menu, MenuItem, menu, menu_item};
 pub use shape::{card, float, pane};
 pub use sheen::{Sheen, sheen};
 pub use terminal::{
