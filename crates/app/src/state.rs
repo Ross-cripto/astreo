@@ -43,6 +43,8 @@ pub struct AppState {
 	pub failure: Option<Failure>,
 	/// The task just closed, while it can be brought back.
 	pub closed: Option<Arc<Task>>,
+	/// A newer version that runs the next time Astreo starts.
+	pub release: Option<Arc<str>>,
 	/// What the times on screen count from. It moves on its own.
 	pub now: SystemTime,
 }
@@ -92,6 +94,9 @@ pub enum MarketPage {
 pub enum Layer {
 	Search,
 	Settings(SettingsPage),
+	About,
+	/// The licenses of everything Astreo is built with.
+	Notices,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -139,6 +144,8 @@ pub enum Changed {
 	Board,
 	/// The guardrails of some project, or the conversation where they are made.
 	Harness,
+	/// A newer version is in place.
+	Release,
 	/// The person went somewhere else.
 	Screen,
 	/// Something was put over the screen, or taken away.
@@ -191,6 +198,7 @@ impl AppState {
 			side: Side::default(),
 			failure: None,
 			closed: None,
+			release: None,
 			now: SystemTime::now(),
 		}
 	}
@@ -252,6 +260,10 @@ impl AppState {
 			Update::HarnessTalk(project, talk) => {
 				self.harness_talks.insert(project, talk);
 				cx.emit(Changed::Harness);
+			}
+			Update::Release(version) => {
+				self.release = Some(version);
+				cx.emit(Changed::Release);
 			}
 			Update::Failed(failure) => {
 				self.failure = Some(failure);

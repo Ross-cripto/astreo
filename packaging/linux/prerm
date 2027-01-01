@@ -1,0 +1,11 @@
+#!/bin/sh
+# Takes away the profile that postinst added. An upgrade keeps it.
+set -e
+[ "$1" = remove ] || exit 0
+
+ours=${DPKG_ROOT:-}/etc/apparmor.d/astreo-bwrap
+[ -f "$ours" ] || exit 0
+if command -v apparmor_parser >/dev/null; then
+	apparmor_parser --remove "$ours" || true
+fi
+rm -f "$ours"

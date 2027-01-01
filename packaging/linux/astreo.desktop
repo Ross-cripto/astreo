@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Astreo
+GenericName=Coding agents
+GenericName[es]=Agentes de programación
+Comment=Work with coding agents
+Comment[es]=Trabaja con agentes de programación
+Exec=astreo
+Icon=astreo
+Terminal=false
+Categories=Development;
+Keywords=agent;code;git;
+StartupWMClass=astreo
+StartupNotify=true

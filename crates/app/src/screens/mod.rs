@@ -7,6 +7,7 @@ use crate::{
 	state::{Layer, ProjectPage},
 };
 
+pub mod about;
 pub mod backgrounds;
 pub mod board;
 pub mod bots;
@@ -84,6 +85,8 @@ pub fn build_layer(
 	}
 	let state = state.clone();
 	match layer {
+		Layer::About => with_focus(cx.new(|cx| about::About::new(state, cx)), cx),
+		Layer::Notices => with_focus(cx.new(|cx| about::Notices::new(state, window, cx)), cx),
 		Layer::Search => with_focus(cx.new(|cx| search::Search::new(state, window, cx)), cx),
 		Layer::Settings(page) => with_focus(
 			cx.new(|cx| settings::SettingsView::new(page, state, window, cx)),

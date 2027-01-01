@@ -24,6 +24,7 @@ pub mod limits;
 pub mod plan;
 pub mod project;
 mod pulls;
+pub mod release;
 #[cfg(feature = "sample")]
 pub mod sample;
 pub mod sandbox;

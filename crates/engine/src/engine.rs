@@ -130,6 +130,8 @@ pub enum Command {
 		project: ProjectId,
 		text: String,
 	},
+	/// Keep looking for a newer Astreo and put it in place of this one.
+	WatchReleases(crate::release::Releases),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -150,6 +152,8 @@ pub enum Update {
 	Harnesses(Arc<Harnesses>),
 	/// The conversation where the harness of a project is made.
 	HarnessTalk(ProjectId, Arc<Conversation>),
+	/// A newer version is in place, and runs the next time Astreo starts.
+	Release(Arc<str>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -420,6 +424,7 @@ impl State {
 			Command::AnswerSofter { number, yes } => self.answer_softer(number, yes),
 			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
+			Command::WatchReleases(releases) => self.watch_releases(releases),
 		}
 	}
 
