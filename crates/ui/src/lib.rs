@@ -4,6 +4,7 @@
 //! projects, tasks or agents, so a screen gives it plain values.
 
 mod assets;
+mod backdrop;
 mod bar_chart;
 mod bot;
 mod button;
@@ -25,6 +26,7 @@ mod text;
 mod theme;
 
 pub use assets::{AgentMark, Assets, IconName, TileName};
+pub use backdrop::{Backdrop, Faint, set_backdrop};
 pub use bar_chart::{BarChart, ChartBar, bar_chart, chart_step};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot, bot_picture};
 pub use button::{Button, ButtonKind, IconButton, button, icon_button};
@@ -51,7 +53,9 @@ pub use terminal::{
 	TermSelection, TerminalInput, TerminalPicture, TerminalView,
 };
 pub use text::{MONO, Piece, Rich, SANS, TextExt, piece, rich};
-pub use theme::{ActiveTheme, Appearance, Theme, set_appearance, system_appearance_changed};
+pub use theme::{
+	ActiveTheme, Appearance, Theme, set_appearance, set_over_picture, system_appearance_changed,
+};
 
 use gpui::App;
 

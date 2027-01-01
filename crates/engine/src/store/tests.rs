@@ -13,8 +13,8 @@ use rusqlite::Connection;
 use super::{schema, *};
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Command, Context, Engine, Entry, Failure, Fate,
-	FileChange, Look, Project, Question, QuestionId, TaskState, Update, engine::Message,
-	engine::State,
+	FileChange, Look, Project, Question, QuestionId, TaskState, Update,
+	engine::{Message, State},
 };
 
 /// A folder that goes away with the test.
@@ -210,6 +210,7 @@ fn everything_is_the_same_the_next_time() {
 		appearance: Appearance::Light,
 		language: Language::Es,
 		tasks_at_once: Default::default(),
+		..Settings::default()
 	}));
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
 	// The answer starts the agent, which can't make a copy of something that isn't a repository.

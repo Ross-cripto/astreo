@@ -4,6 +4,7 @@
 //! listens for its part and draws it. See `CLAUDE.md` for how to add a screen.
 
 mod actions;
+mod backgrounds;
 mod blocked;
 #[cfg(feature = "sample")]
 pub mod boards;
