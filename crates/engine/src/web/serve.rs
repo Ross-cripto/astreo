@@ -193,7 +193,7 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 			.collect();
 		let (program, arguments) = words
 			.split_first()
-			.ok_or_else(|| End::Trouble(WebTrouble::Start(io::ErrorKind::InvalidInput)))?;
+			.ok_or(End::Trouble(WebTrouble::Start(io::ErrorKind::InvalidInput)))?;
 		let folder = self.folder(run).map_err(trouble)?;
 		// A program of the project is found from where it starts.
 		let program = if program.contains('/') && !program.starts_with('/') {
