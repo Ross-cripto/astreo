@@ -1,0 +1,110 @@
+use std::{
+	fs,
+	path::{Path, PathBuf},
+	process::{Command, Stdio},
+};
+
+use super::ReleaseError;
+
+/// A copy of Astreo that may replace itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Installed {
+	/// The bundle of macOS, which is a folder.
+	App(PathBuf),
+	/// The one file of Linux, unpacked by the person where they can write.
+	Program(PathBuf),
+}
+
+/// What runs, if it is a copy that keeps itself up to date.
+///
+/// On macOS, a bundle that is where it was put: one opened from its disk image, or that the system
+/// moved aside to run it (translocation), is not. On Linux, a program with the file `self-update`
+/// next to it, which the tarball brings and a package of the system does not: what a package manager
+/// installed is its to change.
+pub fn installed_at(executable: &Path) -> Option<Installed> {
+	if cfg!(target_os = "macos") {
+		let bundle = executable.parent()?.parent()?.parent()?;
+		let inside = executable.parent()? == bundle.join("Contents/MacOS");
+		let app = bundle.extension().is_some_and(|extension| extension == "app");
+		let moved = executable.starts_with("/Volumes")
+			|| executable
+				.components()
+				.any(|part| part.as_os_str() == "AppTranslocation");
+		(inside && app && !moved && bundle.join("Contents/Info.plist").is_file())
+			.then(|| Installed::App(bundle.to_owned()))
+	} else {
+		let folder = executable.parent()?;
+		folder
+			.join("self-update")
+			.is_file()
+			.then(|| Installed::Program(executable.to_owned()))
+	}
+}
+
+impl Installed {
+	fn path(&self) -> &Path {
+		match self {
+			Self::App(path) | Self::Program(path) => path,
+		}
+	}
+
+	/// Where the new one is put together: next to this one, as a rename does not cross disks.
+	pub(super) fn staging(&self) -> PathBuf {
+		self.path().with_file_name(".astreo-update")
+	}
+
+	/// Unpacks `archive` and swaps what it brings with this one.
+	pub(super) fn replace(&self, archive: &Path, folder: &Path) -> Result<(), ReleaseError> {
+		let unpacked = folder.join("unpacked");
+		fs::create_dir(&unpacked)?;
+		// The archive is the signed one, so what is in it is ours.
+		let tar = Command::new("tar")
+			.arg("-xzf")
+			.arg(archive)
+			.arg("-C")
+			.arg(&unpacked)
+			.stdin(Stdio::null())
+			.stderr(Stdio::null())
+			.status()?;
+		if !tar.success() {
+			return Err(ReleaseError::Unexpected);
+		}
+		match self {
+			Self::App(bundle) => {
+				let fresh = unpacked.join("Astreo.app");
+				if !fresh.join("Contents/MacOS/astreo").is_file() {
+					return Err(ReleaseError::Unexpected);
+				}
+				Ok(exchange(&fresh, bundle)?)
+			}
+			Self::Program(program) => {
+				let fresh = unpacked.join("astreo/astreo");
+				if !fresh.is_file() {
+					return Err(ReleaseError::Unexpected);
+				}
+				Ok(fs::rename(fresh, program)?)
+			}
+		}
+	}
+}
+
+/// Two folders change places in one step. A folder with things in it can't be renamed over.
+#[cfg(target_os = "macos")]
+fn exchange(fresh: &Path, old: &Path) -> std::io::Result<()> {
+	use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
+	let c = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
+	let (fresh, old) = (c(fresh)?, c(old)?);
+	// SAFETY: both are strings that end in zero and live through the call.
+	let done = unsafe { libc::renamex_np(fresh.as_ptr(), old.as_ptr(), libc::RENAME_SWAP) };
+	if done == 0 {
+		Ok(())
+	} else {
+		Err(io::Error::last_os_error())
+	}
+}
+
+/// Only macOS installs a folder.
+#[cfg(not(target_os = "macos"))]
+fn exchange(_: &Path, _: &Path) -> std::io::Result<()> {
+	Err(std::io::ErrorKind::Unsupported.into())
+}

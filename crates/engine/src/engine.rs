@@ -85,6 +85,8 @@ pub enum Command {
 	SetSettings(Settings),
 	Agents(AgentRequest),
 	Board(BoardCommand),
+	/// Keep looking for a newer Astreo and put it in place of this one.
+	WatchReleases(crate::release::Releases),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -98,6 +100,8 @@ pub enum Update {
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Failed(Failure),
+	/// A newer version is in place, and runs the next time Astreo starts.
+	Release(Arc<str>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -316,6 +320,7 @@ impl State {
 			Command::SetSettings(settings) => self.set_settings(settings),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
+			Command::WatchReleases(releases) => self.watch_releases(releases),
 		}
 	}
 
