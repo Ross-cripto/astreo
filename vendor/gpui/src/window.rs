@@ -17,7 +17,7 @@ use crate::{
     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
     MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
-    PromptButton, PromptLevel, Glass, MovingSheen, Sheen, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
+    PromptButton, PromptLevel, Film, Glass, MovingSheen, Sheen, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams,
     RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
     SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation,
     SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
@@ -1585,6 +1585,8 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// How long films have been moving, and when that was last counted.
+    film_time: (Duration, Instant),
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -2528,6 +2530,8 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active.set(active);
+                        // Films go on from where they stopped.
+                        window.film_time.1 = cx.background_executor().now();
                         if active && let Some(tabs) = window.platform_window.tabbed_windows() {
                             SystemWindowTabController::sync_tab_group(cx, tabs);
                         }
@@ -2789,6 +2793,7 @@ impl Window {
             hovered,
             needs_present,
             scene_animation_interval,
+            film_time: (Duration::ZERO, cx.background_executor().now()),
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -3454,8 +3459,13 @@ impl Window {
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
-        let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
-        self.rendered_frame.scene.advance_animations(elapsed);
+        let now = cx.background_executor().now();
+        let (film_time, counted) = self.film_time;
+        let passed = now.saturating_duration_since(counted);
+        let film_time = film_time + if self.active.get() { passed } else { Duration::ZERO };
+        self.film_time = (film_time, now);
+        let elapsed = now - cx.synced_animation_epoch;
+        self.rendered_frame.scene.advance_animations(elapsed, film_time);
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -4355,7 +4365,7 @@ impl Window {
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.scene_animation_interval
-            .set(self.rendered_frame.scene.animation_frame_interval());
+            .set(self.rendered_frame.scene.animation_frame_interval(self.active.get()));
         self.next_frame.clear();
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
@@ -5894,7 +5904,7 @@ impl Window {
 
             self.next_frame.scene.insert_primitive(PolychromeSprite {
                 order: 0,
-                pad: 0,
+                animation: SpriteAnimationId::NONE,
                 grayscale: false.into(),
                 bounds,
                 corner_radii: Default::default(),
@@ -6021,39 +6031,7 @@ impl Window {
             return Ok(());
         }
 
-        let params = RenderImageParams {
-            image_id: data.id,
-            frame_index,
-        };
-        let frame_size = data.size(frame_index);
-        let tile_bytes = (frame_size.width.0.max(0) as usize)
-            .saturating_mul(frame_size.height.0.max(0) as usize)
-            .saturating_mul(4);
-
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(AtlasKey::from(params), &mut || {
-                Ok(Some((
-                    frame_size,
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
-                            .expect("It's the caller's job to pass a valid frame index"),
-                    ),
-                )))
-            })?
-            .expect("Callback above only returns Some");
-
-        let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
-            self.sprite_atlas
-                .texture_bytes(tile.texture_id)
-                .max(tile_bytes)
-        } else {
-            tile_bytes
-        };
-
-        self.next_frame.painted_images.push(params);
-        self.image_atlas_cache
-            .record_painted(&data, frame_index, tile.texture_id, frame_bytes);
+        let tile = self.image_tile(&data, frame_index)?;
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
@@ -6105,7 +6083,7 @@ impl Window {
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
-            pad: 0,
+            animation: SpriteAnimationId::NONE,
             grayscale: grayscale.into(),
             bounds: visible_bounds_snapped,
             content_mask,
@@ -6114,6 +6092,70 @@ impl Window {
             opacity,
         });
         Ok(())
+    }
+
+    /// Paints a picture that the window moves from one frame to the next.
+    pub fn paint_film(&mut self, bounds: Bounds<Pixels>, film: &Film) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        let mut tiles = Vec::with_capacity(film.steps.len());
+        for frame_index in film.steps.iter() {
+            tiles.push(self.image_tile(&film.image, *frame_index)?);
+        }
+        let Some(tile) = tiles.first().copied().filter(|_| !film.period.is_zero()) else {
+            return Ok(());
+        };
+        let sprite = PolychromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::NONE,
+            grayscale: false.into(),
+            bounds: self.snap_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            corner_radii: Corners::default(),
+            tile,
+            opacity: self.element_opacity(),
+        };
+        let film = SpriteAnimation::film(tiles.into(), film.period);
+        self.next_frame.scene.insert_film(sprite, film);
+        Ok(())
+    }
+
+    /// Where a frame of an image is in the atlas, putting it there if it is not.
+    fn image_tile(&mut self, data: &Arc<RenderImage>, frame_index: usize) -> Result<AtlasTile> {
+        let params = RenderImageParams {
+            image_id: data.id,
+            frame_index,
+        };
+        let frame_size = data.size(frame_index);
+        let tile_bytes = (frame_size.width.0.max(0) as usize)
+            .saturating_mul(frame_size.height.0.max(0) as usize)
+            .saturating_mul(4);
+
+        let tile = self
+            .sprite_atlas
+            .get_or_insert_with(AtlasKey::from(params), &mut || {
+                Ok(Some((
+                    frame_size,
+                    Cow::Borrowed(
+                        data.as_bytes(frame_index)
+                            .expect("It's the caller's job to pass a valid frame index"),
+                    ),
+                )))
+            })?
+            .expect("Callback above only returns Some");
+
+        let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
+            self.sprite_atlas
+                .texture_bytes(tile.texture_id)
+                .max(tile_bytes)
+        } else {
+            tile_bytes
+        };
+
+        self.next_frame.painted_images.push(params);
+        self.image_atlas_cache
+            .record_painted(data, frame_index, tile.texture_id, frame_bytes);
+        Ok(tile)
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.
