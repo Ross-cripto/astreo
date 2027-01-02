@@ -85,8 +85,6 @@ pub struct Chat {
 	field: Entity<Field>,
 	bring: Entity<Bring>,
 	send_focus: FocusHandle,
-	/// It goes as soon as what was pasted in it is there.
-	is_going: bool,
 	/// It is on its own, with the name of its task, and not beside the panel.
 	is_framed: bool,
 	_subscriptions: [Subscription; 4],
@@ -119,8 +117,8 @@ impl Chat {
 		let bring =
 			cx.new(|cx| Bring::new(state.clone(), field.clone(), Beside::Task(task), window, cx));
 		let subscriptions = [
-			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
-				if std::mem::take(&mut this.is_going) {
+			cx.observe_in(&bring, window, |this: &mut Self, bring, window, cx| {
+				if bring.update(cx, |bring, cx| bring.goes_now(cx)) {
 					this.say(window, cx);
 				}
 				cx.notify();
@@ -187,7 +185,6 @@ impl Chat {
 			field,
 			bring,
 			send_focus: cx.focus_handle().tab_index(0).tab_stop(true),
-			is_going: false,
 			is_framed: false,
 			_subscriptions: subscriptions,
 		};
@@ -335,12 +332,10 @@ impl Chat {
 	}
 
 	fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let bring = self.bring.read(cx);
-		if bring.is_waiting() {
-			self.is_going = true;
+		if !self.bring.update(cx, |bring, cx| bring.may_go(cx)) {
 			return;
 		}
-		let text = bring.written(cx);
+		let text = self.bring.read(cx).written(cx);
 		if text.is_empty() {
 			return;
 		}
