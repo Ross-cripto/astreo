@@ -3,10 +3,12 @@
 use std::ops::Range;
 
 use gpui::{
-	App, AvailableSpace, BorderStyle, Bounds, CursorStyle, DispatchPhase, Element, ElementId,
-	Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
-	MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size,
-	Style, TextAlign, TextRun, TransformationMatrix, Window, fill, outline, point, px, quad, size,
+	A11ySubtreeBuilder, App, AvailableSpace, BorderStyle, Bounds, CursorStyle, DispatchPhase,
+	Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+	LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+	SharedString, Size, Style, TextAlign, TextRun, TransformationMatrix, Window,
+	accesskit::{Node, Rect, Role},
+	fill, outline, point, px, quad, size,
 };
 
 use super::{
@@ -252,6 +254,47 @@ impl Markdown {
 	}
 }
 
+impl Markdown {
+	/// What a screen reader is told: every row, in sight or not, and where it is.
+	fn spoken(&self, bounds: Bounds<Pixels>, scale: f32) -> Vec<(usize, Node)> {
+		let Some(arrangement) = self.arrangements.get(self.shown) else {
+			return Vec::new();
+		};
+		let rows = self.document.rows.iter().enumerate();
+		rows.filter(|(_, row)| !row.text.is_empty())
+			.map(|(index, row)| {
+				let mut node = match row.kind {
+					Kind::Heading(level) => {
+						let mut node = Node::new(Role::Heading);
+						node.set_level(level.into());
+						node.set_label(row.text.as_str());
+						node
+					}
+					_ => {
+						let mut node = Node::new(Role::Label);
+						node.set_value(row.prefix() + &row.text);
+						node
+					}
+				};
+				let next = arrangement.tops.get(index + 1);
+				let bottom = next.map_or(arrangement.height, |(top, gap)| *top - *gap);
+				let bounds = Bounds::from_corners(
+					point(bounds.left(), bounds.top() + arrangement.tops[index].0),
+					point(bounds.right(), bounds.top() + bottom),
+				);
+				let pixels = |at: Pixels| f64::from(f32::from(at) * scale);
+				node.set_bounds(Rect {
+					x0: pixels(bounds.left()),
+					y0: pixels(bounds.top()),
+					x1: pixels(bounds.right()),
+					y1: pixels(bounds.bottom()),
+				});
+				(index, node)
+			})
+			.collect()
+	}
+}
+
 fn link_at(row: &super::parse::Row, byte: usize) -> Option<u16> {
 	let mut end = 0;
 	let run = row.runs.iter().find(|run| {
@@ -264,6 +307,8 @@ fn link_at(row: &super::parse::Row, byte: usize) -> Option<u16> {
 pub(super) struct Painted {
 	rows: Vec<(usize, Shaped)>,
 	hitbox: Hitbox,
+	/// Empty while no screen reader is there.
+	spoken: Vec<(usize, Node)>,
 }
 
 impl Element for MarkdownElement {
@@ -271,7 +316,17 @@ impl Element for MarkdownElement {
 	type PrepaintState = Painted;
 
 	fn id(&self) -> Option<ElementId> {
-		None
+		Some("text".into())
+	}
+
+	fn a11y_role(&self) -> Option<Role> {
+		Some(Role::Document)
+	}
+
+	fn a11y_synthetic_children(&mut self, painted: &mut Painted, builder: &mut A11ySubtreeBuilder) {
+		for (row, node) in painted.spoken.drain(..) {
+			builder.push_child(builder.synthetic_node_id(row), node);
+		}
 	}
 
 	fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
@@ -345,7 +400,15 @@ impl Element for MarkdownElement {
 				})
 				.collect()
 		});
-		Painted { rows, hitbox }
+		let spoken = match window.is_a11y_active() {
+			true => self.view.read(cx).spoken(bounds, window.scale_factor()),
+			false => Vec::new(),
+		};
+		Painted {
+			rows,
+			hitbox,
+			spoken,
+		}
 	}
 
 	fn paint(
