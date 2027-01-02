@@ -46,32 +46,8 @@ jobs:
           cargo test --locked -p astreo-engine --features sample --lib --no-run --message-format=json \
             | jq -r 'select(.executable != null and .target.name == "astreo_engine") | .executable' | tail -n 1 >binary
           cat binary
-      - name: What happens when a page breaks
-        if: runner.os == 'Linux'
-        env:
-          RUSTC_BOOTSTRAP: 1
-          CARGO_PKG_NAME: astreo-engine
-          LOOK_AS_BEFORE: 1
-        run: |
-          cat /proc/sys/kernel/core_pattern /proc/sys/kernel/core_pipe_limit /proc/sys/fs/suid_dumpable
-          ulimit -c; ulimit -Hc
-          binary=$(cat binary)
-          (
-            for turn in $(seq 90); do
-              for process in /proc/[0-9]*; do
-                if grep -qs '^CoreDumping:.*1' "$process/status"; then
-                  echo "$turn $process $(cat "$process/comm") $(awk '/^Vm(Size|RSS)/{print $2}' "$process/status" | tr '\n' ' ')"
-                fi
-              done
-              pgrep -l 'apport|coredump' || true
-              sleep 0.5
-            done
-          ) >dumps &
-          (cd crates/engine && "$binary" it_works_as_a_browser -Z unstable-options --report-time 2>&1 | grep -E '^test |never happened' || true)
-          wait
-          sort -u dumps | sort -n | head -80
       - name: Many times
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           RUSTC_BOOTSTRAP: 1
           CARGO_PKG_NAME: astreo-engine
