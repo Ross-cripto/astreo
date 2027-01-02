@@ -29,14 +29,15 @@ fn until(updates: &Receiver<Update>, done: impl Fn(&Agents) -> bool) -> Arc<Agen
 	}
 }
 
-fn settled(path: &Path, there: bool) {
+fn settled(path: &Path, content: Option<&str>) {
 	for _ in 0..500 {
-		if path.exists() == there {
+		// It is there before all of it is written.
+		if fs::read_to_string(path).ok().as_deref() == content {
 			return;
 		}
 		std::thread::sleep(Duration::from_millis(10));
 	}
-	panic!("{} should exist: {there}", path.display());
+	panic!("{} should have {content:?}", path.display());
 }
 
 #[test]
@@ -61,8 +62,7 @@ fn nothing_is_read_until_allowed_and_using_one_keeps_a_copy() {
 	let copy = folder
 		.path()
 		.join(format!("data/agents/{}.md", used.mine[0].id.0));
-	settled(&copy, true);
-	assert_eq!(fs::read_to_string(&copy).unwrap(), AGENT);
+	settled(&copy, Some(AGENT));
 
 	// It and the permission are still there the next time.
 	drop(engine);
@@ -75,7 +75,7 @@ fn nothing_is_read_until_allowed_and_using_one_keeps_a_copy() {
 
 	ask(AgentRequest::Remove(again.mine[0].id));
 	until(&updates, |agents| agents.mine.is_empty());
-	settled(&copy, false);
+	settled(&copy, None);
 	assert_eq!(fs::read_to_string(original).unwrap(), AGENT);
 }
 
