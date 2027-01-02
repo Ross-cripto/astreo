@@ -44,6 +44,8 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt -p astreo -p astreo-ui -p astreo-engine --check
       - name: Tests
+        # Of a job that runs out of time there is no log, and of a step there is.
+        timeout-minutes: 30
         run: cargo test --locked --workspace --features astreo/sample,astreo-engine/sample
       - name: Every license can go with GPL-3.0
         if: runner.os == 'Linux'
