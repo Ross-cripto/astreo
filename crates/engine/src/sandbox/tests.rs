@@ -266,8 +266,8 @@ fn it_commits_in_its_branch() {
 	let project = scene.root.join("project");
 	let wall = scene.raise();
 	works(&scene, &wall, "git status; git log --oneline; git diff");
-	assert_eq!(wall.can_commit(), cfg!(target_os = "macos"));
-	if !wall.can_commit() {
+	// In a worktree on Linux it can't: to add objects it would also be able to remove them.
+	if !cfg!(target_os = "macos") {
 		return all_fail(&scene, &wall, &["git commit --allow-empty -m x"]);
 	}
 	works(
@@ -376,7 +376,6 @@ fn it_commits_in_a_repository_of_its_own() {
 	wall.copy = copy.clone();
 	wall.readable = vec![project.join(".git/objects")];
 	let wall = Enclosure::raise(wall).unwrap();
-	assert!(wall.can_commit());
 	works(
 		&scene,
 		&wall,

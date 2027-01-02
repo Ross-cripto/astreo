@@ -67,6 +67,7 @@ pub(super) fn added(patch: &[u8]) -> Vec<(String, String)> {
 
 impl Repository {
 	/// Keeps how the copy is now, and gives the name of that.
+	#[cfg(test)]
 	pub fn snapshot(&self, copy: &WorkCopy) -> Result<String, GitError> {
 		let tree = self.tree(copy)?;
 		let index = tree.index_to_snapshot()?;

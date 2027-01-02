@@ -464,14 +464,6 @@ impl System {
 
 	/// A server of the task listens in this computer itself, and its port goes with it.
 	pub(super) fn close_unused(&self) {}
-
-	pub(super) fn can_commit(&self, repository: &Repository) -> bool {
-		match repository {
-			Repository::None => false,
-			Repository::Whole => true,
-			Repository::Worktree(worktree) => worktree.branch.is_some(),
-		}
-	}
 }
 
 impl Drop for System {
