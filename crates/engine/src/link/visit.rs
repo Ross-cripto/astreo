@@ -28,8 +28,8 @@ use super::{
 	pair,
 	screens::ScreenChange,
 	talk::{
-		Ask, ConversationThere, Got, Grown, Hello, Live, News, PROTOCOL, SessionThere, Talking,
-		Tell, Want, WebThere, new_run, read, write, write_short,
+		Ask, BrowserThere, ConversationThere, Got, Grown, Hello, Live, News, PROTOCOL,
+		SessionThere, Talking, Tell, Want, WebThere, Whose, new_run, read, write, write_short,
 	},
 	wire::{self, Lane, Out, Parcel},
 };
@@ -42,7 +42,7 @@ use crate::{
 	engine::Message,
 	reach::Reached,
 	terminal::{Screen, Session, Stage, Terminal},
-	web::{Web, WebStage},
+	web::WebStage,
 };
 
 const SOON: Duration = Duration::from_secs(8);
@@ -241,7 +241,7 @@ fn travelling(update: Update, told: &mut Told) -> News {
 			News::Talk(bot, Grown::since(&before, &now.said))
 		}
 		Update::Bot(bot, inside) => {
-			let browser = inside.browser.clone();
+			let browser = inside.browser.as_ref().map(BrowserThere::of);
 			News::Bot(bot, inside, browser)
 		}
 		Update::Web(task, web) => News::Web(task, WebThere::of(&web)),
@@ -317,7 +317,7 @@ struct Visit {
 
 /// Something alive that the device can look at. It is not kept alive from here.
 struct Shown<T> {
-	task: TaskId,
+	of: Whose,
 	what: Weak<T>,
 	/// Of a page, where its code is.
 	folder: PathBuf,
@@ -481,7 +481,17 @@ impl Visit {
 			}
 			match &update {
 				Update::Terminals(task, sessions) => self.look_at_terminals(*task, sessions),
-				Update::Web(task, web) => self.look_at_web(*task, web),
+				Update::Web(task, web) => {
+					let folder = match &web.stage {
+						WebStage::On(served) => Some(&served.folder),
+						_ => None,
+					};
+					self.look_at_page(Whose::Task(*task), web.page.as_ref(), folder);
+				}
+				Update::Bot(bot, inside) => {
+					let page = inside.browser.as_ref().map(|browser| &browser.page);
+					self.look_at_page(Whose::Bot(*bot), page, None);
+				}
 				_ => {}
 			}
 			self.out.put(Saying::News(update));
@@ -495,7 +505,7 @@ impl Visit {
 		});
 		let opened: HashMap<u64, &Arc<Terminal>> = opened.collect();
 		let mut terminals = self.terminals.borrow_mut();
-		terminals.retain(|id, shown| shown.task != task || opened.contains_key(id));
+		terminals.retain(|id, shown| shown.of != Whose::Task(task) || opened.contains_key(id));
 		for (id, terminal) in opened {
 			terminals.entry(id).or_insert_with(|| {
 				let room = Room::new();
@@ -503,7 +513,7 @@ impl Visit {
 					.clone()
 					.follow_terminal(id, terminal.watch(), room.clone());
 				Shown {
-					task,
+					of: Whose::Task(task),
 					what: Arc::downgrade(terminal),
 					folder: PathBuf::new(),
 					room,
@@ -531,10 +541,10 @@ impl Visit {
 		}
 	}
 
-	fn look_at_web(self: &Rc<Self>, task: TaskId, web: &Web) {
-		let now = web.page.as_ref();
+	/// `folder` is where the code of the page is, once it is known.
+	fn look_at_page(self: &Rc<Self>, of: Whose, now: Option<&Arc<Page>>, folder: Option<&PathBuf>) {
 		let mut pages = self.pages.borrow_mut();
-		pages.retain(|id, shown| shown.task != task || now.is_some_and(|page| page.id() == *id));
+		pages.retain(|id, shown| shown.of != of || now.is_some_and(|page| page.id() == *id));
 		if let Some(page) = now {
 			let shown = pages.entry(page.id()).or_insert_with(|| {
 				let room = Room::new();
@@ -542,15 +552,15 @@ impl Visit {
 					self.clone()
 						.follow_page(page.id(), Arc::downgrade(page), room.clone());
 				Shown {
-					task,
+					of,
 					what: Arc::downgrade(page),
 					folder: PathBuf::new(),
 					room,
 					_follows: Follows(spawn_local(following).abort_handle()),
 				}
 			});
-			if let WebStage::On(served) = &web.stage {
-				shown.folder.clone_from(&served.folder);
+			if let Some(folder) = folder {
+				shown.folder.clone_from(folder);
 			}
 		}
 	}

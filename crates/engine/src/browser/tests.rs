@@ -35,13 +35,13 @@ fn eventually<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
 }
 
 /// A proxy that is all the web there is.
-struct Web {
-	address: SocketAddr,
-	asked: Arc<Mutex<Vec<String>>>,
+pub(crate) struct Web {
+	pub address: SocketAddr,
+	pub asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Web {
-	fn with(pages: &[(&str, &str)]) -> Self {
+	pub fn with(pages: &[(&str, &str)]) -> Self {
 		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 		let address = listener.local_addr().unwrap();
 		let asked = Arc::new(Mutex::new(Vec::new()));
@@ -698,15 +698,17 @@ fn a_bot_does_what_is_not_the_persons() {
 		(sight.address == "http://shop.test/" && !sight.loading).then_some(())
 	});
 
-	let look = bot.look().unwrap();
+	let (look, shot) = bot.look_well().unwrap();
 	assert_eq!((look.title.as_str(), look.stopped), ("Shop", false));
+	assert_eq!(bot.look().as_ref(), Ok(&look));
 	assert!(
 		look.text.contains("# Flights\nFrom Madrid\n"),
 		"{}",
 		look.text
 	);
 	assert!(!look.text.contains("4111"), "{}", look.text);
-	let frame = frame::png(&look.picture).unwrap();
+	let frame = frame::png(&shot).unwrap();
+	assert_eq!((frame.width, frame.height), (VIEW.width, VIEW.height));
 	let seen = |color: [u8; 4]| frame.pixels.as_chunks::<4>().0.contains(&color);
 	assert!(seen([255, 255, 255, 255]));
 	assert!(!seen([0, 0, 255, 255]), "the card is in the picture");

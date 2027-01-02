@@ -13,7 +13,7 @@ use super::{folders::Folders, screens::ScreenChange};
 use crate::{
 	BotId, Command, Conversation, Halt, ProjectId, TaskId, Update,
 	bots::{self, Said},
-	browser::{Act as PageAct, Hands, Pointed, Sight, Spot},
+	browser::{Act as PageAct, Hands, Page, Pointed, Sight, Spot},
 	conversation::{Context, Entry, Ready},
 	terminal::{Act as TerminalAct, Session, SessionId, Stage},
 	web::{Run, Web, WebStage},
@@ -118,7 +118,7 @@ pub(super) enum News {
 	Conversation(Talking, ConversationThere),
 	Talk(BotId, Grown<Said>),
 	/// With its browser, which is not in what is kept of a bot.
-	Bot(BotId, Arc<bots::Inside>, Option<bots::Browser>),
+	Bot(BotId, Arc<bots::Inside>, Option<BrowserThere>),
 	Web(TaskId, WebThere),
 	Terminals(TaskId, Vec<SessionThere>),
 }
@@ -193,12 +193,49 @@ impl ConversationThere {
 	}
 }
 
+/// Whose a page is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Whose {
+	Task(TaskId),
+	Bot(BotId),
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(super) struct PageThere {
+	pub id: u64,
+	/// How many pixels of the screen there are in one of it.
+	pub scale: f32,
+}
+
+impl PageThere {
+	fn of(page: &Page) -> Self {
+		Self {
+			id: page.id(),
+			scale: page.scale(),
+		}
+	}
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct BrowserThere {
+	pub page: PageThere,
+	pub control: bots::Control,
+}
+
+impl BrowserThere {
+	pub(super) fn of(browser: &bots::Browser) -> Self {
+		Self {
+			page: PageThere::of(&browser.page),
+			control: browser.control,
+		}
+	}
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct WebThere {
 	pub runs: Vec<Run>,
 	pub stage: WebStage,
-	/// Its number, and how many pixels of the screen there are in one of it.
-	pub page: Option<(u64, f32)>,
+	pub page: Option<PageThere>,
 }
 
 impl WebThere {
@@ -211,7 +248,7 @@ impl WebThere {
 		Self {
 			runs: web.runs.clone(),
 			stage,
-			page: web.page.as_ref().map(|page| (page.id(), page.scale())),
+			page: web.page.as_deref().map(PageThere::of),
 		}
 	}
 }

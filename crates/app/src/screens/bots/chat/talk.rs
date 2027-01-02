@@ -100,7 +100,7 @@ pub struct TalkView {
 	bring: Entity<Bring>,
 	/// It goes as soon as what was pasted in it is there.
 	is_going: bool,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<TalkEvent> for TalkView {}
@@ -138,6 +138,8 @@ impl TalkView {
 			Bring::new(state.clone(), field.clone(), beside, window, cx).read_by(Some(bot))
 		});
 		let subscriptions = [
+			// Where the page is at is written over it.
+			cx.observe(&page, |_, _, cx| cx.notify()),
 			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
 				if std::mem::take(&mut this.is_going) {
 					this.say(window, cx);

@@ -107,6 +107,8 @@ pub(super) fn scene(
 				true => state.settings.permissions.searches,
 				false => (projects.iter()).all(|it| state.permissions(*it).searches),
 			},
+			// The engine does not know which programs there are.
+			browses: false,
 		},
 		language,
 		thinks,
@@ -464,6 +466,11 @@ pub(super) fn header(why: &Why, other: Option<&str>, now: SystemTime) -> String 
 			"{} answers what you asked. It is another bot and not the person. Go on with what you were at:",
 			name(bot)
 		),
+		(Why::Browser, _) => {
+			"The person gives you back your browser. They may have changed what is in it: use \
+			`web_look` first, and go on with what you were at. They wrote nothing."
+				.into()
+		}
 		(Why::Bot(_) | Why::Answer(_), None) => "Another bot says, and not the person:".into(),
 	};
 	format!("[{}] {who}", date(now))

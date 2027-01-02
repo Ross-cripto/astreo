@@ -19,13 +19,18 @@ use tempfile::TempDir;
 
 use super::{Connection, Home, LinkCommand, Linking, Listen, There, Waiting, Words, join};
 use crate::{
-	Agent, Command, Computer, Conversation, Engine, Entry, Failure, Place, TaskId, Update, World,
+	Agent, BotId, Command, Computer, Conversation, Engine, Entry, Failure, Place, TaskId, Update,
+	World,
+	bots::{BotCommand, Browser, Control},
+	browser::{Hands, Page, Sight},
 	desk::tests::without_agent,
 	engine::{Message, State},
 	terminal::{Opened, Screen, Stage, TerminalCommand},
 };
 
 const SOON: Duration = Duration::from_secs(30);
+/// The first bot there is.
+const HELPER: BotId = BotId(1);
 
 /// The way from the device to the computer, which the test closes and opens.
 struct Way {
@@ -86,6 +91,7 @@ struct Side {
 	world: Arc<World>,
 	conversation: Arc<Conversation>,
 	terminal: Option<Opened>,
+	browser: Option<Browser>,
 	computer: Arc<Computer>,
 	linking: Option<Arc<Linking>>,
 	there: Option<Arc<There>>,
@@ -101,6 +107,7 @@ impl Side {
 			world: Arc::default(),
 			conversation: Arc::default(),
 			terminal: None,
+			browser: None,
 			computer: Arc::default(),
 			linking: None,
 			there: None,
@@ -121,6 +128,7 @@ impl Side {
 						_ => None,
 					});
 				}
+				Ok(Update::Bot(_, inside)) => self.browser = inside.browser.clone(),
 				Ok(Update::Computer(it)) => self.computer = it,
 				Ok(Update::Linking(it)) => self.linking = it,
 				Ok(Update::There(it)) => self.there = Some(it),
@@ -389,6 +397,54 @@ fn each_one_looks_at_its_own() {
 	assert_eq!(places, [r#""today""#, r#""board""#]);
 	// What was of one is not told to the other.
 	assert_eq!((device.place, computer.place), (None, None));
+}
+
+#[test]
+fn the_browser_of_a_bot_is_used_from_the_device() {
+	let mut trip = Trip::new();
+	trip.device.until_it_is(Connection::On);
+	let (device, computer) = (&mut trip.device, &mut trip.computer);
+	computer.engine.send(Command::Bot(BotCommand::Helper {
+		name: "Helper".into(),
+		purpose: "Helps".into(),
+		hello: "Hello".into(),
+	}));
+	device.until("the bot", |side| side.world.bot(HELPER).is_some());
+
+	let sight = Sight {
+		address: "https://shop.example/pay".into(),
+		..Sight::default()
+	};
+	let page = Page::still(&[], 1.5, Hands::Bot, sight);
+	let set = |computer: &Side, browser: Option<Browser>| {
+		computer.run(|state| state.change_inside(HELPER, |inside| inside.browser = browser));
+	};
+	set(computer, Some(Browser::new(page.clone())));
+	device.until("the address", |side| {
+		let browser = side.browser.as_ref();
+		browser.is_some_and(|it| it.page.sight().address == "https://shop.example/pay")
+	});
+	let far = device.browser.clone().unwrap();
+	assert_eq!((far.control, far.page.scale()), (Control::Bot, 1.5));
+
+	let give = |control| {
+		Command::Bot(BotCommand::Control {
+			bot: HELPER,
+			control,
+		})
+	};
+	device.engine.send(give(Control::Person));
+	device.until("the control", |side| {
+		let browser = side.browser.as_ref();
+		browser.is_some_and(|it| it.control == Control::Person && it.page.hands() == Hands::Person)
+	});
+	assert_eq!(page.hands(), Hands::Person);
+	// It is the same page, and the window doesn't begin again with it.
+	let now = device.browser.clone().unwrap();
+	assert!(Arc::ptr_eq(&now.page, &far.page));
+
+	set(computer, None);
+	device.until("the end of it", |side| side.browser.is_none());
 }
 
 fn wait_for<T>(what: impl Future<Output = T>) -> T {

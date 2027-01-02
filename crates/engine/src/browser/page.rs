@@ -395,7 +395,7 @@ impl Page {
 	}
 
 	/// One that no browser moves, with its picture in PNG.
-	#[cfg(feature = "sample")]
+	#[cfg(any(test, feature = "sample"))]
 	pub(crate) fn still(picture: &[u8], scale: f32, hands: Hands, sight: Sight) -> Arc<Self> {
 		let page = Self::unmoved(scale, hands, None);
 		lock(&page.state).sight = sight;

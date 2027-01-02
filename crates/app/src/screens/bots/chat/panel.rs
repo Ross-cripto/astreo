@@ -37,7 +37,7 @@ pub struct Panel {
 	page: Entity<Page>,
 	jobs: Entity<Jobs>,
 	profile: Entity<Profile>,
-	_subscription: Subscription,
+	_subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<PanelEvent> for Panel {}
@@ -50,6 +50,7 @@ impl Panel {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
+		let follows = cx.observe(&page, |_, _, cx| cx.notify());
 		let subscription = cx.subscribe(&state, move |this: &mut Self, _, event, cx| match event {
 			Changed::Bot(id) if *id == bot => {
 				this.tell(cx);
@@ -68,7 +69,7 @@ impl Panel {
 			page,
 			jobs,
 			profile,
-			_subscription: subscription,
+			_subscriptions: [subscription, follows],
 		}
 	}
 
@@ -236,6 +237,10 @@ impl Render for Panel {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let tab = self.tab(cx);
 		let inside = self.state.read(cx).inside(self.bot);
+		if tab == Tab::Browser {
+			self.page
+				.update(cx, |page, cx| page.set_corners(px(12.), cx));
+		}
 		let content = match (tab, &inside.browser) {
 			(Tab::Browser, Some(browser)) => div()
 				.size_full()

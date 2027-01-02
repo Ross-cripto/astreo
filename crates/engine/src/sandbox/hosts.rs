@@ -22,12 +22,25 @@ pub struct HostRule {
 pub struct NotAHost;
 
 impl HostRule {
+	/// All the web there is outside this computer and its network. Nobody can write this one: it is
+	/// only for a browser, whose pages bring things from hosts that no person knows.
+	pub(crate) fn anywhere() -> Self {
+		Self {
+			name: String::new(),
+			below: true,
+			port: None,
+		}
+	}
+
 	pub(super) fn allows(&self, host: &str, port: u16) -> bool {
 		let port_fits = match self.port {
 			Some(own) => own == port,
 			None => port == 80 || port == 443,
 		};
-		let name_fits = if self.below {
+		let name_fits = if self.name.is_empty() {
+			// One without a dot is a name of this network.
+			host.contains('.')
+		} else if self.below {
 			host.strip_suffix(&self.name)
 				.is_some_and(|rest| rest.len() > 1 && rest.ends_with('.'))
 		} else {

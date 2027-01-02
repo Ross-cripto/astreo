@@ -60,7 +60,7 @@ impl BotScreen {
 		cx: &mut Context<Self>,
 	) -> Self {
 		// It is in the conversation or in the panel, and never in both.
-		let page = cx.new(|cx| Page::new(bot, state.clone(), cx));
+		let page = cx.new(|cx| Page::new(bot, state.clone(), window, cx));
 		let talk = cx.new(|cx| TalkView::new(bot, state.clone(), page.clone(), window, cx));
 		let panel = cx.new(|cx| Panel::new(bot, state.clone(), page.clone(), window, cx));
 		let subscriptions = [
@@ -116,13 +116,9 @@ impl BotScreen {
 		let beside = self
 			.panel_open
 			.then(|| (panel.tab(cx) == Tab::Browser, panel.width(cx)));
-		// The pointer of the bot is smaller in the conversation, as the page there is a detail.
-		let pointer = match beside {
-			Some((true, _)) => 1.,
-			_ => 0.8,
-		};
+		let page_beside = matches!(beside, Some((true, _)));
 		self.page
-			.update(cx, |page, cx| page.set_pointer(pointer, cx));
+			.update(cx, |page, cx| page.set_beside(page_beside, cx));
 		self.talk.update(cx, |talk, cx| talk.set_beside(beside, cx));
 		cx.notify();
 	}

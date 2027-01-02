@@ -36,15 +36,15 @@ use super::{
 	pair,
 	screens::ScreenChange,
 	talk::{
-		Ask, Got, Hello, Live, News, PROTOCOL, SessionThere, StageThere, Talking, Tell, Want,
-		WebThere, new_run, read, write, write_short,
+		Ask, Got, Hello, Live, News, PROTOCOL, PageThere, SessionThere, StageThere, Talking, Tell,
+		Want, WebThere, Whose, new_run, read, write, write_short,
 	},
 	wire::{self, Lane, Out, Parcel},
 };
 use crate::{
 	BotId, Command, Conversation, Engine, Failure, StoreError, TaskId, Update, background,
 	board::BoardCommand,
-	bots::{BotCommand, Said, Talk, What},
+	bots::{self, BotCommand, Said, Talk, What},
 	browse::{CodeCommand, CodeOf},
 	browser::{Act as PageAct, Answer, Far as FarPage, Page, Pointed, Spot, Viewport},
 	conversation::Entry,
@@ -276,7 +276,7 @@ impl TerminalThere {
 }
 
 /// A page of the other computer, as the window here has it.
-struct PageThere {
+struct WayToPage {
 	id: u64,
 	line: Arc<Line>,
 	stays: Mutex<PageStays>,
@@ -289,7 +289,7 @@ struct PageStays {
 	point: Option<Spot>,
 }
 
-impl FarPage for Arc<PageThere> {
+impl FarPage for Arc<WayToPage> {
 	fn act(&self, act: PageAct) {
 		let mut stays = lock(&self.stays);
 		match &act {
@@ -333,7 +333,7 @@ impl FarPage for Arc<PageThere> {
 	}
 }
 
-impl PageThere {
+impl WayToPage {
 	fn say_again(&self) {
 		let stays = *lock(&self.stays);
 		let view = stays.view.map(PageAct::Resize);
@@ -540,9 +540,9 @@ struct TerminalHere {
 }
 
 struct PageHere {
-	task: TaskId,
+	of: Whose,
 	page: Arc<Page>,
-	there: Arc<PageThere>,
+	way: Arc<WayToPage>,
 	pictures: queue::UnboundedSender<Vec<u8>>,
 	greeted: bool,
 	_follows: Follows,
@@ -1021,7 +1021,13 @@ impl Remote {
 				self.tell_talk(bot);
 			}
 			News::Bot(bot, mut inside, browser) => {
-				Arc::make_mut(&mut inside).browser = browser;
+				let control = browser.as_ref().map(|browser| browser.control);
+				let page = self.page_here(Whose::Bot(bot), browser.map(|browser| browser.page));
+				Arc::make_mut(&mut inside).browser = page.zip(control).map(|(page, control)| {
+					let mut browser = bots::Browser::new(page);
+					browser.control = control;
+					browser
+				});
 				self.tell(Update::Bot(bot, inside));
 			}
 			News::Terminals(task, sessions) => self.show_terminals(task, sessions),
@@ -1063,20 +1069,23 @@ impl Remote {
 		self.tell(Update::Terminals(task, sessions));
 	}
 
-	fn show_web(&self, task: TaskId, web: WebThere) {
+	/// The one that stands here for that one, and no other of the same.
+	fn page_here(&self, of: Whose, there: Option<PageThere>) -> Option<Arc<Page>> {
 		let mut pages = self.pages.borrow_mut();
-		let open = web.page.map(|(id, _)| id);
-		pages.retain(|id, here| here.task != task || open == Some(*id));
-		let page = web.page.map(|(id, scale)| {
-			let here = pages
-				.entry(id)
-				.or_insert_with(|| PageHere::new(task, id, scale, self.line.clone()));
-			if !here.greeted {
-				here.there.say_again();
-				here.greeted = true;
-			}
-			here.page.clone()
-		});
+		pages.retain(|id, here| here.of != of || there.is_some_and(|there| there.id == *id));
+		let there = there?;
+		let here = pages
+			.entry(there.id)
+			.or_insert_with(|| PageHere::new(of, there, self.line.clone()));
+		if !here.greeted {
+			here.way.say_again();
+			here.greeted = true;
+		}
+		Some(here.page.clone())
+	}
+
+	fn show_web(&self, task: TaskId, web: WebThere) {
+		let page = self.page_here(Whose::Task(task), web.page);
 		let web = Web {
 			runs: web.runs,
 			stage: web.stage,
@@ -1123,13 +1132,14 @@ impl TerminalHere {
 }
 
 impl PageHere {
-	fn new(task: TaskId, id: u64, scale: f32, line: Arc<Line>) -> Self {
-		let there = Arc::new(PageThere {
+	fn new(of: Whose, there: PageThere, line: Arc<Line>) -> Self {
+		let id = there.id;
+		let way = Arc::new(WayToPage {
 			id,
 			line: line.clone(),
 			stays: Mutex::default(),
 		});
-		let page = Page::there(id, scale, Box::new(there.clone()));
+		let page = Page::there(id, there.scale, Box::new(way.clone()));
 		let (pictures, mut coming) = queue::unbounded_channel::<Vec<u8>>();
 		let following = {
 			let page = page.clone();
@@ -1142,9 +1152,9 @@ impl PageHere {
 			}
 		};
 		Self {
-			task,
+			of,
 			page,
-			there,
+			way,
 			pictures,
 			greeted: false,
 			_follows: Follows(spawn_local(following).abort_handle()),

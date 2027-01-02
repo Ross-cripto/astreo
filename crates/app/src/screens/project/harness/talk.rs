@@ -3,7 +3,10 @@
 use std::{collections::HashMap, sync::Arc};
 
 use astreo_engine::{
-	Command, Conversation, Entry, ProjectId, bots::Helping, limits::Area, reach::Beside,
+	Command, Conversation, Entry, ProjectId,
+	bots::Helping,
+	limits::{Area, Name},
+	reach::Beside,
 };
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt, composer,
@@ -28,8 +31,8 @@ use crate::{
 };
 
 pub struct Talk {
-	project: ProjectId,
-	state: Entity<AppState>,
+	pub(super) project: ProjectId,
+	pub(super) state: Entity<AppState>,
 	conversation: Arc<Conversation>,
 	/// The kind of guardrail the person is looking at, which is what they talk about.
 	area: Option<Area>,
@@ -79,7 +82,10 @@ impl Talk {
 				cx.notify();
 			}),
 			cx.subscribe(&state, |this: &mut Self, _, event, cx| match event {
-				Changed::Harness => this.load(cx),
+				Changed::Harness => {
+					this.load(cx);
+					this.name_field(cx);
+				}
 				Changed::World | Changed::Bot(_) => cx.notify(),
 				// What it is stuck for can be over.
 				Changed::Writers | Changed::Usage => {
@@ -109,6 +115,7 @@ impl Talk {
 			_subscriptions: subscriptions,
 		};
 		this.load(cx);
+		this.name_field(cx);
 		this
 	}
 
@@ -162,8 +169,20 @@ impl Talk {
 			.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
 	}
 
+	/// Nobody said anything and there are only the guardrails that Astreo comes with.
+	fn is_new(&self, cx: &App) -> bool {
+		let harness = self.state.read(cx).harnesses.of(self.project);
+		self.conversation.entries.is_empty()
+			&& self.now == Helping::Idle
+			&& harness.is_ok_and(|harness| {
+				let mut guardrails = harness.guardrails.iter();
+				guardrails.all(|guardrail| matches!(guardrail.name, Name::Starting(_)))
+			})
+	}
+
 	fn placeholder(&self, cx: &App) -> &'static str {
 		match self.area {
+			None if self.is_new(cx) => text::tell_helper(cx),
 			Some(_) => text::want_changed(cx),
 			None => text::dont_want(cx),
 		}
@@ -354,6 +373,17 @@ impl Talk {
 
 impl Render for Talk {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let is_new = self.is_new(cx);
+		let said = match is_new {
+			true => self.nothing_yet(cx).into_any_element(),
+			false => list(
+				self.list.clone(),
+				cx.processor(|this, index, _, cx| this.row(index, cx)),
+			)
+			.flex_1()
+			.min_h_0()
+			.into_any_element(),
+		};
 		let menu = column(div().min_h_0().flex().flex_col().child(self.bring.clone()))
 			.flex_shrink_1()
 			.min_h_0()
@@ -362,21 +392,15 @@ impl Render for Talk {
 			.key_context(TASK)
 			.on_action(cx.listener(|this, _: &StopAgent, _, cx| this.stop(cx)))
 			.size_full()
-			.child(
-				list(
-					self.list.clone(),
-					cx.processor(|this, index, _, cx| this.row(index, cx)),
-				)
-				.flex_1()
-				.min_h_0(),
-			)
+			.child(said)
+			.children(is_new.then(|| self.fears(cx)))
 			.child(menu)
 			.child(self.writer(cx))
 	}
 }
 
 /// What sits under the conversation, as wide as it reads well.
-fn column(content: Div) -> Div {
+pub(super) fn column(content: Div) -> Div {
 	div()
 		.flex_none()
 		.flex()
