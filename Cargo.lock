@@ -457,6 +457,7 @@ dependencies = [
  "tree-sitter-yaml",
  "unicode-normalization",
  "unicode-segmentation",
+ "unicode-width",
  "zeroize",
  "zune-jpeg",
 ]

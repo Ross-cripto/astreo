@@ -34,6 +34,7 @@ use crate::{
 	browser::{self, Browser, Hands, Options, Viewport},
 	engine::{Message, State},
 	limits::{Check, GuardrailId},
+	needs,
 	project::Period,
 };
 
@@ -1418,13 +1419,9 @@ fn what_agents_may_do_in_the_web_holds_for_it_too() {
 
 // The browser.
 
-/// One of this computer, for which those pages are all the web there is. Where there is none, the
-/// tests that need it say so and pass.
+/// One of this computer, for which those pages are all the web there is.
 fn browse(pages: &[(&str, &str)]) -> Option<(Opener, Arc<Mutex<Vec<String>>>)> {
-	let Some(installed) = browser::installed().into_iter().next() else {
-		eprintln!("there is no browser here to try with");
-		return None;
-	};
+	let installed = needs::browser()?;
 	let web = browser::tests::Web::with(pages);
 	let (asked, way_out) = (web.asked.clone(), web.address);
 	let opener = move |nest: &Nest| {

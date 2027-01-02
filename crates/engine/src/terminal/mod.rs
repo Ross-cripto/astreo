@@ -4,6 +4,7 @@
 //! what is on its screen with [`Screen`]s: whole pictures, at most sixty a second and only when
 //! something changed. What the person does goes back in as [`Key`]s, [`Mouse`]s and the like.
 
+mod bounds;
 mod input;
 mod links;
 #[cfg_attr(target_os = "macos", path = "members_macos.rs")]

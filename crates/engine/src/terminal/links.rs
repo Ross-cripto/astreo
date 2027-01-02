@@ -7,7 +7,7 @@ use alacritty_terminal::{Term, grid::Dimensions, index::Line, term::cell::Flags}
 use super::{Link, LinkSpan, screen::row_cells};
 
 const SCHEMES: [&str; 3] = ["http://", "https://", "mailto:"];
-const LONGEST: usize = 2048;
+pub(super) const LONGEST: usize = 2048;
 /// How far past the screen a wrapped line is followed, so an address is never cut by its edge.
 const BEYOND: i32 = 32;
 
@@ -104,6 +104,8 @@ fn address(glyphs: &[Glyph]) -> Option<usize> {
 	let scheme = SCHEMES.into_iter().find(|scheme| starts(scheme))?;
 	let mut length = glyphs
 		.iter()
+		// What is longer is not a link, and its end is looked at many times.
+		.take(LONGEST + 1)
 		.take_while(|glyph| {
 			glyph.marked.is_none()
 				&& !glyph.c.is_whitespace()

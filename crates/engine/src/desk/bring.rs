@@ -296,3 +296,94 @@ fn rules(hosts: &[&str]) -> Vec<HostRule> {
 		.map(|host| host.parse().expect("they are names of hosts"))
 		.collect()
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A project with a task, and the folder of Astreo beside it.
+	fn job(folder: &Path, agent: Agent) -> Job {
+		let (project, data) = (folder.join("shop"), folder.join("data"));
+		fs::create_dir(&project).unwrap();
+		for arguments in [
+			&["init", "-q", "-b", "main"][..],
+			&["config", "user.name", "Ada"],
+			&["config", "user.email", "ada@example.com"],
+			&["commit", "-q", "--allow-empty", "-m", "start"],
+		] {
+			let mut git = Command::new("git");
+			let done = git.arg("-C").arg(&project).args(arguments).status();
+			assert!(done.unwrap().success());
+		}
+		let folders = Folders::new(data, TaskId(1));
+		Job {
+			agent,
+			copy: copy(&project, &folders.copies, "Cart", Start::CheckedOut, None).unwrap(),
+			folders,
+			keys: None,
+			others: false,
+			packages: vec!["registry.npmjs.org".parse().unwrap()],
+			objects: None,
+		}
+	}
+
+	/// What the shell says behind that wall.
+	fn says(wall: &Enclosure, script: &str, about: &[PathBuf]) -> String {
+		let mut command = wall.command("/bin/sh", ["-c", script, "sh"]).unwrap();
+		let output = command.args(about).output().unwrap();
+		String::from_utf8(output.stdout).unwrap()
+	}
+
+	/// Tries to write in each one, and says in which it could.
+	const WRITES: &str = r#"for it; do
+		if [ -d "$it" ]; then it=$it/new; fi
+		if (echo x >> "$it") 2>/dev/null; then echo "$it"; fi
+	done"#;
+
+	#[test]
+	fn an_agent_does_not_change_the_settings_it_obeys() {
+		for agent in [Agent::Claude, Agent::Codex] {
+			for others in [false, true] {
+				let folder = tempfile::tempdir().unwrap();
+				let mut job = job(folder.path(), agent);
+				job.others = others;
+				let walls = raise(&job).unwrap();
+				let account = Account::of(agent, &job.folders.data);
+				let sealed = account.settle().unwrap();
+				assert!(sealed.len() > 5);
+				assert_eq!(says(&walls.agent, WRITES, &sealed), "");
+				// What is not one of those it writes, where its variable says.
+				let (name, _) = account.variable();
+				let signs_in = format!(r#"echo signed > "${name}/sign-in"; cat "${name}/sign-in""#);
+				assert_eq!(says(&walls.agent, &signs_in, &[]), "signed\n");
+				if others {
+					let reads = r#"cat "$1""#;
+					let sign_in = [account.folder.join("sign-in")];
+					assert_eq!(says(&walls.code, reads, &sign_in), "");
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn who_has_what_others_wrote_at_hand_reaches_only_its_own_company() {
+		let folder = tempfile::tempdir().unwrap();
+		let mut job = job(folder.path(), Agent::Claude);
+		let own = own_hosts(job.agent);
+		let hosts = |job: &Job| {
+			let walls = raise(job).unwrap();
+			(walls.agent.hosts(), walls.code.hosts())
+		};
+
+		let all = [own.clone(), libraries()].concat();
+		assert_eq!(hosts(&job), (all.clone(), all));
+		job.others = true;
+		assert_eq!(hosts(&job), (own.clone(), job.packages.clone()));
+		// An agent that only looks.
+		job.objects = Some(folder.path().join("shop/.git/objects"));
+		for others in [true, false] {
+			job.others = others;
+			assert_eq!(hosts(&job), (own.clone(), own.clone()));
+		}
+	}
+}

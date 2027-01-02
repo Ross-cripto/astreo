@@ -54,6 +54,7 @@ tree-sitter-typescript = "0.23.2"
 tree-sitter-yaml = "0.8.0"
 unicode-normalization = "0.1.26"
 unicode-segmentation = "1.10"
+unicode-width = "0.2"
 brush-parser = "0.5.0"
 glob = "0.3.4"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }

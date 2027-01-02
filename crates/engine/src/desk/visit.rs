@@ -347,7 +347,7 @@ impl State {
 				let private = &job.folders.private;
 				super::private_folder(private).map_err(|error| Halt::Wall(error.into()))?;
 				if !others {
-					nest.bring_caches(&of_task.private.join("home"), &private.join("home"));
+					nest.bring_caches(&of_task.private, private);
 				}
 				let told = note_changes(&copy, &base, &without, &private.join(CHANGES));
 				changed = told.map_err(Halt::Copy)?;

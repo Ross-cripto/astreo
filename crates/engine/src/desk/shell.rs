@@ -9,6 +9,7 @@ use std::{
 	fs, io,
 	path::Path,
 	process::Command,
+	sync::atomic::{AtomicU64, Ordering},
 };
 
 use super::bring::private_folder;
@@ -23,6 +24,8 @@ const FILES: [(&str, &str); 4] = [
 
 /// Leaves in `folder` how each shell begins.
 pub(super) fn write(folder: &Path) -> io::Result<()> {
+	static TIMES: AtomicU64 = AtomicU64::new(0);
+
 	private_folder(folder)?;
 	for (name, text) in FILES {
 		let file = folder.join(name);
@@ -30,7 +33,9 @@ pub(super) fn write(folder: &Path) -> io::Result<()> {
 		if fs::read(&file).is_ok_and(|known| known == text.as_bytes()) {
 			continue;
 		}
-		let fresh = folder.join(format!("{name}.{}.part", std::process::id()));
+		// The two walls of a task go up at once, and both write them the first time.
+		let time = TIMES.fetch_add(1, Ordering::Relaxed);
+		let fresh = folder.join(format!("{name}.{}.{time}.part", std::process::id()));
 		fs::write(&fresh, text)?;
 		fs::rename(&fresh, &file)?;
 	}
@@ -74,5 +79,25 @@ fn arguments(shell: &OsStr, folder: &Path) -> Vec<OsString> {
 		],
 		Some("zsh" | "sh" | "dash" | "ash" | "ksh") => vec!["-i".into()],
 		_ => Vec::new(),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn two_walls_that_go_up_at_once_write_them() {
+		for _ in 0..50 {
+			let folder = tempfile::tempdir().unwrap();
+			std::thread::scope(|scope| {
+				let both = [(); 2].map(|()| scope.spawn(|| write(folder.path())));
+				for wrote in both {
+					wrote.join().unwrap().unwrap();
+				}
+			});
+			let left = fs::read_dir(folder.path()).unwrap().count();
+			assert_eq!(left, FILES.len());
+		}
 	}
 }

@@ -1,4 +1,4 @@
-//! With a real browser of this computer. Where there is none, these say so and pass.
+//! With a real browser of this computer.
 
 use std::{
 	collections::HashMap,
@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::*;
-use crate::sandbox::{Enclosure, Wall};
+use crate::{
+	needs,
+	sandbox::{Enclosure, Wall},
+};
 
 const VIEW: Viewport = Viewport {
 	width: 400,
@@ -94,11 +97,7 @@ struct Scene {
 }
 
 fn program() -> Option<PathBuf> {
-	let found = installed().into_iter().next();
-	if found.is_none() {
-		eprintln!("there is no browser here to try with");
-	}
-	found.map(|found| found.program)
+	needs::browser().map(|found| found.program)
 }
 
 fn open(way_out: SocketAddr) -> Option<Scene> {

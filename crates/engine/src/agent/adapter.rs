@@ -3,6 +3,7 @@ use std::{
 	io::{self, Read},
 	path::{Path, PathBuf},
 	process::Command,
+	sync::{Mutex, PoisonError},
 	time::Duration,
 };
 
@@ -188,6 +189,9 @@ pub fn prepare(agent: &Installed, data: &Path) -> Result<Adapter, AdapterError> 
 		Agent::Codex => &CODEX,
 		_ => &CLAUDE,
 	};
+	// Two tasks that start at once would fill the same folder. The second finds it ready.
+	static ONE: Mutex<()> = Mutex::new(());
+	let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
 	let adapters = data.join("adapters");
 	let folder = adapters.join(kit.name);
 	if !folder.join(kit.script).is_file() {
