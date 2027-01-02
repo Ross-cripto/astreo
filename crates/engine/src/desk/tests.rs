@@ -61,6 +61,9 @@ while IFS= read -r line; do
 			printf '{"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"run","kind":"execute","rawInput":{"command":"%s"}},"options":[{"optionId":"yes","name":"yes","kind":"allow_once"},{"optionId":"no","name":"no","kind":"reject_once"}]}}\n' "$run"
 			IFS= read -r answer
 			case "$answer" in *'"optionId":"yes"'*) said=ran ;; *) said=refused ;; esac
+			if [ $said = ran ]; then
+				update '{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","_meta":{"terminal_output":{"data":"Tests: 24 passed, 24 total"},"terminal_exit":{"exit_code":0}}}'
+			fi
 			update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"'$said'"}}'
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'audit.json does not tell'*)
@@ -531,6 +534,36 @@ fn the_audit_has_what_was_stopped_and_what_the_agent_tells() {
 	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
 	assert_eq!(asked.matches("does not tell what you changed").count(), 1);
 	assert!(asked.contains(r#""mode":"append""#));
+}
+
+#[test]
+fn the_audit_has_what_was_checked_and_what_the_person_let_do() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.say("RUN npm test");
+	trial.until("what it ran", |seen| {
+		audit(seen, task).is_some_and(|audit| !audit.checked.is_empty())
+	});
+	trial.until("it has ended", |seen| {
+		matches!(seen.desks[&task].now, Now::Idle { .. })
+	});
+
+	trial.say("RUN npm publish");
+	trial.until("the limit asks", |seen| {
+		let ask = seen.desks[&task].ask.as_ref();
+		ask.is_some_and(|ask| ask.limit.is_some())
+	});
+	let question = trial.seen.desks[&task].ask.as_ref().unwrap().question;
+	let text = "yes".to_owned();
+	trial.send(Command::Answer {
+		task,
+		question,
+		text,
+	});
+	trial.until("what the person said", |seen| {
+		let limits = audit(seen, task).map(|audit| &audit.limits);
+		limits.is_some_and(|limits| limits.iter().any(|acted| acted.allowed == Some(true)))
+	});
 }
 
 fn says(seen: &Seen, task: TaskId, what: &str) -> bool {

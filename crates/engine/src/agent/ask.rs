@@ -7,7 +7,7 @@ use agent_client_protocol_schema::v1::{
 use serde_json::{Map, Value, json};
 
 use super::{live::Choice, story::one_line};
-use crate::QuestionId;
+use crate::{QuestionId, limits::Hit};
 
 /// Something the agent asked the person, from when it arrives until it is answered.
 pub(super) struct Asked {
@@ -17,6 +17,8 @@ pub(super) struct Asked {
 	pub question: Option<QuestionId>,
 	/// The agent waits for the answer to go on.
 	pub stops: bool,
+	/// The limit of the person that asks for it.
+	pub limit: Option<Hit>,
 	pub what: What,
 }
 
@@ -127,6 +129,7 @@ impl Asked {
 			request,
 			question: None,
 			stops: true,
+			limit: None,
 			what,
 		})
 	}
@@ -166,6 +169,7 @@ impl Asked {
 			request,
 			question: None,
 			stops,
+			limit: None,
 			what,
 		})
 	}

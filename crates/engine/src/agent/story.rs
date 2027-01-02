@@ -2,9 +2,10 @@ use std::{
 	collections::{HashMap, HashSet},
 	fs,
 	hash::{DefaultHasher, Hash, Hasher},
+	mem,
 	path::{Path, PathBuf},
 	sync::Arc,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use agent_client_protocol_schema::v1::{
@@ -17,7 +18,7 @@ use super::{
 	ask::Shown,
 	codex,
 	lines::Lines,
-	live::{Doing, Failing},
+	live::{Doing, Failing, Ran},
 	outcome::{failure, outcome, without_colours, without_times},
 };
 use crate::{
@@ -54,6 +55,8 @@ pub(super) struct Story {
 	focus: Focus,
 	/// It is being told what was said another day.
 	remembering: bool,
+	/// The commands that ended and that nobody has been told of.
+	ran: Vec<Ran>,
 	/// How many times each failure came: what failed, and with what.
 	failures: HashMap<(String, u64), Failing>,
 }
@@ -91,6 +94,8 @@ struct Call {
 	exit: Option<i64>,
 	end: Option<End>,
 	compacts: bool,
+	/// It goes on by itself behind the agent, and how it ends is not known.
+	behind: bool,
 	since: Duration,
 	until: Option<Duration>,
 	entry: Option<usize>,
@@ -127,6 +132,7 @@ impl Story {
 			thought: String::new(),
 			focus: Focus::Thinking,
 			remembering: false,
+			ran: Vec::new(),
 			failures: HashMap::new(),
 		}
 	}
@@ -598,7 +604,38 @@ impl Story {
 		self.draw(&id);
 		if ends && !self.remembering {
 			self.note_failure(&id);
+			self.note_run(&id);
 		}
+	}
+
+	fn note_run(&mut self, id: &str) {
+		let Some(call) = self.calls.get(id) else {
+			return;
+		};
+		let (true, Some(line), Some(end)) = (call.runs(), &call.command, call.end) else {
+			return;
+		};
+		if call.behind || end == End::Refused {
+			return;
+		}
+		let ended = SystemTime::now();
+		let took = call.until.unwrap_or(call.since) - call.since;
+		let output = match call.output.trim() {
+			"" => &call.said,
+			_ => &call.output,
+		};
+		let exit = call.exit.unwrap_or(i64::from(end != End::Well));
+		self.ran.push(Ran {
+			line: line.clone(),
+			started: ended - took,
+			ended,
+			exit: (end != End::Interrupted).then_some(exit as i32),
+			output: output.clone(),
+		});
+	}
+
+	pub fn take_ran(&mut self) -> Vec<Ran> {
+		mem::take(&mut self.ran)
 	}
 
 	/// The same failure is the same command, or the same tool over the same thing, that ends badly
@@ -915,6 +952,7 @@ impl Call {
 			}
 			_ => None,
 		};
+		self.behind |= input["run_in_background"] == true;
 		if let Some(command) = command.filter(|command| !command.trim().is_empty()) {
 			if self.command.is_none() {
 				// Until here it was writing it.
@@ -965,6 +1003,8 @@ impl Call {
 		}
 		if !said.is_empty() {
 			keep_end(&mut said, OUTPUT);
+			// One that takes too long is sent there without anybody asking for it.
+			self.behind |= said.starts_with("Command running in background with ID");
 			self.said = said;
 		}
 	}

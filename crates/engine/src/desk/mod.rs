@@ -417,6 +417,7 @@ impl State {
 			return false;
 		};
 		session.answer(question, vec![text.to_owned()]);
+		self.note_answer(task, question, text);
 		self.expect_hand_ins(task);
 		self.lift_cap(task);
 		true
@@ -978,6 +979,7 @@ impl State {
 			return;
 		};
 		place.kept.session = live.session;
+		let ran = live.ran;
 		place.kept.unfinished = live.unfinished;
 		place.kept.mode = live.mode;
 		place.kept.model.clone_from(&live.model);
@@ -1003,6 +1005,7 @@ impl State {
 			desk.models = live.models;
 			desk.unsent = live.unsent;
 		});
+		self.note_runs(task, ran);
 		let goes_on = self.read_hand_ins(task);
 		self.show_cap(task);
 		if self.set_ready(task) || is_new {

@@ -860,7 +860,7 @@ fn not_the_key(start: &mut Start) {
 			why: "not the key".into(),
 		},
 		Action::Try(Attempt::Write(_) | Attempt::Delete(_)) => Ruling::Go,
-		Action::Search(_) => Ruling::Ask,
+		Action::Search(_) => Ruling::Ask(None),
 		other => panic!("{other:?}"),
 	}));
 }
@@ -973,7 +973,7 @@ fn a_permission_waits_for_the_person() {
 
 #[test]
 fn with_a_judge_a_yes_is_for_one_time() {
-	let asks = |start: &mut Start| start.judge = Some(Judge::new(|_, _| Ruling::Ask));
+	let asks = |start: &mut Start| start.judge = Some(Judge::new(|_, _| Ruling::Ask(None)));
 	let trial = open_with("permission", asks, limits());
 	trial.say("Install");
 	let ask = trial.until(|live| live.now == Now::Asking).ask.unwrap();

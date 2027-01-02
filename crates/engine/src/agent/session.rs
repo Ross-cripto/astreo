@@ -929,6 +929,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 					});
 					return;
 				}
+				(Some(Ruling::Ask(limit)), _) => asked.limit = limit,
 				_ => {}
 			}
 		}
@@ -1330,7 +1331,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		(self.tell)(live)
 	}
 
-	fn live(&self) -> Live {
+	fn live(&mut self) -> Live {
 		let now = match &self.phase {
 			Phase::Starting { .. } => Now::Starting,
 			Phase::Idle { trouble } => Now::Idle {
@@ -1365,6 +1366,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			},
 			quota: self.quota,
 			failing: self.story.failing(),
+			ran: self.story.take_ran(),
 			unfinished: self.unfinished,
 		}
 	}
@@ -1390,6 +1392,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			kind,
 			details: shown.details,
 			several: shown.several,
+			limit: ask.limit.clone(),
 		})
 	}
 }
