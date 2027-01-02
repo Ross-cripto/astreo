@@ -765,8 +765,7 @@ impl Sidebar {
 		}
 	}
 
-	/// Whether the screen is the bot's. Adding a project, or the first one, is talking with the
-	/// first bot.
+	/// Whether the screen is the bot's. The first project is added by talking with the first bot.
 	fn is_open(&self, bot: &Bot, cx: &App) -> bool {
 		let helps = || {
 			self.world
@@ -776,7 +775,6 @@ impl Sidebar {
 		};
 		match self.state.read(cx).screen {
 			Screen::Bot(id) => bot.id == id,
-			Screen::AddProject => helps(),
 			Screen::Home => self.world.projects.is_empty() && helps(),
 			_ => false,
 		}

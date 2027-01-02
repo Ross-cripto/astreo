@@ -7,6 +7,7 @@ mod jobs;
 mod panel;
 mod pieces;
 mod profile;
+mod project;
 mod talk;
 mod week;
 
@@ -43,6 +44,8 @@ pub struct BotScreen {
 	panel_open: bool,
 	/// The person asked to remove the bot, and has to say so once more.
 	removing: bool,
+	/// Without its bar, as in the drawing of a part of it.
+	bare: bool,
 	_subscriptions: [Subscription; 3],
 }
 
@@ -85,6 +88,7 @@ impl BotScreen {
 			page,
 			panel_open: false,
 			removing: false,
+			bare: false,
 			_subscriptions: subscriptions,
 		}
 	}
@@ -92,6 +96,11 @@ impl BotScreen {
 	#[cfg(feature = "sample")]
 	pub fn talk(&self) -> &Entity<TalkView> {
 		&self.talk
+	}
+
+	#[cfg(feature = "sample")]
+	pub fn draw_bare(&mut self) {
+		self.bare = true;
 	}
 
 	#[cfg(feature = "sample")]
@@ -249,6 +258,10 @@ impl Render for BotScreen {
 		let fill = StyleRefinement::default().size_full();
 		let wanted = self.panel_open.then(|| self.panel.read(cx).width(cx));
 		let (_, panel) = widths(window, self.state.read(cx).sidebar_open, wanted);
+		if self.bare {
+			let talk = div().size_full().p(px(6.)).child(self.talk.clone());
+			return talk.into_any_element();
+		}
 		div()
 			.size_full()
 			.flex()
@@ -284,6 +297,7 @@ impl Render for BotScreen {
 						)
 					}),
 			)
+			.into_any_element()
 	}
 }
 

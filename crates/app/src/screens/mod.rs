@@ -8,7 +8,6 @@ use crate::{
 };
 
 pub mod about;
-pub mod adding;
 pub mod backgrounds;
 pub mod board;
 pub mod bots;
@@ -66,9 +65,6 @@ pub fn build(
 			.into(),
 		Screen::Backgrounds => cx
 			.new(|cx| backgrounds::BackgroundsScreen::new(state, window, cx))
-			.into(),
-		Screen::AddProject => cx
-			.new(|cx| adding::AddingScreen::new(state, window, cx))
 			.into(),
 		Screen::Welcome => cx
 			.new(|cx| welcome::WelcomeScreen::new(state, window, cx))

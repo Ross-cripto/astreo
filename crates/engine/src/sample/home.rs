@@ -1,12 +1,25 @@
 //! The list of projects in the screens where a task starts and a project is added.
 
-use std::{sync::Arc, time::SystemTime};
-
-use super::world;
-use crate::{
-	Agent, Available, Bot, BotState, Look, Origin, Project, ProjectId, TaskState, World,
-	agent::Model,
+use std::{
+	sync::Arc,
+	time::{Duration, SystemTime},
 };
+
+use super::{
+	AYUDANTE,
+	bots::{bot, person, text},
+	data, world,
+};
+use crate::{
+	Agent, Available, Bot, BotState, Data, Look, Origin, Project, ProjectId, QuestionId, TaskState,
+	World,
+	agent::Model,
+	bots::{Choices, Piece, Power, Said, Talk},
+	forge::Slug,
+	others::{AddStep, Adding, Fork, Stage, Took},
+};
+
+const WHICH: &str = "¿Qué proyecto añadimos? Cuéntame qué quieres hacer, o pégame el enlace.";
 
 /// The project that is being added in some of them.
 pub const ADDED: ProjectId = ProjectId(9);
@@ -51,8 +64,7 @@ pub fn empty_project(now: SystemTime) -> World {
 	}
 }
 
-/// The world of the other screens with a project of others, just added.
-pub fn others_added(now: SystemTime) -> World {
+fn others_added(now: SystemTime) -> World {
 	let mut world = world(now);
 	world.bots[0] = helper(&world, "¿Qué falla?", now);
 	let others = world
@@ -64,6 +76,98 @@ pub fn others_added(now: SystemTime) -> World {
 		.projects
 		.insert(others, project("trazos", Look::ALL[4], Origin::Others));
 	world
+}
+
+/// A project of others, just added by talking.
+pub fn adds_others(now: SystemTime) -> Data {
+	let trazos = Slug {
+		owner: "trazos".into(),
+		name: "trazos".into(),
+	};
+	let fork = Fork::In("ana".into());
+	let took = |step, seconds, command: Option<&str>| Took {
+		step,
+		time: Duration::from_secs(seconds),
+		command: command.map(Into::into),
+	};
+	let asked = Piece::Question(Choices {
+		id: QuestionId(1),
+		options: vec!["Sí".into(), "No".into()],
+		power: Some(Power::BringProject {
+			project: trazos.clone(),
+			fork: fork.clone(),
+		}),
+		job: None,
+		bot: None,
+		answer: Some("Sí".into()),
+	});
+	let added = Piece::Adding(Adding {
+		stage: Stage::Added(ADDED),
+		took: vec![
+			took(AddStep::Copy, 4, Some("gh repo fork trazos/trazos")),
+			took(AddStep::Bring, 12, None),
+			took(AddStep::Read, 5, None),
+		],
+		..Adding::new(trazos, fork)
+	});
+	let said = vec![
+		bot(now, vec![Piece::NewProject, text(WHICH)]),
+		person(
+			now,
+			"Quiero arreglar un fallo de trazos, la librería de dibujo, y mandárselo",
+		),
+		bot(
+			now,
+			vec![
+				text(
+					"La he encontrado: [trazos/trazos](https://github.com/trazos/trazos). Es de \
+					 otros, así que trabajaré dentro de una caja: su código no ve tus carpetas ni \
+					 tus claves.",
+				),
+				text(
+					"Para mandarles el arreglo necesito una copia en tu cuenta de GitHub. ¿La hago?",
+				),
+				asked,
+			],
+		),
+		person(now, "Sí"),
+		bot(now, vec![added, text("¿Qué falla? Te abro la tarea.")]),
+	];
+	talks(others_added(now), said, now)
+}
+
+/// A project of the person, just added by talking.
+pub fn adds_own(now: SystemTime) -> Data {
+	let said = vec![
+		bot(now, vec![text(WHICH)]),
+		person(now, "Una web para apuntar cuándo riego las plantas"),
+		bot(now, vec![text("¿Es para ti, o es un encargo?")]),
+		person(now, "Para mí"),
+		bot(
+			now,
+			vec![
+				text("Hecho. Se queda en el PC hasta que me pidas subirlo."),
+				Piece::Project {
+					project: ADDED,
+					empty: true,
+				},
+				text("¿Hago una primera versión, para que la veas?"),
+			],
+		),
+	];
+	talks(empty_project(now), said, now)
+}
+
+fn talks(world: World, said: Vec<Said>, now: SystemTime) -> Data {
+	let mut all = Data { world, ..data(now) };
+	let said = said.into_iter().map(Arc::new).collect();
+	all.bots.talks.insert(AYUDANTE, Arc::new(Talk { said }));
+	if let Some(inside) = all.bots.insides.get_mut(&AYUDANTE) {
+		let inside = Arc::make_mut(inside);
+		inside.agent = Some(Agent::Claude);
+		inside.model = Some("Opus 5.6".into());
+	}
+	all
 }
 
 /// The same world when the computer where all this runs does not answer.

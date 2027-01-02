@@ -297,14 +297,14 @@ impl Times {
 	}
 }
 
-fn person(at: SystemTime, text: &str) -> Said {
+pub(super) fn person(at: SystemTime, text: &str) -> Said {
 	Said {
 		at,
 		what: What::Person { text: text.into() },
 	}
 }
 
-fn bot(at: SystemTime, pieces: Vec<Piece>) -> Said {
+pub(super) fn bot(at: SystemTime, pieces: Vec<Piece>) -> Said {
 	Said {
 		at,
 		what: What::Bot {
@@ -313,7 +313,7 @@ fn bot(at: SystemTime, pieces: Vec<Piece>) -> Said {
 	}
 }
 
-fn text(text: &str) -> Piece {
+pub(super) fn text(text: &str) -> Piece {
 	Piece::Text(text.into())
 }
 
