@@ -685,15 +685,14 @@ impl Seat {
 		};
 		let other = matches!(stop.why, Snag::SignedOut { .. } | Snag::Missing { .. })
 			&& !task.hands.spoke.load(Ordering::Relaxed);
+		let first = task.stop.take();
+		let stop = first
+			.filter(|first| says_more(&first.why, &stop.why))
+			.unwrap_or(stop);
 		if !other {
 			self.end_task(Some(stop));
 			return;
 		}
-		// Signing in to one that is there is less than installing another one.
-		let first = task.stop.take().filter(|first| {
-			matches!(first.why, Snag::SignedOut { .. }) || matches!(stop.why, Snag::Missing { .. })
-		});
-		let stop = first.unwrap_or(stop);
 		if task.left.len() > 1 {
 			task.stop = Some(stop);
 			task.left.pop_front();
@@ -906,6 +905,23 @@ fn found(hands: &Hands, turn: &Turn, brought: &Brought) -> Found {
 	}
 }
 
+/// Whether what stopped the agent it tried first is what the person has to know, and not what stopped
+/// the other one.
+fn says_more(first: &Snag, other: &Snag) -> bool {
+	match other {
+		Snag::Missing { .. } => true,
+		// Nothing says that somebody is signed in to it. To sign in is less than to repair it, or than to
+		// install the first one.
+		Snag::SignedOut { .. }
+		| Snag::NotReady { .. }
+		| Snag::Stopped {
+			trouble: Trouble::NotStarted { .. } | Trouble::Died { .. },
+			..
+		} => matches!(first, Snag::SignedOut { .. }),
+		_ => false,
+	}
+}
+
 fn snag(agent: Agent, trouble: &Trouble) -> Snag {
 	match trouble {
 		Trouble::SignedOut => Snag::SignedOut { agent },
@@ -920,7 +936,10 @@ fn snag(agent: Agent, trouble: &Trouble) -> Snag {
 		},
 		Trouble::Offline => Snag::Offline { agent },
 		Trouble::Busy => Snag::Busy { agent },
-		_ => Snag::Other,
+		_ => Snag::Stopped {
+			agent,
+			trouble: trouble.clone(),
+		},
 	}
 }
 

@@ -219,10 +219,10 @@ impl Talk {
 					.child(sheen(div().truncate().child(doing)));
 				self.spoken(line, cx)
 			}
-			Helping::Stuck { why, detail } => {
+			Helping::Stuck { why, .. } => {
 				let project = self.project;
 				let again = move |state: &AppState| state.send(Command::RetryOfHarness(project));
-				self.spoken(trouble(why, detail, Some(again), &self.state, cx), cx)
+				self.spoken(trouble(why, Some(again), &self.state, cx), cx)
 			}
 		}
 	}

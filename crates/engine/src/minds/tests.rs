@@ -25,6 +25,7 @@ use super::{
 use crate::{
 	Agent, BotId, BotState, Command, Conversation, Engine, Entry, Permissions, ProjectId, Spender,
 	Update, Usage, WeekCaps, World,
+	agent::Trouble,
 	bots::{Ability, BotCommand, Helping, Inside, Leave, Owner, Piece, Power, Snag, Talk, What},
 	engine::{Message, State},
 	limits::{Check, GuardrailId},
@@ -965,7 +966,10 @@ fn one_that_dies_begins_again_once() {
 		matches!(
 			&**pieces.last().unwrap(),
 			Piece::Trouble {
-				why: Snag::Other,
+				why: Snag::Stopped {
+					trouble: Trouble::Died { .. },
+					..
+				},
 				..
 			}
 		),
@@ -1072,6 +1076,25 @@ fn it_thinks_with_the_agent_that_there_is() {
 			};
 			let agent = Agent::Codex;
 			*why == Snag::SignedOut { agent }
+		})
+	});
+	// Its row goes on with a line, and not with none.
+	app.rests();
+	assert_eq!(app.world.bot(HELPER).unwrap().last, "Here");
+
+	let broken_codex: Bring = Arc::new(|agent, nest| match agent {
+		Agent::Codex => Err(Stop {
+			why: Snag::NotReady { agent },
+			detail: String::new(),
+		}),
+		_ => bring(nest),
+	});
+	let mut app = app.reopen_with(broken_codex);
+	app.say("And now?");
+	app.until("the reason", |app| {
+		app.pieces().iter().any(|piece| {
+			let agent = Agent::Claude;
+			matches!(&**piece, Piece::Trouble { why, .. } if *why == Snag::SignedOut { agent })
 		})
 	});
 }
@@ -1288,13 +1311,14 @@ fn what_agents_may_do_in_the_web_holds_for_it_too() {
 		[run("npm run dev"), run("echo hello"), say("Two")]
 	]));
 	app.ask("Hi");
-	app.engine.send(Command::SetPermissions {
+	app.engine.send(Command::ChangePermissions {
 		project: SHOP,
-		own: Some(Permissions {
+		was: Permissions::default(),
+		to: Permissions {
 			starts_web: false,
 			searches: false,
 			..Permissions::default()
-		}),
+		},
 	});
 	app.ask("And now?");
 	let tools = heard(&app.place(HELPER), "start");

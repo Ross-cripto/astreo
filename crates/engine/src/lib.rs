@@ -85,7 +85,7 @@ pub use notices::{
 	About, Alert, Channel, Channels, Inbox, Missed, Notice, NoticeCommand, Notices, Quiet, Say,
 	Stuck, TimeOfDay,
 };
-pub use permissions::Permissions;
+pub use permissions::{OwnPermissions, Permissions};
 pub use place::Place;
 pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use reach::{Brought, Part, Reach, Reached, Written};

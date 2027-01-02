@@ -100,8 +100,10 @@ pub(super) fn scene(
 			in_harness: harness.is_some(),
 			making: inside.making,
 			runs,
-			searches: state.settings.permissions.searches
-				&& projects.iter().all(|it| state.permissions(*it).searches),
+			searches: match projects.is_empty() {
+				true => state.settings.permissions.searches,
+				false => (projects.iter()).all(|it| state.permissions(*it).searches),
+			},
 		},
 		language,
 		thinks,

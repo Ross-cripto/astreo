@@ -22,7 +22,6 @@ enum Way {
 /// `again` tries once more, when this is the last that went wrong.
 pub fn trouble(
 	why: &Snag,
-	detail: &str,
 	again: Option<impl Fn(&AppState) + 'static>,
 	state: &Entity<AppState>,
 	cx: &App,
@@ -33,7 +32,7 @@ pub fn trouble(
 		what,
 		mut detail,
 		again: mut name,
-	} = text::say_snag(why, detail, known.settings.caps.goes_on, known.now, cx);
+	} = text::say_snag(why, known.settings.caps.goes_on, known.now, cx);
 	let way = match why {
 		Snag::SignedOut { agent } => {
 			let writer = known.writers.iter().find(|writer| writer.agent == *agent);

@@ -9,8 +9,8 @@ use std::{
 
 use astreo_engine::{
 	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
-	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Place,
-	Project, ProjectId, Pull, Review, Settings, Task, TaskId, Update, Usage, Welcome, World,
+	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Permissions,
+	Place, Project, ProjectId, Pull, Review, Settings, Task, TaskId, Update, Usage, Welcome, World,
 	Writer,
 	bots::{BotCommand, Face, Helping, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
@@ -73,6 +73,8 @@ pub struct AppState {
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
+	/// The project the page of permissions is about. Nothing when it is about all.
+	pub permissions_of: Option<ProjectId>,
 	pub sidebar_open: bool,
 	pub side: Side,
 	/// The last thing that did not work, until the person closes it.
@@ -318,6 +320,7 @@ impl AppState {
 			keys: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
+			permissions_of: None,
 			sidebar_open: true,
 			side: Side::default(),
 			failure: None,
@@ -809,6 +812,9 @@ impl AppState {
 	/// Puts something over the screen, or takes away what there is.
 	pub fn show_layer(&mut self, layer: Option<Layer>, cx: &mut Context<Self>) {
 		if self.layer != layer {
+			if layer != Some(Layer::Settings(SettingsPage::Permissions)) {
+				self.permissions_of = None;
+			}
 			self.layer = layer;
 			cx.emit(Changed::Layer);
 		}
@@ -882,6 +888,42 @@ impl AppState {
 		let mut to = (*was).clone();
 		change(&mut to);
 		self.send(Command::ChangeSettings { was, to });
+	}
+
+	/// What the agents have to ask: in one project, or in all.
+	pub fn permissions(&self, project: Option<ProjectId>) -> Permissions {
+		let all = &self.settings.permissions;
+		project.map_or_else(
+			|| all.clone(),
+			|project| self.harnesses.permissions_in(project, all),
+		)
+	}
+
+	pub fn change_permissions(
+		&self,
+		project: Option<ProjectId>,
+		change: impl FnOnce(&mut Permissions),
+	) {
+		let Some(project) = project else {
+			return self.change_settings(|settings| change(&mut settings.permissions));
+		};
+		let was = self.permissions(Some(project));
+		let mut to = was.clone();
+		change(&mut to);
+		self.send(Command::ChangePermissions { project, was, to });
+	}
+
+	/// Opens what the agents have to ask in one project.
+	pub fn open_permissions(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+		self.permissions_of = Some(project);
+		self.show_layer(Some(Layer::Settings(SettingsPage::Permissions)), cx);
+	}
+
+	/// Goes from what one project has of its own to what holds in all.
+	pub fn leave_project_permissions(&mut self, cx: &mut Context<Self>) {
+		if self.permissions_of.take().is_some() {
+			cx.emit(Changed::Settings);
+		}
 	}
 
 	pub fn forget_failure(&mut self, cx: &mut Context<Self>) {

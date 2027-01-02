@@ -12,7 +12,7 @@ use std::{collections::HashMap, env, sync::Arc};
 use rusqlite::Connection;
 
 use crate::{
-	Failure, Permissions, ProjectId, StoreError, Update,
+	Failure, OwnPermissions, ProjectId, StoreError, Update,
 	engine::State,
 	limits::{Area, Check, Guardrail, GuardrailId, Harness, Name, Place, Problem, Proposal, Scope},
 };
@@ -24,8 +24,8 @@ pub struct Harnesses {
 	pub everywhere: Result<Harness, StoreError>,
 	/// What each project has besides. One with nothing of its own is not here.
 	pub own: HashMap<ProjectId, Result<Vec<Guardrail>, StoreError>>,
-	/// The same for what its agents have to ask, besides [`Settings::permissions`](crate::Settings).
-	pub permissions: HashMap<ProjectId, Result<Permissions, StoreError>>,
+	/// What its agents have to ask otherwise than [`Settings::permissions`](crate::Settings) says.
+	pub permissions: HashMap<ProjectId, Result<OwnPermissions, StoreError>>,
 	/// Changes that are not made until the person says yes in the window.
 	pub softer: Vec<Softer>,
 	/// What is kept and can't be read, which is why one of the above is an error.

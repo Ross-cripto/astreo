@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{Measure, NewBot, NewJob, Power};
 use crate::{
 	Agent, BotId, CodeLine, ProjectId, QuestionId, TaskId, Written,
+	agent::Trouble,
 	reach::{Found, hand},
 };
 
@@ -99,6 +100,19 @@ pub enum Snag {
 	/// The company of the agent is answering too many people.
 	Busy {
 		agent: Agent,
+	},
+	/// Anything else that an agent stops with.
+	Stopped {
+		agent: Agent,
+		trouble: Trouble,
+	},
+	/// The agent is there, and what Astreo speaks to it with could not be made ready.
+	NotReady {
+		agent: Agent,
+	},
+	/// It can't be closed in, and no agent runs without that. `tool` has to be installed for it.
+	NoWall {
+		tool: Option<String>,
 	},
 }
 

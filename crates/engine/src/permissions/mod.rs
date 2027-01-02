@@ -9,6 +9,8 @@ mod records;
 mod tests;
 pub(crate) mod web;
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -76,34 +78,94 @@ impl Permissions {
 			touches: self.plan.clone(),
 		}
 	}
+}
 
-	/// What holds when both do: the stricter of the two in each thing.
-	pub fn and(&self, other: &Self) -> Self {
-		let mut plan = self.plan.clone();
-		plan.extend(&other.plan);
-		plan.sort();
-		plan.dedup();
-		Self {
-			plan,
-			many_files: self.many_files || other.many_files,
-			files: match (self.many_files, other.many_files) {
-				(true, true) => self.files.min(other.files),
-				(false, true) => other.files,
-				(_, false) => self.files,
-			},
-			opens_pull: self.opens_pull && other.opens_pull,
-			starts_web: self.starts_web && other.starts_web,
-			searches: self.searches && other.searches,
+/// What the person wants otherwise in one project, and nothing else: in the rest it goes on as all.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnPermissions {
+	pub plan: BTreeMap<Delicate, bool>,
+	pub many_files: Option<bool>,
+	pub files: Option<usize>,
+	pub opens_pull: Option<bool>,
+	pub starts_web: Option<bool>,
+	pub searches: Option<bool>,
+}
+
+impl OwnPermissions {
+	pub fn is_empty(&self) -> bool {
+		*self == Self::default()
+	}
+
+	/// What holds with this over what holds in all.
+	pub fn over(&self, all: &Permissions) -> Permissions {
+		let mut both = Permissions {
+			plan: all.plan.clone(),
+			many_files: self.many_files.unwrap_or(all.many_files),
+			files: self.files.unwrap_or(all.files),
+			opens_pull: self.opens_pull.unwrap_or(all.opens_pull),
+			starts_web: self.starts_web.unwrap_or(all.starts_web),
+			searches: self.searches.unwrap_or(all.searches),
+		};
+		for (delicate, asks) in &self.plan {
+			both.ask_for(*delicate, *asks);
 		}
+		both
+	}
+
+	/// Takes what the person changed from `was` to `to`, and no more. What ends as in all is not of the
+	/// project any more.
+	fn change(&mut self, was: &Permissions, to: &Permissions, all: &Permissions) {
+		fn take<T: PartialEq + Copy>(own: &mut Option<T>, was: T, to: T, all: T) {
+			if was != to {
+				*own = (to != all).then_some(to);
+			}
+		}
+		for delicate in Delicate::ALL {
+			let asks = to.asks_for(delicate);
+			if was.asks_for(delicate) == asks {
+				continue;
+			}
+			self.plan.remove(&delicate);
+			if all.asks_for(delicate) != asks {
+				self.plan.insert(delicate, asks);
+			}
+		}
+		take(
+			&mut self.many_files,
+			was.many_files,
+			to.many_files,
+			all.many_files,
+		);
+		take(&mut self.files, was.files, to.files, all.files);
+		take(
+			&mut self.opens_pull,
+			was.opens_pull,
+			to.opens_pull,
+			all.opens_pull,
+		);
+		take(
+			&mut self.starts_web,
+			was.starts_web,
+			to.starts_web,
+			all.starts_web,
+		);
+		take(&mut self.searches, was.searches, to.searches, all.searches);
 	}
 }
 
 impl Harnesses {
-	/// What holds in a project: what the person said for `all`, and for this one.
+	/// What holds in a project: what the person said for `all`, and over it what they said for this one.
 	pub fn permissions_in(&self, project: ProjectId, all: &Permissions) -> Permissions {
 		match self.permissions.get(&project) {
-			Some(Ok(own)) => all.and(own),
-			Some(Err(_)) => all.and(&Permissions::strictest()),
+			Some(Ok(own)) => own.over(all),
+			Some(Err(_)) => {
+				let strictest = Permissions::strictest();
+				Permissions {
+					files: strictest.files.min(all.files),
+					..strictest
+				}
+			}
 			None => all.clone(),
 		}
 	}
@@ -133,11 +195,24 @@ impl State {
 		harnesses.permissions_in(project, &self.settings.permissions)
 	}
 
-	/// What the person wants in one project, besides what holds in all. Nothing leaves only that.
-	pub(crate) fn set_permissions(&mut self, project: ProjectId, own: Option<Permissions>) {
+	/// Changes what the person wants otherwise in one project. While what there is can't be read nothing
+	/// is changed: it would be lost without the person knowing.
+	pub(crate) fn change_permissions(
+		&mut self,
+		project: ProjectId,
+		was: &Permissions,
+		to: &Permissions,
+	) {
 		if self.data.world.project(project).is_none() {
 			return;
 		}
+		let mut own = match self.data.harnesses.permissions.get(&project) {
+			Some(Ok(own)) => own.clone(),
+			Some(Err(error)) => return self.tell(Update::Failed(error.clone().into())),
+			None => OwnPermissions::default(),
+		};
+		own.change(was, to, &self.settings.permissions);
+		let own = (!own.is_empty()).then_some(own);
 		if let Err(error) = self.save_permissions(project, own.as_ref()) {
 			return self.tell(Update::Failed(error.into()));
 		}
@@ -152,7 +227,7 @@ impl State {
 	pub(crate) fn save_permissions(
 		&self,
 		project: ProjectId,
-		own: Option<&Permissions>,
+		own: Option<&OwnPermissions>,
 	) -> Result<(), StoreError> {
 		let db = self.store.as_ref().map(|store| store.db());
 		db.map_or(Ok(()), |db| records::write(db, project, own))

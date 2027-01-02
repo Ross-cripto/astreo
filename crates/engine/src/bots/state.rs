@@ -1383,10 +1383,23 @@ impl State {
 		};
 		let words = said.words();
 		let asks = turn.asks.then(|| said.waits()).flatten();
-		let last = match asks {
+		let mut last = match asks {
 			Some(_) => last_question(&words),
 			None => first_sentence(&words),
 		};
+		// Why it could not go on has no words, and neither has what it only shows.
+		if last.is_empty() {
+			last = match turn.why {
+				Why::Job(id) => {
+					let jobs = &self.inside(bot).jobs;
+					jobs.iter()
+						.find(|job| job.id == id)
+						.map(|job| job.name.clone())
+				}
+				_ => None,
+			}
+			.unwrap_or(turn.before.1);
+		}
 		let open = self.bots.open == Some(bot);
 		if asks.is_some() || news && !open {
 			let question = asks.map(|id| (id, options(&said)));

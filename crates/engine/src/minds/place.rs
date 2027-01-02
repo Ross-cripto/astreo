@@ -64,28 +64,34 @@ pub(super) struct Stop {
 
 /// Brings an agent to its place. It can take minutes the first time.
 pub(super) fn bring(agent: Agent, nest: &Nest) -> Result<Ready, Stop> {
-	let other = |detail: String| Stop {
-		why: Snag::Other,
-		detail,
+	let no_wall = |error: WallError| Stop {
+		why: Snag::NoWall {
+			tool: match error {
+				WallError::ToolMissing(tool) => Some(tool.to_owned()),
+				_ => None,
+			},
+		},
+		detail: format!("{error:?}"),
 	};
 	let installed = agent::find(agent).map_err(|error| match error {
 		FindError::Missing | FindError::TooOld { .. } | FindError::Unsupported => Stop {
 			why: Snag::Missing { agent },
 			detail: format!("{error:?}"),
 		},
-		FindError::Broken { .. } => other(format!("{error:?}")),
+		FindError::Broken { .. } => Stop {
+			why: Snag::NotReady { agent },
+			detail: format!("{error:?}"),
+		},
 	})?;
 	let adapter = agent::prepare(&installed, &nest.data).map_err(|error| Stop {
 		why: match error {
 			AdapterError::NotDownloaded => Snag::Offline { agent },
-			_ => Snag::Other,
+			_ => Snag::NotReady { agent },
 		},
 		detail: format!("{error:?}"),
 	})?;
-	let wall = raise(agent, nest).map_err(|error| other(format!("{error:?}")))?;
-	let mut command = wall
-		.command(adapter.program(), [""; 0])
-		.map_err(|error| other(format!("{error:?}")))?;
+	let wall = raise(agent, nest).map_err(no_wall)?;
+	let mut command = wall.command(adapter.program(), [""; 0]).map_err(no_wall)?;
 	adapter.fill(&mut command);
 	Ok(Ready {
 		command,
