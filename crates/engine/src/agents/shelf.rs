@@ -94,6 +94,7 @@ impl State {
 
 	pub(crate) fn tell_agents(&mut self) {
 		mark_used(&mut self.data.agents);
+		self.count_visits();
 		self.tell(Update::Agents(Arc::new(self.data.agents.clone())));
 	}
 

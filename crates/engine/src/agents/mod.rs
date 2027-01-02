@@ -7,6 +7,7 @@
 
 pub(crate) mod catalog;
 mod compare;
+mod counts;
 mod parse;
 mod read;
 mod shelf;

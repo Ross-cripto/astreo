@@ -19,7 +19,7 @@ use crate::{
 	terminal::TerminalCommand,
 };
 
-fn others() -> Trial {
+pub(super) fn others() -> Trial {
 	let trial = Trial::new(raise_fake);
 	let project = trial.project();
 	change(trial.engine.as_ref().unwrap(), move |state| {
@@ -78,7 +78,7 @@ impl Trial {
 		})
 	}
 
-	fn copy(&self) -> PathBuf {
+	pub(super) fn copy(&self) -> PathBuf {
 		self.place(|place| place.kept.copy.as_ref().unwrap().folder.clone())
 	}
 
@@ -451,6 +451,7 @@ fn no_other_place_starts_programs() {
 		("desk/apart.rs", 1),
 		("desk/script.rs", 1),
 		("desk/terminals.rs", 1),
+		("desk/visit.rs", 2),
 		("web/serve.rs", 1),
 		// The agent in its wall, and what judges it.
 		("desk/mod.rs", 3),

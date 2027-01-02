@@ -264,6 +264,8 @@ impl State {
 		self.handed(task, |handed| (handed.rested, handed.told) = (None, false));
 		if let Some(place) = self.places.of.get_mut(&task) {
 			place.finish.expect();
+			place.kept.rounds.begin_again();
+			place.visits.round.begin_again();
 		}
 	}
 
@@ -272,7 +274,10 @@ impl State {
 		self.handed(task, |handed| handed.told = true);
 		if let Some(place) = self.places.of.get_mut(&task) {
 			place.finish.expect_nothing();
+			place.kept.rounds.stop();
+			place.kept.calls.clear();
 		}
+		self.end_visit(task);
 	}
 
 	fn read_plan(&mut self, task: TaskId, folder: &Path, rests: bool) -> Result<Taken, BadHandIn> {

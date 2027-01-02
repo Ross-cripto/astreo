@@ -377,8 +377,8 @@ impl State {
 		}
 	}
 
-	/// Adds to what a task has spent today.
-	pub(crate) fn record_use(&self, task: TaskId, tokens: u64, worked: Duration) {
+	/// Adds to what a task has spent today, with the account of `agent`.
+	pub(crate) fn record_use(&self, task: TaskId, agent: Agent, tokens: u64, worked: Duration) {
 		let Some(store) = &self.store else {
 			return;
 		};
@@ -391,7 +391,7 @@ impl State {
 			self.tell(Update::Failed(error.into()));
 		}
 		if let Some(known) = self.data.world.task(task) {
-			self.spend(Spender::Project(known.project), known.agent, tokens);
+			self.spend(Spender::Project(known.project), agent, tokens);
 		}
 	}
 

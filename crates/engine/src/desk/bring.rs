@@ -54,6 +54,16 @@ impl Folders {
 		}
 	}
 
+	/// Those of an agent that looks at the task from a nest of its own.
+	pub fn of_visit(&self, nest: &Path) -> Self {
+		Self {
+			private: nest.join("private"),
+			apart: nest.join("apart"),
+			scripts: nest.join("checks"),
+			..self.clone()
+		}
+	}
+
 	#[cfg(test)]
 	pub fn data(&self) -> &Path {
 		&self.data
@@ -70,6 +80,8 @@ pub(crate) struct Job {
 	pub others: bool,
 	/// Where the code of others can bring packages from.
 	pub packages: Vec<HostRule>,
+	/// It is for an agent that only looks, in a copy that reads from here the objects of its repository.
+	pub objects: Option<PathBuf>,
 }
 
 /// An agent ready to start: what gives its command once the wall is at hand.
@@ -99,7 +111,8 @@ pub(super) fn copy(
 
 /// Puts up around the copy what it needs: one wall, or two when its code is of others.
 pub(crate) fn raise(job: &Job) -> Result<Walls, Halt> {
-	if !job.others {
+	// What others wrote does not run for one that only looks.
+	if !job.others || job.objects.is_some() {
 		return raise_agent(job).map(Walls::one);
 	}
 	thread::scope(|scope| {
@@ -120,7 +133,7 @@ fn raise_agent(job: &Job) -> Result<Enclosure, Halt> {
 	wall.sealed = sealed;
 	#[cfg(target_os = "macos")]
 	give_tools(&job.folders, &job.folders.private);
-	wall.hosts = if job.others {
+	wall.hosts = if job.others || job.objects.is_some() {
 		own_hosts(job.agent)
 	} else {
 		hosts(job.agent)
@@ -179,16 +192,21 @@ pub(crate) fn bring(job: &Job) -> Result<Brought, Halt> {
 }
 
 /// What every task has inside: its copy, its home, the account of its agent and how its shells begin.
+/// Who only looks has no keys nor the name of the person, and its copy no branch to take care of.
 pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 	for folder in [&*job.folders.private, account, &job.folders.scripts] {
 		private_folder(folder).map_err(|error| Halt::Wall(error.into()))?;
 	}
 	shell::write(&job.folders.shells).map_err(|error| Halt::Wall(error.into()))?;
 	let mut wall = Wall::new(&job.copy.root, &job.folders.private);
-	wall.branch = Some(job.copy.branch.clone());
 	wall.writable = vec![account.to_owned()];
 	wall.readable = vec![job.folders.shells.clone(), job.folders.scripts.clone()];
 	wall.path = agent::person_path();
+	if let Some(objects) = &job.objects {
+		wall.readable.push(objects.clone());
+		return Ok(wall);
+	}
+	wall.branch = Some(job.copy.branch.clone());
 	if job.others {
 		wall.who = Who::Reader;
 		// How its agent reaches the tool that runs things in the other box.

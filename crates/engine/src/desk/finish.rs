@@ -63,6 +63,8 @@ enum Step {
 	#[default]
 	Rest,
 	Looking,
+	/// The agents that come by themselves are at it.
+	Visited,
 	/// Until the agent begins with what it was told.
 	Told,
 }
@@ -95,11 +97,42 @@ impl Finish {
 
 	/// The agent works, or has worked since the last time it was heard.
 	pub fn begin(&mut self) {
-		if self.step == Step::Looking {
+		// The ones that were looking have not seen it all.
+		self.again |= self.step == Step::Visited;
+		if matches!(self.step, Step::Looking | Step::Visited) {
 			self.leave();
 		}
 		self.step = Step::Rest;
 		(self.due, self.opens) = (!self.quiet, !self.quiet);
+	}
+
+	/// It was being looked at when Astreo or the task was closed.
+	pub fn go_on(&mut self) {
+		(self.due, self.again, self.opens) = (true, true, true);
+	}
+
+	/// Other agents look at it from now on. Gives which look it is.
+	pub fn visited(&mut self) -> u64 {
+		self.turn += 1;
+		self.step = Step::Visited;
+		self.turn
+	}
+
+	pub fn is_visited(&self) -> bool {
+		self.step == Step::Visited
+	}
+
+	pub fn is_visited_at(&self, turn: u64) -> bool {
+		self.is_visited() && self.turn == turn
+	}
+
+	/// The agent has something to begin with, and it is looked at again when it ends.
+	pub fn tells(&mut self) {
+		(self.step, self.again) = (Step::Told, true);
+	}
+
+	pub fn rests(&mut self) {
+		self.step = Step::Rest;
 	}
 
 	/// The person said something: what failed before it does not count.
@@ -127,6 +160,7 @@ impl State {
 			Now::Idle { trouble: None } => {}
 			Now::Idle { .. } | Now::Gone { .. } => {
 				finish.leave();
+				self.leave_round(task);
 				return false;
 			}
 			_ => return false,
@@ -171,7 +205,7 @@ impl State {
 		finish.broken.clear();
 		finish.library = None;
 		if finish.left.is_empty() && halt.is_none() {
-			return false;
+			return self.round(task);
 		}
 		finish.step = Step::Looking;
 		finish.turn += 1;
@@ -200,7 +234,7 @@ impl State {
 	}
 
 	/// It does not wait for the person, and no cap cut what it was doing.
-	fn is_finished(&self, task: TaskId) -> bool {
+	pub(super) fn is_finished(&self, task: TaskId) -> bool {
 		let place = self.places.of.get(&task);
 		let conversation = self.data.conversations.get(&task);
 		place.is_some_and(|it| !it.kept.unfinished)
@@ -358,8 +392,7 @@ impl State {
 				 not there, and it is looked at again when you end. Then write your audit again, if you changed \
 				 something, and end your turn with one short line."
 			));
-			finish.step = Step::Told;
-			finish.again = true;
+			finish.tells();
 			(place.handed.rested, place.handed.told) = (None, false);
 			if place.cap.is_some() {
 				self.show_cap(task);
@@ -367,12 +400,20 @@ impl State {
 			}
 			return;
 		}
-		finish.step = Step::Rest;
-		finish.opens &= broken.is_empty() && !library_held;
+		finish.rests();
+		let holds = broken.is_empty() && !library_held;
+		finish.opens &= holds;
 		let now = SystemTime::now();
 		for hit in hits {
 			self.add_fact(task, now, What::Limit { hit, allowed: None });
 		}
+		if !holds || !self.round(task) {
+			self.come_to_rest(task);
+		}
+	}
+
+	/// Nobody has anything else to do in the task: it is for the person.
+	pub(super) fn come_to_rest(&mut self, task: TaskId) {
 		if self.set_ready(task) {
 			self.tell_conversation(task);
 		}
@@ -395,7 +436,8 @@ impl State {
 		};
 		let rests = matches!(place.desk.now, Now::Idle { trouble: None })
 			&& place.desk.unsent == 0
-			&& !place.finish.is_busy();
+			&& !place.finish.is_busy()
+			&& !place.visits.is_on();
 		let Some(project) = self.data.world.task(task).map(|task| task.project) else {
 			return;
 		};
