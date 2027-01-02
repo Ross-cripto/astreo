@@ -137,7 +137,8 @@ fn the_person_opens_folds_and_ticks_files() {
 	write(&watch.copy.root, "long", &text.replace("line 31\n", ""));
 	let changes = watch.until(|changes| changes.read() == 0);
 	assert_eq!(lines(&changes.files[0]).len(), 35);
-	watch.watching.open_all(&changes.files[0]);
+	let fold = changes.files[0].rows.len() - 1;
+	watch.watching.open(&changes.files[0], fold);
 	watch.until(|changes| changes.files[0].rows.len() == 61);
 }
 

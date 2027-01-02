@@ -199,11 +199,6 @@ impl Git {
 		git
 	}
 
-	pub(super) fn in_folder(mut self, folder: &Path) -> Self {
-		self.folder = folder.to_owned();
-		self
-	}
-
 	pub(crate) fn command<A: AsRef<OsStr>>(
 		&self,
 		arguments: impl IntoIterator<Item = A>,

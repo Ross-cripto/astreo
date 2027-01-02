@@ -112,13 +112,6 @@ impl Watching {
 		}
 	}
 
-	pub fn open_all(&self, file: &FileChange) {
-		self.send(Signal::Open {
-			path: file.path.clone(),
-			lines: 0..usize::MAX,
-		});
-	}
-
 	/// The person read a file as it is in `file`, or takes it back.
 	pub fn tick(&self, file: &FileChange, is_read: bool) {
 		self.send(Signal::Tick {
