@@ -229,11 +229,21 @@ fn copies(state: &Entity<AppState>, copies: Copies, cx: &App) -> impl IntoElemen
 			.child(text)
 	};
 	let size = |count| says(words::bytes(count, Counted::Disk, cx).into());
-	let delete = sends(state, || Command::DeleteClosedCopies);
-	let delete = button("delete-copies", words::delete(cx))
+	// What does not come back with a task is told before.
+	let face = button("delete-copies", words::delete(cx))
 		.kind(ButtonKind::Flat)
-		.height(26.)
-		.on_click(move |_, window, cx| delete(window, cx));
+		.height(26.);
+	let delete = menu("confirm-delete-copies", words::delete(cx), face)
+		.roomy()
+		.width(0.)
+		.place(HintSide::Below, HintAlign::Right)
+		.item(
+			menu_item(
+				words::delete_closed(cx),
+				sends(state, || Command::DeleteClosedCopies),
+			)
+			.danger(),
+		);
 	let closed = div()
 		.flex_none()
 		.flex()
