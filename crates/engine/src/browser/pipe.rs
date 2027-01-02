@@ -223,6 +223,8 @@ pub(super) fn start(mut command: Command) -> io::Result<(Child, Line, Ear)> {
 			if libc::dup2(from, ASKED) == -1 || libc::dup2(to, TOLD) == -1 {
 				return Err(io::Error::last_os_error());
 			}
+			#[cfg(target_os = "linux")]
+			leave_no_memory();
 			Ok(())
 		});
 	}
@@ -248,6 +250,20 @@ pub(super) fn start(mut command: Command) -> io::Result<(Child, Line, Ear)> {
 	};
 	let ear = Ear(BufReader::with_capacity(1 << 18, File::from(we_read)));
 	Ok((child, line, ear))
+}
+
+/// When a page breaks, Linux hands the memory of its process to the program that keeps those of the
+/// computer, and nobody hears of the end until it has read it all. With as much as a page reserves that
+/// takes longer than anyone waits, and what the person wrote in the page would stay in a file.
+#[cfg(target_os = "linux")]
+fn leave_no_memory() {
+	// With zero the system hands it over all the same: one is how it is told not to.
+	let least = libc::rlimit {
+		rlim_cur: 1,
+		rlim_max: 1,
+	};
+	// SAFETY: it only reads a local. It fails where the limit is zero and can't be raised.
+	unsafe { libc::setrlimit(libc::RLIMIT_CORE, &least) };
 }
 
 /// Whether it has ended. It still keeps its number, so nobody else can have it.
