@@ -118,6 +118,9 @@ pub enum Command {
 	},
 	/// Tell the branches a task of this project can start from.
 	LookAtBases(ProjectId),
+	/// Give a project what a copy needs: a repository and its first commit. Its tasks that waited
+	/// for it start.
+	BeginGit(ProjectId),
 	/// Look for the agents of this computer.
 	FindAgents,
 	/// What the person does in the review of a task.
@@ -566,6 +569,7 @@ impl State {
 			} => self.new_task(project, text, agent, model, base),
 			Command::SetDraft { project, text } => self.set_draft(project, &text),
 			Command::LookAtBases(project) => self.look_at_bases(project),
+			Command::BeginGit(project) => self.begin_git(project),
 			Command::FindAgents => self.find_agents(),
 			Command::Review(task, command) => self.review(task, command),
 			Command::CheckFolders => {

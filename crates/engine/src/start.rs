@@ -8,7 +8,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
 	Agent, Entry, Failure, GitError, ProjectId, Repository, Start, Task, TaskId, TaskState, Update,
-	Written, engine::State,
+	Written, engine::State, git,
 };
 
 /// The branches a task of a project can start from.
@@ -96,6 +96,32 @@ impl State {
 			move || bases(&path, &copies),
 			move |state, found| state.tell(Update::Bases(id, found)),
 		);
+	}
+
+	pub(crate) fn begin_git(&self, id: ProjectId) {
+		let Some(project) = self.data.world.project(id) else {
+			return;
+		};
+		let path = project.path.clone();
+		self.work(
+			"begin with git",
+			move || git::begin(&path),
+			move |state, done| match done {
+				Ok(()) => {
+					state.look_at_bases(id);
+					state.start_without_git(id);
+				}
+				Err(error) => state.tell(Update::Failed(Failure::Git(error))),
+			},
+		);
+	}
+
+	/// Only an agent at work says which models it has, and a task of another day can choose one.
+	pub(crate) fn keep_models(&self, agent: Agent, models: &[Model]) {
+		let kept = (self.store.as_ref()).map(|store| store.keep_agent_models(agent, models));
+		if let Some(Err(error)) = kept {
+			self.tell(Update::Failed(error.into()));
+		}
 	}
 
 	/// Looks for the agents of this computer that Astreo can work with.

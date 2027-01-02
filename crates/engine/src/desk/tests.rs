@@ -962,7 +962,7 @@ fn without_a_wall_nothing_runs() {
 }
 
 #[test]
-fn a_project_without_git_says_so() {
+fn a_project_without_git_says_so_and_goes_on_when_it_has_it() {
 	let mut trial = Trial::new(raise_fake);
 	fs::remove_dir_all(trial.folder.path().join("recetario/.git")).unwrap();
 	trial.say("uno");
@@ -976,6 +976,9 @@ fn a_project_without_git_says_so() {
 		trial.seen.desks[&task].halt,
 		Some(Halt::Copy(crate::GitError::NotARepository))
 	);
+	trial.send(Command::BeginGit(trial.project()));
+	trial.until_state(&REVIEW);
+	assert_eq!(trial.said(), ["> uno", "closed"]);
 }
 
 #[test]

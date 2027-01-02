@@ -386,6 +386,32 @@ impl Starter {
 			.into_any_element()
 	}
 
+	/// What is in the way of a copy, and what puts it right.
+	fn mend(
+		&self,
+		id: &'static str,
+		said: &'static str,
+		does: &'static str,
+		cx: &App,
+		act: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+	) -> AnyElement {
+		let (theme, state) = (cx.theme(), self.state.clone());
+		warning(said, theme.warn_ink)
+			.id(id)
+			.role(Role::Button)
+			.aria_label(does)
+			.tab_index(0)
+			.h(px(28.))
+			.px(px(7.))
+			.mx(px(-7.))
+			.rounded(px(8.))
+			.cursor_pointer()
+			.hover(|style| style.bg(theme.fill_1))
+			.focus_visible(|style| style.bg(theme.fill_2))
+			.on_click(move |_, _, cx| state.update(cx, |state, cx| act(state, cx)))
+			.into_any_element()
+	}
+
 	/// The branch the task is copied from, or why there can't be a copy. In the home it only shows
 	/// when there is something to choose.
 	fn base_choice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -395,19 +421,19 @@ impl Starter {
 		let bases = match state.bases(id)? {
 			Ok(bases) => bases.clone(),
 			Err(GitError::Gone) => {
-				let state = self.state.clone();
-				return Some(
-					warning(halt::no_folder(cx), theme.warn_ink)
-						.id("find-folder")
-						.role(Role::Button)
-						.aria_label(text::find_folder(cx))
-						.tab_index(0)
-						.cursor_pointer()
-						.on_click(move |_, _, cx| {
-							state.update(cx, |state, cx| state.find_project(id, cx));
-						})
-						.into_any_element(),
-				);
+				let (said, does) = (halt::no_folder(cx), text::find_folder(cx));
+				return Some(self.mend("find-folder", said, does, cx, move |state, cx| {
+					state.find_project(id, cx);
+				}));
+			}
+			Err(missing @ (GitError::NotARepository | GitError::NoCommits)) => {
+				let does = match missing {
+					GitError::NoCommits => halt::first_commit(cx),
+					_ => halt::begin_git(cx),
+				};
+				return Some(self.mend("begin-git", does, does, cx, move |state, _| {
+					state.send(Command::BeginGit(id));
+				}));
 			}
 			Err(failure) => {
 				return Some(warning(why(failure, cx), theme.warn_ink).into_any_element());

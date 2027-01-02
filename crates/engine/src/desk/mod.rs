@@ -507,6 +507,25 @@ impl State {
 		}
 	}
 
+	/// Goes on with the tasks of a project that had nothing to make a copy of.
+	pub(crate) fn start_without_git(&mut self, project: ProjectId) {
+		let waiting = |place: &Place| {
+			matches!(
+				place.desk.halt,
+				Some(Halt::Copy(GitError::NotARepository | GitError::NoCommits))
+			)
+		};
+		let tasks: Vec<_> = (self.places.of.iter())
+			.filter(|(_, place)| waiting(place))
+			.map(|(task, _)| *task)
+			.collect();
+		for task in tasks {
+			if (self.data.world.task(task)).is_some_and(|known| known.project == project) {
+				self.retry_agent(task);
+			}
+		}
+	}
+
 	pub(crate) fn set_agent_mode(&mut self, task: TaskId, mode: Mode) {
 		let Some(place) = self.place(task) else {
 			return;
