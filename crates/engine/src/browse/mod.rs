@@ -5,6 +5,7 @@
 
 mod commits;
 mod files;
+mod kept;
 mod place;
 mod state;
 

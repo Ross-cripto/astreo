@@ -118,6 +118,9 @@ pub struct PullRequest {
 	pub base: String,
 	/// The commit it is at.
 	pub head: String,
+	/// The one it was merged into, once it was.
+	#[serde(default)]
+	pub merge_commit: Option<String>,
 	pub merging: Merging,
 	pub checks: Vec<Check>,
 	/// There are more checks than were read.

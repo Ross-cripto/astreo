@@ -228,6 +228,14 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
 		steps TEXT NOT NULL
 	);",
+	// The commits that are of each task. Without a stamp git here does not have it yet.
+	"CREATE TABLE task_commits (
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		commit_id TEXT NOT NULL,
+		stamp TEXT,
+		merged INTEGER NOT NULL,
+		PRIMARY KEY (task, commit_id)
+	) WITHOUT ROWID;",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
