@@ -37,6 +37,8 @@ use crate::{
 	project::Period,
 };
 
+mod others;
+
 const PLACE: &str = "ASTREO_FAKE_MIND";
 
 // The agent.

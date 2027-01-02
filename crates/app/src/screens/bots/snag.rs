@@ -2,7 +2,7 @@
 
 use astreo_engine::{Command, WriterState, bots::Snag};
 use astreo_ui::{ActiveTheme, IconName, TextExt, button, icon};
-use gpui::{App, Div, Entity, div, prelude::*, px};
+use gpui::{App, Div, Entity, IntoElement, div, prelude::*, px};
 
 use crate::{
 	AppState, Layer,
@@ -26,7 +26,6 @@ pub fn trouble(
 	state: &Entity<AppState>,
 	cx: &App,
 ) -> Div {
-	let theme = cx.theme();
 	let known = state.read(cx);
 	let Said {
 		what,
@@ -74,6 +73,12 @@ pub fn trouble(
 			});
 		})
 	});
+	line(what, detail, act, cx)
+}
+
+/// What went wrong, with what can be done about it beside.
+pub fn line(what: String, detail: Option<String>, act: Option<impl IntoElement>, cx: &App) -> Div {
+	let theme = cx.theme();
 	div()
 		.child(
 			div()

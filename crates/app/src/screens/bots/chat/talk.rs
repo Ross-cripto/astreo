@@ -19,7 +19,12 @@ use gpui::{
 	ListAlignment, ListState, Render, Subscription, Window, div, list, prelude::*, px,
 };
 
-use super::{browser::Page, face::Maker, widths};
+use super::{
+	browser::Page,
+	face::Maker,
+	project::{is_about_new, is_bringing, new_project},
+	widths,
+};
 use crate::{
 	AppState, Changed,
 	bring::{self, Bring},
@@ -221,6 +226,7 @@ impl TalkView {
 		let beside = inside.beside(&state.world);
 		self.bring
 			.update(cx, |bring, cx| bring.set_beside(beside, cx));
+		let bringing = self.talk.said.last().is_some_and(|said| is_bringing(said));
 		let said = self.talk.said.iter().enumerate();
 		let said = said
 			.filter(|(_, said)| self.shows(said, cx))
@@ -229,7 +235,7 @@ impl TalkView {
 			.then_some(Row::Face)
 			.into_iter()
 			.chain(said)
-			.chain(working.then_some(Row::Working))
+			.chain((working && !bringing).then_some(Row::Working))
 			.chain((queued && !working).then_some(Row::Queued))
 			.collect();
 		let old = &self.rows;
@@ -240,6 +246,10 @@ impl TalkView {
 		self.list.remeasure_items(same..same + kept);
 		self.list
 			.splice(same + kept..old.len(), new.len() - same - kept);
+		let asks_which = self.talk.said.last().is_some_and(|said| is_about_new(said));
+		if asks_which && new.len() > old.len() {
+			self.list.scroll_to_end();
+		}
 		self.rows = new;
 		let said = &self.talk.said;
 		self.texts.retain(
@@ -382,13 +392,21 @@ impl TalkView {
 				.text_color(theme.text_3)
 				.child(when)
 		});
+		let pause = match &row {
+			Row::Said(_, entry) if is_about_new(entry) => Some(new_project(cx)),
+			_ => pause,
+		};
 		div()
 			.id(("row", index))
 			.w_full()
 			.flex()
 			.justify_center()
 			.pt(px(gap))
-			.pl(px(if narrow { 58. } else { 28. }))
+			.pl(px(match (narrow, self.beside) {
+				(false, _) => 28.,
+				(true, None) => 54.,
+				(true, Some(_)) => 58.,
+			}))
 			.pr(px(28.))
 			.child(
 				div()
@@ -472,7 +490,8 @@ impl TalkView {
 	pub(super) fn words(&mut self, place: Place, text: &str, cx: &mut Context<Self>) -> Div {
 		let view = self.texts.entry(place).or_insert_with(|| {
 			cx.new(|cx| {
-				let mut view = Markdown::new(crate::text::task::copy_code(cx), cx);
+				let view = Markdown::new(crate::text::task::copy_code(cx), cx);
+				let mut view = view.strong_links();
 				view.set_text(text, cx);
 				view
 			})

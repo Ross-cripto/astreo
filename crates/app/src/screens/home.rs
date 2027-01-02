@@ -66,18 +66,17 @@ impl HomeScreen {
 			this.state.update(cx, |state, cx| state.choose_project(cx));
 		}));
 		let mut ways = vec![bring];
-		if let Some(helper) = &helper {
-			let id = helper.id;
-			let others = [
-				("from-scratch", IconName::Plus, text::from_scratch(cx)),
-				("fix-others", IconName::PullRequest, text::fix_others(cx)),
-			];
-			ways.extend(others.map(|(name, glyph, words)| {
-				way_in(name, glyph, 16., words, cx).on_click(cx.listener(move |this, _, _, cx| {
-					this.state
-						.update(cx, |state, cx| state.open(Screen::Bot(id), cx));
-				}))
+		if helper.is_some() {
+			// Nobody can start one from nothing yet, so it is only in the drawings.
+			ways.extend(is_drawing(cx).then(|| {
+				let words = text::from_scratch(cx);
+				way_in("from-scratch", IconName::Plus, 16., words, cx)
 			}));
+			let words = text::fix_others(cx);
+			let fix = way_in("fix-others", IconName::PullRequest, 16., words, cx);
+			ways.push(fix.on_click(cx.listener(|this, _, _, cx| {
+				this.state.update(cx, |state, cx| state.add_project(cx));
+			})));
 		}
 		let bar = top_bar(&self.state).when_some(helper.as_ref(), |bar, helper| {
 			bar.child(look::bot(helper, 22., true))
@@ -106,7 +105,8 @@ impl HomeScreen {
 					})),
 			)
 		});
-		let writer = helper.as_ref().map(|_| {
+		// It is written to in its conversation, and this field is only in the drawings.
+		let writer = is_drawing(cx).then(|| {
 			let mark = agent_mark(astreo_ui::AgentMark::Claude, 13., false, cx).into_any_element();
 			let writer = composer(text::first_placeholder(cx))
 				.child(pill("model", "Opus 5.6", Some(mark), cx).ml(px(-4.)));
@@ -136,14 +136,10 @@ impl HomeScreen {
 	}
 }
 
-/// The bot that adds projects by talking. Nobody can talk with it yet, so it is only in the
-/// drawings.
+/// The bot that adds projects by talking.
 fn helper(state: &Entity<AppState>, cx: &App) -> Option<Arc<Bot>> {
-	if is_drawing(cx) {
-		state.read(cx).world.bots.first().cloned()
-	} else {
-		None
-	}
+	let state = state.read(cx);
+	state.world.bot(state.helper()?).cloned()
 }
 
 impl Render for HomeScreen {

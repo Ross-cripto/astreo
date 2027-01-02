@@ -11,7 +11,7 @@ use std::{
 		atomic::{AtomicBool, Ordering},
 		mpsc,
 	},
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use serde_json::Value;
@@ -29,7 +29,7 @@ use crate::{
 	Agent, Entry, Failure, HarnessFailure, Need, ProjectFailure, ProjectId, Task, TaskId,
 	TaskState, TasksAtOnce,
 	agent::{Now, Trouble},
-	bots::{Ability, Heard, Leave, NewBot, Power, Verdict, Voice, Why},
+	bots::{Ability, Heard, Leave, NewBot, Piece, Power, Verdict, Voice, Why},
 	engine::State,
 	forge,
 	harnesses::Change,
@@ -249,6 +249,9 @@ fn overview(state: &State) -> String {
 	}
 	for project in &world.projects {
 		_ = writeln!(text, "## Project {}: {}", project.id.0, project.name);
+		if let Some(theirs) = state.theirs(project.id) {
+			_ = writeln!(text, "It is of others, {} on GitHub.", theirs.project);
+		}
 		if project.missing {
 			text.push_str("Its folder is not where it was.\n");
 		} else if !project.git {
@@ -390,6 +393,7 @@ fn add_project(hands: &Hands, asked: AddProject) -> Result<String, String> {
 			Verdict::No => return Err("You may not add projects.".into()),
 		}
 	}
+	let empty = is_empty(&path);
 	let (answer, answered) = mpsc::channel();
 	let asked = hands.voice.ask(move |state, _| {
 		state.add_project_apart(path, move |state, added| {
@@ -403,11 +407,9 @@ fn add_project(hands: &Hands, asked: AddProject) -> Result<String, String> {
 	asked.ok_or(CLOSING)?;
 	match answered.recv() {
 		Ok(Ok((id, Some((name, git))))) => {
-			hands.voice.tell(Heard::Did {
-				text: name.clone(),
-				seconds: 0.,
-				command: None,
-				good: true,
+			hands.voice.ask(move |state, bot| {
+				let piece = Piece::Project { project: id, empty };
+				state.add_piece(bot, piece, SystemTime::now());
 			});
 			let without = if git {
 				""
@@ -422,6 +424,11 @@ fn add_project(hands: &Hands, asked: AddProject) -> Result<String, String> {
 		Ok(Err(ProjectFailure::Unreadable { .. })) => Err("Astreo may not look in there.".into()),
 		_ => Err("It could not be added.".into()),
 	}
+}
+
+/// Nothing has been made in it yet.
+fn is_empty(folder: &Path) -> bool {
+	fs::read_dir(folder).is_ok_and(|all| all.flatten().all(|entry| entry.file_name() == ".git"))
 }
 
 fn find_folder(hands: &Hands, name: &str) -> Result<String, String> {

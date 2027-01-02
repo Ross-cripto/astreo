@@ -26,7 +26,6 @@ use crate::{
 	far,
 	known_code::KnownCode,
 	reach::{AtReach, key_of_screen},
-	screens::adding::Adding,
 	text,
 };
 
@@ -98,8 +97,6 @@ pub struct AppState {
 	bases: HashMap<ProjectId, Result<Bases, GitError>>,
 	/// The agents of this computer, once the engine has looked.
 	pub available: Option<Arc<[Available]>>,
-	/// What is being said to add a project, when a bot does it.
-	pub adding: Option<Arc<Adding>>,
 	/// A newer version that runs the next time Astreo starts.
 	pub release: Option<Arc<str>>,
 	/// What the times on screen count from. It moves on its own.
@@ -140,8 +137,6 @@ pub enum Screen {
 	Bot(BotId),
 	/// Every picture that can go behind the window.
 	Backgrounds,
-	/// A project that is added by talking.
-	AddProject,
 	/// The first time, which takes the whole window.
 	Welcome,
 }
@@ -358,7 +353,6 @@ impl AppState {
 			drafts: HashMap::new(),
 			bases: HashMap::new(),
 			available: None,
-			adding: None,
 			release: None,
 			now: SystemTime::now(),
 			behind: Behind::default(),
@@ -518,7 +512,8 @@ impl AppState {
 				self.bases.insert(project, bases);
 				cx.emit(Changed::Start);
 			}
-			// The one who adds it tells it in its conversation.
+			// How it goes is a piece of the conversation where the person asked for it, which the engine
+			// keeps: it comes with `Update::Talk`.
 			Update::Adding(_) => {}
 			Update::Available(agents) => {
 				self.available = Some(agents);
@@ -932,13 +927,14 @@ impl AppState {
 		}
 	}
 
-	/// Adds a project by talking with the bot that does it, or else by choosing its folder.
+	/// Adds a project by talking with the bot that does it. Without one, by choosing its folder.
 	pub fn add_project(&mut self, cx: &mut Context<Self>) {
-		if self.adding.is_some() {
-			self.open(Screen::AddProject, cx);
-		} else {
-			self.choose_project(cx);
-		}
+		let Some(bot) = self.helper() else {
+			return self.choose_project(cx);
+		};
+		let hello = text::adding::which(cx).into();
+		self.send_bots(BotCommand::NewProject { bot, hello });
+		self.open(Screen::Bot(bot), cx);
 	}
 
 	/// Lets the person choose a folder of their computer to work in.
@@ -1137,7 +1133,7 @@ fn place_of(screen: Screen) -> Option<Place> {
 		Screen::Agents => Place::Agents,
 		Screen::Market(_) => Place::Market,
 		Screen::Bot(bot) => Place::Bot(bot),
-		Screen::AddProject | Screen::Backgrounds | Screen::Welcome => return None,
+		Screen::Backgrounds | Screen::Welcome => return None,
 	})
 }
 

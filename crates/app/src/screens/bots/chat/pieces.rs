@@ -28,7 +28,7 @@ use super::{
 use crate::{
 	AppState, Screen, far, look,
 	screens::bots::snag::trouble,
-	text::{bots as text, sidebar},
+	text::{adding, bots as text, sidebar},
 };
 
 /// The shape of the page in the conversation.
@@ -54,6 +54,8 @@ impl TalkView {
 			Piece::Question(question) => question.answer.is_none(),
 			Piece::Wants(request) => request.given != Some(false),
 			Piece::Task(task) => state.world.task(*task).is_some(),
+			Piece::Project { project, .. } => state.world.project(*project).is_some(),
+			Piece::NewProject => false,
 			_ => true,
 		}
 	}
@@ -75,6 +77,12 @@ impl TalkView {
 			Piece::Asked(asked) => self.asked(place, asked, cx).into_any_element(),
 			Piece::Finding(finding) => found(finding, cx).into_any_element(),
 			Piece::Task(task) => opened_task(*task, &self.state, cx)?.into_any_element(),
+			Piece::NewProject => return None,
+			Piece::Adding(adding) => self.adding(place, adding, last, cx).into_any_element(),
+			Piece::Project { project, empty } => {
+				let about = empty.then(|| adding::empty_ready(cx));
+				self.project(*project, about, cx)?.into_any_element()
+			}
 			Piece::Rows(rows) => to_choose(place, rows, cx).into_any_element(),
 			Piece::Chart(chart) => self.chart(place, chart, cx).into_any_element(),
 			Piece::Pictures { title, figures } => self
@@ -148,7 +156,12 @@ impl TalkView {
 		(head, arrow.into_any_element())
 	}
 
-	fn steps(&self, place: Place, steps: &Steps, cx: &mut Context<Self>) -> Stateful<Div> {
+	pub(super) fn steps(
+		&self,
+		place: Place,
+		steps: &Steps,
+		cx: &mut Context<Self>,
+	) -> Stateful<Div> {
 		let theme = cx.theme();
 		let (head, arrow) = self.opens("steps", place, cx);
 		let head = head
@@ -860,11 +873,12 @@ fn sign_of(power: &Power) -> IconName {
 		Power::Browse { .. } => IconName::Globe,
 		Power::Tool { .. } => IconName::Box,
 		Power::AddProject { .. } => IconName::Folder,
+		Power::BringProject { .. } => IconName::PullRequest,
 	}
 }
 
 /// Something it did, with the command it ran for it.
-fn done(did: &Did, cx: &App) -> Div {
+pub(super) fn done(did: &Did, cx: &App) -> Div {
 	let theme = cx.theme();
 	let (glyph, color) = if did.good {
 		(IconName::Check, theme.ok)

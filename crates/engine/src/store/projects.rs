@@ -187,15 +187,14 @@ impl State {
 		self.insert(path, folder, name, Origin::Own)
 	}
 
-	/// The same for one of others, which was brought to `path` and has the name they gave it.
+	/// The same for one of others, which was brought to `path` and has the name they gave it. Who asked
+	/// for it hears of it with its steps, in [`Update::Adding`].
 	pub(crate) fn insert_theirs(&mut self, path: PathBuf, name: String) -> ProjectId {
 		let folder = Folder {
 			missing: false,
 			git: true,
 		};
-		let id = self.insert(path, folder, name, Origin::Others);
-		self.tell(Update::Added(id));
-		id
+		self.insert(path, folder, name, Origin::Others)
 	}
 
 	fn insert(&mut self, path: PathBuf, folder: Folder, name: String, origin: Origin) -> ProjectId {

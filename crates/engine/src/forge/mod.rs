@@ -26,6 +26,7 @@ pub(crate) use remote::slug;
 
 /// Why something could not be done with the forge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Error {
 	/// There is no `gh` program.
 	NotInstalled,
@@ -59,7 +60,7 @@ pub enum Error {
 }
 
 /// A repository of the forge.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Slug {
 	pub owner: String,
 	pub name: String,

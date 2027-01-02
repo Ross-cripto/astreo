@@ -26,6 +26,7 @@ use super::{
 		ShowPictures, ShowRows, Tasks, TellsIn, ViewIn, What, When, read,
 	},
 	look::{Ground, bot, named, short},
+	others,
 	place::Nest,
 	run,
 	web::{self, Web},
@@ -37,6 +38,8 @@ use crate::{
 		NewJob, NotKept, Owner, Picture, Piece, Point, Power, Row, Schedule, Source, Tells,
 		Verdict, View, Voice, Why,
 	},
+	forge::Slug,
+	others::Fork,
 	tools::Reply,
 };
 
@@ -57,6 +60,8 @@ pub(super) struct Hands {
 	pub read: Arc<Mutex<HashSet<ProjectId>>>,
 	pub opened: Arc<AtomicU32>,
 	pub web: Option<Arc<Web>>,
+	/// The project of others that it has to ask about before it is brought.
+	pub to_bring: Arc<Mutex<Option<(Slug, Fork)>>>,
 }
 
 /// What came of a tool.
@@ -120,6 +125,10 @@ pub(super) fn is_slow(tool: &str) -> bool {
 			| "set_guardrail"
 			| "show_pictures"
 			| "show_finding"
+			| "find_projects"
+			| "study_project"
+			| "find_work"
+			| "bring_project"
 	)
 }
 
@@ -203,6 +212,9 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 		"make_bot" => hands.ending(read(input).and_then(|asked| helper::make_bot(hands, asked))),
 		"overview" | "find_folder" | "add_project" | "guardrails" | "set_guardrail"
 		| "remove_guardrail" => helper::act(hands, tool, input).into(),
+		"find_projects" | "study_project" | "find_work" | "bring_project" => {
+			others::act(hands, tool, input).into()
+		}
 		_ => Err("There is no such tool.".into()).into(),
 	}
 }
@@ -492,13 +504,16 @@ impl Hands {
 		if !(2..=4).contains(&options.len()) {
 			return Err("It takes from 2 to 4 answers.".into());
 		}
-		let power = match (&asked.lets, &asked.add_project) {
-			(Some(_), Some(_)) => return Err("Ask for one thing at a time.".into()),
-			(Some(lets), None) => Some(self.power(lets)?),
-			(None, Some(path)) => Some(Power::AddProject {
+		let power = match (&asked.lets, &asked.add_project, &asked.bring) {
+			(Some(lets), None, None) => Some(self.power(lets)?),
+			(None, Some(path), None) => Some(Power::AddProject {
 				path: helper::folder(path, &self.nest.data)?,
 			}),
-			(None, None) => None,
+			(None, None, Some(project)) if asked.job.is_none() => {
+				Some(others::to_bring(self, project, &options)?)
+			}
+			(None, None, None) => None,
+			_ => return Err("Ask for one thing at a time.".into()),
 		};
 		if let Some(power) = &power {
 			match self.voice.could(power.clone()) {

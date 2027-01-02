@@ -2,21 +2,14 @@
 
 use std::{sync::Arc, time::Duration};
 
-use astreo_engine::{
-	Bases, Data, Engine, Update, World,
-	others::{AddStep, Took},
-	sample,
-};
+use astreo_engine::{Bases, Data, Engine, Update, World, sample};
 use astreo_ui::{ActiveTheme, ShownHint, TextExt};
 use gpui::{AnyView, App, AppContext, Context, Div, Entity, Render, Window, div, prelude::*, px};
 
 use super::{Board, board};
 use crate::{
 	AppState, ProjectPage, Screen, Workspace,
-	screens::{
-		adding::{Adding, AddingScreen, Did, Piece, Said},
-		project::tasks::ProjectTasksScreen,
-	},
+	screens::{bots::chat::BotScreen, project::tasks::ProjectTasksScreen},
 	sidebar::{Filter, Sidebar},
 };
 
@@ -33,10 +26,8 @@ pub fn boards() -> Vec<Board> {
 		board("Anadir", |workspace, _, cx| {
 			let state = workspace.read(cx).state().clone();
 			state.update(cx, |state, cx| {
-				let world = sample::others_added(state.now);
-				state.apply(Update::World(Arc::new(world)), cx);
-				state.adding = Some(Arc::new(others(cx)));
-				state.open(Screen::AddProject, cx);
+				state.show(sample::adds_others(state.now));
+				state.open(Screen::Bot(sample::AYUDANTE), cx);
 			});
 		}),
 		Board {
@@ -44,13 +35,12 @@ pub fn boards() -> Vec<Board> {
 			..board("AnadirPropio", |workspace, window, cx| {
 				let state = workspace.read(cx).state().clone();
 				state.update(cx, |state, cx| {
-					let world = sample::empty_project(state.now);
-					state.apply(Update::World(Arc::new(world)), cx);
-					state.adding = Some(Arc::new(own()));
+					state.show(sample::adds_own(state.now));
+					state.open(Screen::Bot(sample::AYUDANTE), cx);
 				});
 				window.replace_root(cx, |window, cx| {
 					let screen = cx.new(|cx| {
-						let mut screen = AddingScreen::new(state, window, cx);
+						let mut screen = BotScreen::new(sample::AYUDANTE, state, window, cx);
 						screen.draw_bare();
 						screen
 					});
@@ -94,75 +84,6 @@ fn empty_project(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut Ap
 			});
 		}
 	});
-}
-
-fn text(words: &str) -> Piece {
-	Piece::Text(words.into())
-}
-
-fn others(cx: &App) -> Adding {
-	let did = |step, seconds, command: Option<&str>| {
-		let took = Took {
-			step,
-			time: Duration::from_secs(seconds),
-			command: command.map(Into::into),
-		};
-		Did::of(&took, cx)
-	};
-	Adding {
-		about: "Lo que le pidas, en cualquier proyecto".into(),
-		model: "Opus 5.6".into(),
-		said: vec![
-			Said::New,
-			Said::Bot(vec![text(
-				"¿Qué proyecto añadimos? Cuéntame qué quieres hacer, o pégame el enlace.",
-			)]),
-			Said::Person(
-				"Quiero arreglar un fallo de trazos, la librería de dibujo, y mandárselo".into(),
-			),
-			Said::Bot(vec![
-				text(
-					"La he encontrado: [trazos/trazos](https://github.com/trazos/trazos). Es de \
-					 otros, así que trabajaré dentro de una caja: su código no ve tus carpetas ni \
-					 tus claves.",
-				),
-				text(
-					"Para mandarles el arreglo necesito una copia en tu cuenta de GitHub. ¿La hago?",
-				),
-			]),
-			Said::Person("Sí".into()),
-			Said::Bot(vec![
-				text("Ya está en la barra."),
-				Piece::Steps(vec![
-					did(AddStep::Copy, 4, Some("gh repo fork trazos/trazos")),
-					did(AddStep::Bring, 12, None),
-					did(AddStep::Read, 5, None),
-				]),
-				Piece::Project(sample::ADDED),
-				text("¿Qué falla? Te abro la tarea."),
-			]),
-		],
-	}
-}
-
-fn own() -> Adding {
-	Adding {
-		about: String::new(),
-		model: "Opus 5.6".into(),
-		said: vec![
-			Said::Bot(vec![text(
-				"¿Qué proyecto añadimos? Cuéntame qué quieres hacer, o pégame el enlace.",
-			)]),
-			Said::Person("Una web para apuntar cuándo riego las plantas".into()),
-			Said::Bot(vec![text("¿Es para ti, o es un encargo?")]),
-			Said::Person("Para mí".into()),
-			Said::Bot(vec![
-				text("Hecho. Se queda en el PC hasta que me pidas subirlo."),
-				Piece::Project(sample::ADDED),
-				text("¿Hago una primera versión, para que la veas?"),
-			]),
-		],
-	}
 }
 
 fn sidebars(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {

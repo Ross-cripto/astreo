@@ -2,7 +2,7 @@
 
 pub mod code;
 pub mod harness;
-mod settings;
+pub mod settings;
 pub mod summary;
 pub mod tasks;
 

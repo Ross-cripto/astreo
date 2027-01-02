@@ -206,6 +206,10 @@ pub(super) struct Ask {
 	/// A folder that the first answer makes a project. Only Astreo's own helper can.
 	#[serde(default)]
 	pub add_project: Option<String>,
+	/// A project of others, as `owner/name`, that the first answer brings. Only Astreo's own helper can,
+	/// when `bring_project` said that it has to be asked.
+	#[serde(default)]
+	pub bring: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -494,6 +498,47 @@ pub(super) struct RemoveGuardrail {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct FindProjects {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// A few words that its description would have, in English if it is not of one country, or its link.
+	pub what: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StudyProject {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// As `owner/name`, or its link.
+	pub project: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FindWork {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// As `owner/name`, or its link.
+	pub project: String,
+	/// One of its issues, to read all that it says and whether somebody is doing it.
+	#[serde(default)]
+	pub number: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BringProject {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// As `owner/name`, or its link.
+	pub project: String,
+	/// The person wants to send them something, and not only to read it or to try it.
+	pub to_send: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct WebOpen {
 	/// What you are doing, in 3 to 6 words of the person's language: "Abro la web de Vuela Sur".
 	pub step: String,
@@ -704,6 +749,26 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				"Propose a bot, once you know what it is for. Write first in one or two sentences what it would \
 				 do and when. The person sees all it could do and says yes or no, and your turn ends.",
 			),
+			tool::<FindProjects>(
+				"find_projects",
+				"Look for open source projects of others on GitHub, or for the one of a link.",
+			),
+			tool::<StudyProject>(
+				"study_project",
+				"Whether a project of others is alive and takes changes, and what its people ask of who sends them.",
+			),
+			tool::<FindWork>(
+				"find_work",
+				"What is open in a project of others that nobody is doing, or one of its issues.",
+			),
+			Tool {
+				time: super::others::TIME,
+				..tool::<BringProject>(
+					"bring_project",
+					"Bring a project of others to this computer. It says if the person has to be asked first. \
+					 It waits until it is here, which can be minutes, and the person sees each step.",
+				)
+			},
 		]);
 	}
 	if kind.browses {

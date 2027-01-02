@@ -32,6 +32,7 @@ pub(crate) use words::pairs as alike;
 
 /// Why something about a project's Git could not be done.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GitError {
 	/// There is no `git` in this computer.
 	NoGit,

@@ -5,6 +5,7 @@
 //! any, and [`Engine::set_mind`](crate::Engine::set_mind) is the only place where one comes in.
 
 mod ability;
+mod bring;
 mod caps;
 mod clock;
 mod in_harness;

@@ -427,6 +427,7 @@ impl Seat {
 				read: Arc::default(),
 				opened: Arc::new(AtomicU32::new(0)),
 				web: self.web.clone(),
+				to_bring: Arc::default(),
 			},
 			turn,
 			since: Instant::now(),

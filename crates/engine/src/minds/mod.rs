@@ -6,6 +6,7 @@ mod act;
 mod helper;
 mod inputs;
 mod look;
+mod others;
 mod place;
 mod run;
 mod scene;

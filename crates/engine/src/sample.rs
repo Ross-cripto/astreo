@@ -31,7 +31,7 @@ pub use bots::{BotScene, bot_scene, lines};
 pub use browse::DrawnCode;
 pub use english::in_english;
 pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
-pub use home::{ADDED, available, empty_project, first_day, lost, others_added};
+pub use home::{ADDED, adds_others, adds_own, available, empty_project, first_day, lost};
 pub use keys::keys;
 pub use notices::inbox;
 pub use plan::plan;

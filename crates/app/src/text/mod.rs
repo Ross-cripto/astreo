@@ -5,6 +5,7 @@
 
 use gpui::{App, Global};
 
+pub mod adding;
 pub mod agents;
 pub mod alerts;
 pub mod app;

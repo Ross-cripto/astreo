@@ -3,14 +3,14 @@
 
 use std::{
 	fs,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::{Arc, mpsc},
 	time::{Duration, Instant},
 };
 
 use async_channel::Receiver;
 
-use super::{AddStep, AddTrouble, Adding, OfferId, OthersCommand, Stage, Theirs, Unfit};
+use super::{AddStep, AddTrouble, Adding, Fork, OthersCommand, Stage, Theirs, Unfit};
 use crate::{
 	Command, Engine, Origin, Update, World,
 	engine::{Message, State},
@@ -20,6 +20,7 @@ use crate::{
 
 const GH: &str = r#"here=$(dirname "$0")
 printf '%s\n' "$*" >>"$here/asked"
+while [ -e "$here/hold" ]; do sleep 0.02; done
 missing() { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
 case "$*" in
 	*"-X POST"*/forks*) cat >/dev/null; echo > "$here/forked"; echo '{"full_name":"ada/trazos"}' ;;
@@ -35,7 +36,11 @@ case "$*" in
 		echo '{"full_name":"ada/trazos","default_branch":"main","private":false,"size":1,"parent":{"full_name":"Trazos/trazos"}}' ;;
 	*viewer*) cat "$here/status" ;;
 	*headRefName*) echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' ;;
-	*" user") echo '{"login":"ada","id":7,"name":"Ada","email":null}' ;;
+	*" user") cat "$here/user" ;;
+	*search/repositories*) printf '{"items":[%s]}' "$(cat "$here/listing")" ;;
+	*/timeline*) echo '[]' ;;
+	*trazos/issues\?*) printf '[%s]' "$(cat "$here/issue")" ;;
+	*trazos/issues/*) cat "$here/issue" ;;
 	*contents/CONTRIBUTING.md*) echo '{"content":"VXNlIGBnaXQgY29tbWl0IC1zYC4K"}' ;;
 	*trazos/contents/) echo '[{"type":"file","name":"CONTRIBUTING.md"}]' ;;
 	*contents/*) echo '[]' ;;
@@ -43,6 +48,49 @@ case "$*" in
 	*) cat "$here/listing" ;;
 esac
 "#;
+
+/// What `gh` says of who is signed in.
+pub(crate) fn user(login: &str) -> String {
+	format!(r#"{{"login":"{login}","id":7,"name":"Ada","email":null}}"#)
+}
+
+/// A project of others in a folder, with what tells about it and where the copy of Ada goes.
+pub(crate) fn lay_out(place: &Path, more: &str) {
+	let write = |path: &str, text: &str| fs::write(place.join(path), text).unwrap();
+	write("gh", GH);
+	write("user", &user("ada"));
+	let listing =
+		r#"{"full_name":"Trazos/trazos","default_branch":"main","private":false,"size":1"#;
+	write("listing", &format!("{listing}{more}}}"));
+	let theirs = place.join("theirs");
+	fs::create_dir(&theirs).unwrap();
+	write("theirs/leeme.txt", "uno\n");
+	for args in [
+		&["init", "-q", "-b", "main"][..],
+		&["add", "."],
+		&["commit", "-q", "-m", "start"],
+	] {
+		git_in(&theirs, args);
+	}
+	git_in(place, &["init", "-q", "--bare", "ada/trazos"]);
+	let instead = |at: &str, of: &str| {
+		let at = place.join(at);
+		format!(
+			"[url \"{}\"]\n\tinsteadOf = https://github.com/{of}\n",
+			at.display()
+		)
+	};
+	write(
+		"person.gitconfig",
+		&(instead("theirs", "Trazos/trazos") + &instead("ada/trazos", "ada/trazos")),
+	);
+}
+
+/// How many times something was written there.
+pub(crate) fn posted(place: &Path) -> usize {
+	let asked = fs::read_to_string(place.join("asked")).unwrap_or_default();
+	asked.matches("-X POST").count()
+}
 
 pub(crate) struct Trial {
 	pub folder: Folder,
@@ -55,31 +103,7 @@ pub(crate) struct Trial {
 impl Trial {
 	pub fn new(more: &str) -> Self {
 		let folder = Folder::new();
-		folder.write("gh", GH);
-		let listing =
-			r#"{"full_name":"Trazos/trazos","default_branch":"main","private":false,"size":1"#;
-		folder.write("listing", format!("{listing}{more}}}"));
-		folder.write("theirs/leeme.txt", "uno\n");
-		let theirs = folder.path().join("theirs");
-		for args in [
-			&["init", "-q", "-b", "main"][..],
-			&["add", "."],
-			&["commit", "-q", "-m", "start"],
-		] {
-			git_in(&theirs, args);
-		}
-		git_in(folder.path(), &["init", "-q", "--bare", "ada/trazos"]);
-		let instead = |place: &str, of: &str| {
-			let place = folder.path().join(place);
-			format!(
-				"[url \"{}\"]\n\tinsteadOf = https://github.com/{of}\n",
-				place.display()
-			)
-		};
-		folder.write(
-			"person.gitconfig",
-			instead("theirs", "Trazos/trazos") + &instead("ada/trazos", "ada/trazos"),
-		);
+		lay_out(folder.path(), more);
 		let (engine, updates) = open(&folder);
 		Self {
 			folder,
@@ -90,14 +114,9 @@ impl Trial {
 		}
 	}
 
-	fn add(&self, copy: bool) {
+	fn add(&self, fork: Fork) {
 		let project = slug("trazos/Trazos").unwrap();
-		let command = OthersCommand::Add { project, copy };
-		self.engine.send(Command::Others(command));
-	}
-
-	fn answer(&self, offer: OfferId, yes: bool) {
-		let command = OthersCommand::Answer { offer, yes };
+		let command = OthersCommand::Add { project, fork };
 		self.engine.send(Command::Others(command));
 	}
 
@@ -122,11 +141,11 @@ impl Trial {
 		}
 	}
 
-	fn asks(&mut self) -> OfferId {
-		match self.until("the question", |stage| matches!(stage, Stage::Asks(_))) {
-			Stage::Asks(offer) => offer,
-			_ => unreachable!(),
-		}
+	fn ends(&mut self, what: &str) -> Stage {
+		self.adding = None;
+		self.until(what, |stage| {
+			matches!(stage, Stage::Added(_) | Stage::Failed(_))
+		})
 	}
 
 	fn theirs(&self) -> Option<Theirs> {
@@ -145,14 +164,13 @@ impl Trial {
 	/// It is here, and there is no copy of it in the account of the person.
 	pub fn added() -> Self {
 		let mut trial = Self::new("");
-		trial.add(false);
+		trial.add(Fork::Not);
 		trial.until("the project", |stage| matches!(stage, Stage::Added(_)));
 		trial
 	}
 
 	pub fn posted(&self) -> usize {
-		let asked = fs::read_to_string(self.folder.path().join("asked")).unwrap_or_default();
-		asked.matches("-X POST").count()
+		posted(self.folder.path())
 	}
 }
 
@@ -181,27 +199,19 @@ pub(crate) fn apply(engine: &Engine, change: impl FnOnce(&mut State) + Send + 's
 }
 
 #[test]
-fn its_copy_waits_for_a_yes_and_then_it_is_here_with_its_steps() {
+fn its_copy_is_only_made_in_the_account_of_the_yes_and_then_it_is_here_with_its_steps() {
 	let mut trial = Trial::new("");
-	trial.add(true);
-	let offer = trial.asks();
-	assert_eq!(
-		trial.adding.as_ref().unwrap().account.as_deref(),
-		Some("ada")
-	);
-	trial.answer(OfferId(offer.0 + 1), true);
-	trial.add(true);
-	let again = {
-		trial.adding = None;
-		trial.asks()
-	};
-	assert_ne!(again, offer, "each question is another");
-	trial.answer(offer, true);
-	assert_eq!(trial.posted(), 0);
-	assert!(!trial.place().exists());
+	// Nobody said yes to one, and then only to one in another account.
+	for fork in [Fork::Known, Fork::In("eve".into())] {
+		trial.add(fork);
+		assert_eq!(trial.ends("a no"), Stage::Failed(AddTrouble::NoCopy));
+		assert_eq!(trial.posted(), 0);
+		assert!(!trial.place().exists());
+	}
 
-	trial.answer(again, true);
-	trial.until("the project", |stage| matches!(stage, Stage::Added(_)));
+	let ada = Fork::In("ada".into());
+	trial.add(ada.clone());
+	assert!(matches!(trial.ends("the project"), Stage::Added(_)));
 	assert_eq!(trial.posted(), 1);
 	let steps: Vec<_> = trial
 		.adding
@@ -231,23 +241,10 @@ fn its_copy_waits_for_a_yes_and_then_it_is_here_with_its_steps() {
 		world: Arc::default(),
 		adding: None,
 	};
-	trial.add(true);
-	trial.until("the project", |stage| matches!(stage, Stage::Added(_)));
+	trial.add(ada);
+	assert!(matches!(trial.ends("the project"), Stage::Added(_)));
 	assert_eq!(trial.posted(), 1);
 	assert_eq!(trial.theirs().unwrap(), theirs);
-}
-
-#[test]
-fn with_a_no_nothing_is_made_anywhere() {
-	let mut trial = Trial::new("");
-	trial.add(true);
-	let offer = trial.asks();
-	trial.answer(offer, false);
-	trial.until("the end", |stage| *stage == Stage::Left);
-	trial.answer(offer, true);
-	assert_eq!(trial.adding.as_ref().unwrap().stage, Stage::Left);
-	assert_eq!(trial.posted(), 0);
-	assert!(!trial.place().exists());
 }
 
 #[test]
@@ -258,9 +255,11 @@ fn what_takes_no_changes_is_not_copied() {
 		(r#","permissions":{"push":true}"#, Unfit::Own),
 	] {
 		let mut trial = Trial::new(more);
-		trial.add(true);
-		let end = trial.until("the end", |stage| matches!(stage, Stage::Failed(_)));
-		assert_eq!(end, Stage::Failed(AddTrouble::Unfit(unfit)));
+		trial.add(Fork::In("ada".into()));
+		assert_eq!(
+			trial.ends("the end"),
+			Stage::Failed(AddTrouble::Unfit(unfit))
+		);
 		assert_eq!(trial.posted(), 0);
 	}
 }

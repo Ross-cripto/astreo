@@ -1,11 +1,11 @@
-//! Adding a project of others: its steps with their times, and the yes of the person for the only one
-//! that others can see.
+//! Adding a project of others: its steps with their times, and the only one that others can see, which
+//! is not done without the yes of the person.
 
 use std::{
 	collections::HashMap,
 	hash::{BuildHasher, RandomState},
 	path::PathBuf,
-	sync::Arc,
+	sync::{Arc, mpsc::Sender},
 	time::{Duration, Instant, SystemTime},
 };
 
@@ -26,38 +26,59 @@ pub struct OfferId(pub(crate) u64);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum OthersCommand {
-	/// Bring a project to this computer. With `copy`, and if the account of the person has none, it
-	/// first asks whether to make one there.
-	Add { project: Slug, copy: bool },
-	/// What the person says to [`Stage::Asks`]. Only they can: what a model takes for a yes is not one,
-	/// see [`is_yes`](super::is_yes).
-	Answer { offer: OfferId, yes: bool },
+	/// Bring a project to this computer.
+	Add { project: Slug, fork: Fork },
+}
+
+/// The copy of a project in the account of the person, which is where what they send goes out from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fork {
+	/// Nothing is going to be sent.
+	Not,
+	/// The one that they have. None is made.
+	Known,
+	/// The one that they have or, without one, a new one in this account, where everybody sees it. Only
+	/// the person says yes to it: what a model takes for a yes is not one, see
+	/// [`is_yes`](super::is_yes).
+	In(String),
 }
 
 /// A project of others on its way here.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Adding {
 	pub project: Slug,
-	/// The account where its copy is or would be.
-	pub account: Option<String>,
+	pub fork: Fork,
 	pub stage: Stage,
 	pub took: Vec<Took>,
 }
 
+impl Adding {
+	pub(crate) fn new(project: Slug, fork: Fork) -> Self {
+		Self {
+			project,
+			fork,
+			stage: Stage::Looking,
+			took: Vec::new(),
+		}
+	}
+
+	pub fn is_under_way(&self) -> bool {
+		matches!(self.stage, Stage::Looking | Stage::Doing(_))
+	}
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Stage {
 	Looking,
-	/// Whether to make a copy of the project in `account`, where everybody sees it. Nothing else is
-	/// done until the person says.
-	Asks(OfferId),
 	Doing(AddStep),
 	Added(ProjectId),
-	/// The person said no.
-	Left,
 	Failed(AddTrouble),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AddStep {
 	/// The copy in the account of the person.
 	Copy,
@@ -77,10 +98,15 @@ pub struct Took {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AddTrouble {
 	Forge(forge::Error),
 	Git(GitError),
 	Unfit(Unfit),
+	/// The person has no copy of it, and did not say yes to one in the account that is signed in now.
+	NoCopy,
+	/// Astreo was closed before it ended.
+	Cut,
 }
 
 /// What is kept of a project of others.
@@ -97,6 +123,8 @@ pub struct Theirs {
 pub(crate) struct Others {
 	of: HashMap<ProjectId, Theirs>,
 	adding: Vec<Adding>,
+	/// Who waits for one to end.
+	waiting: Vec<(Slug, Sender<Adding>)>,
 	offers: u64,
 }
 
@@ -128,8 +156,7 @@ enum Copy {
 impl State {
 	pub(crate) fn others_command(&mut self, command: OthersCommand) {
 		match command {
-			OthersCommand::Add { project, copy } => self.add_theirs(project, copy),
-			OthersCommand::Answer { offer, yes } => self.answer_add(offer, yes),
+			OthersCommand::Add { project, fork } => self.add_theirs(project, fork),
 		}
 	}
 
@@ -184,7 +211,7 @@ impl State {
 		self.others.of.remove(&project);
 	}
 
-	fn known_theirs(&self, slug: &Slug) -> Option<(ProjectId, &Theirs)> {
+	pub(crate) fn known_theirs(&self, slug: &Slug) -> Option<(ProjectId, &Theirs)> {
 		let mut known = self.others.of.iter();
 		let (id, theirs) = known.find(|(_, theirs)| theirs.project.is(slug))?;
 		self.data.world.project(*id).map(|_| (*id, theirs))
@@ -202,79 +229,66 @@ impl State {
 		}
 	}
 
+	pub(crate) fn is_bringing(&mut self, slug: &Slug) -> bool {
+		self.adding(slug)
+			.is_some_and(|adding| adding.is_under_way())
+	}
+
 	fn change_adding(&mut self, slug: &Slug, change: impl FnOnce(&mut Adding)) {
-		if let Some(adding) = self.adding(slug) {
-			change(adding);
-			let adding = Arc::new(adding.clone());
-			self.tell(Update::Adding(adding));
+		let Some(adding) = self.adding(slug) else {
+			return;
+		};
+		change(adding);
+		let adding = adding.clone();
+		self.show_adding(&adding);
+		if !adding.is_under_way() {
+			let waiting = &mut self.others.waiting;
+			for (_, waits) in waiting.extract_if(.., |(wanted, _)| wanted.is(slug)) {
+				waits.send(adding.clone()).ok();
+			}
+		}
+		self.tell(Update::Adding(Arc::new(adding)));
+	}
+
+	/// Tells how a project that is being added ends, once it does.
+	pub(crate) fn when_added(&mut self, slug: &Slug, tell: Sender<Adding>) {
+		match self.adding(slug) {
+			Some(adding) if !adding.is_under_way() => _ = tell.send(adding.clone()),
+			Some(_) => self.others.waiting.push((slug.clone(), tell)),
+			None => {}
 		}
 	}
 
-	fn add_theirs(&mut self, project: Slug, copy: bool) {
-		let busy = |adding: &&mut Adding| matches!(adding.stage, Stage::Looking | Stage::Doing(_));
-		if self.adding(&project).filter(busy).is_some() {
+	/// Brings a project. If it is on its way, it goes on as it was asked for.
+	pub(crate) fn add_theirs(&mut self, project: Slug, fork: Fork) {
+		if self.is_bringing(&project) {
 			return;
 		}
 		self.others
 			.adding
 			.retain(|adding| !adding.project.is(&project));
-		self.others.adding.push(Adding {
-			project: project.clone(),
-			account: None,
-			stage: Stage::Looking,
-			took: Vec::new(),
-		});
+		let adding = Adding::new(project.clone(), fork.clone());
+		self.others.adding.push(adding);
 		if let Some((id, theirs)) = self.known_theirs(&project)
-			&& (!copy || theirs.copy.is_some())
+			&& (fork == Fork::Not || theirs.copy.is_some())
 		{
-			self.change_adding(&project, |adding| adding.stage = Stage::Added(id));
-			return self.tell(Update::Added(id));
+			return self.change_adding(&project, |adding| adding.stage = Stage::Added(id));
 		}
 		self.change_adding(&project, |_| {});
 		let (github, slug) = (self.pulls.github.clone(), project.clone());
+		let sends = fork != Fork::Not;
 		self.work(
 			"look at a project",
-			move || look(&github, &slug, copy),
-			move |state, looked| state.looked_at_theirs(&project, copy, looked),
+			move || look(&github, &slug, sends),
+			move |state, looked| {
+				match looked.and_then(|found| copy(fork, found)) {
+					Ok(copy) => state.bring_theirs(&project, copy),
+					Err(trouble) => state.change_adding(&project, |adding| {
+						adding.stage = Stage::Failed(trouble);
+					}),
+				};
+			},
 		);
-	}
-
-	fn looked_at_theirs(
-		&mut self,
-		slug: &Slug,
-		copy: bool,
-		looked: Result<Option<(String, Option<Slug>)>, AddTrouble>,
-	) {
-		match looked {
-			Err(trouble) => self.change_adding(slug, |it| it.stage = Stage::Failed(trouble)),
-			Ok(Some((account, None))) if copy => {
-				let offer = self.others.next_offer();
-				self.change_adding(slug, |adding| {
-					adding.account = Some(account);
-					adding.stage = Stage::Asks(offer);
-				});
-			}
-			Ok(found) => {
-				let (account, known) = found.unzip();
-				self.change_adding(slug, |adding| adding.account = account);
-				self.bring_theirs(slug, known.flatten().map_or(Copy::Not, Copy::Known));
-			}
-		}
-	}
-
-	fn answer_add(&mut self, offer: OfferId, yes: bool) {
-		let mut adding = self.others.adding.iter();
-		let Some(slug) = adding
-			.find(|adding| adding.stage == Stage::Asks(offer))
-			.map(|adding| adding.project.clone())
-		else {
-			return;
-		};
-		if yes {
-			self.bring_theirs(&slug, Copy::Make);
-		} else {
-			self.change_adding(&slug, |adding| adding.stage = Stage::Left);
-		}
 	}
 
 	fn bring_theirs(&mut self, slug: &Slug, copy: Copy) {
@@ -316,20 +330,39 @@ impl State {
 	}
 }
 
-/// Who would send things to a project and the copy that they already have of it, if one is wanted.
-fn look(
-	github: &GitHub,
-	slug: &Slug,
-	copy: bool,
-) -> Result<Option<(String, Option<Slug>)>, AddTrouble> {
+/// Who would send things to a project, and the copy that they already have of it.
+type Account = (String, Option<Slug>);
+
+/// What the copy has to be for what is wanted of a project, as its things are now.
+pub(crate) fn needs(github: &GitHub, slug: &Slug, sends: bool) -> Result<Fork, AddTrouble> {
+	Ok(match look(github, slug, sends)? {
+		None => Fork::Not,
+		Some((_, Some(_))) => Fork::Known,
+		Some((account, None)) => Fork::In(account),
+	})
+}
+
+/// The copy that there is or, only if the person said yes to one in that account, a new one.
+fn copy(wanted: Fork, found: Option<Account>) -> Result<Copy, AddTrouble> {
+	match (wanted, found) {
+		(Fork::Not, _) | (_, None) => Ok(Copy::Not),
+		(_, Some((_, Some(copy)))) => Ok(Copy::Known(copy)),
+		(Fork::In(account), Some((now, None))) if account.eq_ignore_ascii_case(&now) => {
+			Ok(Copy::Make)
+		}
+		_ => Err(AddTrouble::NoCopy),
+	}
+}
+
+fn look(github: &GitHub, slug: &Slug, sends: bool) -> Result<Option<Account>, AddTrouble> {
 	let listing = github.listing(slug).map_err(AddTrouble::Forge)?;
 	match unfit(&listing, SystemTime::now()) {
 		None | Some(Unfit::Quiet) => {}
 		// It can still be read.
-		Some(Unfit::Archived | Unfit::Closed) if !copy => {}
+		Some(Unfit::Archived | Unfit::Closed) if !sends => {}
 		Some(unfit) => return Err(AddTrouble::Unfit(unfit)),
 	}
-	if !copy {
+	if !sends {
 		return Ok(None);
 	}
 	let login = github.person().map_err(AddTrouble::Forge)?.login;

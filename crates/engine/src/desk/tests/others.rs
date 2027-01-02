@@ -454,6 +454,9 @@ fn no_other_place_starts_programs() {
 		("web/serve.rs", 1),
 		// The agent in its wall, and what judges it.
 		("desk/mod.rs", 3),
+		// The same of a bot, and what it runs of a project, in a box apart that has no account.
+		("minds/place.rs", 1),
+		("minds/run.rs", 1),
 		// Git and `gh` from outside, that run nothing of the project: see `git::run`.
 		("forge/github.rs", 1),
 		("forge/push.rs", 2),

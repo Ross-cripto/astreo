@@ -10,7 +10,7 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{Inside, Memory, Said, Talk};
+use super::{Inside, Memory, Said, Talk, bring::cut_short};
 use crate::{BotId, StoreError, Update, engine::State};
 
 /// What there is of the bots besides their rows in the sidebar.
@@ -121,7 +121,9 @@ impl State {
 			Ok(said) => {
 				let talk = Arc::new(Talk { said });
 				self.bots.saved.talks.insert(bot, talk.clone());
-				self.data.bots.talks.insert(bot, talk);
+				let mut talk = Talk::clone(&talk);
+				cut_short(&mut talk.said);
+				self.data.bots.talks.insert(bot, Arc::new(talk));
 				true
 			}
 			Err(error) => {
