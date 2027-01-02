@@ -20,7 +20,7 @@ use super::{
 	call::Call,
 	duty::Doer,
 	guard::{Looks, Scene},
-	in_words,
+	hear::in_words,
 	nest::{Nest, VISITS, Without, note_changes},
 	round::{self, Left, Open, Round},
 	trial::Trial,
