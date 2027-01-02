@@ -318,7 +318,7 @@ impl AppState {
 		.detach();
 		far::files_in(None, cx);
 		// Nothing that runs in a task is left behind.
-		cx.on_app_quit(|state, _| state.engine.close()).detach();
+		cx.on_app_quit(|state, _| state.close()).detach();
 		Self {
 			engine,
 			closing: false,
@@ -625,8 +625,13 @@ impl AppState {
 	}
 
 	/// Ends the engine, and waits until all is saved.
-	pub fn close(&self) -> impl Future<Output = ()> + use<> {
+	pub fn close(&mut self) -> impl Future<Output = ()> + use<> {
+		self.closing = true;
 		self.engine.close()
+	}
+
+	pub(crate) fn is_closing(&self) -> bool {
+		self.closing
 	}
 
 	/// Only an agent at work says which models it has. The next task can choose among them.

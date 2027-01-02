@@ -1,5 +1,6 @@
 use std::{
 	collections::HashMap,
+	panic::{AssertUnwindSafe, catch_unwind},
 	path::{Path, PathBuf},
 	sync::Arc,
 	thread,
@@ -403,8 +404,19 @@ impl Engine {
 
 	/// Asks for something. What comes of it arrives as an [`Update`].
 	pub fn send(&self, command: Command) {
-		// The thread only ends after every sender is gone, so there is someone to hear it.
+		// If nobody hears it, the channel of the updates closes too, which is what the window hears.
 		self.inbox.try_send(Message::Command(command)).ok();
+	}
+
+	/// Whether it does nothing any more, because it was closed or because it failed.
+	pub fn has_ended(&self) -> bool {
+		self.inbox.is_closed()
+	}
+
+	/// Tells everybody of something around the engine that did not work.
+	pub fn tell_failure(&self, failure: Failure) {
+		let tell = Message::Apply(Box::new(|state| state.tell(Update::Failed(failure))));
+		self.inbox.try_send(tell).ok();
 	}
 
 	/// Goes on from `data`, as if it had started with it.
@@ -535,6 +547,27 @@ struct Closed {
 
 impl State {
 	fn run(mut self, messages: &Receiver<Message>) {
+		// If something fails inside, what runs in the tasks ends all the same. What was half done is
+		// not saved.
+		let listened = catch_unwind(AssertUnwindSafe(|| self.listen(messages)));
+		// It is let go at the end, after the database.
+		let _closing = listened.ok().flatten();
+		// What is said from now on is for nobody.
+		messages.close();
+		self.leave_links();
+		self.leave_windows();
+		self.leave_webs();
+		self.leave_places();
+		if let Some(mind) = self.bots.take_mind() {
+			// Nobody may be left waiting for an answer that is not going to come.
+			while messages.try_recv().is_ok() {}
+			mind.close();
+		}
+		drop(self);
+	}
+
+	/// Does what it is asked until it is closed, and gives who waits for that.
+	fn listen(&mut self, messages: &Receiver<Message>) -> Option<Sender<()>> {
 		// It could come back only until Astreo closed.
 		let removed = self.data.world.removed.take();
 		if self.store.is_some() {
@@ -573,8 +606,6 @@ impl State {
 		}
 		self.start_bots();
 		self.load_devices();
-		// It is let go at the end, after the database.
-		let mut _closing = None;
 		while let Ok(message) = messages.recv_blocking() {
 			match message {
 				Message::Command(command) => {
@@ -587,19 +618,16 @@ impl State {
 						self.handle(command);
 					}
 				}
-				Message::Apply(change) => change(&mut self),
+				Message::Apply(change) => change(self),
 				Message::ApplyFor(viewer, change) => {
 					self.work_for(Some(viewer));
-					change(&mut self);
+					change(self);
 				}
 				Message::Enter(viewer, device, updates) => self.enter(viewer, device, updates),
 				Message::Leave(viewer) => self.leave(viewer),
 				// They are in this computer, and the window reads them by itself.
 				Message::Picture(..) | Message::Folders(..) => {}
-				Message::Close(closing) => {
-					_closing = Some(closing);
-					break;
-				}
+				Message::Close(closing) => return Some(closing),
 			}
 			self.work_for(None);
 			self.save();
@@ -609,18 +637,7 @@ impl State {
 			self.tell_board();
 			self.tell_notices();
 		}
-		// What is said from now on is for nobody.
-		messages.close();
-		self.leave_links();
-		self.leave_windows();
-		self.leave_webs();
-		self.leave_places();
-		if let Some(mind) = self.bots.take_mind() {
-			// Nobody may be left waiting for an answer that is not going to come.
-			while messages.try_recv().is_ok() {}
-			mind.close();
-		}
-		drop(self);
+		None
 	}
 
 	/// For what goes on for everybody, whoever asked for it first.

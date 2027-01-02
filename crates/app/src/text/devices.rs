@@ -134,6 +134,7 @@ pub struct Terminal {
 	pub has_window: &'static str,
 	pub not_opened: &'static str,
 	pub ended: &'static str,
+	pub failed: &'static str,
 	pub silent: &'static str,
 	pub not_set_up: &'static str,
 }
@@ -157,6 +158,7 @@ pub fn terminal(language: Language) -> &'static Terminal {
 			has_window: "Astreo is open in this computer, with its window. Devices are added in its settings.",
 			not_opened: "Your data can’t be opened",
 			ended: "Astreo was closed",
+			failed: "Astreo has stopped: something failed inside",
 			silent: "Astreo doesn’t answer. See why with: systemctl --user status astreo",
 			not_set_up: "It could not be set to keep running",
 		},
@@ -177,6 +179,7 @@ pub fn terminal(language: Language) -> &'static Terminal {
 			has_window: "Astreo está abierto en este ordenador, con su ventana. Los dispositivos se añaden en sus ajustes.",
 			not_opened: "No se pueden abrir tus datos",
 			ended: "Astreo se ha cerrado",
+			failed: "Astreo se ha parado: algo ha fallado por dentro",
 			silent: "Astreo no responde. Mira por qué con: systemctl --user status astreo",
 			not_set_up: "No se ha podido dejar en marcha",
 		},

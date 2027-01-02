@@ -1300,6 +1300,20 @@ fn removing_the_project_ends_its_agents() {
 }
 
 #[test]
+fn if_the_engine_fails_its_agents_end_and_the_window_hears_it() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("uno");
+	trial.until_state(&REVIEW);
+	let agent = trial.data().join("bin/agent");
+	let engine = trial.engine.as_ref().unwrap();
+	change(engine, |_| panic!("on purpose, for a test"));
+	while trial.updates.recv_blocking().is_ok() {}
+	assert!(engine.has_ended());
+	let found = Program::new("pgrep").arg("-f").arg(&agent).output();
+	assert!(found.unwrap().stdout.is_empty());
+}
+
+#[test]
 fn an_answer_to_a_question_of_another_day_reaches_the_agent() {
 	let mut trial = Trial::new(raise_nothing);
 	let task = trial.task();
