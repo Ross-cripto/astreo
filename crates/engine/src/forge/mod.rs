@@ -6,6 +6,7 @@
 //!
 //! The types say nothing of GitHub, so another forge can give the same ones.
 
+mod explore;
 mod follow;
 mod github;
 mod push;
@@ -18,8 +19,10 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
+pub use explore::{Ended, Event, Issue, Listing, Person};
 pub use follow::{follow, next_wait};
 pub use github::GitHub;
+pub(crate) use remote::slug;
 
 /// Why something could not be done with the forge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +59,7 @@ pub enum Error {
 }
 
 /// A repository of the forge.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Slug {
 	pub owner: String,
 	pub name: String,

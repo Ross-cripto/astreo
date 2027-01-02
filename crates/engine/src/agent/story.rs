@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
 	CodeLine, CodeText, Context, Conversation, Entry, LineId, Outcome, PlanStep, Question,
-	QuestionId, Step, Work, Written,
+	QuestionId, Step, Work, Written, others::words, tools,
 };
 
 /// Turns what the agent tells into the conversation.
@@ -621,7 +621,8 @@ impl Story {
 		let (true, Some(line), Some(end)) = (call.runs(), &call.command, call.end) else {
 			return;
 		};
-		if call.behind || end == End::Refused {
+		// The tool that runs things apart knows better how they ended, and tells it.
+		if call.behind || end == End::Refused || call.name == tools::RUN {
 			return;
 		}
 		let ended = SystemTime::now();
@@ -931,6 +932,10 @@ impl Call {
 		self.exit = meta(&["terminal_exit", "exit_code"])
 			.and_then(Value::as_i64)
 			.or(self.exit);
+		if self.name == tools::RUN {
+			self.kind = ToolKind::Execute;
+			self.output = words::unframed(&self.said).to_owned();
+		}
 		self.compacts |= self.name == "compact"
 			|| self.kind == ToolKind::Think && self.title == "Compact conversation"
 			|| meta(&["contextCompaction"]).is_some();

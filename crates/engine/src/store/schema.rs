@@ -202,6 +202,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		project INTEGER PRIMARY KEY,
 		content TEXT NOT NULL
 	);",
+	// What is known of the projects of others: which one it is there and where what is sent goes.
+	"CREATE TABLE others (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		record TEXT NOT NULL
+	);",
 	// The devices that can come in, by their key. What each proves to have before it is answered is a
 	// secret of it and of this computer.
 	"CREATE TABLE devices (

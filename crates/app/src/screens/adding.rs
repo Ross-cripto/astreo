@@ -2,7 +2,10 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use astreo_engine::{Bot, Origin, ProjectId};
+use astreo_engine::{
+	Bot, Origin, ProjectId,
+	others::{AddStep, Took},
+};
 use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, Markdown, TextExt, agent_mark, card, composer,
 	icon, icon_button, pane, pill, tile,
@@ -51,6 +54,25 @@ pub struct Did {
 	pub what: String,
 	pub seconds: u64,
 	pub command: Option<String>,
+	/// It made the copy of the project in the person's account.
+	pub copied: bool,
+}
+
+impl Did {
+	/// A step of adding a project of others.
+	pub fn of(took: &Took, cx: &App) -> Self {
+		let what = match took.step {
+			AddStep::Copy => text::did_copy(cx),
+			AddStep::Bring => text::did_bring(cx),
+			AddStep::Read => text::did_read(cx),
+		};
+		Self {
+			what: what.into(),
+			seconds: took.time.as_secs_f32().round() as u64,
+			command: took.command.clone(),
+			copied: took.step == AddStep::Copy,
+		}
+	}
 }
 
 /// The column of what is said leaves this at its left for the faces.
@@ -241,43 +263,47 @@ impl AddingScreen {
 				}
 				cx.notify();
 			}));
+		let row = || div().flex().items_center().gap(px(9.)).min_h(px(26.));
 		let rows = steps.iter().map(|step| {
-			div()
+			row()
+				.text_color(theme.text_2)
+				.child(icon(IconName::Check).size(13.).color(theme.ok_ink))
+				.child(div().flex_1().min_w_0().child(step.what.clone()))
+				.child(passed(step.seconds))
+		});
+		let commands = steps.iter().filter_map(|step| step.command.as_ref());
+		let commands = commands.map(|command| {
+			row()
+				.text_color(theme.text_3)
+				.child(icon(IconName::Terminal).size(12.))
 				.child(
 					div()
-						.flex()
-						.items_center()
-						.gap(px(9.))
-						.min_h(px(26.))
-						.text_color(theme.text_2)
-						.child(icon(IconName::Check).size(13.).color(theme.ok_ink))
-						.child(div().min_w_0().child(step.what.clone()))
-						.child(passed(step.seconds)),
+						.min_w_0()
+						.truncate()
+						.mono()
+						.type_size(12.5, 18.)
+						.child(command.clone()),
 				)
-				.children(step.command.as_ref().map(|command| {
-					div()
-						.flex()
-						.items_center()
-						.gap(px(7.))
-						.pl(px(22.))
-						.text_color(theme.text_3)
-						.child(icon(IconName::Terminal).size(12.))
-						.child(
-							div()
-								.min_w_0()
-								.truncate()
-								.mono()
-								.type_size(12.5, 18.)
-								.child(command.clone()),
-						)
-				}))
 		});
 		div()
 			.mt(px(-6.))
 			.child(div().flex().child(head))
 			.when(unfolded, |fold| {
-				fold.child(div().pt(px(4.)).pb(px(2.)).pl(px(19.)).children(rows))
+				let rows = div().children(rows).children(commands);
+				fold.child(rows.pt(px(4.)).pb(px(2.)).pl(px(19.)))
 			})
+	}
+
+	fn has_copy(&self) -> bool {
+		let said = self.adding.said.iter();
+		let pieces = said.flat_map(|said| match said {
+			Said::Bot(pieces) => &**pieces,
+			_ => &[],
+		});
+		pieces.into_iter().any(|piece| match piece {
+			Piece::Steps(steps) => steps.iter().any(|step| step.copied),
+			_ => false,
+		})
 	}
 
 	fn project(&self, id: ProjectId, cx: &mut Context<Self>) -> Option<Div> {
@@ -307,7 +333,11 @@ impl AddingScreen {
 					mark(IconName::PullRequest, text::of_others(cx)),
 					mark(IconName::Box, text::boxed(cx)),
 				],
-				text::nothing_sent(cx),
+				if self.has_copy() {
+					text::nothing_sent(cx)
+				} else {
+					text::nothing_sent_yet(cx)
+				},
 			),
 		};
 		Some(

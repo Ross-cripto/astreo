@@ -7,14 +7,14 @@ use std::{
 };
 
 use super::{ComputerFailure, Copies};
-use crate::{GitError, Repository, Update, WorkCopy, engine::State};
+use crate::{GitError, Repository, Update, WorkCopy, desk::APART, engine::State};
 
 /// What is of the tasks in the list.
 struct Kept {
 	/// Each project, and the branches its tasks are in.
 	projects: Vec<(PathBuf, HashSet<String>)>,
 	/// The folders where the tasks have their homes, and which of them stay.
-	homes: PathBuf,
+	homes: Vec<PathBuf>,
 	tasks: HashSet<OsString>,
 }
 
@@ -80,7 +80,9 @@ impl State {
 					(project.path.clone(), branches.collect())
 				})
 				.collect(),
-			homes: copies.with_file_name("tasks"),
+			homes: ["tasks", APART]
+				.map(|name| copies.with_file_name(name))
+				.into(),
 			tasks: world
 				.tasks()
 				.map(|task| task.id.0.to_string().into())
@@ -107,8 +109,9 @@ impl Kept {
 
 	/// The home of each task, and whether it is in the list.
 	fn homes(&self) -> Vec<(PathBuf, bool)> {
-		let homes = fs::read_dir(&self.homes).into_iter().flatten().flatten();
+		let homes = self.homes.iter().flat_map(fs::read_dir).flatten();
 		homes
+			.flatten()
 			.map(|home| (home.path(), self.tasks.contains(&home.file_name())))
 			.collect()
 	}
@@ -212,7 +215,7 @@ mod tests {
 		}
 		let kept = Kept {
 			projects: vec![(project, HashSet::from([open.branch.clone()]))],
-			homes: homes.clone(),
+			homes: vec![homes.clone()],
 			tasks: HashSet::from(["1".into()]),
 		};
 
@@ -234,7 +237,7 @@ mod tests {
 		let place = tempfile::tempdir().unwrap();
 		let kept = Kept {
 			projects: vec![(place.path().into(), HashSet::new())],
-			homes: place.path().join("tasks"),
+			homes: vec![place.path().join("tasks")],
 			tasks: HashSet::new(),
 		};
 		assert_eq!(measure(&place.path().join("copies"), &kept), None);

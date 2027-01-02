@@ -209,13 +209,23 @@ impl Starter {
 		cx.notify();
 	}
 
+	/// The agents that are here and can work in the project.
+	fn agents(&self, cx: &App) -> Option<Vec<Available>> {
+		let state = self.state.read(cx);
+		let project = self.shown.and_then(|id| state.world.project(id));
+		let origin = project.map(|project| project.origin).unwrap_or_default();
+		let fits = |available: &&Available| origin.takes(available.agent);
+		let agents = state.available.as_ref()?.iter();
+		Some(agents.filter(fits).cloned().collect())
+	}
+
 	/// The agent and the model the task would start with, or `None` when there is no agent.
 	fn agent(&self, cx: &App) -> Option<(Agent, Option<astreo_engine::agent::Model>)> {
 		let state = self.state.read(cx);
 		let writes = &state.settings.roles.writes;
 		let wanted = self.agent.unwrap_or(writes.agent);
 		// Until the engine has looked, nobody knows that it is not there.
-		let Some(agents) = &state.available else {
+		let Some(agents) = self.agents(cx) else {
 			return Some((wanted, None));
 		};
 		let agent = agents
@@ -342,7 +352,7 @@ impl Starter {
 			Some(model) => model.name.clone(),
 			None => look::agent_name(agent).to_owned(),
 		};
-		let agents = self.state.read(cx).available.clone().unwrap_or_default();
+		let agents = self.agents(cx).unwrap_or_default();
 		let this = cx.weak_entity();
 		let items: Vec<MenuItem> = agents
 			.iter()

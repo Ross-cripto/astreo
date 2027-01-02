@@ -25,6 +25,7 @@ use crate::{
 	audit::{Looked, What, short},
 	engine::State,
 	limits::{Act, Attempt, Check, Guardrail, GuardrailId, Measure, Name},
+	others::words,
 	permissions::library,
 };
 
@@ -232,13 +233,14 @@ impl State {
 			return self.looked_at_all(task);
 		};
 		let stop = finish.stop.clone();
-		let (Check::Script(script), Some(Barrier::Up(wall))) = (
+		let (Check::Script(script), Some(Barrier::Up(walls))) = (
 			guardrail.check,
 			self.places.of.get(&task).map(|place| &place.wall),
 		) else {
 			return;
 		};
-		let wall = Arc::downgrade(wall);
+		// What it looks at are the programs of the project, which it can put to work.
+		let wall = Arc::downgrade(&walls.code);
 		let look = Look {
 			id: guardrail.id.clone(),
 			script,
@@ -293,6 +295,7 @@ impl State {
 			return;
 		};
 		let harness = self.harness(project).ok();
+		let of_others = self.is_of_others(task);
 		let copy = self.copy_at(task).map(|at| at.copy);
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
@@ -338,7 +341,13 @@ impl State {
 			writeln!(told, "- {library}").expect("a string takes it");
 		}
 		for looked in &broken {
-			writeln!(told, "{}", looked.for_agent()).expect("a string takes it");
+			let looked = looked.for_agent();
+			let looked = if of_others {
+				words::framed("Something that looks at your work does not hold.", &looked)
+			} else {
+				looked
+			};
+			writeln!(told, "{looked}").expect("a string takes it");
 		}
 		if !gives_up
 			&& !told.is_empty()

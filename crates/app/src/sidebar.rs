@@ -16,7 +16,7 @@ use astreo_ui::{
 use gpui::{
 	AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
 	ListAlignment, ListState, Pixels, Render, Role, SharedString, Stateful, Subscription, Window,
-	div, list, prelude::*, px,
+	canvas, div, list, prelude::*, px,
 };
 
 pub use self::notices::{silence, use_own};
@@ -70,6 +70,8 @@ pub struct Sidebar {
 	world: Arc<World>,
 	lines: Vec<Line>,
 	list: ListState,
+	/// How much of its height each label over the projects gives, so that nothing has to scroll.
+	given: Pixels,
 	/// The row the keyboard is on.
 	cursor: Option<usize>,
 	focus: FocusHandle,
@@ -124,6 +126,7 @@ impl Sidebar {
 			world: Arc::default(),
 			lines: Vec::new(),
 			list: ListState::new(0, ListAlignment::Top, px(200.)),
+			given: px(0.),
 			cursor: None,
 			focus,
 			menu: MenuHandle::new(cx),
@@ -444,11 +447,16 @@ impl Sidebar {
 				.into_any_element(),
 			Row::Bot(bot) => self.bot_row(bot, now, look, cx).into_any_element(),
 			Row::OtherBots => self.other_bots(look, cx).into_any_element(),
-			Row::ProjectsLabel => self.projects_label(cx).into_any_element(),
+			Row::ProjectsLabel => {
+				let label = self.projects_label(cx);
+				label.h(px(24.) - self.given).into_any_element()
+			}
 			Row::AddFirst => self.add_first(look, cx).into_any_element(),
 			Row::Project(project) => self.project_row(project, look, cx).into_any_element(),
 			Row::Task(task) => self.task_row(task, now, look, cx),
-			Row::OthersLabel => row_label(text::of_others(cx), cx).into_any_element(),
+			Row::OthersLabel => row_label(text::of_others(cx), cx)
+				.h(px(24.) - self.given)
+				.into_any_element(),
 			Row::Nothing => div()
 				.px(px(8.))
 				.py(px(6.))
@@ -467,6 +475,28 @@ impl Sidebar {
 			.children(mark)
 			.children(self.drop_line(ix, above, cx))
 			.into_any_element()
+	}
+
+	/// When all of it almost fits, the labels over the projects give what is missing.
+	fn give(&mut self, cx: &mut Context<Self>) {
+		let is_label =
+			|ix: &usize| matches!(self.lines[*ix].row, Row::ProjectsLabel | Row::OthersLabel);
+		let labels: Vec<_> = (0..self.lines.len()).filter(is_label).collect();
+		let count = labels.len() as f32;
+		let whole = self.list.content_height() + self.given * count;
+		let missing = whole - self.list.viewport_bounds().size.height;
+		let given = if missing > px(0.) && missing <= px(2.) * count {
+			missing / count
+		} else {
+			px(0.)
+		};
+		if (given - self.given).abs() > px(0.1) {
+			self.given = given;
+			for label in labels {
+				self.list.remeasure_items(label..label + 1);
+			}
+			cx.notify();
+		}
 	}
 
 	/// Whether it is one of a project of this person that has its tasks in sight.
@@ -874,6 +904,7 @@ impl Render for Sidebar {
 			self.list.clone(),
 			cx.processor(|this, ix, window, cx| this.row(ix, window, cx)),
 		);
+		let this = cx.weak_entity();
 		// A project that starts has nothing to choose among.
 		let filters = self.filter != Filter::All || self.world.tasks().next().is_some();
 		div()
@@ -900,7 +931,19 @@ impl Render for Sidebar {
 					.on_key_down(cx.listener(Self::on_key))
 					.on_drag_move::<Dragged>(cx.listener(Self::on_drag))
 					.on_drop::<Dragged>(cx.listener(Self::on_drop))
-					.child(rows.flex_1().min_h_0()),
+					.child(rows.flex_1().min_h_0())
+					.child(
+						canvas(
+							move |_, _, cx| {
+								let give = move |cx: &mut App| {
+									this.update(cx, |this, cx| this.give(cx)).ok();
+								};
+								cx.defer(give);
+							},
+							|_, _, _, _| {},
+						)
+						.absolute(),
+					),
 			)
 			.children(Self::failed_notice(&self.state, cx))
 			.children(self.undo_notice(cx))

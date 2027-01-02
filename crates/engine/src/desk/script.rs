@@ -19,7 +19,7 @@ use super::bring::private_folder;
 use crate::{
 	audit::{Run, TAIL},
 	limits::{GuardrailId, Script},
-	sandbox::{Enclosure, WallError},
+	sandbox::{Enclosure, Errand, WallError},
 };
 
 /// A whole set of tests fits in it.
@@ -43,7 +43,7 @@ impl Look {
 	pub fn run(&self, wall: &Weak<Enclosure>, stop: &AtomicBool) -> Option<Run> {
 		let started = SystemTime::now();
 		let (exit, said) = match self.start(wall)? {
-			Ok(child) => self.follow(child, stop)?,
+			Ok((child, errand)) => self.follow(child, errand, stop)?,
 			// It has to be told: what nobody could look at does not hold.
 			Err(error) => (None, error),
 		};
@@ -56,7 +56,7 @@ impl Look {
 		))
 	}
 
-	fn start(&self, wall: &Weak<Enclosure>) -> Option<Result<Child, String>> {
+	fn start(&self, wall: &Weak<Enclosure>) -> Option<Result<(Child, Errand), String>> {
 		let file = match self.write() {
 			Ok(file) => file,
 			Err(error) => return Some(Err(error.to_string())),
@@ -64,14 +64,15 @@ impl Look {
 		let program = self.script.program().unwrap_or("sh");
 		// Only for a moment: closing the task waits for who has its wall.
 		let wall = wall.upgrade()?;
-		let command = wall.command(program, [&file]);
+		let command = wall.errand(program, [&file]);
 		let command = command.map_err(|error| match error {
 			WallError::NoProgram(_) => format!("{program} is not installed"),
 			error => format!("the wall did not go up: {error:?}"),
 		});
-		Some(command.and_then(|command| {
+		Some(command.and_then(|(command, errand)| {
 			let child = self.ready(command).spawn();
-			child.map_err(|error| format!("{program}: {error}"))
+			let child = child.map_err(|error| format!("{program}: {error}"))?;
+			Ok((child, errand))
 		}))
 	}
 
@@ -95,7 +96,12 @@ impl Look {
 		Ok(file)
 	}
 
-	fn follow(&self, mut child: Child, stop: &AtomicBool) -> Option<(Option<i32>, String)> {
+	fn follow(
+		&self,
+		mut child: Child,
+		errand: Errand,
+		stop: &AtomicBool,
+	) -> Option<(Option<i32>, String)> {
 		let said = Arc::new(Mutex::new(Vec::new()));
 		let pipes: [Option<Box<dyn Read + Send>>; 2] = [
 			child.stdout.take().map(|pipe| Box::new(pipe) as _),
@@ -125,6 +131,7 @@ impl Look {
 		};
 		// Also when it ended by itself: nothing of it goes on.
 		_ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+		drop(errand);
 		_ = child.wait();
 		let end = Instant::now() + PIPES;
 		while !readers.iter().all(thread::JoinHandle::is_finished) && Instant::now() < end {

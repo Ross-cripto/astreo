@@ -222,6 +222,7 @@ fn key(update: &Update) -> Option<Key> {
 		| Update::Failed(_)
 		| Update::Added(_)
 		| Update::Started(_)
+		| Update::Adding(_)
 		| Update::Drafts(_) => return None,
 	};
 	Some(Key::News(mem::discriminant(update), of, which))

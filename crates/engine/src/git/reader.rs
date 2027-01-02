@@ -509,16 +509,7 @@ fn run(root: &Path, jobs: Vec<Job>) -> Vec<(Job, Done)> {
 
 fn work(root: &Path, job: &mut Job) -> Done {
 	let source = &job.source;
-	let mut change = FileChange {
-		path: job.name.to_string_lossy().into_owned(),
-		added: 0,
-		removed: 0,
-		read: false,
-		rows: Vec::new(),
-		fate: Fate::Added,
-		unshown: None,
-		version: 0,
-	};
+	let mut change = nothing_of(&job.name);
 	if source.only_name {
 		change.unshown = Some(Unshown::TooMany);
 		return Done {
@@ -527,6 +518,45 @@ fn work(root: &Path, job: &mut Job) -> Done {
 		};
 	}
 	let now = source.now.and_then(|_| read(root, &job.name));
+	describe(job, change, now)
+}
+
+/// What changed between two versions of a file that are objects of git. It is not read from a folder,
+/// where it could be another thing a moment later.
+pub(super) fn between(name: Name, old: Option<Content>, now: Option<Content>) -> FileChange {
+	let mut job = Job {
+		source: Source {
+			old: old.as_ref().map(|_| String::new()),
+			from: None,
+			now: None,
+			open: Vec::new(),
+			only_name: false,
+		},
+		before: None,
+		kept: None,
+		old,
+		name,
+	};
+	let change = nothing_of(&job.name);
+	let told = describe(&mut job, change.clone(), now).change;
+	told.unwrap_or(change)
+}
+
+fn nothing_of(name: &OsStr) -> FileChange {
+	FileChange {
+		path: name.to_string_lossy().into_owned(),
+		added: 0,
+		removed: 0,
+		read: false,
+		rows: Vec::new(),
+		fate: Fate::Added,
+		unshown: None,
+		version: 0,
+	}
+}
+
+fn describe(job: &mut Job, mut change: FileChange, now: Option<Content>) -> Done {
+	let source = &job.source;
 	change.fate = match (&source.from, &source.old, &now) {
 		(_, None, None) => return Done::default(),
 		(Some(from), _, Some(_)) => Fate::Renamed {

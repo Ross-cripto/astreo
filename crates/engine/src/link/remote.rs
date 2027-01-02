@@ -457,6 +457,7 @@ fn road(command: &Command) -> Road {
 		| Command::Web(..)
 		| Command::StopSigningIn(_)
 		| Command::Pull(_)
+		| Command::Others(_)
 		| Command::KeepGuardrail { .. }
 		| Command::RemoveGuardrail(_)
 		| Command::AnswerSofter { .. }

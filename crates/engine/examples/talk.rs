@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 		instructions: None,
 		tools: None,
 		bare: false,
+		strange: false,
 		judge: env::var("TALK_STOP").ok().map(|word| {
 			Judge::new(move |action, _| {
 				println!("{:.1?} judged {action:?}", began.elapsed());

@@ -1,6 +1,7 @@
 //! A task from the first message to another day, behind a real wall and with an agent that is not one.
 
 mod caps;
+mod others;
 
 use std::{
 	collections::HashMap,
@@ -19,6 +20,7 @@ use tempfile::TempDir;
 
 use super::{
 	Desk, Halt, Tools,
+	apart::{self, Walls},
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
@@ -112,7 +114,7 @@ while IFS= read -r line; do
 done
 "#;
 
-fn raise_fake(job: &Job) -> Result<Enclosure, Halt> {
+fn raise_fake(job: &Job) -> Result<Walls, Halt> {
 	let data = job.folders.data();
 	let account = data.join("account");
 	let mut wall = wall(job, &account)?;
@@ -122,7 +124,12 @@ fn raise_fake(job: &Job) -> Result<Enclosure, Halt> {
 		("PRIVATE".into(), job.folders.private.clone().into()),
 		("OUTSIDE".into(), data.join(OUTSIDE).into()),
 	]);
-	Enclosure::raise(wall).map_err(Halt::Wall)
+	let agent = Enclosure::raise(wall).map_err(Halt::Wall)?;
+	Ok(if job.others {
+		Walls::two(agent, apart::raise(job)?)
+	} else {
+		Walls::one(agent)
+	})
 }
 
 /// Forty lines that start with this one.
@@ -131,7 +138,7 @@ fn readme(first: &str) -> String {
 	format!("{first}\n{}", rest.collect::<String>())
 }
 
-fn raise_nothing(_: &Job) -> Result<Enclosure, Halt> {
+fn raise_nothing(_: &Job) -> Result<Walls, Halt> {
 	Err(Halt::Wall(WallError::Leaks))
 }
 
@@ -176,7 +183,7 @@ struct Trial {
 }
 
 impl Trial {
-	fn new(raise: fn(&Job) -> Result<Enclosure, Halt>) -> Self {
+	fn new(raise: fn(&Job) -> Result<Walls, Halt>) -> Self {
 		let folder = tempfile::tempdir().unwrap();
 		write_agent(&folder.path().join("data"));
 		let project = folder.path().join("recetario");
@@ -304,7 +311,7 @@ impl Trial {
 	}
 
 	/// Closes Astreo and opens it again.
-	fn another_day(&mut self, raise: fn(&Job) -> Result<Enclosure, Halt>) {
+	fn another_day(&mut self, raise: fn(&Job) -> Result<Walls, Halt>) {
 		wait_for(self.engine.take().unwrap().close());
 		let (engine, updates) = open(self.folder.path(), raise);
 		self.engine = Some(engine);
@@ -354,14 +361,14 @@ pub(crate) fn use_fake_agent(engine: &Engine, data: PathBuf) {
 	use_tools(engine, data, raise_fake);
 }
 
-fn open(folder: &Path, raise: fn(&Job) -> Result<Enclosure, Halt>) -> (Engine, Receiver<Update>) {
+fn open(folder: &Path, raise: fn(&Job) -> Result<Walls, Halt>) -> (Engine, Receiver<Update>) {
 	let data = folder.join("data");
 	let (engine, updates) = Engine::open(&data.join("astreo.db")).unwrap();
 	use_tools(&engine, data, raise);
 	(engine, updates)
 }
 
-fn use_tools(engine: &Engine, data: PathBuf, raise: fn(&Job) -> Result<Enclosure, Halt>) {
+fn use_tools(engine: &Engine, data: PathBuf, raise: fn(&Job) -> Result<Walls, Halt>) {
 	change(engine, move |state| {
 		state.places.tools = Some(Tools {
 			data,
@@ -401,10 +408,11 @@ fn a_task_asks_for_a_key_and_has_it_without_starting_over() {
 	fn inside(trial: &Trial, script: &'static str) -> String {
 		let (task, (tell, said)) = (trial.task(), std::sync::mpsc::channel());
 		change(trial.engine.as_ref().unwrap(), move |state| {
-			let Some(super::Barrier::Up(wall)) = state.places.of.get(&task).map(|it| &it.wall)
+			let Some(super::Barrier::Up(walls)) = state.places.of.get(&task).map(|it| &it.wall)
 			else {
 				panic!("there is no wall");
 			};
+			let wall = &walls.agent;
 			let output = (wall.command("/bin/sh", ["-c", script]).unwrap())
 				.output()
 				.unwrap();

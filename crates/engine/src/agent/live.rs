@@ -197,6 +197,9 @@ pub struct Start {
 	/// Of the tools of its maker it only has the one to search in the web, and it is told nothing but
 	/// the instructions.
 	pub bare: bool,
+	/// It works on code of people that nobody knows: it has no shell, and what the project says to the
+	/// agents that open it does nothing by itself.
+	pub strange: bool,
 	pub duty: Duty,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,

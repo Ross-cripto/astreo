@@ -214,6 +214,7 @@ impl Change {
 pub(super) fn claude_meta(
 	boxed: bool,
 	judged: bool,
+	strange: bool,
 	path: Option<&str>,
 ) -> Option<Map<String, Value>> {
 	let mut settings = Map::new();
@@ -239,6 +240,13 @@ pub(super) fn claude_meta(
 		});
 		options["strictMcpConfig"] = true.into();
 		options["disallowedTools"] = json!(UNJUDGED);
+	}
+	if strange {
+		// By name, so that one that a later Claude brings is not there either.
+		options["tools"] = json!(WITH_STRANGERS);
+		options["disallowedTools"] = json!([UNJUDGED, SHELLS].concat());
+		// What the project brings for Claude is for it to read, and not what Claude does as it starts.
+		options["settingSources"] = json!(["user"]);
 	}
 	let meta = json!({ "claudeCode": { "options": options } });
 	meta.as_object().cloned()
@@ -331,6 +339,29 @@ const UNJUDGED: &[&str] = &[
 	"ScheduleWakeup",
 ];
 
+/// The ones of Claude that run something.
+const SHELLS: &[&str] = &["Bash", "BashOutput", "KillShell", "Monitor", "PowerShell"];
+
+/// All that Claude has by itself in a project of others. None of them runs anything.
+const WITH_STRANGERS: &[&str] = &[
+	"Agent",
+	"AskUserQuestion",
+	"Edit",
+	"EnterPlanMode",
+	"ExitPlanMode",
+	"Glob",
+	"Grep",
+	"NotebookEdit",
+	"Read",
+	"TaskCreate",
+	"TaskGet",
+	"TaskList",
+	"TaskUpdate",
+	"TodoWrite",
+	"WebSearch",
+	"Write",
+];
+
 /// Claude's tools that do something a [`Judge`](super::Judge) has to hear of first.
 pub(super) const JUDGED: &[&str] = &[
 	"Bash",
@@ -390,6 +421,25 @@ mod tests {
 		assert_eq!(settings.left(&Change::effort(Effort::Most)), high);
 		assert_eq!(settings.left(&Change::effort(Effort::Medium)), None);
 		assert_eq!(Settings::default().left(&Change::effort(Effort::Low)), None);
+	}
+
+	#[test]
+	fn with_strangers_it_has_no_shell_and_starts_with_nothing_of_theirs() {
+		let options = |strange| {
+			let meta = claude_meta(true, true, strange, None).unwrap();
+			meta["claudeCode"]["options"].clone()
+		};
+		let has = |list: &Value, tool: &str| list.as_array().unwrap().contains(&json!(tool));
+		let with_them = options(true);
+		for shell in SHELLS {
+			assert!(has(&with_them["disallowedTools"], shell), "{shell}");
+			assert!(!has(&with_them["tools"], shell), "{shell}");
+		}
+		assert!(has(&with_them["disallowedTools"], "EnterWorktree"));
+		assert_eq!(with_them["settingSources"], json!(["user"]));
+		let own = options(false);
+		assert!(!has(&own["disallowedTools"], "Bash"));
+		assert!(own["tools"].is_null() && own["settingSources"].is_null());
 	}
 
 	#[test]

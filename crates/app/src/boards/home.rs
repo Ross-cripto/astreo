@@ -2,7 +2,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use astreo_engine::{Bases, Data, Engine, Update, World, sample};
+use astreo_engine::{
+	Bases, Data, Engine, Update, World,
+	others::{AddStep, Took},
+	sample,
+};
 use astreo_ui::{ActiveTheme, ShownHint, TextExt};
 use gpui::{AnyView, App, AppContext, Context, Div, Entity, Render, Window, div, prelude::*, px};
 
@@ -31,7 +35,7 @@ pub fn boards() -> Vec<Board> {
 			state.update(cx, |state, cx| {
 				let world = sample::others_added(state.now);
 				state.apply(Update::World(Arc::new(world)), cx);
-				state.adding = Some(Arc::new(others()));
+				state.adding = Some(Arc::new(others(cx)));
 				state.open(Screen::AddProject, cx);
 			});
 		}),
@@ -96,11 +100,14 @@ fn text(words: &str) -> Piece {
 	Piece::Text(words.into())
 }
 
-fn others() -> Adding {
-	let did = |what: &str, seconds, command: Option<&str>| Did {
-		what: what.into(),
-		seconds,
-		command: command.map(Into::into),
+fn others(cx: &App) -> Adding {
+	let did = |step, seconds, command: Option<&str>| {
+		let took = Took {
+			step,
+			time: Duration::from_secs(seconds),
+			command: command.map(Into::into),
+		};
+		Did::of(&took, cx)
 	};
 	Adding {
 		about: "Lo que le pidas, en cualquier proyecto".into(),
@@ -127,13 +134,9 @@ fn others() -> Adding {
 			Said::Bot(vec![
 				text("Ya está en la barra."),
 				Piece::Steps(vec![
-					did(
-						"Hizo la copia en tu cuenta",
-						4,
-						Some("gh repo fork trazos/trazos"),
-					),
-					did("La bajó al PC, dentro de una caja", 12, None),
-					did("Leyó cómo piden ellos los cambios", 5, None),
+					did(AddStep::Copy, 4, Some("gh repo fork trazos/trazos")),
+					did(AddStep::Bring, 12, None),
+					did(AddStep::Read, 5, None),
 				]),
 				Piece::Project(sample::ADDED),
 				text("¿Qué falla? Te abro la tarea."),

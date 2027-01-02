@@ -2,7 +2,7 @@
 
 use std::{path::Path, process::Command, time::Duration};
 
-use super::{Error, GitHub, Repository, Slug, remote};
+use super::{Error, GitHub, Repository, Slug, github::HOST, remote};
 use crate::{
 	GitError,
 	git::run::Git,
@@ -123,6 +123,40 @@ impl GitHub {
 	}
 }
 
+impl GitHub {
+	/// Pushes one commit to a branch of the copy that the person has of a project of others, and
+	/// nothing else. It goes with the account of `gh`, which is the one that they were told, and to the
+	/// address that they were told, whatever git has for it.
+	pub(crate) fn push_commit(
+		&self,
+		folder: &Path,
+		repository: &Repository,
+		commit: &str,
+		branch: &str,
+	) -> Result<(), Error> {
+		check_branch(folder, repository, branch, &[])?;
+		if self.is_protected(&repository.head, branch)? {
+			return Err(Error::Protected {
+				branch: branch.to_owned(),
+			});
+		}
+		let url = format!("{}/{}", self.web, repository.head);
+		let settings = [
+			// The longest one wins, so what the person has for all of GitHub does not change it.
+			format!("url.{url}.insteadOf={url}"),
+			format!("url.{url}.pushInsteadOf={url}"),
+			"credential.helper=".into(),
+			format!("credential.https://{HOST}.helper="),
+			format!(
+				"credential.https://{HOST}.helper=!{} auth git-credential",
+				self.in_shell()?
+			),
+		];
+		let reference = format!("{commit}:refs/heads/{branch}");
+		push(folder, &settings, &[], &url, &reference, branch)
+	}
+}
+
 fn check_branch(
 	folder: &Path,
 	repository: &Repository,
@@ -162,21 +196,37 @@ fn push_ref(folder: &Path, remote: &str, branch: &str) -> Result<(), Error> {
 	// A mirror would force every ref there is.
 	let no_mirror = format!("remote.{remote}.mirror=false");
 	let reference = format!("refs/heads/{branch}:refs/heads/{branch}");
+	push(
+		folder,
+		&[no_mirror],
+		&["--set-upstream"],
+		remote,
+		&reference,
+		branch,
+	)
+}
+
+fn push(
+	folder: &Path,
+	settings: &[String],
+	more: &[&str],
+	to: &str,
+	reference: &str,
+	branch: &str,
+) -> Result<(), Error> {
+	let mut arguments: Vec<&str> = settings.iter().flat_map(|it| ["-c", it]).collect();
+	arguments.extend([
+		"push",
+		"--porcelain",
+		"--no-verify",
+		"--no-force",
+		"--no-follow-tags",
+		"--no-recurse-submodules",
+	]);
+	arguments.extend(more);
+	arguments.extend(["--end-of-options", to, reference]);
 	let command = Git::going_out(folder)
-		.command([
-			"-c",
-			&no_mirror,
-			"push",
-			"--porcelain",
-			"--no-verify",
-			"--no-force",
-			"--no-follow-tags",
-			"--no-recurse-submodules",
-			"--set-upstream",
-			"--end-of-options",
-			remote,
-			&reference,
-		])
+		.command(arguments)
 		.map_err(|error| match error {
 			GitError::NoGit => Error::NoGit,
 			GitError::NotARepository | GitError::Gone => Error::NoRemote,

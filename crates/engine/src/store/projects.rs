@@ -180,20 +180,35 @@ impl State {
 	}
 
 	fn put_project(&mut self, path: PathBuf, folder: Folder) -> ProjectId {
-		// The same folder may have been asked for twice before the first was looked at.
-		if let Some(known) = self.data.world.projects.iter().find(|p| p.path == path) {
-			return known.id;
-		}
 		let name = path.file_name().map_or_else(
 			|| path.to_string_lossy().into_owned(),
 			|name| name.to_string_lossy().into_owned(),
 		);
+		self.insert(path, folder, name, Origin::Own)
+	}
+
+	/// The same for one of others, which was brought to `path` and has the name they gave it.
+	pub(crate) fn insert_theirs(&mut self, path: PathBuf, name: String) -> ProjectId {
+		let folder = Folder {
+			missing: false,
+			git: true,
+		};
+		let id = self.insert(path, folder, name, Origin::Others);
+		self.tell(Update::Added(id));
+		id
+	}
+
+	fn insert(&mut self, path: PathBuf, folder: Folder, name: String, origin: Origin) -> ProjectId {
+		// The same folder may have been asked for twice before the first was looked at.
+		if let Some(known) = self.data.world.projects.iter().find(|p| p.path == path) {
+			return known.id;
+		}
 		let id = self.ids.next_project(&self.data.world);
 		let project = Project {
 			id,
 			name,
 			look: next_look(&self.data.world),
-			origin: Origin::Own,
+			origin,
 			path,
 			missing: folder.missing,
 			git: folder.git,
@@ -289,6 +304,7 @@ impl State {
 		self.forget_project(id);
 		self.forget_harness(id);
 		self.forget_keys(id);
+		self.forget_theirs(id);
 		self.tell_world();
 	}
 

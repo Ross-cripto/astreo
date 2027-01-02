@@ -17,7 +17,7 @@ use crate::project::cli::{RunError, run};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-const HOST: &str = "github.com";
+pub(super) const HOST: &str = "github.com";
 
 const FIND: &str = "query($owner:String!,$name:String!,$branch:String!){\
 repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:30,\
@@ -40,22 +40,26 @@ comments(last:50){nodes{author{login __typename} body createdAt url isMinimized}
 pub struct GitHub {
 	/// The program and what goes before its arguments. None when there is no `gh`.
 	pub(super) gh: Option<Vec<OsString>>,
+	/// Where its repositories are.
+	pub(super) web: String,
 }
 
 impl Default for GitHub {
 	fn default() -> Self {
 		Self {
 			gh: find_program("gh").map(|path| vec![path.into_os_string()]),
+			web: format!("https://{HOST}"),
 		}
 	}
 }
 
 #[cfg(test)]
 impl GitHub {
-	/// With a script in the place of `gh`.
+	/// With a script in the place of `gh`, and the repositories in its folder.
 	pub(crate) fn fake(script: &Path) -> Self {
 		Self {
 			gh: Some(vec!["sh".into(), script.into()]),
+			web: format!("file://{}", script.parent().unwrap().display()),
 		}
 	}
 }
@@ -85,6 +89,7 @@ impl GitHub {
 	pub(crate) fn running(program: &[&Path]) -> Self {
 		Self {
 			gh: Some(program.iter().map(|part| part.into()).collect()),
+			..Self::default()
 		}
 	}
 
@@ -232,13 +237,23 @@ impl GitHub {
 		}
 	}
 
-	fn get(&self, endpoint: &str) -> Result<Value, Error> {
+	pub(super) fn get(&self, endpoint: &str) -> Result<Value, Error> {
 		self.request(&["api", "--hostname", HOST, endpoint], None)
 			.map_err(|refusal| refusal.error)
 	}
 
 	/// Every call to `gh` goes through here.
-	fn request(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Value, Refusal> {
+	/// How a shell starts it.
+	pub(super) fn in_shell(&self) -> Result<String, Error> {
+		let gh = self.gh.as_deref().ok_or(Error::NotInstalled)?;
+		let quoted = |part: &OsString| {
+			let part = part.to_string_lossy().replace('\'', r"'\''");
+			format!("'{part}'")
+		};
+		Ok(gh.iter().map(quoted).collect::<Vec<_>>().join(" "))
+	}
+
+	pub(super) fn request(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Value, Refusal> {
 		let bare = |error| Refusal {
 			status: 0,
 			body: Value::Null,
@@ -284,11 +299,11 @@ impl GitHub {
 }
 
 /// What GitHub or `gh` answered when it did not do it.
-struct Refusal {
+pub(super) struct Refusal {
 	/// The HTTP status, or 0 if there was none.
-	status: u16,
-	body: Value,
-	error: Error,
+	pub status: u16,
+	pub body: Value,
+	pub error: Error,
 }
 
 /// `gh` ends what it says of a refused request with `(HTTP 404)`.
@@ -337,23 +352,23 @@ fn classify(code: Option<i32>, status: u16, said: &str, body: &Value) -> Error {
 	}
 }
 
-fn unexpected() -> Error {
+pub(super) fn unexpected() -> Error {
 	Error::Failed("an answer that was not expected".into())
 }
 
-fn text(value: &Value, key: &str) -> Result<String, Error> {
+pub(super) fn text(value: &Value, key: &str) -> Result<String, Error> {
 	value[key]
 		.as_str()
 		.map(str::to_owned)
 		.ok_or_else(unexpected)
 }
 
-fn full_name(repository: &Value) -> Result<Slug, Error> {
+pub(super) fn full_name(repository: &Value) -> Result<Slug, Error> {
 	remote::slug(&text(repository, "full_name")?).ok_or_else(unexpected)
 }
 
 /// For a branch's name inside an address of the API.
-fn encoded(text: &str) -> String {
+pub(super) fn encoded(text: &str) -> String {
 	text.bytes()
 		.map(|byte| {
 			if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
@@ -365,7 +380,7 @@ fn encoded(text: &str) -> String {
 		.collect()
 }
 
-fn time(value: &Value) -> Option<SystemTime> {
+pub(super) fn time(value: &Value) -> Option<SystemTime> {
 	let parsed = DateTime::parse_from_rfc3339(value.as_str()?).ok()?;
 	Some(parsed.into())
 }

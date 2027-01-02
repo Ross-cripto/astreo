@@ -80,6 +80,7 @@ impl Audience {
 			| Update::Web(..)
 			| Update::Writers(_)
 			| Update::Pull(..)
+			| Update::Adding(_)
 			| Update::Terminals(..)
 			| Update::Drafts(_)
 			| Update::Bases(..)
@@ -202,6 +203,7 @@ impl State {
 		self.tell_place();
 		self.tell_drafts();
 		self.tell_pulls();
+		self.tell_addings();
 		self.tell_keys();
 		self.tell_bots();
 		self.tell_places();

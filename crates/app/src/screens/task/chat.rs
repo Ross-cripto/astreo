@@ -9,8 +9,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Called, Command, Conversation, Entry, Preview, Question, Said, Sent, Step, Task, TaskId,
-	TaskState, Work, Written, plan::PlanState, reach::Beside,
+	Called, Command, Conversation, Entry, Origin, Preview, Question, Said, Sent, Step, Task,
+	TaskId, TaskState, Work, Written, plan::PlanState, reach::Beside,
 };
 use astreo_ui::{
 	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
@@ -29,6 +29,7 @@ use super::{
 	changes::answers,
 	halt::{self, is_at_work},
 	live,
+	offer::Draft,
 	plan::PlanCard,
 	pull_request,
 	remembered::remembered,
@@ -66,6 +67,8 @@ pub struct Chat {
 	/// It is one of several open side by side, inside a pane of its own.
 	beside: bool,
 	plan: Entity<PlanCard>,
+	/// What would leave to a project of others.
+	offer: Option<Draft>,
 	/// Where the ruler was last drawn.
 	ruler: Rc<Cell<Bounds<Pixels>>>,
 	/// The option of the open question the keyboard is on.
@@ -79,7 +82,7 @@ pub struct Chat {
 	is_going: bool,
 	/// It is on its own, with the name of its task, and not beside the panel.
 	is_framed: bool,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 4],
 }
 
 impl Focusable for Chat {
@@ -146,6 +149,11 @@ impl Chat {
 				}
 				_ => {}
 			}),
+			cx.subscribe_in(&state, window, move |this, _, event, window, cx| {
+				if matches!(event, Changed::Pull(id) if *id == task) {
+					this.follow_offer(window, cx);
+				}
+			}),
 			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
 				FieldEvent::Sent => this.say(window, cx),
 				FieldEvent::Changed => cx.notify(),
@@ -166,6 +174,7 @@ impl Chat {
 			question_in_panel: false,
 			beside: false,
 			plan,
+			offer: None,
 			ruler: Rc::default(),
 			chosen: 0,
 			seen: None,
@@ -176,7 +185,13 @@ impl Chat {
 			_subscriptions: subscriptions,
 		};
 		this.load(cx);
+		this.follow_offer(window, cx);
 		this
+	}
+
+	fn follow_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let offer = self.state.read(cx).pull(self.task).offer.clone();
+		self.offer = Draft::follow(self.offer.take(), offer, window, cx);
 	}
 
 	/// The conversation as a piece of a pane that shows several tasks at once.
@@ -655,12 +670,23 @@ impl Chat {
 	fn pull_request(&self, cx: &Context<Self>) -> Option<Div> {
 		let state = self.state.read(cx);
 		let task = state.world.task(self.task)?;
+		let project = state.world.project(task.project)?;
+		let pull = state.pull(self.task);
+		let at_work = halt::is_at_work(&state.desk(self.task));
+		if let Some(offer) = &self.offer
+			&& pull.step.is_none()
+			&& !at_work
+		{
+			let card = offer.card(self.task, pull.trouble.as_ref(), &self.state, cx);
+			return Some(self.column(card).pt(px(14.)));
+		}
 		let line = pull_request::Line {
 			task: self.task,
 			branch: task.branch.as_deref().unwrap_or_default(),
 			ready: self.conversation.ready,
-			pull: &state.pull(self.task),
-			at_work: halt::is_at_work(&state.desk(self.task)),
+			pull: &pull,
+			at_work,
+			of_others: project.origin == Origin::Others,
 		};
 		let row = pull_request::row(&line, &self.state, &cx.entity(), cx)?;
 		Some(self.column(row).pt(px(14.)))

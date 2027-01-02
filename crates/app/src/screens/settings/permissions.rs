@@ -1,6 +1,6 @@
 //! When an agent has to hand in a plan, and what it may do without asking.
 
-use astreo_engine::{Permissions, limits::Scope, plan::Delicate};
+use astreo_engine::{Origin, Permissions, limits::Scope, plan::Delicate};
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, button, edge, field_area, form_box, form_row, form_row_with,
 	section, switch, tile,
@@ -151,18 +151,19 @@ impl PermissionsPage {
 			)
 	}
 
-	fn alone(&self, permissions: &Permissions, cx: &App) -> impl IntoElement + use<> {
+	/// `sends` is whether something can leave without the person, which to a project of others never does.
+	fn alone(&self, permissions: &Permissions, sends: bool, cx: &App) -> impl IntoElement + use<> {
 		let open_pull = words::open_pull(cx);
 		section(words::without_asking(cx)).child(
 			form_box()
-				.row(
+				.rows(sends.then(|| {
 					form_row_with(open_pull, words::merging_is_yours(cx), cx).child(self.switch(
 						"open-pull",
 						open_pull,
 						permissions,
 						|permissions| &mut permissions.opens_pull,
-					)),
-				)
+					))
+				}))
 				.row(form_row(words::start_web_of_project(cx)).child(self.switch(
 					"start-web",
 					words::start_web(cx),
@@ -250,7 +251,7 @@ impl Render for PermissionsPage {
 					words::each_can_change(cx)
 				))
 				.child(self.plan(&permissions, cx))
-				.child(self.alone(&permissions, cx));
+				.child(self.alone(&permissions, true, cx));
 		};
 		let mark = tile(look::tile(project.look), 20.);
 		let back = self.state.clone();
@@ -268,9 +269,10 @@ impl Render for PermissionsPage {
 			return of_project.child(unreadable(error, here, &self.state, cx).py(px(24.)));
 		}
 		let permissions = permissions(&self.state, cx);
+		let is_own = project.origin == Origin::Own;
 		of_project
 			.child(self.plan(&permissions, cx))
-			.child(self.alone(&permissions, cx))
+			.child(self.alone(&permissions, is_own, cx))
 	}
 }
 

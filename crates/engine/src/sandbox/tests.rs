@@ -13,13 +13,13 @@ use std::{
 use super::*;
 
 /// A project with a copy, a folder for the task and something of the person beside them.
-struct Scene {
+pub(super) struct Scene {
 	_folder: tempfile::TempDir,
-	root: PathBuf,
+	pub(super) root: PathBuf,
 }
 
 impl Scene {
-	fn new() -> Self {
+	pub(super) fn new() -> Self {
 		// On Linux what is inside has its own `/tmp` and `/var/tmp`, where it may write: a folder there would
 		// prove nothing.
 		let folder = if cfg!(target_os = "linux") {
@@ -44,7 +44,7 @@ impl Scene {
 		}
 	}
 
-	fn wall(&self) -> Wall {
+	pub(super) fn wall(&self) -> Wall {
 		let mut wall = Wall::new(self.root.join("copy"), self.root.join("private"));
 		wall.branch = Some("astreo/task".into());
 		wall.environment = ["AUTHOR", "COMMITTER"]
@@ -69,7 +69,7 @@ fn quoted(path: &Path) -> String {
 }
 
 /// What a shell inside says, with the folder of everything in `$1`.
-fn run(scene: &Scene, enclosure: &Enclosure, script: &str) -> Output {
+pub(super) fn run(scene: &Scene, enclosure: &Enclosure, script: &str) -> Output {
 	let root = scene.root.to_str().unwrap();
 	enclosure
 		.command("/bin/sh", ["-c", script, "sh", root])
@@ -79,7 +79,7 @@ fn run(scene: &Scene, enclosure: &Enclosure, script: &str) -> Output {
 		.unwrap()
 }
 
-fn said(output: &Output) -> String {
+pub(super) fn said(output: &Output) -> String {
 	format!(
 		"{}{}",
 		String::from_utf8_lossy(&output.stdout),
@@ -88,14 +88,14 @@ fn said(output: &Output) -> String {
 }
 
 /// Each line of the script has to fail.
-fn all_fail(scene: &Scene, enclosure: &Enclosure, lines: &[&str]) {
+pub(super) fn all_fail(scene: &Scene, enclosure: &Enclosure, lines: &[&str]) {
 	for line in lines {
 		let output = run(scene, enclosure, line);
 		assert!(!output.status.success(), "{line}\n{}", said(&output));
 	}
 }
 
-fn works(scene: &Scene, enclosure: &Enclosure, script: &str) -> String {
+pub(super) fn works(scene: &Scene, enclosure: &Enclosure, script: &str) -> String {
 	let output = run(scene, enclosure, &format!("set -e\n{script}"));
 	assert!(output.status.success(), "{script}\n{}", said(&output));
 	said(&output)
@@ -236,7 +236,7 @@ fn what_is_sealed_can_only_be_read() {
 	);
 }
 
-fn git(folder: &Path, arguments: &[&str]) -> String {
+pub(super) fn git(folder: &Path, arguments: &[&str]) -> String {
 	let mut git = Command::new("git");
 	let output = git
 		.args(arguments)
@@ -392,7 +392,7 @@ impl Service {
 }
 
 /// What `curl` says inside, and whether it got there.
-fn curl(scene: &Scene, wall: &Enclosure, arguments: &str) -> (bool, String) {
+pub(super) fn curl(scene: &Scene, wall: &Enclosure, arguments: &str) -> (bool, String) {
 	let output = run(scene, wall, &format!("curl -sS -m 10 {arguments}"));
 	(output.status.success(), said(&output))
 }
@@ -563,7 +563,7 @@ fn programs_use_a_key_and_never_have_it() {
 	);
 }
 
-fn wait_for<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
+pub(super) fn wait_for<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
 	let limit = Instant::now() + Duration::from_secs(20);
 	loop {
 		if let Some(answer) = ask() {

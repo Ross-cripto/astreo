@@ -518,6 +518,8 @@ impl AppState {
 				self.bases.insert(project, bases);
 				cx.emit(Changed::Start);
 			}
+			// The one who adds it tells it in its conversation.
+			Update::Adding(_) => {}
 			Update::Available(agents) => {
 				self.available = Some(agents);
 				cx.emit(Changed::Start);

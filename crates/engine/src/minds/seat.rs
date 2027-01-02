@@ -500,6 +500,7 @@ impl Seat {
 			instructions: Some(words::instructions(shape.kind, shape.language)),
 			tools: Some(server.door()),
 			bare: true,
+			strange: false,
 			model: role.model.as_deref().map(Into::into),
 			effort: Some(role.effort),
 			duty: Duty::default(),

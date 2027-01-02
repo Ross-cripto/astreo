@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-	Agent, Entry, Failure, GitError, ProjectId, Repository, Start, Task, TaskId, TaskState, Update,
-	Written, agent::Model, engine::State, git,
+	Agent, Entry, Failure, GitError, Origin, ProjectId, Repository, Start, Task, TaskId, TaskState,
+	Update, Written, agent::Model, engine::State, git,
 };
 
 /// The branches a task of a project can start from.
@@ -94,9 +94,20 @@ impl State {
 		};
 		let path = project.path.clone();
 		let copies = store.folder().join("copies");
+		let origin = project.origin;
 		self.work(
 			"look at branches",
-			move || bases(&path, &copies),
+			move || {
+				let found = bases(&path, &copies)?;
+				Ok(match origin {
+					Origin::Own => found,
+					// The only one that is brought again before each task.
+					Origin::Others => Bases {
+						default: found.default,
+						..Bases::default()
+					},
+				})
+			},
 			move |state, found| state.tell(Update::Bases(id, found)),
 		);
 	}

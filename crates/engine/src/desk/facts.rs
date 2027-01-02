@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, fs, path::Path, sync::Arc, time::SystemTime};
 
-use super::{Folders, Stage, guard::Scene, remember};
+use super::{Folders, Stage, apart, guard::Scene, remember};
 use crate::{
 	Changes, QuestionId, TaskId,
 	agent::{Ask, AskKind, Choice, Now, Ran},
@@ -11,6 +11,7 @@ use crate::{
 	engine::State,
 	keys,
 	plan::{Plan, PlanRule, PlanState, Reason},
+	pulls::how_to_tell_others,
 };
 
 /// What is known of the files that an agent hands in.
@@ -53,6 +54,15 @@ impl State {
 	pub(super) fn instructions(&self, task: TaskId, private: &Path) -> String {
 		let plan = self.plan_rule(task).instructions(private);
 		let audit = HandIn::instructions(private);
+		if self.is_of_others(task) {
+			let rules = self.theirs_of(task).map(|theirs| theirs.rules.for_agent());
+			let rules = rules.unwrap_or_default();
+			let tell = how_to_tell_others(private);
+			return format!(
+				"{plan}\n\n{audit}\n\n{}\n\n{rules}\n\n{tell}",
+				apart::INSTRUCTIONS
+			);
+		}
 		let memory = self.data.world.task(task).map_or_else(String::new, |task| {
 			remember::instructions(&self.data.bots.memory, task.project, private)
 		});
@@ -230,7 +240,9 @@ impl State {
 			}
 		}
 		let memory = version(&folder, remember::FILE);
+		// Who leaves it has read what strangers wrote, and it would be told to every other agent.
 		if memory.is_some()
+			&& !self.is_of_others(task)
 			&& self.places.of.get(&task).map(|place| place.handed.memory) != Some(memory)
 		{
 			self.handed(task, |handed| handed.memory = memory);

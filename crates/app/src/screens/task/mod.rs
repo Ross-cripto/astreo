@@ -7,6 +7,7 @@ mod empty;
 mod files;
 mod halt;
 mod live;
+mod offer;
 pub(crate) mod panel;
 mod plan;
 mod preview;

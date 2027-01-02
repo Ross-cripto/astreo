@@ -9,6 +9,9 @@ use crate::{
 	reach::{Found, hand},
 };
 
+/// Where the agent leaves what it would tell the people of a project of others.
+pub(crate) const FOR_OTHERS: &str = "pull.md";
+
 const TITLE: usize = 72;
 const BODY: usize = 4000;
 
@@ -38,6 +41,35 @@ pub(super) fn write(
 		title: publishable(&short(title, TITLE), copy),
 		body: publishable(&short_text(&body, BODY), copy),
 	}
+}
+
+/// How its agent is told of that.
+pub(crate) fn how_to_tell_others(private: &Path) -> String {
+	format!(
+		"Before you end, write in {} what you would tell the people of the project: first a line \
+		 `# Title`, which says what changes as their commits say it, and under it why, what you did and \
+		 how you checked it. In their language, in the form that they ask for, short, and only what you \
+		 know is true. If your work is already with them and they said something, write under the title \
+		 only what to answer, or nothing if there is nothing to answer. The person reads it and changes it \
+		 before it is sent.",
+		private.join(FOR_OTHERS).display()
+	)
+}
+
+/// What its agent would tell them, if it left it. It may have no title.
+pub(super) fn for_others(private: &Path, copy: &Path) -> Option<Written> {
+	let told = handed_in(private, FOR_OTHERS).ok()?;
+	let told = publishable(told.trim(), copy);
+	let told = told.trim();
+	let (first, rest) = told.split_once('\n').unwrap_or((told, ""));
+	let (title, body) = match first.strip_prefix("# ") {
+		Some(title) => (short(title, TITLE), rest),
+		None => (String::new(), told),
+	};
+	(!told.is_empty()).then(|| Written {
+		title,
+		body: body.trim().to_owned(),
+	})
 }
 
 fn of_hand_in(handed: &HandIn) -> String {
