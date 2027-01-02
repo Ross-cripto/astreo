@@ -42,7 +42,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Format
         if: runner.os == 'Linux'
-        run: cargo fmt -p astreo -p astreo-ui -p astreo-engine --check
+        run: cargo fmt -p astreo -p astreo-ui -p astreo-engine -p astreo-syntax --check
       - name: Tests
         # Of a job that runs out of time there is no log, and of a step there is.
         timeout-minutes: 30

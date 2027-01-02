@@ -1,36 +1,39 @@
 use std::{collections::HashMap, time::SystemTime};
 
-use super::{PDF, audit::facts_at, plan};
-use crate::{FileChange, Note, Review, ReviewData, Row, TaskId};
+use super::{plan, review_of};
+use crate::{
+	FileChange, Note, Review, ReviewData, Row, TaskId,
+	audit::{Audit, Facts},
+	example::facts_at,
+};
 
 /// The task whose plan waits for a yes.
 pub const BIZUM: TaskId = TaskId(4);
 
-pub(super) fn reviews(now: SystemTime) -> HashMap<TaskId, ReviewData> {
-	let pdf = ReviewData {
-		facts: facts_at(now),
-		..ReviewData::default()
-	};
+/// The one that waits for a yes, besides the one of the example.
+pub(super) fn add(reviews: &mut HashMap<TaskId, ReviewData>) {
 	let bizum = ReviewData {
 		plan: Some(plan().into()),
 		..ReviewData::default()
 	};
-	HashMap::from([(PDF, pdf), (BIZUM, bizum)])
+	reviews.insert(BIZUM, bizum);
 }
 
 /// What there is to review in a task of the sample.
 pub fn review(task: TaskId, now: SystemTime) -> Review {
-	review_of(reviews(now).remove(&task).unwrap_or_default())
+	let mut reviews = crate::example::data(now).reviews;
+	add(&mut reviews);
+	review_of(reviews.remove(&task).unwrap_or_default())
 }
 
-/// What is shown of it beside the changes of the example.
-pub fn review_of(data: ReviewData) -> Review {
-	let changes = super::changes();
-	Review {
-		audit: (!data.facts.log.is_empty()).then(|| data.facts.audit(&changes).into()),
-		plan: data.plan,
-		..Review::default()
-	}
+/// What happened in the task of [`PDF`](super::PDF).
+pub fn facts() -> Facts {
+	facts_at(SystemTime::now())
+}
+
+/// The audit of the task of [`PDF`](super::PDF).
+pub fn audit() -> Audit {
+	facts().audit(&super::changes())
 }
 
 /// The note that waits to be sent about the long recipes, in `src/receta/Pasos.tsx`.

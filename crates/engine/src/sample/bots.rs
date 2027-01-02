@@ -1,35 +1,28 @@
 //! The bots of the design: what each has said, may do and does.
 
-use std::{
-	collections::HashMap,
-	sync::Arc,
-	time::{Duration, SystemTime},
-};
+use std::{sync::Arc, time::SystemTime};
 
-use chrono::{DateTime, Local, NaiveTime};
-
-use super::{MINUTE, PDF, data, web};
-use crate::{
-	Agent, Bot, BotId, BotShape, BotState, CodeLine, CodeText, Data, JobId, ProjectId, QuestionId,
-	Span, TaskId, Token, World,
+use super::{data, web};
+pub(super) use crate::example::bots::{bot, person, text};
+use crate::example::{
+	PDF,
 	bots::{
-		Ability, Asked, Brings, Browser, Chart, Choices, Day, Did, Figure, Finding, Friend, Heard,
-		Hour, Inside, Job, Keeps, Kept, Leave, Measure, Memory, NewJob, Owner, Picture, Piece,
-		Point, Power, Ran, Request, Row, Run, Said, Schedule, Source, Steps, Talk, Tells, View,
-		What,
+		HELPER, LAST, SCOUT, SHOP, Times, WATCH, can, daily, did, helper, job, never, payments,
+		seconds, settled, with_command,
+	},
+};
+use crate::{
+	Agent, Bot, BotId, BotShape, BotState, Data, ProjectId, QuestionId, TaskId, World,
+	bots::{
+		Brings, Browser, Chart, Choices, Day, Figure, Friend, Heard, Hour, Inside, Job, Keeps,
+		Kept, Memory, NewJob, Owner, Picture, Piece, Power, Request, Row, Said, Schedule, Source,
+		Steps, Talk, Tells, View,
 	},
 	browser::Page,
 };
 
-const HELPER: BotId = BotId(1);
 const COMPASS: BotId = BotId(2);
-const WATCH: BotId = BotId(3);
-const SCOUT: BotId = BotId(4);
 const TELLER: BotId = BotId(5);
-
-const SHOP: ProjectId = ProjectId(2);
-/// Over the ids of the tasks and the questions here.
-const LAST: i64 = 1000;
 const OLD_CART: TaskId = TaskId(5);
 
 /// The drawings of the bots, by what is in them.
@@ -186,40 +179,22 @@ fn rows(world: &mut World, scene: BotScene, clock: &Times) {
 	world.bots.insert(place.unwrap_or(0), teller);
 }
 
-/// What the bots of the app with the data of the design have from the start.
-pub(super) fn kept(now: SystemTime) -> Kept {
+/// The bots that the app with the data of the design has besides those of the tour.
+pub(super) fn add(kept: &mut Kept, now: SystemTime) {
 	let clock = Times(now);
+	for (bot, inside) in [(COMPASS, compass(&clock)), (SCOUT, scout(&clock))] {
+		kept.insides.insert(bot, settled(inside));
+	}
 	let said = [
 		(HELPER, helper_talk(&clock)),
 		(COMPASS, free(&clock)),
-		(WATCH, trouble(&clock)),
 		(SCOUT, scout_talk(&clock)),
 	];
-	let mut insides = HashMap::from([
-		(HELPER, helper(&clock)),
-		(COMPASS, compass(&clock)),
-		(WATCH, watch(&clock)),
-		(SCOUT, scout(&clock)),
-	]);
-	for inside in insides.values_mut() {
-		inside.model = Some("Opus 5.6".into());
-		inside.last = LAST;
+	for (bot, said) in said {
+		let said = said.into_iter().map(Arc::new).collect();
+		kept.talks.insert(bot, Arc::new(Talk { said }));
 	}
-	Kept {
-		insides: insides
-			.into_iter()
-			.map(|(bot, inside)| (bot, Arc::new(inside)))
-			.collect(),
-		talks: said
-			.into_iter()
-			.map(|(bot, said)| {
-				let said = said.into_iter().map(Arc::new).collect();
-				(bot, Arc::new(Talk { said }))
-			})
-			.collect(),
-		memory: Arc::new(memory(&clock)),
-		..Kept::default()
-	}
+	kept.memory = Arc::new(memory(&clock));
 }
 
 /// What a bot answers in the app with the data of the design, one after another.
@@ -277,79 +252,6 @@ pub fn lines() -> Vec<Vec<Heard>> {
 	vec![looks, keeps, asks, text("De acuerdo.")]
 }
 
-/// The times of the design, which are all around a day.
-struct Times(SystemTime);
-
-impl Times {
-	fn at(&self, days: i64, hour: u32, minute: u32) -> SystemTime {
-		let day = DateTime::<Local>::from(self.0).date_naive() + chrono::Duration::days(days);
-		let time = NaiveTime::from_hms_opt(hour, minute, 0).expect("the sample is valid");
-		day.and_time(time)
-			.and_local_timezone(Local)
-			.earliest()
-			.map_or(self.0, SystemTime::from)
-	}
-
-	fn today(&self, hour: u32, minute: u32) -> SystemTime {
-		self.at(0, hour, minute)
-	}
-
-	fn minutes_ago(&self, minutes: u64) -> SystemTime {
-		self.0 - Duration::from_secs(minutes * MINUTE)
-	}
-}
-
-pub(super) fn person(at: SystemTime, text: &str) -> Said {
-	Said {
-		at,
-		what: What::Person {
-			text: text.into(),
-			chosen: false,
-		},
-	}
-}
-
-pub(super) fn bot(at: SystemTime, pieces: Vec<Piece>) -> Said {
-	Said {
-		at,
-		what: What::Bot {
-			pieces: pieces.into_iter().map(Arc::new).collect(),
-		},
-	}
-}
-
-pub(super) fn text(text: &str) -> Piece {
-	Piece::Text(text.into())
-}
-
-fn did(text: &str, seconds: f32) -> Did {
-	Did {
-		text: text.into(),
-		seconds,
-		command: None,
-		good: true,
-	}
-}
-
-fn with_command(did: Did, command: &str) -> Did {
-	Did {
-		command: Some(command.into()),
-		..did
-	}
-}
-
-fn question(id: i64, yes: &str, no: &str) -> Piece {
-	Piece::Question(Choices {
-		id: QuestionId(id),
-		options: vec![yes.into(), no.into()],
-		power: None,
-		job: None,
-		bot: None,
-		agent: None,
-		answer: None,
-	})
-}
-
 fn answered(id: i64, answer: &str) -> Piece {
 	Piece::Question(Choices {
 		id: QuestionId(id),
@@ -362,127 +264,8 @@ fn answered(id: i64, answer: &str) -> Piece {
 	})
 }
 
-fn seconds(amount: f64) -> Measure {
-	Measure {
-		amount,
-		unit: "s".into(),
-	}
-}
-
 fn png(bytes: &'static [u8]) -> Picture {
 	Picture::Bytes(bytes.into())
-}
-
-/// A line of the old cart, from its pieces and what each is.
-fn code(number: u32, pieces: &[(&str, Option<Token>)]) -> CodeLine {
-	let (mut line, mut spans) = (String::new(), Vec::new());
-	for (piece, token) in pieces {
-		let start = line.len() as u32;
-		line.push_str(piece);
-		if let Some(token) = token {
-			spans.push(Span {
-				start,
-				end: line.len() as u32,
-				token: *token,
-			});
-		}
-	}
-	CodeLine {
-		path: "src/carrito/viejo.ts".into(),
-		number,
-		code: CodeText {
-			text: line.into(),
-			spans,
-		},
-	}
-}
-
-fn trouble(clock: &Times) -> Vec<Said> {
-	const MARK: Option<Token> = Some(Token::Punctuation);
-	const WORD: Option<Token> = Some(Token::Keyword);
-	let lines = vec![
-		code(
-			47,
-			&[
-				("  ", None),
-				("const", WORD),
-				(" lineas ", None),
-				("=", MARK),
-				(" carrito", None),
-				(".", MARK),
-				("lineas", None),
-				(";", MARK),
-			],
-		),
-		code(
-			48,
-			&[
-				("  ", None),
-				("return", WORD),
-				(" lineas", None),
-				(".", MARK),
-				("at", Some(Token::Function)),
-				("(", MARK),
-				("-", None),
-				("1", Some(Token::Number)),
-				(").", MARK),
-				("total", None),
-				(";", MARK),
-			],
-		),
-		code(49, &[("}", MARK)]),
-	];
-	vec![
-		person(clock.minutes_ago(8), "¿Algo raro esta noche?"),
-		bot(
-			clock.minutes_ago(8),
-			vec![
-				text("Un error nuevo. Sale del carrito viejo, el que ya se está quitando."),
-				Piece::Finding(Finding {
-					title: "Al abrir un carrito vacío falta el total".into(),
-					detail: "4 veces desde las 23:10, a 3 personas".into(),
-					new: true,
-					lines,
-					fails: Some(48),
-				}),
-			],
-		),
-		person(clock.minutes_ago(2), "¿Y el correo de aviso, sigue lento?"),
-		bot(
-			clock.minutes_ago(0),
-			vec![
-				text(
-					"Sigue lento, unos 12 segundos. He preguntado a Ojeador si nos pasa solo a \
-				nosotros.",
-				),
-				Piece::Steps(Steps {
-					did: vec![
-						did("Mandó 42 correos de prueba", 12.),
-						with_command(did("Sacó la media", 2.), "npm run correo:medir"),
-					],
-				}),
-				Piece::Asked(Asked {
-					bot: SCOUT,
-					said: vec![
-					(
-						WATCH,
-						"¿Conoces envíos lentos con la librería del correo, la 4.2.0?".into(),
-					),
-					(
-						SCOUT,
-						"Sí, es un fallo suyo: abre una conexión por cada correo. Lo arreglaron \
-						ayer en la 4.2.1."
-							.into(),
-					),
-				],
-				}),
-				text(
-					"Es de la librería y ya está arreglado en la 4.2.1. ¿Abro una tarea para subirla?",
-				),
-				question(1, "Abrir la tarea", "Ahora no"),
-			],
-		),
-	]
 }
 
 fn grows(clock: &Times) -> Vec<Said> {
@@ -556,20 +339,6 @@ fn jobs_talk(clock: &Times) -> Vec<Said> {
 			],
 		),
 	]
-}
-
-/// The seconds of each night, the last one today's.
-fn payments(clock: &Times) -> Vec<Point> {
-	let nights = [
-		2.1, 2.0, 2.3, 1.9, 2.2, 2.6, 2.2, 2.0, 2.1, 2.4, 2.2, 1.9, 2.1, 1.8,
-	];
-	(-13..)
-		.zip(nights)
-		.map(|(day, amount)| Point {
-			at: clock.at(day, 3, 0),
-			value: seconds(amount),
-		})
-		.collect()
 }
 
 fn free(clock: &Times) -> Vec<Said> {
@@ -758,74 +527,6 @@ fn scout_talk(clock: &Times) -> Vec<Said> {
 	]
 }
 
-fn can(text: &str, since: SystemTime) -> Ability {
-	let leave = Leave::Given {
-		since,
-		per_day: None,
-	};
-	Ability::new(text, None, leave)
-}
-
-fn never(text: &str) -> Ability {
-	Ability::new(text, None, Leave::Never)
-}
-
-fn job(clock: &Times, id: i64, name: &str, when: Schedule, view: View) -> Arc<Job> {
-	let now = DateTime::<Local>::from(clock.0);
-	Arc::new(Job {
-		id: JobId(id),
-		name: name.into(),
-		what: String::new(),
-		when,
-		view,
-		tells: Tells::Always,
-		on: true,
-		next: when.next(&now).map(SystemTime::from),
-		runs: Vec::new(),
-	})
-}
-
-const fn daily(hour: u8) -> Schedule {
-	Schedule::Daily {
-		at: Hour::new(hour, 0),
-	}
-}
-
-fn helper(clock: &Times) -> Inside {
-	Inside {
-		made_at: clock.at(-40, 10, 0),
-		purpose: "Lo que le pidas, en cualquier proyecto".into(),
-		helper: true,
-		// Its two jobs are below.
-		mornings: Some(Vec::new()),
-		jobs: vec![
-			job(
-				clock,
-				101,
-				"Contarte lo que te espera",
-				daily(9),
-				View::Card,
-			),
-			job(
-				clock,
-				102,
-				"Contarte lo que ha quedado",
-				daily(20),
-				View::Card,
-			),
-		],
-		brings: Some(Brings {
-			title: "Hoy te esperan 3 cosas".into(),
-			detail: String::new(),
-			question: None,
-			see: None,
-			tasks: vec![PDF, TaskId(4), TaskId(6)],
-			at: clock.today(9, 0),
-		}),
-		..Inside::default()
-	}
-}
-
 fn compass(clock: &Times) -> Inside {
 	let december = |day: i64| clock.at(day - 31, 10, 0);
 	Inside {
@@ -859,94 +560,6 @@ fn compass(clock: &Times) -> Inside {
 			at: clock.today(8, 2),
 		}),
 		browser: Some(Browser::new(web::flights())),
-		..Inside::default()
-	}
-}
-
-fn watch(clock: &Times) -> Inside {
-	let december = |day: i64| clock.at(day - 31, 10, 0);
-	let run = |at, amount| Run {
-		at,
-		good: true,
-		value: Some(seconds(amount)),
-	};
-	let nights = Arc::new(Job {
-		what: "Paga un pedido de prueba y mide los segundos.".into(),
-		tells: Tells::Over(seconds(3.)),
-		runs: payments(clock)
-			.into_iter()
-			.rev()
-			.map(|point| run(point.at, point.value.amount))
-			.collect(),
-		..(*job(
-			clock,
-			301,
-			"Lo que tarda el pago",
-			Schedule::Daily {
-				at: Hour::new(3, 0),
-			},
-			View::Chart,
-		))
-		.clone()
-	});
-	Inside {
-		made_at: december(18),
-		purpose: "Que la tienda no falle sin que te enteres".into(),
-		abilities: vec![
-			can("Leer los registros de la tienda", december(18)),
-			can("Hacer pedidos de prueba", december(18)),
-			can("Medir el correo de aviso", december(28)),
-			Ability::new(
-				"Abrir tareas en tienda",
-				Some(Power::OpenTasks { project: SHOP }),
-				Leave::Ask,
-			),
-			never("Cambiar el código"),
-			never("Escribir a tus clientes"),
-		],
-		jobs: vec![
-			nights,
-			job(clock, 302, "Errores de la noche", daily(8), View::Card),
-			job(
-				clock,
-				303,
-				"Avisar si falla el pago",
-				Schedule::Every { minutes: 10 },
-				View::Card,
-			),
-			job(
-				clock,
-				304,
-				"Copiar la base de datos",
-				daily(4),
-				View::Sentence,
-			),
-			job(
-				clock,
-				305,
-				"Medir el correo de aviso",
-				Schedule::OnDemand,
-				View::Sentence,
-			),
-		],
-		friends: vec![Friend {
-			bot: SCOUT,
-			about: "El fallo de la librería del correo".into(),
-			at: clock.today(9, 21),
-		}],
-		commands: vec![
-			Ran {
-				line: "npm run base:copiar".into(),
-				good: true,
-				at: clock.today(4, 0),
-			},
-			Ran {
-				line: "npm run correo:medir".into(),
-				good: true,
-				at: clock.today(9, 20),
-			},
-		],
-		browser: Some(Browser::new(web::shop())),
 		..Inside::default()
 	}
 }

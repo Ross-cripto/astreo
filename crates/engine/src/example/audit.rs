@@ -1,3 +1,5 @@
+//! What happened in the task that the tour reads.
+
 use std::{
 	sync::Arc,
 	time::{Duration, SystemTime},
@@ -6,7 +8,7 @@ use std::{
 use super::MINUTE;
 use crate::{
 	Preview, ProjectId,
-	audit::{Audit, Facts, HandIn, Opened, Run, What},
+	audit::{Facts, HandIn, Opened, Run, What},
 	limits::{Attempt, Harness, Place},
 };
 
@@ -33,7 +35,6 @@ const TOLD: &str = r#"{
 		{"what": "Papel A5", "detail": "solo se probó en A4"}
 	]
 }"#;
-
 const TESTS: &str = " ✓ pruebas/Receta.test.tsx (12 tests) 214ms
 
  Test Files  21 passed (21)
@@ -41,12 +42,7 @@ const TESTS: &str = " ✓ pruebas/Receta.test.tsx (12 tests) 214ms
    Duration  40.52s
 ";
 
-/// What happened in the task of [`PDF`](super::PDF).
-pub fn facts() -> Facts {
-	facts_at(SystemTime::now())
-}
-
-pub(super) fn facts_at(now: SystemTime) -> Facts {
+pub(crate) fn facts_at(now: SystemTime) -> Facts {
 	let ago = |minutes| now - Duration::from_secs(minutes * MINUTE);
 	let place = Place {
 		project: ProjectId(1),
@@ -96,9 +92,4 @@ pub(super) fn facts_at(now: SystemTime) -> Facts {
 	let told = HandIn::read(TOLD).expect("the sample is valid");
 	facts.add(ago(2), What::HandedIn(Arc::new(told)));
 	facts
-}
-
-/// The audit of the task of [`PDF`](super::PDF).
-pub fn audit() -> Audit {
-	facts().audit(&super::changes())
 }
