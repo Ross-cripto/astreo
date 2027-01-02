@@ -17,6 +17,10 @@ pub enum Failure {
 	Photo(PhotoFailure),
 	Key(KeyFailure),
 	Git(GitError),
+	/// What a task changed can't be read.
+	Changes(GitError),
+	/// Something that was being done stopped by a mistake of Astreo.
+	Job,
 	/// It is done in the computer that has the projects, and not from a device.
 	OnlyThere,
 	/// Something that was asked from a device didn't get to the computer that has the projects, or it

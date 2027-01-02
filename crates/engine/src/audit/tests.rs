@@ -621,6 +621,11 @@ fn only_a_plain_file_is_taken() {
 	std::os::unix::fs::symlink(computer.folder.join("copy/.env"), &file).unwrap();
 	assert_eq!(handed_in(&folder, HandIn::FILE), Err(BadHandIn::NotAFile));
 	std::fs::remove_file(&file).unwrap();
+	// Opening one of these waits until somebody writes in it.
+	let name = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+	assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+	assert_eq!(handed_in(&folder, HandIn::FILE), Err(BadHandIn::NotAFile));
+	std::fs::remove_file(&file).unwrap();
 	std::fs::write(&file, " ".repeat(70_000)).unwrap();
 	assert_eq!(handed_in(&folder, HandIn::FILE), Err(BadHandIn::TooLong));
 	std::fs::write(&file, "{}").unwrap();

@@ -11,6 +11,7 @@ use crate::{
 	bots::{Schedule, Tells},
 	engine::State,
 	plan::{PlanState, Reason},
+	store::{StoreError, from_json, readable, time},
 };
 
 /// How many tasks run at the same time.
@@ -202,12 +203,16 @@ impl State {
 		let Some(store) = &self.store else {
 			return;
 		};
-		match kept(store.db()) {
+		let mut unread = None;
+		match kept(store.db(), &mut unread) {
 			Ok((closed, side)) => {
 				self.data.board.closed = closed;
 				self.data.board.side = side;
 			}
-			Err(error) => self.tell(Update::Failed(crate::StoreError::from(error).into())),
+			Err(error) => unread = Some(error),
+		}
+		if let Some(error) = unread {
+			self.tell(Update::Failed(error.into()));
 		}
 	}
 
@@ -378,6 +383,7 @@ impl State {
 			}
 			cards.insert(task.id, read[&task.id].card.clone());
 		}
+		read.retain(|task, _| cards.contains_key(task));
 		// A card that was given as it is stays as it is.
 		let read = cards
 			.iter_mut()
@@ -475,41 +481,37 @@ fn card_of(conversation: &Conversation, changes: Option<&Changes>, working: bool
 	card
 }
 
-fn kept(db: &rusqlite::Connection) -> rusqlite::Result<(Vec<ClosedTask>, SideBySide)> {
-	use rusqlite::{OptionalExtension, types::Type};
-	use std::time::{Duration, UNIX_EPOCH};
+fn kept(
+	db: &rusqlite::Connection,
+	unread: &mut Option<StoreError>,
+) -> Result<(Vec<ClosedTask>, SideBySide), StoreError> {
+	use rusqlite::OptionalExtension;
 
-	let json = |row: &rusqlite::Row, column: usize| -> rusqlite::Result<String> { row.get(column) };
-	let bad = |column, error| {
-		rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))
-	};
-	let time = |stamp: i64| UNIX_EPOCH + Duration::from_nanos(stamp.max(0) as u64);
-	let closed = db
-		.prepare(
-			"SELECT id, project, title, agent, state, changed_at, branch, closed_at, card FROM tasks
-			LEFT JOIN closed_cards ON closed_cards.task = tasks.id
-			WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT ?1",
-		)?
-		.query_map([CLOSED_SHOWN as i64], |row| {
-			Ok(ClosedTask {
-				task: Arc::new(Task {
-					id: TaskId(row.get(0)?),
-					project: ProjectId(row.get(1)?),
-					title: row.get(2)?,
-					agent: serde_json::from_str(&json(row, 3)?).map_err(|error| bad(3, error))?,
-					state: serde_json::from_str(&json(row, 4)?).map_err(|error| bad(4, error))?,
-					changed_at: time(row.get(5)?),
-					branch: row.get(6)?,
-				}),
-				at: time(row.get(7)?),
-				// A card this version can't read says nothing.
-				card: row
-					.get::<_, Option<String>>(8)?
-					.and_then(|card| serde_json::from_str(&card).ok())
-					.unwrap_or_default(),
-			})
-		})?
-		.collect::<Result<_, _>>()?;
+	let mut query = db.prepare(
+		"SELECT id, project, title, agent, state, changed_at, branch, closed_at, card FROM tasks
+		LEFT JOIN closed_cards ON closed_cards.task = tasks.id
+		WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT ?1",
+	)?;
+	let closed = query.query_map([CLOSED_SHOWN as i64], |row| {
+		Ok(ClosedTask {
+			task: Arc::new(Task {
+				id: TaskId(row.get(0)?),
+				project: ProjectId(row.get(1)?),
+				title: row.get(2)?,
+				agent: from_json(row, 3)?,
+				state: from_json(row, 4)?,
+				changed_at: time(row.get(5)?),
+				branch: row.get(6)?,
+			}),
+			at: time(row.get(7)?),
+			// A card this version can't read says nothing.
+			card: row
+				.get::<_, Option<String>>(8)?
+				.and_then(|card| serde_json::from_str(&card).ok())
+				.unwrap_or_default(),
+		})
+	})?;
+	let closed = readable(closed, unread)?;
 	let side: Option<String> = db
 		.query_row("SELECT value FROM side_by_side", [], |row| row.get(0))
 		.optional()?;

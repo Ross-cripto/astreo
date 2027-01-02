@@ -339,10 +339,9 @@ fn find(wanted: &[(i64, String)], marks: &[(i64, &str)], side: &Side) -> Vec<(i6
 				.filter(|(was, code)| is_at(was + by, code))
 				.count();
 			let whole = same == wanted.len();
-			let sure = around > 0
-				|| marks.is_empty()
-				|| (told > 0 && by.abs() <= NEAR)
-				|| (told > 1 && whole);
+			// The same line, alone, can be in the next function too.
+			let sure =
+				around > 0 || marks.is_empty() || (whole && (told > 1 || (told > 0 && by == 0)));
 			sure.then_some((by, (same, around, Reverse(by.abs()))))
 		})
 		.max_by_key(|(_, worth)| *worth);

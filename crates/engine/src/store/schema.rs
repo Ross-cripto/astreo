@@ -298,6 +298,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		run INTEGER NOT NULL UNIQUE,
 		numbers TEXT NOT NULL
 	);",
+	// The last number given to a note of each task. An answer to one that was removed is not for
+	// another.
+	"ALTER TABLE tasks ADD COLUMN last_note INTEGER NOT NULL DEFAULT 0;
+	UPDATE tasks SET last_note = (SELECT coalesce(max(id), 0) FROM notes WHERE task = tasks.id);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

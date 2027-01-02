@@ -1,6 +1,6 @@
 use std::{
 	collections::HashMap,
-	panic::{AssertUnwindSafe, catch_unwind},
+	panic::{self, AssertUnwindSafe, catch_unwind},
 	path::{Path, PathBuf},
 	sync::Arc,
 	thread,
@@ -138,7 +138,6 @@ pub enum Command {
 	Review(TaskId, ReviewCommand),
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
-	SetSettings(Settings),
 	/// Only what is different between the two changes: `was` may be from before another change that
 	/// is on its way.
 	ChangeSettings {
@@ -585,6 +584,7 @@ impl State {
 			self.rest_tasks();
 			self.tell_settings();
 		}
+		self.tell_unread();
 		self.read_harnesses();
 		self.read_permissions();
 		self.count_visits();
@@ -680,8 +680,11 @@ impl State {
 		thread::Builder::new()
 			.name(name.into())
 			.spawn(move || {
-				let found = work();
-				back.apply(move |state| apply(state, found));
+				// What waits for it has to know that it is not going to come.
+				match panic::catch_unwind(AssertUnwindSafe(work)) {
+					Ok(found) => back.apply(move |state| apply(state, found)),
+					Err(_) => back.apply(|state| state.tell(Update::Failed(Failure::Job))),
+				}
 			})
 			.expect("the system can start a thread");
 	}
@@ -747,7 +750,6 @@ impl State {
 				self.look_for_merged();
 				self.refresh_page();
 			}
-			Command::SetSettings(settings) => self.settings_asked(settings),
 			Command::ChangeSettings { was, to } => {
 				let settings = self.settings.changed(&was, to);
 				self.settings_asked(settings);

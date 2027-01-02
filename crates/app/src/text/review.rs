@@ -17,6 +17,7 @@ texts! {
 	asked_for = "asked for" / "pedido";
 	unproven = "it says it tried it, and nothing proves it" / "dice que lo probó, y nada lo demuestra";
 	changed_since = "the code changed after" / "el código cambió después";
+	program_changed = "its program changed after" / "su programa cambió después";
 	nothing_ran = "Nothing was run" / "No se ejecutó nada";
 
 	checked = "Checked" / "Comprobado";

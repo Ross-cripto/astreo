@@ -19,6 +19,9 @@ texts! {
 	too_big_to_send = "That is too big to send to the other computer" / "Eso es demasiado grande para enviarlo al otro ordenador";
 	home_unreadable = "Astreo can’t read which computer you were using" / "Astreo no puede leer qué ordenador usabas";
 	home_unreadable_do = "These are the projects of this one. To go back to the other, add it again in Settings." / "Estos son los proyectos de este. Para volver al otro, conéctalo otra vez en Ajustes.";
+	no_changes = "Git can't say what a task changed" / "Git no puede decir qué ha cambiado una tarea";
+	own_mistake = "Something failed inside Astreo" / "Algo ha fallado dentro de Astreo";
+	own_mistake_do = "Try again what you were doing." / "Prueba otra vez lo que estabas haciendo.";
 	close = "Close" / "Cerrar";
 	try_again = "Try again" / "Probar otra vez";
 	quit = "Quit" / "Salir";
@@ -28,6 +31,8 @@ texts! {
 	in_use = "Astreo is already open" / "Astreo ya está abierto";
 	in_use_do = "Close the other window and try again." / "Cierra la otra ventana y prueba otra vez.";
 	damaged = "Your data can't be read" / "No se pueden leer tus datos";
+	unread = "Some of your data can't be read" / "Hay datos tuyos que no se pueden leer";
+	unread_do = "It was left as it was." / "Se han dejado como estaban.";
 	full = "There is no room on the disk" / "No queda sitio en el disco";
 	full_do = "What you do now is not being saved." / "Lo que hagas ahora no se está guardando.";
 	denied = "Astreo can't write its data" / "Astreo no puede escribir sus datos";
@@ -96,17 +101,9 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 		},
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
 		Failure::Key(failure) => secrets::failure(failure, cx),
-		Failure::Git(error) => {
-			let detail = match error {
-				GitError::Failed(detail) => detail.clone(),
-				GitError::NoGit => halt::no_git(cx).into(),
-				GitError::NotOwned => halt::not_owned(cx).into(),
-				GitError::Gone => halt::no_folder(cx).into(),
-				GitError::Busy => halt::git_busy(cx).into(),
-				_ => return (halt::not_begun(cx).into(), None),
-			};
-			(halt::not_begun(cx).into(), Some(detail))
-		}
+		Failure::Git(error) => (halt::not_begun(cx).into(), say_git(error, cx)),
+		Failure::Changes(error) => (no_changes(cx).into(), say_git(error, cx)),
+		Failure::Job => (own_mistake(cx).into(), Some(own_mistake_do(cx).into())),
 		Failure::OnlyThere => (only_there(cx).into(), None),
 		Failure::HomeUnreadable { detail } => (
 			home_unreadable(cx).into(),
@@ -139,11 +136,23 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 	}
 }
 
+fn say_git(error: &GitError, cx: &App) -> Option<String> {
+	Some(match error {
+		GitError::Failed(detail) => detail.clone(),
+		GitError::NoGit => halt::no_git(cx).into(),
+		GitError::NotOwned => halt::not_owned(cx).into(),
+		GitError::Gone => halt::no_folder(cx).into(),
+		GitError::Busy => halt::git_busy(cx).into(),
+		_ => return None,
+	})
+}
+
 pub fn say_store(error: &StoreError, cx: &App) -> (&'static str, Option<String>) {
 	match error {
 		StoreError::Newer { .. } => (newer(cx), Some(newer_do(cx).into())),
 		StoreError::InUse => (in_use(cx), Some(in_use_do(cx).into())),
 		StoreError::Damaged { detail } => (damaged(cx), Some(detail.clone())),
+		StoreError::Unread { .. } => (unread(cx), Some(unread_do(cx).into())),
 		StoreError::Full => (full(cx), Some(full_do(cx).into())),
 		StoreError::Denied { detail } => (denied(cx), Some(detail.clone())),
 		StoreError::Other { detail } => (not_saved(cx), Some(detail.clone())),

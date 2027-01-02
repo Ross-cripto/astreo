@@ -1,14 +1,9 @@
-use std::{
-	collections::HashMap,
-	path::Path,
-	sync::Arc,
-	time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, path::Path, sync::Arc, time::SystemTime};
 
 use super::{
 	Content, Error,
 	cli::{checked_revision, git},
-	read_file,
+	date, read_file,
 };
 
 /// Which commit wrote each line of a file.
@@ -99,7 +94,7 @@ fn parse(output: &str) -> Blame {
 				id: id.to_owned(),
 				author: author.to_owned(),
 				email: email.to_owned(),
-				when: UNIX_EPOCH + Duration::from_secs(time),
+				when: date(time),
 				summary: summary.to_owned(),
 			}));
 			Some(blame.commits.len() as u32 - 1)

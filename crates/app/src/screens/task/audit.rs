@@ -729,6 +729,7 @@ fn proofs(checked: &[Checked], cx: &App) -> Div {
 /// Why a guardrail does not count as held.
 fn why_not(looked: &Looked, cx: &App) -> String {
 	match (looked.said(), looked.run.exit) {
+		_ if looked.outdated => text::program_changed(cx).to_owned(),
 		_ if looked.is_good() => text::changed_since(cx).to_owned(),
 		(Some(said), _) => said.to_owned(),
 		(None, None) => text::never_ended(cx).to_owned(),

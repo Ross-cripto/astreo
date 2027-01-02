@@ -454,7 +454,6 @@ fn road(command: &Command) -> Road {
 		| Command::SetDraft { .. }
 		| Command::SetTaskDraft(..)
 		| Command::Review(..)
-		| Command::SetSettings(_)
 		| Command::ChangeSettings { .. }
 		| Command::ChangePermissions { .. }
 		| Command::Bot(_)

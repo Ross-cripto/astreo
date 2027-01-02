@@ -237,6 +237,11 @@ impl State {
 			move || (bring(&path, &known), path),
 			move |state, (found, path)| match found {
 				Ok(Brought::New(path, folder)) => {
+					// Another one may have been put there while it was looked at.
+					let mut others = state.data.world.projects.iter();
+					if others.any(|other| other.id != id && other.path == path) {
+						return state.tell(Update::Failed(ProjectFailure::Taken { path }.into()));
+					}
 					// A folder is of one project, also while one can come back.
 					if state.removed_in(&path).is_some() {
 						state.forget_removed();

@@ -823,7 +823,10 @@ fn only_some_think_at_once_and_the_rest_wait_their_turn() {
 	let at_once = |open: &Open, bots: u8| {
 		let mut settings = crate::Settings::default();
 		settings.caps.bots_at_once = bots;
-		open.engine.send(Command::SetSettings(settings.into()));
+		open.engine.send(Command::ChangeSettings {
+			was: Arc::default(),
+			to: settings,
+		});
 	};
 	let other = BotId(2);
 	let mut open = Open::with_helper();

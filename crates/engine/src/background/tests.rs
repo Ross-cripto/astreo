@@ -13,7 +13,7 @@ use async_channel::Receiver;
 use image::{ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
 use super::{Background, PhotoFailure, photo};
-use crate::{Command, Engine, Failure, Settings, Update, reach::Dropped};
+use crate::{Command, Engine, Failure, Settings, Update, engine::Message, reach::Dropped};
 
 /// A folder that goes away with the test.
 struct Temp(PathBuf);
@@ -189,10 +189,13 @@ fn a_photo_stays_behind_the_window_until_another_takes_its_place() {
 	let photo = with_second.photo.clone().unwrap();
 	assert_ne!(photo, old);
 	// The window may not have heard of the photo yet.
-	engine.send(Command::SetSettings(Settings {
-		background: Background::Picture("giza".into()),
-		..(*before).clone()
-	}));
+	engine.send(Command::ChangeSettings {
+		was: before.clone(),
+		to: Settings {
+			background: Background::Picture("giza".into()),
+			..(*before).clone()
+		},
+	});
 	assert_eq!(next_settings(&updates).photo.as_ref(), Some(&photo));
 	drop(engine);
 	while updates.recv_blocking().is_ok() {}
@@ -225,4 +228,29 @@ fn a_heic_photo_is_opened_by_the_system() {
 	let photo = taken(&temp, &heic);
 	assert!(is_near(photo.get_pixel(200, 20), [250, 0, 0]));
 	assert_eq!(fs::read_dir(temp.data()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_photo_is_not_thrown_away_before_the_next_one_is_kept() {
+	let temp = Temp::new();
+	let first = temp.write("first.jpg", &jpeg(&halves(40, 30)));
+	let second = temp.write("second.jpg", &jpeg(&halves(60, 30)));
+	let database = temp.data().join("astreo.db");
+	let (engine, updates) = Engine::open(&database).unwrap();
+	next_settings(&updates);
+	engine.send(Command::TakePhoto(Dropped::File(first)));
+	let old = next_settings(&updates).photo.clone().unwrap();
+	let close_the_disk = Message::Apply(Box::new(|state| {
+		let db = state.store.as_ref().unwrap().db();
+		db.execute_batch("PRAGMA query_only = true").unwrap();
+	}));
+	engine.inbox.try_send(close_the_disk).ok().unwrap();
+	engine.send(Command::TakePhoto(Dropped::File(second)));
+	while !matches!(updates.recv_blocking(), Ok(Update::Failed(_))) {}
+	drop(engine);
+	while updates.recv_blocking().is_ok() {}
+
+	let (_engine, updates) = Engine::open(&database).unwrap();
+	assert_eq!(next_settings(&updates).photo.as_ref(), Some(&old));
+	assert!(old.exists());
 }
