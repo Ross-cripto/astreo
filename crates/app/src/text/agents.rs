@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use astreo_engine::{Included, Specialist, Title};
+use astreo_engine::{Concern, Included, NotLooked, Specialist, Title, When};
 use gpui::App;
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -21,6 +21,12 @@ texts! {
 	what_they_saw = "What they have seen" / "Lo que han visto";
 	fixed = "fixed" / "arreglado";
 	asks_you = "asks you" / "te lo pregunta";
+	when_it_comes = "When it comes" / "Cuándo viene";
+
+	signed_out = "I couldn't look: you are not signed in" / "No he podido mirar: no tienes la sesión iniciada";
+	nothing_left = "I couldn't look: there is nothing left to spend" / "No he podido mirar: no queda nada que gastar";
+	too_long = "I didn't finish in time" / "No he terminado a tiempo";
+	not_looked = "I couldn't look" / "No he podido mirar";
 
 	bring_yours = "Bring the agents you already have" / "Trae los agentes que ya tienes";
 	choose_which = "Choose which" / "Elegir cuáles";
@@ -180,6 +186,60 @@ pub fn pitch(title: &Title, cx: &App) -> String {
 
 pub fn name_of(agent: &Specialist, cx: &App) -> String {
 	name(&agent.title, cx)
+}
+
+/// The name of the one that said something, which may be gone.
+pub fn named(name: &str, included: Option<Included>, cx: &App) -> String {
+	included.map_or_else(|| name.to_owned(), |which| included_name(which, cx).into())
+}
+
+/// When an agent comes, at the side of what it does, which says part of it.
+pub fn comes(agent: &Specialist, cx: &App) -> &'static str {
+	let about = |key: &str| agent.listing.as_deref() == Some(key);
+	match agent.when() {
+		When::Touches(Concern::Access) if about("security") => pick(
+			"Only if the task touches them",
+			"Solo si la tarea los toca",
+			cx,
+		),
+		When::Touches(Concern::Data) if about("data") => {
+			pick("Only if its shape changes", "Solo si cambia su forma", cx)
+		}
+		when => comes_when(when, cx),
+	}
+}
+
+/// The same with nothing at its side.
+pub fn comes_when(when: When, cx: &App) -> &'static str {
+	let (english, spanish) = match when {
+		When::AfterEach => ("After each task", "Al terminar cada tarea"),
+		When::Touches(Concern::Access) => (
+			"If it touches access, payments or keys",
+			"Si toca accesos, pagos o claves",
+		),
+		When::Touches(Concern::Seen) => ("If what is seen changes", "Si cambia lo que se ve"),
+		When::Touches(Concern::Data) => (
+			"If the shape of the data changes",
+			"Si cambia la forma de los datos",
+		),
+		When::Called => ("When you call it", "Cuando lo llamas"),
+	};
+	pick(english, spanish, cx)
+}
+
+/// What one that looks at a task does, until it says something.
+pub fn looks(cx: &App) -> &'static str {
+	pick("Looking at it", "Mirándolo", cx)
+}
+
+/// Why one that was called said nothing.
+pub fn not_looked_because(why: NotLooked, cx: &App) -> &'static str {
+	match why {
+		NotLooked::SignedOut => signed_out(cx),
+		NotLooked::NothingLeft => nothing_left(cx),
+		NotLooked::TooLong => too_long(cx),
+		NotLooked::Failed => not_looked(cx),
+	}
 }
 
 /// When a file was last changed: «hoy», «ayer», «lunes», «12 dic».

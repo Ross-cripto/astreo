@@ -22,8 +22,8 @@ use super::{
 	outcome::{failure, outcome, without_colours, without_times},
 };
 use crate::{
-	CodeLine, CodeText, Context, Conversation, Entry, LineId, Outcome, PlanStep, Preview, Question,
-	QuestionId, Step, Work, Written,
+	Called, CodeLine, CodeText, Context, Conversation, Entry, LineId, Outcome, PlanStep, Preview,
+	Question, QuestionId, Said, Step, Work, Written,
 	audit::test_counts,
 	others::words,
 	previews,
@@ -39,6 +39,8 @@ pub(super) struct Story {
 	conversation: Arc<Conversation>,
 	folder: Folder,
 	clock: Clock,
+	/// Who the agent speaks as. Nothing when it is itself.
+	voice: Option<Called>,
 	/// Until when the time of this turn is already in some work.
 	counted: Duration,
 	/// Where the entries of this turn start.
@@ -130,6 +132,7 @@ impl Story {
 			conversation,
 			folder: Folder::new(folder),
 			clock: Clock::default(),
+			voice: None,
 			counted: Duration::ZERO,
 			began: 0,
 			work: None,
@@ -164,6 +167,10 @@ impl Story {
 		}
 	}
 
+	pub fn set_voice(&mut self, voice: Option<Called>) {
+		self.voice = voice;
+	}
+
 	/// While it lasts, what arrives was said another day.
 	pub fn remember(&mut self, remembering: bool) {
 		if self.remembering && !remembering {
@@ -194,10 +201,14 @@ impl Story {
 	/// Returns what it said, and whether nothing else came in this turn.
 	pub fn take_back(&mut self, error: Option<&str>) -> Option<(String, bool)> {
 		let (last, before) = self.conversation.entries[self.began..].split_last()?;
-		let Entry::Agent { text } = &**last else {
-			return None;
+		let is_own = |message: &Message| message.entry + 1 == self.conversation.entries.len();
+		let said = match &**last {
+			Entry::Agent { text } => text.trim().to_owned(),
+			Entry::Called(called) if self.message.as_ref().is_some_and(is_own) => {
+				called.text().trim().to_owned()
+			}
+			_ => return None,
 		};
-		let said = text.trim().to_owned();
 		let unnamed = || matches!(&self.message, Some(message) if message.id.is_none());
 		if said.is_empty() || !error.map_or_else(unnamed, |error| error.contains(&said)) {
 			return None;
@@ -283,13 +294,31 @@ impl Story {
 	/// A message of the agent that does not arrive little by little.
 	pub fn says(&mut self, text: &str) {
 		let text = text.trim();
-		let is_it = |entry: &Arc<Entry>| matches!(&**entry, Entry::Agent { text: said } if said.trim() == text);
+		let is_it = |entry: &Arc<Entry>| entry.said().is_some_and(|said| said.trim() == text);
 		// It can have said the same just before.
 		if !text.is_empty() && !self.conversation.entries.iter().rev().take(3).any(is_it) {
 			self.count();
 			self.close_work();
-			self.push(Entry::Agent { text: text.into() });
+			self.push(self.own(text.into()));
 		}
+	}
+
+	/// What the agent says, as who it is now.
+	fn own(&self, text: String) -> Entry {
+		match &self.voice {
+			Some(voice) => Entry::Called(Called {
+				said: vec![Said::Text(text)],
+				..voice.clone()
+			}),
+			None => Entry::Agent { text },
+		}
+	}
+
+	/// Something that is not of this agent.
+	pub fn shows(&mut self, entry: Entry) {
+		self.count();
+		self.close_work();
+		self.push(entry);
 	}
 
 	pub fn remembers(&mut self, line: LineId, text: String) {
@@ -299,7 +328,7 @@ impl Story {
 	}
 
 	/// What the turn left to see, unless the person has said something after `before` entries.
-	pub fn shows(
+	pub fn leaves(
 		&mut self,
 		name: String,
 		previews: Vec<Preview>,
@@ -552,15 +581,13 @@ impl Story {
 		self.thought.clear();
 		let current = self.message.as_ref().filter(|message| message.id == id);
 		if let Some(entry) = current.map(|message| message.entry)
-			&& let Entry::Agent { text: said } = self.entry(entry)
+			&& let Some(said) = self.entry(entry).said_mut()
 		{
 			said.push_str(&text);
 		} else if !text.trim().is_empty() {
 			self.count();
 			self.close_work();
-			self.push(Entry::Agent {
-				text: text.trim_start().into(),
-			});
+			self.push(self.own(text.trim_start().into()));
 			self.message = Some(Message {
 				id,
 				entry: self.last(),

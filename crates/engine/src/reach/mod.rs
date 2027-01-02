@@ -388,7 +388,15 @@ impl State {
 
 	/// Where what a message of a task brings is, for the thread that hands it to the agent.
 	pub(crate) fn source_of(&mut self, task: TaskId, written: &Written) -> Source {
-		let (tasks, agents) = self.told_of(written);
+		let (tasks, mut agents) = self.told_of(written);
+		for agent in &self.data.agents.mine {
+			// It comes by itself, to look at what this one does.
+			if let Some(told) = agents.get_mut(&agent.id)
+				&& agent.manual.only_looks()
+			{
+				*told = hand::of_looker().into();
+			}
+		}
 		let brings_terminal = written
 			.parts()
 			.iter()

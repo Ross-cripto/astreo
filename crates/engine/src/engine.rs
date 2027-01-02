@@ -529,6 +529,7 @@ impl State {
 		}
 		self.read_harnesses();
 		self.read_permissions();
+		self.count_visits();
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
@@ -819,6 +820,9 @@ impl State {
 	pub(crate) fn say(&mut self, task: TaskId, text: Written) {
 		let text = text.trimmed();
 		if text.is_empty() || !self.load_conversation(task) {
+			return;
+		}
+		if self.say_to_called(task, &text) {
 			return;
 		}
 		self.note_changes_asked(task);

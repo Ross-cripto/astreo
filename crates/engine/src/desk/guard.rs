@@ -25,6 +25,14 @@ const NO_UNKNOWN: &str = "This tool is off in this project. Go on without it.";
 const NO_HIT: &str =
 	"Stopped by a limit of the person. Go on without it, or say what you need it for.";
 
+const LOOKS_ONLY: &str = "You only look here, and nothing that you write gets to the task. Do not try another way: say what you would change.";
+const LOOKS_WITHOUT_SHELL: &str =
+	"You have no shell here but to read and to search. Go on without it.";
+const NOBODY_ANSWERS: &str =
+	"This needs a yes of the person, and nobody is here to give it. Go on without it.";
+const NO_WAY_OUT_TO_LOOK: &str =
+	"There is no internet here, nor anything else from outside. Go on with what you have.";
+
 /// The engine changes what it looks at while the agent works.
 #[derive(Clone, Default)]
 pub(super) struct Guard(Arc<Mutex<Rules>>);
@@ -56,6 +64,15 @@ pub(super) struct Scene {
 	pub apart: Option<Place>,
 	/// A file of the copy as it was before the task, by its path from there.
 	pub before: Before,
+}
+
+/// What an agent that only looks has, besides the rules of the task it looks at.
+pub(super) struct Looks {
+	/// The only file that it is asked to write.
+	pub leaves: Option<PathBuf>,
+	pub runs: bool,
+	/// The project is of others.
+	pub strange: bool,
 }
 
 pub(super) type Before = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -180,6 +197,18 @@ impl Guard {
 	}
 }
 
+impl Guard {
+	/// The same for an agent that only looks, in a copy that goes away. Nobody is there to answer it,
+	/// so what would be asked is a no.
+	pub fn judge_look(&self, scene: Scene, looks: Looks) -> Judge {
+		let guard = self.clone();
+		Judge::new(move |action, _| {
+			let against = guard.look(|rules| rules.against_look(&scene, &looks, action));
+			against.map_or(Ruling::Go, |why| Ruling::Stop { why })
+		})
+	}
+}
+
 impl Rules {
 	/// What the task has changed by now, in a copy where the project is in `folder`.
 	pub fn see(&mut self, changes: &Changes, copy: &WorkCopy) {
@@ -209,6 +238,45 @@ impl Rules {
 		let verdict = harness.judge(place, &Attempt::Run(line.to_owned()));
 		(verdict.act() == Some(Act::Stop))
 			.then(|| verdict.for_agent().unwrap_or_else(|| NO_HIT.into()))
+	}
+
+	/// What is against something that an agent that only looks is about to do. The plan is not: it is
+	/// about what changes, and nothing does.
+	fn against_look(&self, scene: &Scene, looks: &Looks, action: &Action) -> Option<String> {
+		let Some(harness) = &self.harness else {
+			return Some(NO_LIMITS.into());
+		};
+		let place = &scene.place;
+		let attempt = match action {
+			Action::Try(attempt) => attempt,
+			Action::Search(_) => return Some(NO_WAY_OUT_TO_LOOK.into()),
+			Action::Apart(_) | Action::Unknown => return Some(NO_UNKNOWN.into()),
+		};
+		let against = match attempt {
+			Attempt::Write(file) => {
+				let real = |file: &Path| path::real(file);
+				let file = path::join(Some(&place.folder), file).map(|file| real(&file));
+				let leaves = looks.leaves.as_deref().map(real);
+				(file.is_none() || file != leaves).then_some(LOOKS_ONLY)
+			}
+			Attempt::Delete(_) => Some(LOOKS_ONLY),
+			Attempt::Reach { .. } => Some(NO_WAY_OUT_TO_LOOK),
+			Attempt::Run(_) if looks.strange => Some(LOOKS_WITHOUT_SHELL),
+			Attempt::Run(line) if !looks.runs && !limits::only_looks(line, place) => {
+				Some(LOOKS_WITHOUT_SHELL)
+			}
+			attempt if looks.strange => scene.keeps_from(attempt),
+			_ => None,
+		};
+		if let Some(against) = against {
+			return Some(against.into());
+		}
+		let verdict = harness.judge(place, attempt);
+		if verdict.act() >= Some(Act::Ask) {
+			return Some(verdict.for_agent().unwrap_or_else(|| NO_HIT.into()));
+		}
+		self.asks_first(place, attempt)
+			.then(|| NOBODY_ANSWERS.into())
 	}
 
 	/// The files that say which libraries the project uses, if it matters now what they say: the task
@@ -396,6 +464,52 @@ mod tests {
 		fn write(&mut self, file: &str, mode: Mode) -> Ruling {
 			self.rule(Action::Try(Attempt::Write(file.into())), mode)
 		}
+	}
+
+	#[test]
+	fn who_only_looks_changes_nothing_and_goes_nowhere() {
+		let trial = Trial::new();
+		let leaves = trial.scene.private.join("findings.json");
+		let against = |looks: &Looks, attempt: Attempt| {
+			let action = Action::Try(attempt);
+			trial.rules.against_look(&trial.scene, looks, &action)
+		};
+		let run = |line: &str| Attempt::Run(line.into());
+		let write = |file: &Path| Attempt::Write(file.to_string_lossy().into_owned());
+		let looks = |runs, strange| Looks {
+			leaves: Some(leaves.clone()),
+			runs,
+			strange,
+		};
+		let runs = looks(true, false);
+		assert_eq!(against(&runs, run("npm test")), None);
+		assert_eq!(against(&runs, write(&leaves)), None);
+		for no in [
+			write(&trial.scene.private.join("audit.json")),
+			write(&trial.scene.place.folder.join("a.rs")),
+			Attempt::Delete("a.rs".into()),
+			run("git push"),
+			// It is asked to the person, and there is nobody.
+			Attempt::Read(".env".into()),
+		] {
+			assert!(against(&runs, no.clone()).is_some(), "{no:?}");
+		}
+		let reads = looks(false, false);
+		assert_eq!(against(&reads, run("git diff")), None);
+		assert!(against(&reads, run("npm test")).is_some());
+		assert!(against(&looks(true, true), run("git diff")).is_some());
+		for action in [
+			Action::Search("x".into()),
+			Action::Apart("x".into()),
+			Action::Unknown,
+		] {
+			let against = trial.rules.against_look(&trial.scene, &runs, &action);
+			assert!(against.is_some());
+		}
+
+		let lost = Rules::default();
+		let action = Action::Try(run("ls"));
+		assert!(lost.against_look(&trial.scene, &runs, &action).is_some());
 	}
 
 	fn stopped(ruling: &Ruling) -> bool {

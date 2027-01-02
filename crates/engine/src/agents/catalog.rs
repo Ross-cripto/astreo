@@ -69,12 +69,12 @@ pub(crate) fn listings() -> Vec<Arc<Listing>> {
 				title: Title::Included(included),
 				face: Face { shape, color },
 				section,
+				touches: file.manual.touches(),
 				manual: file.manual,
 				added: false,
 				instead_of: None,
 				byline: None,
 				trial: None,
-				touches: Vec::new(),
 			})
 		})
 		.collect()

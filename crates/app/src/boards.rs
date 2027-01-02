@@ -20,7 +20,8 @@ use std::{
 };
 
 use astreo_engine::{
-	AgentRequest, BotId, BotState, Command, Data, Desk, ProjectId, Pull, Review, Update, Welcome,
+	AgentRequest, BotId, BotShape, BotState, Called, Command, Data, Desk, ProjectId, Pull, Review,
+	Update, Visiting, Welcome,
 	agent::{Doing, Now, Trouble},
 	limits::{Area, GuardrailId},
 	sample::{self, BotScene},
@@ -198,7 +199,7 @@ fn task() -> Vec<Board> {
 			}
 			cx.set_global(ShownHint("toggle-panel".into()));
 		}),
-		// These two have no drawing.
+		// These have no drawing.
 		board("SinSesion", |workspace, _, cx| {
 			let trouble = Some(Trouble::SignedOut);
 			let now = Now::Gone { trouble };
@@ -206,6 +207,36 @@ fn task() -> Vec<Board> {
 				workspace,
 				Desk {
 					now,
+					..Desk::default()
+				},
+				cx,
+			);
+		}),
+		board("Revisando", |workspace, _, cx| {
+			let who = Called {
+				name: "Revisor".into(),
+				included: None,
+				shape: BotShape::Egg,
+				color: 0xe8824a,
+				said: Vec::new(),
+			};
+			let doing = Doing::Running {
+				line: "npm test".into(),
+			};
+			with_desk(
+				workspace,
+				Desk {
+					visit: Some(Visiting { who, doing }),
+					..Desk::default()
+				},
+				cx,
+			);
+		}),
+		board("RevisionAMedias", |workspace, _, cx| {
+			with_desk(
+				workspace,
+				Desk {
+					is_half_seen: true,
 					..Desk::default()
 				},
 				cx,

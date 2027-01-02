@@ -228,6 +228,25 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
 		steps TEXT NOT NULL
 	);",
+	// When each agent looked at each task, and what it found there. How an agent looks is with what it
+	// found, which stays when the agent goes.
+	"CREATE TABLE visits (
+		id INTEGER PRIMARY KEY,
+		agent INTEGER NOT NULL REFERENCES specialists (id) ON DELETE CASCADE,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		at INTEGER NOT NULL
+	);
+	CREATE INDEX visits_of_task ON visits (task);
+	CREATE INDEX visits_of_agent ON visits (agent, task);
+	CREATE TABLE findings (
+		id INTEGER PRIMARY KEY,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		face TEXT NOT NULL,
+		text TEXT NOT NULL,
+		fixed INTEGER NOT NULL,
+		at INTEGER NOT NULL
+	);
+	CREATE INDEX findings_of_task ON findings (task);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

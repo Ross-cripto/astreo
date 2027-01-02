@@ -479,6 +479,8 @@ impl Beginning {
 	}
 }
 
+pub(super) fn end_left(_: &str) {}
+
 /// What the task sees of the files, as bubblewrap is told. Later parts cover earlier ones.
 ///
 /// It is made before anything of the task runs: afterwards the task could leave a link where a folder was.
@@ -754,6 +756,11 @@ impl System {
 			Some(3) => Err(WallError::Leaks),
 			_ => Err(rejection(&String::from_utf8_lossy(&fs::read(said)?))),
 		}
+	}
+
+	/// Nobody needs it: the system itself ends what is inside when Astreo is gone.
+	pub(super) fn mark(&self) -> Option<&str> {
+		None
 	}
 
 	pub(super) fn own_tools(&self) -> Option<PathBuf> {

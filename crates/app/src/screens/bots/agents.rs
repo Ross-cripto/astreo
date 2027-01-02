@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use astreo_engine::{
 	AgentRequest, Command, Finding, FindingStatus, Listing, Machine, Source, Specialist,
-	SpecialistId,
+	SpecialistId, When,
 };
 use astreo_ui::{
 	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, agent_mark, button, card,
@@ -86,18 +86,13 @@ impl AgentsScreen {
 				})
 				.danger(),
 			);
-		let second = match (&agent.doing, &agent.when) {
-			(Some((task, _)), _) => div()
+		let second = match &agent.doing {
+			Some((task, _)) => div()
 				.min_w_0()
 				.text_color(theme.text_3)
 				.child(sheen(div().truncate().child(words::looking_at(task, cx))))
 				.into_any_element(),
-			(None, when) => div()
-				.min_w_0()
-				.truncate()
-				.text_color(theme.text_2)
-				.children(when.clone())
-				.into_any_element(),
+			None => self.when(agent, cx),
 		};
 		let count = match &agent.doing {
 			Some((_, since)) => Some(common::ago(*since, now, cx)),
@@ -207,6 +202,32 @@ impl AgentsScreen {
 					})),
 			)
 			.child(foot)
+			.into_any_element()
+	}
+
+	/// When it comes, in words that open what there is to choose.
+	fn when(&self, agent: &Specialist, cx: &Context<Self>) -> AnyElement {
+		let theme = cx.theme();
+		let (id, now) = (agent.id, agent.when());
+		let number = id.0 as u64;
+		let words = div()
+			.id(("when", number))
+			.min_w_0()
+			.truncate()
+			.text_color(theme.text_2)
+			.hover(|style| style.text_color(theme.text_1))
+			.child(words::comes(agent, cx));
+		let choice = |when: When| {
+			let state = self.state.clone();
+			let choose = move |_: &mut Window, cx: &mut App| {
+				let request = AgentRequest::When(id, when);
+				state.read(cx).send(Command::Agents(request));
+			};
+			menu_item(words::comes_when(when, cx), choose).chosen(when == now)
+		};
+		menu(("when-menu", number), words::when_it_comes(cx), words)
+			.by_keyboard()
+			.items(When::ALL.into_iter().map(choice))
 			.into_any_element()
 	}
 

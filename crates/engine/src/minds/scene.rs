@@ -498,6 +498,10 @@ fn before_in_harness(state: &State, project: ProjectId, turn: bool) -> String {
 		let (who, text) = match &***entry {
 			Entry::Person { text } => ("The person", hand(text, |_| Found::Named).text),
 			Entry::Agent { text } => ("You", text.clone()),
+			Entry::Called(called) => (
+				"Another agent",
+				format!("{} said: {}", called.name, called.text()),
+			),
 			Entry::Guardrail { name, .. } => ("You", format!("[you made the guardrail «{name}»]")),
 			_ => return None,
 		};

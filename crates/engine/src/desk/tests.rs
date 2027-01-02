@@ -2,6 +2,7 @@
 
 mod caps;
 mod others;
+mod visits;
 
 use std::{
 	collections::HashMap,
@@ -24,10 +25,10 @@ use super::{
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, AgentRequest, BotShape, Changes, Command, Conversation, Engine, Entry, Harnesses,
-	KeyCommand, Keys, Mark, Need, Note, Preview, ProjectId, Question, QuestionId, Review,
-	ReviewCommand, Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId, TaskState,
-	TasksAtOnce, Update, World, Written,
+	Agent, AgentRequest, Agents, BotShape, Changes, Command, Conversation, Engine, Entry,
+	Harnesses, KeyCommand, Keys, Mark, Need, Note, Preview, ProjectId, Question, QuestionId,
+	Review, ReviewCommand, Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId,
+	TaskState, TasksAtOnce, Update, World, Written,
 	agent::{Live, Mode, Now, Spent, Trouble},
 	audit::{Audit, Checked, Doubt},
 	board::BoardCommand,
@@ -135,7 +136,7 @@ fn raise_fake(job: &Job) -> Result<Walls, Halt> {
 		("OUTSIDE".into(), data.join(OUTSIDE).into()),
 	]);
 	let agent = Enclosure::raise(wall).map_err(Halt::Wall)?;
-	Ok(if job.others {
+	Ok(if job.others && job.objects.is_none() {
 		Walls::two(agent, apart::raise(job)?)
 	} else {
 		Walls::one(agent)
@@ -184,6 +185,7 @@ struct Seen {
 	terminal_at_hand: bool,
 	keys: Arc<Keys>,
 	memory: Arc<Memory>,
+	agents: Arc<Agents>,
 }
 
 struct Trial {
@@ -298,6 +300,7 @@ impl Trial {
 				}
 				Ok(Update::Keys(keys)) => self.seen.keys = keys,
 				Ok(Update::Memory(it)) => self.seen.memory = it,
+				Ok(Update::Agents(it)) => self.seen.agents = it,
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {

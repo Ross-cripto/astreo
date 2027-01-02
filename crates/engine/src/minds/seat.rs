@@ -873,7 +873,8 @@ impl Task {
 		let (mut said, mut webs) = (0, 0);
 		for entry in entries {
 			match &**entry {
-				Entry::Agent { text } => {
+				Entry::Agent { .. } | Entry::Called(_) => {
+					let text = entry.said().unwrap_or_default();
 					if self.told.len() == said {
 						self.told.push(0);
 					}

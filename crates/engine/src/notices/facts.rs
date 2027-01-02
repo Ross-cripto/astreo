@@ -1,6 +1,6 @@
 //! What of the state waits for the person, and what to say of it.
 
-use std::{sync::Arc, time::SystemTime};
+use std::{borrow::Cow, sync::Arc, time::SystemTime};
 
 use chrono::{Local, Timelike};
 
@@ -11,6 +11,7 @@ use super::{
 use crate::{
 	Agent, BotState, Cap, Conversation, Entry, Halt, Need, Task, TaskState, Update,
 	agent::{AskKind, Now, Trouble, Window},
+	conversation::said_last,
 	engine::State,
 };
 
@@ -174,15 +175,15 @@ impl State {
 			},
 			Reason::Ready | Reason::Bot(_) | Reason::Mark(..) => Say::Ready {
 				files: conversation.ready.map_or(0, |ready| ready.files),
-				said: conversation
-					.entries
-					.iter()
-					.rev()
-					.take_while(|entry| !matches!(***entry, Entry::Person { .. }))
-					.find_map(|entry| match &**entry {
-						Entry::Agent { text } => Some(text.clone()),
-						_ => None,
-					}),
+				said: said_last(
+					conversation
+						.entries
+						.rsplit(|entry| matches!(**entry, Entry::Person { .. }))
+						.next()
+						.unwrap_or_default()
+						.iter(),
+				)
+				.map(Cow::into_owned),
 			},
 			Reason::Stuck | Reason::Quota => Say::Stuck(
 				task.and_then(|task| self.stuck(task))

@@ -9,8 +9,8 @@ use astreo_engine::{
 	reach::Beside,
 };
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt, composer,
-	icon, icon_button, pane, sheen,
+	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
+	bot, composer, icon, icon_button, pane, sheen,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, ListAlignment, ListState,
@@ -141,15 +141,15 @@ impl Talk {
 			.count();
 		self.list
 			.splice(same + 1..old.len() + 1, new.entries.len() - same);
-		self.said.retain(
-			|index, view| match new.entries.get(*index).map(|entry| &**entry) {
-				Some(Entry::Agent { text }) => {
-					view.update(cx, |view, cx| view.set_text(text, cx));
+		self.said.retain(|index, view| {
+			match new.entries.get(*index).and_then(|entry| entry.said()) {
+				Some(text) => {
+					view.update(cx, |view, cx| view.set_text(&text, cx));
 					true
 				}
-				_ => false,
-			},
-		);
+				None => false,
+			}
+		});
 		self.conversation = new;
 		cx.notify();
 	}
@@ -280,9 +280,13 @@ impl Talk {
 			Entry::Guardrail { area, name, tried } => {
 				self.spoken(made(*area, name, *tried, cx), cx)
 			}
+			Entry::Called(called) => {
+				let said = self.said(index, &called.text(), cx);
+				let (shape, color) = (look::bot_shape(called.shape), BotColor(called.color));
+				beside(bot(("called", index), shape, color, 25.), said)
+			}
 			// What it does to make them shows where the whole of its conversation is.
-			Entry::Called(_)
-			| Entry::Files { .. }
+			Entry::Files { .. }
 			| Entry::Work(_)
 			| Entry::Result { .. }
 			| Entry::Remembered { .. }
@@ -308,17 +312,10 @@ impl Talk {
 	/// Something that the helper says, with its face beside it.
 	fn spoken(&self, what: Div, cx: &App) -> Div {
 		let state = self.state.read(cx);
-		let bot = state.helper().and_then(|bot| state.world.bot(bot));
-		div()
-			.relative()
-			.children(bot.map(|bot| {
-				div()
-					.absolute()
-					.left(px(-38.))
-					.top(px(-2.))
-					.child(look::bot(bot, 25., true))
-			}))
-			.child(what)
+		match state.helper().and_then(|bot| state.world.bot(bot)) {
+			Some(bot) => beside(look::bot(bot, 25., true), what),
+			None => div().relative().child(what),
+		}
 	}
 
 	fn writer(&self, cx: &mut Context<Self>) -> Div {
@@ -407,4 +404,10 @@ pub(super) fn column(content: Div) -> Div {
 		.justify_center()
 		.px(px(28.))
 		.child(content.w_full().min_w_0().max_w(px(720.)))
+}
+
+/// What someone says, with their face at the left.
+fn beside(face: impl IntoElement, what: Div) -> Div {
+	let face = div().absolute().left(px(-38.)).top(px(-2.)).child(face);
+	div().relative().child(face).child(what)
 }

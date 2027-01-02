@@ -2,7 +2,8 @@ use std::{path::PathBuf, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, BotShape, Look, ProjectId};
+use super::When;
+use crate::{Agent, BotShape, Called, Look, ProjectId, Said};
 
 #[derive(
 	Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
@@ -20,6 +21,19 @@ pub enum Included {
 	Tests,
 	Documentation,
 	Performance,
+}
+
+impl Included {
+	pub(crate) fn name(self) -> &'static str {
+		match self {
+			Self::Reviewer => "Reviewer",
+			Self::Security => "Security",
+			Self::Interface => "Interface",
+			Self::Tests => "Tests",
+			Self::Documentation => "Documentation",
+			Self::Performance => "Performance",
+		}
+	}
 }
 
 /// What an agent is called and what it does.
@@ -61,6 +75,27 @@ impl Manual {
 		const WRITES: [&str; 4] = ["Edit", "MultiEdit", "NotebookEdit", "Write"];
 		let writes = |tools: &Vec<String>| tools.iter().any(|tool| WRITES.contains(&&**tool));
 		self.read_only || self.tools.as_ref().is_some_and(|tools| !writes(tools))
+	}
+
+	/// It can ask for a shell.
+	pub(crate) fn runs(&self) -> bool {
+		let shell = |tools: &Vec<String>| tools.iter().any(|tool| tool.starts_with("Bash"));
+		self.tools.as_ref().is_none_or(shell)
+	}
+
+	/// What it is held to while it works. Nothing for one that writes, which has what the task has.
+	pub(crate) fn touches(&self) -> Vec<Touch> {
+		if !self.only_looks() {
+			return Vec::new();
+		}
+		let all = [
+			Touch::ReadsCode,
+			Touch::ChangesNothing,
+			Touch::RunsTests,
+			Touch::StaysOffline,
+		];
+		let held = |touch: &Touch| *touch != Touch::RunsTests || self.runs();
+		all.into_iter().filter(held).collect()
 	}
 }
 
@@ -105,14 +140,43 @@ pub struct Specialist {
 	/// The agent of the market it is the same as.
 	#[serde(default)]
 	pub listing: Option<String>,
-	/// When it is called by itself. Nothing calls agents by itself yet.
+	/// When it comes, if the person chose it. [`Specialist::when`] says it for all.
 	#[serde(default)]
-	pub when: Option<String>,
+	pub when: Option<When>,
+	/// In how many tasks it has looked. Nothing while it has not.
 	#[serde(default)]
 	pub uses: Option<u32>,
-	/// What it is doing now.
-	#[serde(skip)]
+	/// The task where it is now, and since when.
+	#[serde(default)]
 	pub doing: Option<(String, SystemTime)>,
+}
+
+impl Specialist {
+	/// Its name for other agents. People read [`Called::included`] in their language.
+	pub(crate) fn name(&self) -> &str {
+		match &self.title {
+			Title::Included(which) => which.name(),
+			Title::Own { name, .. } => name,
+		}
+	}
+
+	/// What it said, with its face, for a conversation.
+	pub(crate) fn says(&self, said: Vec<Said>) -> Called {
+		Called {
+			name: self.name().to_owned(),
+			included: self.included(),
+			shape: self.face.shape,
+			color: self.face.color,
+			said,
+		}
+	}
+
+	pub(crate) fn included(&self) -> Option<Included> {
+		match self.title {
+			Title::Included(which) => Some(which),
+			Title::Own { .. } => None,
+		}
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,7 +213,7 @@ pub struct Listing {
 	/// Who made it and which version, when it is not ours.
 	pub byline: Option<String>,
 	pub trial: Option<Trial>,
-	/// What it is held to. Empty while nothing holds agents to it.
+	/// What it is held to. Empty for one that writes, which has what the task has.
 	pub touches: Vec<Touch>,
 }
 

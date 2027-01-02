@@ -295,6 +295,7 @@ fn harness_at(now: SystemTime) -> Harness {
 	guardrails.extend(Guardrail::starting());
 	let reviewer = |name: &str, shape, color, seconds| Reviewer {
 		name: name.into(),
+		included: None,
 		shape,
 		color,
 		last_ran: Some(now - Duration::from_secs(seconds)),

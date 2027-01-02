@@ -278,9 +278,9 @@ mod tests {
 			state.change_task(read, |task| {
 				task.state = TaskState::Waiting(Need::Review { question: false });
 			});
-			state.record_use(read, 1_000, Duration::from_secs(60));
-			state.record_use(read, 500, Duration::from_secs(30));
-			state.record_use(left, 200, Duration::from_secs(30));
+			state.record_use(read, Agent::Claude, 1_000, Duration::from_secs(60));
+			state.record_use(read, Agent::Claude, 500, Duration::from_secs(30));
+			state.record_use(left, Agent::Claude, 200, Duration::from_secs(30));
 			state.say(read, "another colour".into());
 			state.close(read, Closing::ByPerson);
 			state.close(left, Closing::Discarded);
