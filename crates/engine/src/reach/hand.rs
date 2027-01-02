@@ -187,7 +187,7 @@ impl Source {
 		hand(written, |brought| self.find(brought))
 	}
 
-	fn find(&self, brought: &Brought) -> Found {
+	pub(crate) fn find(&self, brought: &Brought) -> Found {
 		let found = |found: Option<Found>| found.unwrap_or(Found::Gone);
 		match brought {
 			Brought::File { path } => self.file(path, None),
@@ -221,6 +221,10 @@ impl Source {
 	}
 
 	fn file(&self, path: &str, lines: Option<(u32, u32)>) -> Found {
+		// Without a folder it would be read from wherever Astreo was started.
+		if self.folder.as_os_str().is_empty() {
+			return Found::Gone;
+		}
 		match read_file(&self.folder, None, path) {
 			Ok(Content::Text { text, .. }) => match lines {
 				None if text.len() > MOST_OF_ONE => Found::TooLong,
@@ -305,7 +309,7 @@ fn patch(changes: &Changes) -> String {
 }
 
 /// What an agent is told of a task that is not its own: what it was for and how it ended.
-pub(super) fn of_task(task: &Task, conversation: Option<&Conversation>) -> String {
+pub(crate) fn of_task(task: &Task, conversation: Option<&Conversation>) -> String {
 	let mut text = format!("Title: {}\n", task.title);
 	if let Some(branch) = &task.branch {
 		_ = writeln!(text, "Branch: {branch}");

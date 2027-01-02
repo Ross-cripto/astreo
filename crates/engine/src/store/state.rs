@@ -205,6 +205,7 @@ impl State {
 		self.set_settings(Settings { photo, ..settings });
 		self.change_limits();
 		self.start_waiting();
+		self.start_queued();
 		self.settle_accounts(SystemTime::now());
 	}
 

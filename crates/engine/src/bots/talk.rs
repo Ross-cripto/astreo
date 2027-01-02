@@ -4,8 +4,12 @@ use std::{path::PathBuf, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Measure, NewJob, Power};
-use crate::{BotId, CodeLine, ProjectId, QuestionId, TaskId};
+use super::{Measure, NewBot, NewJob, Power};
+use crate::{
+	Agent, BotId, CodeLine, ProjectId, QuestionId, TaskId, Written,
+	agent::Trouble,
+	reach::{Found, hand},
+};
 
 /// Everything a bot and the person have said, from the first day.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,7 +27,7 @@ pub struct Said {
 #[serde(rename_all = "snake_case")]
 pub enum What {
 	Person {
-		text: String,
+		text: Written,
 	},
 	/// What it said in one go: words, and what it showed between them.
 	Bot {
@@ -63,7 +67,52 @@ pub enum Piece {
 	Wants(Request),
 	/// It could not go on. `detail` is what went wrong, for a log.
 	Trouble {
+		#[serde(default)]
+		why: Snag,
 		detail: String,
+	},
+}
+
+/// What keeps a bot from going on, for the window to say it and to give a way out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Snag {
+	#[default]
+	Other,
+	/// Nobody is signed in to the agent it thinks with.
+	SignedOut {
+		agent: Agent,
+	},
+	/// The agent it thinks with is not in this computer, or it is too old.
+	Missing {
+		agent: Agent,
+	},
+	/// Its account gives no more until it renews: all of its plan is used, or only what the person
+	/// lets be used.
+	NoQuota {
+		agent: Agent,
+		renews_at: Option<SystemTime>,
+		used_up: bool,
+	},
+	Offline {
+		agent: Agent,
+	},
+	/// The company of the agent is answering too many people.
+	Busy {
+		agent: Agent,
+	},
+	/// Anything else that an agent stops with.
+	Stopped {
+		agent: Agent,
+		trouble: Trouble,
+	},
+	/// The agent is there, and what Astreo speaks to it with could not be made ready.
+	NotReady {
+		agent: Agent,
+	},
+	/// It can't be closed in, and no agent runs without that. `tool` has to be installed for it.
+	NoWall {
+		tool: Option<String>,
 	},
 }
 
@@ -174,6 +223,9 @@ pub struct Choices {
 	pub power: Option<Power>,
 	/// The task a yes gives it, whose time the person can change before they answer.
 	pub job: Option<NewJob>,
+	/// The bot a yes makes.
+	#[serde(default)]
+	pub bot: Option<NewBot>,
 	/// What the person answered, or nothing when they went on with something else.
 	pub answer: Option<String>,
 }
@@ -186,6 +238,9 @@ pub struct Request {
 	/// What it would be only for.
 	pub only: String,
 	pub power: Power,
+	/// What goes with it, such as the other projects it would read.
+	#[serde(default)]
+	pub also: Vec<Power>,
 	/// How many times in a day, which the person can change before they answer.
 	pub per_day: Option<u32>,
 	/// How to say yes and no. Without them the window has its own words.
@@ -206,10 +261,27 @@ impl Said {
 		})
 	}
 
+	/// Why it could not go on, if it says so.
+	pub fn trouble(&self) -> Option<&Snag> {
+		let What::Bot { pieces } = &self.what else {
+			return None;
+		};
+		pieces.iter().find_map(|piece| match &**piece {
+			Piece::Trouble { why, .. } => Some(why),
+			_ => None,
+		})
+	}
+
 	/// The words of a bot, without what it showed.
 	pub fn words(&self) -> String {
-		match &self.what {
-			What::Person { text } => text.clone(),
+		self.what.words()
+	}
+}
+
+impl What {
+	pub(super) fn words(&self) -> String {
+		match self {
+			What::Person { text } => hand(text, |_| Found::Named).text,
 			What::Bot { pieces } => {
 				let texts = pieces.iter().filter_map(|piece| match &**piece {
 					Piece::Text(text) => Some(text.as_str()),

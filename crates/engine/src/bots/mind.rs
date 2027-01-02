@@ -5,11 +5,13 @@ use std::{sync::Arc, time::SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::{
-	Ability, Browser, Go, Line, Measure, Piece, Power, Run, Schedule, Tells, Verdict, View,
+	Ability, Browser, Go, Line, Measure, Piece, Power, Run, Schedule, Snag, Tells, Verdict, View,
 };
 use crate::{
-	BotId, JobId, Project, ProjectId,
+	Agent, BotId, JobId, LineId, Project, ProjectId, TaskId, Written,
+	agent::Quota,
 	engine::{Back, State},
+	reach::Source,
 };
 
 /// Thinks for the bots.
@@ -21,6 +23,21 @@ pub trait Mind: Send + Sync {
 
 	/// Stops what a bot is doing. Its turn ends as any other.
 	fn stop(&self, _bot: BotId) {}
+
+	/// The same, for what it answers in the conversation where the harness of a project is made.
+	fn stop_in_harness(&self, _project: ProjectId) {}
+
+	/// The person is looking at a bot, and may say something to it soon. `voice` has no turn.
+	fn open(&self, _voice: Voice) {}
+
+	/// The person looks at something else.
+	fn leave(&self, _bot: BotId) {}
+
+	/// A bot is gone, with all that was its own.
+	fn forget(&self, _bot: BotId) {}
+
+	/// Ends, and waits until nothing that it started is running.
+	fn close(&self) {}
 
 	/// Gives the person the browser of a bot, or the bot its browser back.
 	fn control(&self, _bot: BotId, _person: bool) {}
@@ -37,7 +54,11 @@ pub struct Turn {
 	pub purpose: String,
 	pub why: Why,
 	/// What the person, another bot or its own task says.
-	pub text: String,
+	pub text: Written,
+	/// Where what the person brought into it is.
+	pub source: Source,
+	/// It is asked in the conversation where the harness of this project is made.
+	pub harness: Option<ProjectId>,
 	/// What it may do. Saying so to the bot is a courtesy: [`Voice::may`] is what decides.
 	pub abilities: Vec<Ability>,
 	/// What is remembered about the person, its projects and by itself.
@@ -87,12 +108,17 @@ pub enum Heard {
 		/// What it would do from now on.
 		#[serde(default)]
 		job: Option<NewJob>,
+		/// The bot it would make. Only the one that comes with Astreo makes others.
+		#[serde(default)]
+		bot: Option<NewBot>,
 	},
 	/// It asks to do something by itself from now on. Its words before this are the reason.
 	Wants {
 		title: String,
 		only: String,
 		power: Power,
+		#[serde(default)]
+		also: Vec<Power>,
 		#[serde(default)]
 		per_day: Option<u32>,
 		#[serde(default)]
@@ -108,8 +134,17 @@ pub enum Heard {
 	},
 	/// What the task it is doing measured.
 	Measured(Measure),
+	/// What the task it is doing looks at is not as it should be.
+	WentBad,
 	/// It learnt something.
-	Remember(String),
+	Remember {
+		text: String,
+		/// It is how the person likes things, which is for all the bots and agents and not only for
+		/// this one.
+		of_person: bool,
+		/// The line that it corrects.
+		line: Option<LineId>,
+	},
 	/// The person asked it to do something from time to time.
 	NewJob(NewJob),
 	/// What it is called and what it is for, while the person is making it.
@@ -127,12 +162,14 @@ pub enum Heard {
 	/// Its browser, each time it changes, or nothing once it is closed.
 	#[serde(skip)]
 	Browser(Option<Browser>),
-	/// The name of its model.
-	Model(String),
+	/// Who it thinks with, and the name of the model, or nothing while it is not known.
+	Model { agent: Agent, name: String },
 	/// It has finished.
 	Done,
 	/// It could not finish.
 	Failed(String),
+	/// The same, for something the person can do something about.
+	Stuck { why: Snag, detail: String },
 }
 
 fn yes() -> bool {
@@ -153,20 +190,39 @@ pub struct NewJob {
 	pub runs: Vec<Run>,
 }
 
+/// A bot that another one makes for the person.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewBot {
+	pub name: String,
+	/// What it is for in a few words, and then in a sentence.
+	pub purpose: String,
+	pub sentence: String,
+	/// The first thing it says.
+	pub hello: String,
+	#[serde(default)]
+	pub abilities: Vec<Ability>,
+	#[serde(default)]
+	pub job: Option<NewJob>,
+}
+
 /// Where a mind tells what a bot says. It is of one turn.
 #[derive(Clone)]
 pub struct Voice {
-	pub(super) bot: BotId,
-	pub(super) turn: u64,
-	pub(super) back: Back,
+	pub(crate) bot: BotId,
+	/// What it says is for the conversation where the harness of this project is made.
+	pub(crate) harness: Option<ProjectId>,
+	pub(crate) turn: u64,
+	pub(crate) back: Back,
 }
 
 impl Voice {
 	/// Returns false when there is nobody to hear it and the bot should stop.
 	pub fn tell(&self, heard: Heard) -> bool {
-		let (bot, turn) = (self.bot, self.turn);
-		self.back
-			.apply(move |state| state.hear_bot(bot, turn, heard, SystemTime::now()))
+		let (bot, turn, harness) = (self.bot, self.turn, self.harness);
+		self.back.apply(move |state| match harness {
+			Some(project) => state.hear_of_harness(project, turn, heard),
+			None => state.hear_bot(bot, turn, heard, SystemTime::now()),
+		})
 	}
 
 	/// Asks whether the bot may do something now, and counts it as done if it may. It waits for the
@@ -176,23 +232,59 @@ impl Voice {
 			.unwrap_or(Verdict::No)
 	}
 
-	/// Opens a task in a project, if the bot may. Also never from the engine's thread.
-	pub fn open_task(&self, project: ProjectId, title: String) -> Verdict {
-		self.ask(move |state, bot| state.bot_opens_task(bot, project, &title, SystemTime::now()))
+	/// What [`may`](Self::may) would say, without doing it.
+	pub fn could(&self, power: Power) -> Verdict {
+		self.look(move |state, bot| state.bot_could(bot, &power, SystemTime::now()))
 			.unwrap_or(Verdict::No)
 	}
 
-	fn ask<T: Send + 'static>(
+	/// Counts what it has just spent of an account, and notes what its agent said of it, also when
+	/// its turn is over.
+	pub(crate) fn spent(&self, agent: Agent, tokens: u64, quota: Option<Quota>) {
+		let bot = self.bot;
+		self.back
+			.apply(move |state| state.bot_spent(bot, agent, tokens, quota));
+	}
+
+	/// Opens a task in a project, if the bot may. `text` is what its agent is asked, and its first
+	/// line the title. Also never from the engine's thread.
+	pub fn open_task(&self, project: ProjectId, text: String) -> (Verdict, Option<TaskId>) {
+		self.ask(move |state, bot| state.bot_opens_task(bot, project, &text, SystemTime::now()))
+			.unwrap_or((Verdict::No, None))
+	}
+
+	/// Does something in the engine's thread and waits for what comes of it. A turn that was given
+	/// up does nothing more, and gets nothing.
+	pub(crate) fn ask<T: Send + 'static>(
 		&self,
 		ask: impl FnOnce(&mut State, BotId) -> T + Send + 'static,
 	) -> Option<T> {
+		let (bot, turn, harness) = (self.bot, self.turn, self.harness);
+		self.wait(move |state| {
+			let current = match harness {
+				Some(project) => state.bots.is_harness_turn(project, turn),
+				None => state.bots.is_turn(bot, turn),
+			};
+			current.then(|| ask(state, bot))
+		})?
+	}
+
+	/// Reads what the engine has, also without a turn. It is none when the engine is gone.
+	pub(crate) fn look<T: Send + 'static>(
+		&self,
+		look: impl FnOnce(&State, BotId) -> T + Send + 'static,
+	) -> Option<T> {
+		let bot = self.bot;
+		self.wait(move |state| look(state, bot))
+	}
+
+	fn wait<T: Send + 'static>(
+		&self,
+		ask: impl FnOnce(&mut State) -> T + Send + 'static,
+	) -> Option<T> {
 		let (answer, answered) = std::sync::mpsc::channel();
-		let (bot, turn) = (self.bot, self.turn);
 		self.back.apply(move |state| {
-			// A turn that was given up may not do anything more.
-			if state.bots.is_turn(bot, turn) {
-				answer.send(ask(state, bot)).ok();
-			}
+			answer.send(ask(state)).ok();
 		});
 		answered.recv().ok()
 	}

@@ -15,13 +15,14 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::SystemTime};
 pub(crate) use copies::bring as keep;
 pub use copies::{CopyFailure, Dropped};
 pub use files::{ProjectFile, is_text};
+pub(crate) use hand::of_task;
 pub use hand::{Found, Handed, MOST_OF_ALL, MOST_OF_ONE, Source, hand, is_address};
 pub use lately::Lately;
 pub use written::{Brought, Part, Who, Written};
 
 pub use crate::syntax::{NameKind, Named};
 use crate::{
-	CodeText, ProjectId, Task, TaskId, Update,
+	CodeText, ProjectId, SpecialistId, Task, TaskId, Update,
 	engine::State,
 	project::{Content, read_file},
 	syntax,
@@ -337,8 +338,11 @@ impl State {
 			.join("brought")
 	}
 
-	/// Where what a message of a task brings is, for the thread that hands it to the agent.
-	pub(crate) fn source_of(&mut self, task: TaskId, written: &Written) -> Source {
+	/// What there is to say of the tasks and the agents that a message brings.
+	fn told_of(
+		&mut self,
+		written: &Written,
+	) -> (HashMap<TaskId, String>, HashMap<SpecialistId, String>) {
 		let (mut tasks, mut agents) = (HashMap::new(), HashMap::new());
 		for part in written.parts() {
 			match part {
@@ -364,6 +368,24 @@ impl State {
 				_ => {}
 			}
 		}
+		(tasks, agents)
+	}
+
+	/// Where what is brought into a message for a bot is. Its files are those of `beside`.
+	pub(crate) fn source_for_bot(&mut self, beside: Beside, written: &Written) -> Source {
+		let (tasks, agents) = self.told_of(written);
+		Source {
+			folder: self.folder_beside(beside).unwrap_or_default(),
+			copies: self.copies(),
+			tasks,
+			agents,
+			..Source::default()
+		}
+	}
+
+	/// Where what a message of a task brings is, for the thread that hands it to the agent.
+	pub(crate) fn source_of(&mut self, task: TaskId, written: &Written) -> Source {
+		let (tasks, agents) = self.told_of(written);
 		let brings_terminal = written
 			.parts()
 			.iter()

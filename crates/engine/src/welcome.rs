@@ -66,7 +66,7 @@ pub enum WriterState {
 
 #[derive(Default)]
 pub(crate) struct Writers {
-	list: Vec<Writer>,
+	pub(crate) list: Vec<Writer>,
 	programs: HashMap<Agent, PathBuf>,
 	/// What ends the wait of each sign-in that is going on.
 	signing_in: HashMap<Agent, Arc<AtomicBool>>,
@@ -76,6 +76,12 @@ pub(crate) struct Writers {
 const WRITERS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
 impl State {
+	/// How an agent was the last time it was looked at, if it was.
+	pub(crate) fn writer(&self, agent: Agent) -> Option<&WriterState> {
+		let known = self.writers.list.iter().find(|known| known.agent == agent);
+		known.map(|known| &known.state)
+	}
+
 	/// Looks for the agents and tells what there is.
 	pub(crate) fn find_writers(&mut self) {
 		let Some(accounts) = self.accounts() else {

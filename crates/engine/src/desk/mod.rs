@@ -28,7 +28,8 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use bring::{Brought, Folders, Job, bring, raise};
+pub(crate) use bring::{Brought, libraries, own_hosts, private_folder};
+use bring::{Folders, Job, bring, raise};
 use facts::{HandedIn, Planner};
 use finish::Finish;
 use guard::{Guard, Scene};
@@ -150,6 +151,10 @@ impl Places {
 			}),
 			..Self::default()
 		}
+	}
+
+	pub(crate) fn desk(&self, task: TaskId) -> Option<&Desk> {
+		self.of.get(&task).map(|place| &*place.desk)
 	}
 
 	/// Ending what is behind a wall takes a moment, which nobody has to wait for.
@@ -519,6 +524,7 @@ impl State {
 				self.retry_agent(task);
 			}
 		}
+		self.retry_signed_out_bots(agent);
 	}
 
 	/// Goes on with the tasks of a project that had nothing to make a copy of.
@@ -959,6 +965,8 @@ impl State {
 				boxed: true,
 				judge: Some(judge),
 				instructions,
+				tools: None,
+				bare: false,
 				mode: place.kept.mode,
 				duty,
 				model: doer.model,

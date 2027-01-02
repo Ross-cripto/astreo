@@ -101,6 +101,11 @@ impl Accounts {
 		})
 	}
 
+	/// What its agent last said of its week.
+	pub(crate) fn week(&self, agent: Agent) -> Option<Window> {
+		self.known.get(&agent)?.quota.week
+	}
+
 	/// The mark the week of this agent has got to, with the week itself. Its date is the one it had
 	/// when it was first told, since the agents move it some seconds.
 	pub(crate) fn mark(&self, agent: Agent, caps: &Caps) -> Option<(Mark, Window)> {
@@ -185,6 +190,7 @@ impl State {
 		self.tell_accounts(now);
 		self.keep_marks();
 		self.keep_to_accounts(now);
+		self.keep_bots_to_accounts(now);
 	}
 
 	fn tell_accounts(&mut self, now: SystemTime) {

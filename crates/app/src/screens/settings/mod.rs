@@ -18,6 +18,8 @@ mod secrets;
 mod tests;
 mod usage;
 
+pub use general::model_name;
+
 use std::{cell::Cell, rc::Rc};
 
 use astreo_engine::{Agent, Command, Settings};

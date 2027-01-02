@@ -17,7 +17,8 @@ use std::{
 };
 
 use astreo_engine::{
-	AgentRequest, Brought, Changes, Command, Fate, ProjectId, Reach, TaskId, TaskState, Written,
+	AgentRequest, Bot, BotId, Brought, Changes, Command, Fate, ProjectId, Reach, TaskId, TaskState,
+	Written,
 	reach::{Beside, Dropped, Who, is_address},
 };
 use astreo_ui::{
@@ -44,6 +45,8 @@ pub struct Bring {
 	state: Entity<AppState>,
 	field: Entity<Field>,
 	beside: Beside,
+	/// Who it is written to, when it is a bot. Nobody is brought to itself.
+	reader: Option<BotId>,
 	tab: Tab,
 	/// What is written after the `@`, or nothing while the menu is closed.
 	asked: Option<String>,
@@ -127,6 +130,7 @@ impl Bring {
 			state,
 			field,
 			beside,
+			reader: None,
 			tab: Tab::All,
 			asked: None,
 			groups: Vec::new(),
@@ -143,6 +147,11 @@ impl Bring {
 		}
 	}
 
+	pub fn read_by(mut self, bot: Option<BotId>) -> Self {
+		self.reader = bot;
+		self
+	}
+
 	pub fn is_open(&self) -> bool {
 		self.lines.is_some()
 			|| self.asked.is_some() && (self.tab != Tab::All || !self.groups.is_empty())
@@ -153,7 +162,7 @@ impl Bring {
 		!self.waiting.is_empty()
 	}
 
-	/// The project a task would start in is another.
+	/// What can be brought is of something else, like the project a task would start in.
 	pub fn set_beside(&mut self, beside: Beside, cx: &mut Context<Self>) {
 		if self.beside != beside {
 			self.beside = beside;
@@ -166,6 +175,11 @@ impl Bring {
 	/// What the field says, with what was brought as what it is.
 	pub fn written(&self, cx: &App) -> Written {
 		mention::written(self.field.read(cx).pieces()).trimmed()
+	}
+
+	fn bots<'a>(&self, all: &'a [Arc<Bot>]) -> impl Iterator<Item = &'a Arc<Bot>> + use<'a> {
+		let reader = self.reader;
+		all.iter().filter(move |bot| Some(bot.id) != reader)
 	}
 
 	fn task(&self) -> Option<TaskId> {
@@ -455,10 +469,7 @@ impl Bring {
 		let brought = |all: Vec<Brought>| all.into_iter().map(Thing::Bring).collect::<Vec<_>>();
 		let helpers = || brought(self.agents(cx));
 		let bots = || {
-			state
-				.world
-				.bots
-				.iter()
+			self.bots(&state.world.bots)
 				.cloned()
 				.map(Thing::Bot)
 				.collect::<Vec<_>>()
@@ -626,7 +637,7 @@ impl Bring {
 					add(&mut helpers, name, purpose, &key, 200, thing);
 				}
 			}
-			for bot in &world.bots {
+			for bot in self.bots(&world.bots) {
 				let (key, thing) = (key_of_bot(bot.id), Thing::Bot(bot.clone()));
 				add(&mut bots, &bot.name, &bot.purpose, &key, 200, thing);
 			}
@@ -769,7 +780,8 @@ impl Bring {
 
 	fn tabs(&self, cx: &App) -> Vec<(Tab, &'static str)> {
 		let state = self.state.read(cx);
-		let has_agents = !(state.agents.mine.is_empty() && state.world.bots.is_empty());
+		let has_bots = self.bots(&state.world.bots).next().is_some();
+		let has_agents = has_bots || !state.agents.mine.is_empty();
 		[
 			(Tab::All, text::everything(cx), true),
 			(Tab::Files, text::files(cx), self.beside != Beside::Nothing),

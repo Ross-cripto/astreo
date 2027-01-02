@@ -73,7 +73,7 @@ impl HarnessPage {
 		let Some(bot) = self.helper(cx).filter(|_| !said.is_empty()) else {
 			return;
 		};
-		let text = words::about_all(&said, cx);
+		let text = words::about_all(&said, cx).into();
 		self.state.update(cx, |state, cx| {
 			state.send_bots(BotCommand::Say { bot, text });
 			state.show_layer(None, cx);

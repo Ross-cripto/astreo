@@ -149,11 +149,8 @@ impl State {
 			&& place.quota != quota
 		{
 			let before = mem::replace(&mut place.quota, quota).unwrap_or_default();
-			if let Some(mut said) = quota {
-				// Another task of the account can know better what this one said before.
-				said.hours.take_if(|hours| before.hours == Some(*hours));
-				said.week.take_if(|week| before.week == Some(*week));
-				self.hear_quota(agent, said);
+			if let Some(said) = quota {
+				self.hear_quota(agent, said.since(before));
 			}
 		}
 		let caps = &self.settings.caps;
