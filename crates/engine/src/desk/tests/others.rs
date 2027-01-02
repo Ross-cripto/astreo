@@ -6,14 +6,14 @@ use std::{
 	io::{BufRead, BufReader, Write},
 	os::unix::net::UnixStream,
 	path::{Path, PathBuf},
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
 use super::{REVIEW, Trial, change, is_running, raise_fake, text, until_shown};
 use crate::{
-	Agent, Halt, Origin,
+	Agent, Command, Halt, Origin, Update,
 	desk::{Barrier, apart::Walls},
 	sandbox::HostRule,
 	terminal::TerminalCommand,
@@ -388,6 +388,28 @@ fn looking_at_the_copy_from_outside_runs_nothing_of_it() {
 	);
 	assert!(!listed.contains("folder/"), "{listed}");
 	assert!(!canary.exists(), "something of the project ran outside");
+}
+
+/// A task starts from it whatever is asked, so nothing else is offered.
+#[test]
+fn only_the_main_branch_is_offered() {
+	let trial = others();
+	let clone = trial.folder.path().join("recetario");
+	let mut left = std::process::Command::new("git");
+	left.arg("-C").arg(&clone).args(["branch", "left"]);
+	assert!(left.status().unwrap().success());
+	let engine = trial.engine.as_ref().unwrap();
+	engine.send(Command::LookAtBases(trial.project()));
+	let start = Instant::now();
+	let found = loop {
+		if let Ok(Update::Bases(_, found)) = trial.updates.try_recv() {
+			break found.unwrap();
+		}
+		assert!(start.elapsed() < Duration::from_secs(20));
+		std::thread::sleep(Duration::from_millis(5));
+	};
+	assert_eq!(found.default.as_deref(), Some("main"));
+	assert_eq!((found.checked_out, found.others), (None, Vec::new()));
 }
 
 #[test]
