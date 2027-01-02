@@ -485,7 +485,7 @@ fn no_other_place_starts_programs() {
 		("forge/push.rs", 2),
 		("git/begin.rs", 1),
 		("git/commit.rs", 2),
-		("git/copies.rs", 4),
+		("git/copies.rs", 3),
 		("git/files.rs", 2),
 		("git/leaving.rs", 2),
 		("git/live.rs", 1),
