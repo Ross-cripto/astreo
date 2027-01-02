@@ -1564,6 +1564,7 @@ impl State {
 		}
 		// What it is doing changes all the time, and it has been working since it began.
 		let is_same_kind = mem::discriminant(&known.state) == mem::discriminant(&state);
+		let stops = !is_same_kind && matches!(known.state, TaskState::Working { .. });
 		self.change_task(task, |task| {
 			if !is_same_kind {
 				task.changed_at = SystemTime::now();
@@ -1572,6 +1573,9 @@ impl State {
 		});
 		if !is_same_kind {
 			self.start_waiting();
+		}
+		if stops {
+			self.note_commits(task);
 		}
 	}
 

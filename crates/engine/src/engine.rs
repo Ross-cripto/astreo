@@ -758,6 +758,8 @@ impl State {
 		self.forget_web(id);
 		self.leave_place(id);
 		self.leave_pull(id);
+		// While it is still among the open ones, which say where its branch is.
+		self.note_commits(id);
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);

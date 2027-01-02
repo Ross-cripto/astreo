@@ -107,6 +107,9 @@ impl State {
 			waits.for_person()
 		};
 		let merged = record.merged.is_some();
+		if let Some(commit) = read.merge_commit.as_ref().filter(|_| merged) {
+			self.note_merged(task, commit);
+		}
 		self.keep_record(task, record);
 		self.change_pull(task, |pull| {
 			pull.unread = None;

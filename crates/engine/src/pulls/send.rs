@@ -158,6 +158,7 @@ impl State {
 		let number = record.number;
 		let url = record.url.clone();
 		self.keep_record(task, record);
+		self.note_commits(task);
 		self.change_pull(task, |pull| {
 			pull.step = None;
 			pull.unsent = false;

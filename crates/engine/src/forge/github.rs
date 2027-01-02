@@ -25,7 +25,7 @@ orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url state headRepository
 
 const STATUS: &str = "query($owner:String!,$name:String!,$number:Int!){viewer{login} \
 repository(owner:$owner,name:$name){pullRequest(number:$number){\
-number url title state isDraft mergedAt baseRefName headRefOid mergeable mergeStateStatus \
+number url title state isDraft mergedAt baseRefName headRefOid mergeCommit{oid} mergeable mergeStateStatus \
 reviewDecision \
 commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{\
 __typename ... on CheckRun{name status conclusion detailsUrl checkSuite{workflowRun{workflow{name}}}} \
@@ -464,6 +464,7 @@ fn read_pull_request(data: &Value) -> Option<PullRequest> {
 		state,
 		base: words(&pr["baseRefName"]),
 		head: words(&pr["headRefOid"]),
+		merge_commit: pr["mergeCommit"]["oid"].as_str().map(str::to_owned),
 		merging,
 		checks: nodes(contexts).iter().map(check).collect(),
 		more_checks: contexts["pageInfo"]["hasNextPage"] == true,
