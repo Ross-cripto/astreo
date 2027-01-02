@@ -30,9 +30,10 @@ use std::{
 	time::SystemTime,
 };
 
+pub(crate) use apart::packages;
 use apart::{Runner, Walls};
 
-pub(crate) use bring::{APART, Brought, libraries, own_hosts, private_folder};
+pub(crate) use bring::{APART, Brought, own_hosts, private_folder};
 use bring::{Folders, Job, bring, raise};
 use facts::{HandedIn, Planner};
 use finish::Finish;
@@ -52,7 +53,6 @@ use crate::{
 	board::places,
 	engine::State,
 	keys::TaskKeys,
-	limits::{Act, Attempt},
 	others,
 	sandbox::{Enclosure, HostRule, WallError},
 	tools::Server,
@@ -847,11 +847,7 @@ impl State {
 			return Vec::new();
 		};
 		let place = Scene::new(project, copy, &copy.root).place;
-		apart::packages(libraries(), |host| {
-			let url = format!("https://{host}/");
-			let verdict = harness.judge(&place, &Attempt::Reach { url, sends: true });
-			verdict.act() != Some(Act::Stop)
-		})
+		packages(&harness, &place)
 	}
 
 	fn raised(&mut self, task: TaskId, rise: u64, raised: Result<Walls, Halt>) {

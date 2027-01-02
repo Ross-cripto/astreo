@@ -436,6 +436,7 @@ fn no_other_place_starts_programs() {
 		("agent/adapter.rs", 3),
 		("agent/find.rs", 1),
 		("desk/bring.rs", 2),
+		("minds/place.rs", 1),
 		// Programs of the computer or of Astreo.
 		("background/macos.rs", 1),
 		("browser/launch.rs", 1),
@@ -444,6 +445,8 @@ fn no_other_place_starts_programs() {
 		("limits/shell.rs", 3),
 		("release/fetch.rs", 1),
 		("release/install.rs", 1),
+		// What a bot runs, in a clean copy and a box of its own, without any account or key.
+		("minds/run.rs", 1),
 		// What is of the project, all in `Walls::code`.
 		("desk/apart.rs", 1),
 		("desk/script.rs", 1),
@@ -514,8 +517,8 @@ fn no_other_place_starts_programs() {
 
 #[test]
 fn packages_come_from_where_the_person_lets() {
-	let all = crate::desk::libraries();
-	let some = crate::desk::apart::packages(all.clone(), |host| host != "registry.npmjs.org");
+	let all = crate::desk::bring::libraries();
+	let some = crate::desk::apart::only(all.clone(), |host| host != "registry.npmjs.org");
 	let npm: HostRule = "registry.npmjs.org".parse().unwrap();
 	assert!(all.contains(&npm) && !some.contains(&npm));
 	assert_eq!(some.len() + 1, all.len());

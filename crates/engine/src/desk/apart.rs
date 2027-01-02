@@ -22,12 +22,13 @@ use serde_json::json;
 
 use super::{
 	Halt,
-	bring::{Job, private_folder},
+	bring::{Job, libraries, private_folder},
 	guard::{Guard, Scene},
 	shell,
 };
 use crate::{
 	agent::{self, Ran},
+	limits::{Act, Attempt, Harness, Place},
 	others::words,
 	sandbox::{Enclosure, HostRule, Limits, TooMuch, Wall, WallError, Who},
 	tools::{Call, Reply, Tool},
@@ -344,8 +345,16 @@ fn listen(mut says: PipeReader) -> Receiver<String> {
 	take
 }
 
-/// The registries of packages, without the ones that the person does not let anybody reach.
-pub(super) fn packages(all: Vec<HostRule>, is_allowed: impl Fn(&str) -> bool) -> Vec<HostRule> {
+/// The registries of packages that the code of a project may reach, which the person can close.
+pub(crate) fn packages(harness: &Harness, place: &Place) -> Vec<HostRule> {
+	only(libraries(), |host| {
+		let url = format!("https://{host}/");
+		let verdict = harness.judge(place, &Attempt::Reach { url, sends: true });
+		verdict.act() != Some(Act::Stop)
+	})
+}
+
+pub(super) fn only(all: Vec<HostRule>, is_allowed: impl Fn(&str) -> bool) -> Vec<HostRule> {
 	all.into_iter()
 		.filter(|host| is_allowed(&host.to_string()))
 		.collect()

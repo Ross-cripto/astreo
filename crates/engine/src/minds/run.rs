@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
 	agent,
-	desk::{libraries, private_folder},
+	desk::{packages, private_folder},
 	limits::{Act, Attempt, Place},
 	permissions::web::{self, Starts},
 	project::cli::{self, RunError, git},
@@ -81,7 +81,7 @@ pub(super) fn run(
 	ground.take_keys_out(&copy);
 	let mut wall = Wall::new(&copy, &home);
 	wall.path = agent::person_path();
-	wall.hosts = libraries();
+	wall.hosts = packages(&ground.harness, &place);
 	wall.readable = vec![objects];
 	let wall = Enclosure::raise(wall).map_err(|error| failed(&format!("{error:?}")))?;
 	let command = wall
