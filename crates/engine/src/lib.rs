@@ -24,6 +24,7 @@ mod git;
 mod harnesses;
 mod ids;
 pub mod limits;
+mod minds;
 mod notices;
 mod place;
 pub mod plan;
@@ -70,6 +71,7 @@ pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use harnesses::{HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, JobId, LineId, NoteId, ProjectId, QuestionId, TaskId};
+pub use minds::Minds;
 pub use notices::{
 	About, Alert, Channel, Channels, Inbox, Missed, Notice, NoticeCommand, Notices, Quiet, Say,
 	Stuck, TimeOfDay,

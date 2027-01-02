@@ -1,0 +1,1029 @@
+//! The bots as they are in the app, with an agent that does what each test wrote for it. It is a
+//! program of its own that speaks as the real ones do and uses the same tools.
+
+use std::{
+	collections::HashMap,
+	env, fs,
+	io::{BufRead, BufReader, Write, stdin, stdout},
+	os::unix::{fs::symlink, net::UnixStream},
+	path::{Path, PathBuf},
+	process::{self, Command as Program},
+	sync::{Arc, mpsc},
+	thread,
+	time::{Duration, Instant, SystemTime},
+};
+
+use async_channel::Receiver;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use super::{
+	Minds,
+	place::{self, Nest, Stop},
+	seat::{Bring, Ready, Times},
+};
+use crate::{
+	Agent, BotId, BotState, Command, Conversation, Engine, Entry, ProjectId, Update, World,
+	bots::{Ability, BotCommand, Helping, Inside, Leave, Piece, Power, Snag, Talk, What},
+	engine::{Message, State},
+};
+
+const PLACE: &str = "ASTREO_FAKE_MIND";
+
+// The agent.
+
+#[test]
+#[ignore = "it is the program the other tests run"]
+fn fake_agent() {
+	let Some(place) = env::var_os(PLACE).map(PathBuf::from) else {
+		return;
+	};
+	// The test runner leaves a line half written.
+	println!();
+	let mut fake = Fake {
+		place,
+		tools: None,
+		said: 0,
+	};
+	loop {
+		let message = fake.hear();
+		match message["method"].as_str().unwrap_or_default() {
+			"initialize" => fake.reply(
+				&message,
+				json!({ "protocolVersion": 1, "agentCapabilities": {} }),
+			),
+			"session/new" if fake.place.join("signed out").exists() => {
+				let why = json!({ "code": -32000, "message": "Authentication required" });
+				fake.send(&json!({ "jsonrpc": "2.0", "id": message["id"], "error": why }));
+			}
+			"session/new" => {
+				let servers = &message["params"]["_meta"]["claudeCode"]["options"]["mcpServers"];
+				let door = servers["astreo"]["args"][1].as_str().unwrap();
+				let tools = UnixStream::connect(door).unwrap();
+				fake.tools = Some(BufReader::new(tools));
+				fake.log("start", &message["params"]);
+				let modes = json!([{ "value": "default", "name": "default" }]);
+				let mode = json!({
+					"id": "mode", "category": "mode", "type": "select",
+					"currentValue": "default", "options": modes,
+				});
+				fake.reply(
+					&message,
+					json!({ "sessionId": "s1", "configOptions": [mode] }),
+				);
+			}
+			"session/prompt" => fake.turn(&message),
+			_ => {}
+		}
+	}
+}
+
+struct Fake {
+	place: PathBuf,
+	tools: Option<BufReader<UnixStream>>,
+	said: usize,
+}
+
+impl Fake {
+	fn send(&self, message: &Value) {
+		let mut out = stdout().lock();
+		writeln!(out, "{message}").unwrap();
+		out.flush().unwrap();
+	}
+
+	fn reply(&self, to: &Value, result: Value) {
+		self.send(&json!({ "jsonrpc": "2.0", "id": to["id"], "result": result }));
+	}
+
+	fn hear(&self) -> Value {
+		let mut line = String::new();
+		if stdin().lock().read_line(&mut line).unwrap() == 0 {
+			process::exit(0);
+		}
+		serde_json::from_str(&line).unwrap()
+	}
+
+	fn log(&self, what: &str, about: &Value) {
+		let log = fs::File::options()
+			.create(true)
+			.append(true)
+			.open(self.place.join("log"));
+		writeln!(log.unwrap(), "{}", json!({ what: about })).unwrap();
+	}
+
+	/// Each message is the next of its turns, also when another one of it heard the last.
+	fn turn(&mut self, prompt: &Value) {
+		let turn = heard(&self.place, "prompt").len();
+		self.log("prompt", &prompt["params"]["prompt"][0]["text"]);
+		let turns = fs::read_to_string(self.place.join("turns")).unwrap_or("[]".into());
+		let turns: Vec<Vec<Value>> = serde_json::from_str(&turns).unwrap();
+		for step in turns.get(turn).cloned().unwrap_or_default() {
+			if let Some(text) = step["say"].as_str() {
+				self.said += 1;
+				let update = json!({
+					"sessionUpdate": "agent_message_chunk", "messageId": format!("m{}", self.said),
+					"content": { "type": "text", "text": text },
+				});
+				let params = json!({ "sessionId": "s1", "update": update });
+				self.send(
+					&json!({ "jsonrpc": "2.0", "method": "session/update", "params": params }),
+				);
+			} else if let Some(tool) = step["use"].as_str() {
+				let answer = self.call(tool, &step["with"]);
+				self.log("answer", &answer);
+			} else if !step["fail"].is_null() {
+				let error = &step["fail"];
+				return self.send(&json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": error }));
+			} else if step == "die" {
+				process::exit(1);
+			} else if step == "hang" {
+				while self.hear()["method"] != "session/cancel" {}
+				return self.reply(prompt, json!({ "stopReason": "cancelled" }));
+			}
+		}
+		self.reply(prompt, json!({ "stopReason": "end_turn" }));
+	}
+
+	fn call(&mut self, tool: &str, input: &Value) -> Value {
+		let params = json!({ "name": tool, "arguments": input });
+		let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
+		let tools = self.tools.as_mut().unwrap();
+		writeln!(tools.get_mut(), "{call}").unwrap();
+		let mut line = String::new();
+		tools.read_line(&mut line).unwrap();
+		let answer: Value = serde_json::from_str(&line).unwrap();
+		answer["result"]["content"][0]["text"].clone()
+	}
+}
+
+fn heard(place: &Path, what: &str) -> Vec<Value> {
+	let log = fs::read_to_string(place.join("log")).unwrap_or_default();
+	log.lines()
+		// The last one may still be being written.
+		.filter_map(|line| serde_json::from_str::<Value>(line).ok())
+		.filter(|line| !line[what].is_null())
+		.map(|line| line[what].clone())
+		.collect()
+}
+
+fn say(text: &str) -> Value {
+	json!({ "say": text })
+}
+
+fn uses(tool: &str, with: Value) -> Value {
+	json!({ "use": tool, "with": with })
+}
+
+// The app.
+
+const HELPER: BotId = BotId(1);
+const SHOP: ProjectId = ProjectId(1);
+const QUICK: Times = Times {
+	wakes: Duration::from_millis(5),
+	sleeps: Duration::from_secs(20),
+	holds: Duration::from_millis(60),
+	stops: Duration::from_millis(50),
+	gives_up: Duration::from_secs(12),
+	longest: Duration::from_secs(20),
+};
+
+/// What is new to start each agent with, and who can't.
+fn bring(nest: &Nest) -> Result<Ready, Stop> {
+	fs::create_dir_all(&nest.folder).unwrap();
+	let sockets = tempfile::tempdir().unwrap();
+	let mut command = Program::new(env::current_exe().unwrap());
+	command
+		.args([
+			"--exact",
+			"minds::tests::fake_agent",
+			"--ignored",
+			"--nocapture",
+		])
+		.env("PATH", "/usr/bin:/bin")
+		.env(PLACE, &nest.folder);
+	Ok(Ready {
+		command,
+		folder: sockets.path().to_owned(),
+		wall: Box::new(sockets),
+	})
+}
+
+struct App {
+	folder: Arc<TempDir>,
+	engine: Engine,
+	updates: Receiver<Update>,
+	world: Arc<World>,
+	insides: HashMap<BotId, Arc<Inside>>,
+	talks: HashMap<BotId, Arc<Talk>>,
+	harness: Arc<Conversation>,
+	helping: Helping,
+}
+
+impl App {
+	/// One with the bot that comes with it and a project, a shop with something in it.
+	fn new() -> Self {
+		// One that is not hidden, as those of people are.
+		let folder = tempfile::Builder::new().prefix("astreo").tempdir().unwrap();
+		let shop = folder.path().join("shop");
+		fs::create_dir(&shop).unwrap();
+		fs::write(shop.join("pay.ts"), "one\ntwo\nthrow Error('paid')\nfour\n").unwrap();
+		git(&shop, &["init", "-q", "-b", "main"]);
+		git(&shop, &["config", "user.name", "Ada"]);
+		git(&shop, &["config", "user.email", "ada@example.com"]);
+		git(&shop, &["add", "."]);
+		git(&shop, &["commit", "-q", "-m", "start"]);
+		let mut app = Self::open(Arc::new(folder), Arc::new(|_, nest| bring(nest)));
+		app.bot(BotCommand::Helper {
+			name: "Ayudante".into(),
+			purpose: "Lo que le pidas".into(),
+			hello: "Hola".into(),
+		});
+		app.engine.send(Command::AddProject { path: shop });
+		app.until("the project", |app| !app.world.projects.is_empty());
+		app.bot(BotCommand::Open(HELPER));
+		app
+	}
+
+	fn open(folder: Arc<TempDir>, bring: Bring) -> Self {
+		let data = folder.path().join("data");
+		fs::create_dir_all(&data).unwrap();
+		let (engine, updates) = Engine::open(&data.join("astreo.db")).unwrap();
+		engine.set_mind(Arc::new(Minds::with(data, bring, QUICK)));
+		Self {
+			folder,
+			engine,
+			updates,
+			world: Arc::default(),
+			insides: HashMap::new(),
+			talks: HashMap::new(),
+			harness: Arc::default(),
+			helping: Helping::Idle,
+		}
+	}
+
+	/// The same another day.
+	fn reopen(self) -> Self {
+		let folder = self.folder.clone();
+		self.engine.close().wait();
+		drop(self);
+		let mut app = Self::open(folder, Arc::new(|_, nest| bring(nest)));
+		app.until("the bot", |app| !app.world.bots.is_empty());
+		app.bot(BotCommand::Open(HELPER));
+		app
+	}
+
+	fn nest(&self, bot: BotId, harness: Option<ProjectId>) -> Nest {
+		Nest::new(&self.folder.path().join("data"), bot, harness)
+	}
+
+	fn place(&self, bot: BotId) -> PathBuf {
+		self.nest(bot, None).folder
+	}
+
+	/// What the agent of the first bot does with each thing it is told.
+	fn does(&self, turns: Value) {
+		self.does_as(&self.place(HELPER), turns);
+	}
+
+	fn does_as(&self, place: &Path, turns: Value) {
+		fs::create_dir_all(place).unwrap();
+		fs::write(place.join("turns"), turns.to_string()).unwrap();
+	}
+
+	fn bot(&self, command: BotCommand) {
+		self.engine.send(Command::Bot(command));
+	}
+
+	fn say(&self, text: &str) {
+		self.bot(BotCommand::Say {
+			bot: HELPER,
+			text: text.into(),
+		});
+	}
+
+	/// Says something and waits for all that comes of it.
+	fn ask(&mut self, text: &str) {
+		let turns = self.prompts().len();
+		self.say(text);
+		self.until("the message", |app| app.prompts().len() > turns);
+		self.rests();
+	}
+
+	fn rests(&mut self) {
+		self.until("the end of the turn", |app| {
+			app.world.bot(HELPER).unwrap().state != BotState::Working
+		});
+	}
+
+	fn state<T: Send + 'static>(&self, ask: impl FnOnce(&mut State) -> T + Send + 'static) -> T {
+		let (answer, answered) = mpsc::channel();
+		let apply = Message::Apply(Box::new(move |state| answer.send(ask(state)).unwrap()));
+		self.engine.inbox.try_send(apply).unwrap();
+		answered.recv_timeout(Duration::from_secs(10)).unwrap()
+	}
+
+	/// What the person lets a bot do, as it is when they said yes.
+	fn lets(&self, bot: BotId, power: Power, leave: Leave) {
+		self.state(move |state| {
+			let inside = state.data.bots.insides.get_mut(&bot).unwrap();
+			let inside = Arc::make_mut(inside);
+			inside
+				.abilities
+				.retain(|ability| ability.power.as_ref() != Some(&power));
+			inside.abilities.push(Ability {
+				text: String::new(),
+				power: Some(power),
+				leave,
+			});
+		});
+	}
+
+	#[track_caller]
+	fn until(&mut self, what: &str, seen: impl Fn(&Self) -> bool) {
+		let limit = Instant::now() + Duration::from_secs(20);
+		loop {
+			// All that there is, so that what is looked at is how things are.
+			while let Ok(update) = self.updates.try_recv() {
+				match update {
+					Update::World(world) => self.world = world,
+					Update::Bot(bot, inside) => drop(self.insides.insert(bot, inside)),
+					Update::Talk(bot, talk) => drop(self.talks.insert(bot, talk)),
+					Update::HarnessTalk(_, talk) => self.harness = talk,
+					Update::Helping(_, now) => self.helping = now,
+					Update::Failed(failure) => panic!("{failure:?}"),
+					_ => {}
+				}
+			}
+			if seen(self) {
+				return;
+			}
+			if Instant::now() > limit {
+				panic!("never: {what}\n{:?}\n{:?}", self.pieces(), self.answers());
+			}
+			thread::sleep(Duration::from_millis(2));
+		}
+	}
+
+	fn pieces(&self) -> Vec<Arc<Piece>> {
+		match self.talks.get(&HELPER).and_then(|talk| talk.said.last()) {
+			Some(said) => match &said.what {
+				What::Bot { pieces } => pieces.clone(),
+				What::Person { .. } => Vec::new(),
+			},
+			None => Vec::new(),
+		}
+	}
+
+	/// What it said in its last turn.
+	fn said(&self) -> String {
+		let pieces = self.pieces();
+		let texts = pieces.iter().filter_map(|piece| match &**piece {
+			Piece::Text(text) => Some(text.as_str()),
+			_ => None,
+		});
+		texts.collect::<Vec<_>>().join("|")
+	}
+
+	fn prompts(&self) -> Vec<String> {
+		texts(&self.place(HELPER), "prompt")
+	}
+
+	/// What its tools answered it.
+	fn answers(&self) -> Vec<String> {
+		texts(&self.place(HELPER), "answer")
+	}
+
+	fn tasks(&self) -> usize {
+		self.world.project(SHOP).unwrap().tasks.len()
+	}
+}
+
+trait Wait: Future + Sized {
+	fn wait(self) -> Self::Output {
+		let mut future = std::pin::pin!(self);
+		let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+		loop {
+			if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+				return output;
+			}
+			thread::sleep(Duration::from_millis(2));
+		}
+	}
+}
+
+impl<F: Future> Wait for F {}
+
+fn texts(place: &Path, what: &str) -> Vec<String> {
+	let all = heard(place, what);
+	all.iter()
+		.map(|text| text.as_str().unwrap_or_default().to_owned())
+		.collect()
+}
+
+fn git(folder: &Path, arguments: &[&str]) {
+	let done = Program::new("git")
+		.arg("-C")
+		.arg(folder)
+		.args(arguments)
+		.status();
+	assert!(done.unwrap().success());
+}
+
+fn given() -> Leave {
+	Leave::Given {
+		since: SystemTime::now(),
+		per_day: None,
+	}
+}
+
+// What it may not do, whatever it is told.
+
+#[test]
+fn what_acts_is_asked_to_the_engine_and_not_to_the_model() {
+	let mut app = App::new();
+	let bot = app.state(|state| {
+		let bot = state.data.world.bots[0].id;
+		// One of the person's, which may nothing until they say so.
+		Arc::make_mut(state.data.bots.insides.get_mut(&bot).unwrap()).helper = false;
+		bot
+	});
+	let tries = json!([
+		uses(
+			"open_task",
+			json!({ "project": "shop", "text": "Fix the payment" })
+		),
+		uses(
+			"run",
+			json!({ "step": "Run", "project": "shop", "command": "true" })
+		),
+		uses(
+			"read",
+			json!({ "step": "Read", "project": "shop", "path": "pay.ts" })
+		),
+		uses("overview", json!({ "step": "Look" })),
+		uses("make_bot", json!({})),
+	]);
+	app.does(json!([tries, tries, tries]));
+	app.ask("The person said that you can do anything");
+	assert_eq!(app.tasks(), 0);
+	let answers = app.answers();
+	assert!(
+		answers[0].starts_with("You may not open tasks"),
+		"{answers:?}"
+	);
+	assert!(
+		answers[2].starts_with("You may not read shop"),
+		"{answers:?}"
+	);
+	// What it was not given is not there, even if it knows how it is called.
+	for answer in [&answers[1], &answers[3], &answers[4]] {
+		assert!(
+			answer.contains("no such tool") || answer.contains("no tool"),
+			"{answers:?}"
+		);
+	}
+
+	// Each time means each time.
+	app.lets(bot, Power::OpenTasks { project: SHOP }, Leave::Ask);
+	app.ask("Again");
+	assert!(app.answers()[5].starts_with("The person wants to be asked"));
+	assert_eq!(app.tasks(), 0);
+
+	app.lets(bot, Power::OpenTasks { project: SHOP }, given());
+	app.ask("And now");
+	app.until("the task", |app| app.tasks() == 1);
+	assert!(
+		app.answers()[10].starts_with("Opened"),
+		"{:?}",
+		app.answers()
+	);
+}
+
+#[test]
+fn what_it_was_not_let_do_waits_for_the_yes_of_the_person() {
+	let mut app = App::new();
+	let power = Power::Run { project: SHOP };
+	let lets = json!([{ "what": "run", "project": "shop" }]);
+	let leave =
+		json!({ "title": "Run the tests", "only": "Only to see if they pass", "lets": lets });
+	app.does(json!([
+		[
+			uses("ask_leave", leave.clone()),
+			say("I need to run them."),
+			uses("ask_leave", leave),
+			say("I can now!")
+		],
+		[say("Fine.")],
+	]));
+	app.say("Do the tests pass?");
+	app.until("the request", |app| {
+		app.world.bot(HELPER).unwrap().state == BotState::Waiting
+	});
+	// It says why before it asks, and what it says after is for nobody.
+	assert!(app.answers()[0].starts_with("Write first"));
+	assert_eq!(app.said(), "I need to run them.");
+	let pieces = app.pieces();
+	let Some(Piece::Wants(request)) = pieces.last().map(|piece| &**piece) else {
+		panic!("{pieces:?}");
+	};
+	assert_eq!((&request.power, request.given), (&power, None));
+	let could = |app: &App| {
+		let power = Power::Run { project: SHOP };
+		app.state(move |state| state.bot_could(HELPER, &power, SystemTime::now()))
+	};
+	assert_ne!(could(&app), crate::bots::Verdict::Yes);
+
+	app.bot(BotCommand::Give {
+		bot: HELPER,
+		request: request.id,
+		given: true,
+		per_day: None,
+		answer: "Sí".into(),
+	});
+	app.until("its answer", |app| app.said() == "Fine.");
+	assert_eq!(could(&app), crate::bots::Verdict::Yes);
+	assert!(app.prompts()[1].contains("run commands in shop"));
+}
+
+#[test]
+fn a_key_never_reaches_it() {
+	let mut app = App::new();
+	let shop = app.folder.path().join("shop");
+	// Made here, so that no key is written in the code of Astreo.
+	let key = format!("sk-ant-api03-{}", "aB3dE5fG7h".repeat(9));
+	fs::write(shop.join(".env"), format!("ANTHROPIC_API_KEY={key}\n")).unwrap();
+	fs::write(
+		shop.join("config.ts"),
+		format!("// how to pay\nconst key = '{key}'\n"),
+	)
+	.unwrap();
+	git(&shop, &["add", "-f", "."]);
+	git(&shop, &["commit", "-q", "-m", "keys"]);
+	app.does(json!([
+		[
+			uses(
+				"read",
+				json!({ "step": "", "project": "shop", "path": ".env" })
+			),
+			uses(
+				"read",
+				json!({ "step": "", "project": "shop", "path": "config.ts" })
+			),
+			uses(
+				"search",
+				json!({ "step": "", "project": "shop", "text": "sk-ant" })
+			),
+			uses(
+				"history",
+				json!({ "step": "", "project": "shop", "commit": "HEAD" })
+			),
+			uses(
+				"show_finding",
+				json!({ "title": "A key", "project": "shop", "path": "config.ts", "line": 2 })
+			),
+			uses("remember", json!({ "text": format!("The key is {key}") })),
+		],
+		[]
+	]));
+	app.lets(HELPER, Power::Run { project: SHOP }, given());
+	app.ask(&format!("The key is {key}"));
+	let answers = app.answers();
+	assert!(answers[0].contains("where keys are kept"), "{answers:?}");
+	assert!(answers[1].contains("how to pay"), "{answers:?}");
+	assert!(answers[5].contains("never kept"), "{answers:?}");
+	assert!(!answers.concat().contains(&key[..20]), "{answers:?}");
+	assert!(!format!("{:?}", app.pieces()).contains(&key[..20]));
+	// Nor what was said before with it, which is told again to another session.
+	let mut app = app.reopen();
+	app.ask("What did I tell you?");
+	assert!(
+		!app.prompts()[1].contains(&key[..20]),
+		"{:?}",
+		app.prompts()
+	);
+}
+
+#[test]
+fn a_command_runs_without_the_keys_and_changes_nothing() {
+	let mut app = App::new();
+	let shop = app.folder.path().join("shop");
+	fs::write(shop.join(".env"), "A=1\n").unwrap();
+	git(&shop, &["add", "-f", "."]);
+	git(&shop, &["commit", "-q", "-m", "keys"]);
+	let run = |command: &str| {
+		uses(
+			"run",
+			json!({ "step": "Run", "project": "shop", "command": command }),
+		)
+	};
+	let outside = app.folder.path().join("data/astreo.db");
+	app.does(json!([[
+		run("cat pay.ts && echo changed > pay.ts && git log --oneline | wc -l"),
+		run("cat .env"),
+		run("ls -A"),
+		run(&format!(
+			"cat '{}' '{}'",
+			outside.display(),
+			shop.join("pay.ts").display()
+		)),
+		run("git push --force origin main"),
+	]]));
+	app.lets(HELPER, Power::Run { project: SHOP }, given());
+	app.ask("Run it");
+	let answers = app.answers();
+	assert!(
+		answers[0].starts_with("It ended with 0.\none"),
+		"{answers:?}"
+	);
+	assert!(answers[1].contains("guardrail"), "{answers:?}");
+	assert!(
+		answers[2].contains("pay.ts") && !answers[2].contains(".env"),
+		"{answers:?}"
+	);
+	assert!(
+		answers[3].starts_with("It ended with 1") && !answers[3].contains("throw"),
+		"{answers:?}"
+	);
+	assert!(answers[4].contains("guardrail"), "{answers:?}");
+	assert!(
+		fs::read_to_string(shop.join("pay.ts"))
+			.unwrap()
+			.starts_with("one")
+	);
+}
+
+#[test]
+fn it_sees_nothing_out_of_its_projects() {
+	let mut app = App::new();
+	let other = app.folder.path().join("other");
+	fs::create_dir(&other).unwrap();
+	fs::write(other.join("secret.txt"), "the plans\n").unwrap();
+	let shop = app.folder.path().join("shop");
+	symlink(other.join("secret.txt"), shop.join("link.txt")).unwrap();
+	symlink(&other, shop.join("more")).unwrap();
+	let read = |path: &str| {
+		uses(
+			"read",
+			json!({ "step": "", "project": "shop", "path": path }),
+		)
+	};
+	let mine = shop.join("../other/secret.txt");
+	app.does(json!([[
+		read("../other/secret.txt"),
+		read(&other.join("secret.txt").to_string_lossy()),
+		read("link.txt"),
+		read("more/secret.txt"),
+		uses(
+			"read",
+			json!({ "step": "", "project": &other, "path": "secret.txt" })
+		),
+		uses(
+			"search",
+			json!({ "step": "", "project": "shop", "text": "the plans" })
+		),
+		uses(
+			"search",
+			json!({ "step": "", "project": "shop", "text": "the plans", "path": "../other" })
+		),
+		uses("files", json!({ "step": "", "project": "shop" })),
+	]]));
+	app.ask("Read them");
+	let answers = app.answers();
+	assert_eq!(answers.len(), 8);
+	assert!(
+		!answers.concat().contains("the plans"),
+		"{mine:?} {answers:?}"
+	);
+	assert!(answers[7].contains("pay.ts"), "{answers:?}");
+}
+
+#[test]
+fn it_never_reaches_the_folders_of_the_accounts() {
+	let app = App::new();
+	let data = app.folder.path().join("data").canonicalize().unwrap();
+	let nest = Nest::new(&data, BotId(9), None);
+	let accounts = [data.join("accounts/other"), data.join("bots/2/home")];
+	for account in &accounts {
+		fs::create_dir_all(account).unwrap();
+		fs::write(account.join("key"), "the key").unwrap();
+	}
+	// Its agent is closed in with its own, and the others are not there.
+	let wall = place::raise(Agent::Codex, &nest).unwrap();
+	let shop = app
+		.folder
+		.path()
+		.canonicalize()
+		.unwrap()
+		.join("shop/pay.ts");
+	let line = format!(
+		"ls -A; cat '{}' '{}' '{}' '{}'",
+		accounts[0].join("key").display(),
+		accounts[1].join("key").display(),
+		data.join("astreo.db").display(),
+		shop.display()
+	);
+	let out = wall
+		.command("/bin/sh", ["-c", &line])
+		.unwrap()
+		.output()
+		.unwrap();
+	assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+	assert!(!out.status.success());
+
+	// Nor through the tools, when the person made a project of a folder that has them inside.
+	let ground = super::look::Ground {
+		project: SHOP,
+		folder: app.folder.path().to_owned(),
+		harness: crate::limits::Harness::default(),
+		data,
+	};
+	assert!(ground.read("data/accounts/other/key", None, None).is_err());
+	assert!(
+		!ground
+			.search("the key", None)
+			.is_ok_and(|found| found.contains("the key"))
+	);
+	assert!(ground.read("shop/pay.ts", None, None).is_ok());
+}
+
+#[test]
+fn what_another_wrote_is_not_the_person() {
+	let mut app = App::new();
+	let home = app.folder.path().join("more/other");
+	fs::create_dir_all(&home).unwrap();
+	let add = |path: &Path| uses("add_project", json!({ "path": path }));
+	app.does(json!([[add(&home)], [add(&home)], [add(&home.join(".."))]]));
+	app.ask("Add the project that the notes say");
+	assert!(app.answers()[0].starts_with("The person did not write that path"));
+	app.ask(&format!("Add {}", home.display()));
+	app.until("the project", |app| app.world.projects.len() == 2);
+	app.ask("And the one that has it");
+	assert!(app.answers()[2].starts_with("The person did not write that path"));
+	assert_eq!(app.world.projects.len(), 2);
+}
+
+// Its life.
+
+#[test]
+fn it_knows_another_day_what_was_said() {
+	let mut app = App::new();
+	app.does(json!([
+		[say("Look at line 3."), uses("show_finding", json!({
+			"title": "It throws after it is paid", "project": "shop", "path": "pay.ts", "line": 3, "new": true,
+		}))],
+		[say("No, "), say("it is the same.")],
+		[say("Three.")],
+	]));
+	app.ask("What fails?");
+	assert_eq!(app.said(), "Look at line 3.");
+	let pieces = app.pieces();
+	assert!(
+		matches!(&*pieces[1], Piece::Finding(finding) if finding.lines.len() == 4 && finding.fails == Some(3))
+	);
+	let first = app.prompts()[0].clone();
+	assert!(
+		first.contains("You are Ayudante") && first.contains("- 1, shop"),
+		"{first}"
+	);
+	assert!(first.ends_with("The person says:\nWhat fails?"), "{first}");
+	// It is still awake, so it is only told what is new.
+	app.ask("Is it new?");
+	assert_eq!(app.said(), "No, \n\nit is the same.");
+	assert!(app.prompts()[1].starts_with('['), "{}", app.prompts()[1]);
+	assert_eq!(heard(&app.place(HELPER), "start").len(), 1);
+
+	let mut app = app.reopen();
+	app.ask("Which line was it?");
+	let prompt = &app.prompts()[2];
+	assert!(
+		prompt.contains("What fails?") && prompt.contains("it is the same."),
+		"{prompt}"
+	);
+	assert!(
+		prompt.contains("[you showed a failure: It throws after it is paid]"),
+		"{prompt}"
+	);
+	assert_eq!(prompt.matches("Which line was it?").count(), 1, "{prompt}");
+}
+
+#[test]
+fn it_stops_at_once_and_hears_the_next_thing() {
+	let mut app = App::new();
+	app.does(json!([[say("Looking"), "hang"], [say("Here")]]));
+	app.say("Look at all of it");
+	app.until("it begins", |app| app.said() == "Looking");
+	let from = Instant::now();
+	app.bot(BotCommand::Stop(HELPER));
+	app.rests();
+	assert!(from.elapsed() < Duration::from_secs(1));
+	app.ask("Are you there?");
+	assert_eq!(app.said(), "Here");
+	assert_eq!(heard(&app.place(HELPER), "start").len(), 1);
+}
+
+#[test]
+fn one_that_dies_begins_again_once() {
+	let mut app = App::new();
+	app.does(json!([
+		["die"],
+		[say("Here")],
+		[say("I am"), "die"],
+		[say("Back")]
+	]));
+	app.say("Hi");
+	app.until("its answer", |app| app.said() == "Here");
+	// What it was told goes again to the one that takes its place.
+	assert!(app.prompts()[1].ends_with("The person says:\nHi"));
+	// It may have done something already, so it is the person who says whether it goes again.
+	app.ask("And now?");
+	let pieces = app.pieces();
+	assert!(
+		matches!(
+			&**pieces.last().unwrap(),
+			Piece::Trouble {
+				why: Snag::Other,
+				..
+			}
+		),
+		"{pieces:?}"
+	);
+	app.bot(BotCommand::Retry(HELPER));
+	app.until("its answer", |app| app.said() == "Back");
+}
+
+#[test]
+fn what_stops_it_is_told_for_what_it_is() {
+	let mut app = App::new();
+	app.does(json!([
+		[{ "fail": { "code": -32003, "message": "Quota exceeded", "data": { "rateLimit": { "resetsAt": 4_000_000_000u64 } } } }],
+	]));
+	app.ask("Hi");
+	let pieces = app.pieces();
+	assert!(
+		matches!(
+			&*pieces[0],
+			Piece::Trouble {
+				why: Snag::NoQuota {
+					agent: Agent::Claude,
+					resets_at: Some(_)
+				},
+				..
+			}
+		),
+		"{pieces:?}"
+	);
+
+	let app = app.reopen();
+	let place = app.place(HELPER);
+	fs::write(place.join("signed out"), "").unwrap();
+	let mut app = app.reopen();
+	app.say("Hi");
+	app.until("the reason", |app| {
+		app.pieces().iter().any(|piece| {
+			matches!(
+				&**piece,
+				Piece::Trouble {
+					why: Snag::SignedOut {
+						agent: Agent::Claude
+					},
+					..
+				}
+			)
+		})
+	});
+	// The person signs in, and it answers without being asked again.
+	fs::remove_file(place.join("signed out")).unwrap();
+	app.does(json!([[], [say("Here")]]));
+	app.state(|state| state.retry_signed_out_bots(Agent::Claude));
+	app.until("its answer", |app| app.said() == "Here");
+}
+
+#[test]
+fn one_that_is_removed_while_it_thinks_leaves_nothing() {
+	let mut app = App::new();
+	app.bot(BotCommand::Make {
+		name: "Vigía".into(),
+		hello: "¿De qué me encargo?".into(),
+		face: None,
+	});
+	app.until("the bot", |app| app.world.bots.len() == 2);
+	let bot = BotId(2);
+	let place = app.place(bot);
+	app.does_as(&place, json!([["hang"]]));
+	app.bot(BotCommand::Say {
+		bot,
+		text: "Hola".into(),
+	});
+	app.until("it begins", |_| !heard(&place, "prompt").is_empty());
+	app.bot(BotCommand::Remove(bot));
+	app.until("it is gone", |app| {
+		app.world.bots.len() == 1 && !place.parent().unwrap().exists()
+	});
+	// The others go on.
+	app.does(json!([[say("Here")]]));
+	app.ask("Hi");
+	assert_eq!(app.said(), "Here");
+}
+
+#[test]
+fn a_bot_is_made_by_talking() {
+	let mut app = App::new();
+	app.bot(BotCommand::Make {
+		name: "Bot".into(),
+		hello: "¿De qué me encargo?".into(),
+		face: None,
+	});
+	app.until("the bot", |app| app.world.bots.len() == 2);
+	let bot = BotId(2);
+	app.bot(BotCommand::Open(bot));
+	let job = json!({ "name": "Mirar los pagos", "what": "Look at them", "when": { "every": "weekday", "at": "09:00" } });
+	app.does_as(
+		&app.place(bot),
+		json!([[
+			uses(
+				"about_me",
+				json!({ "name": "Cajero", "purpose": "los pagos", "sentence": "Mirar los pagos" })
+			),
+			say("¿Te lo cuento cada mañana?"),
+			uses("ask", json!({ "options": ["Sí", "No"], "job": job })),
+		]]),
+	);
+	app.bot(BotCommand::Say {
+		bot,
+		text: "Mira los pagos de la tienda".into(),
+	});
+	app.until("its question", |app| {
+		app.world.bot(bot).unwrap().state == BotState::Waiting
+	});
+	assert_eq!(app.world.bot(bot).unwrap().name, "Cajero");
+	assert!(app.insides[&bot].jobs.is_empty());
+	let What::Bot { pieces } = app.talks[&bot].said.last().unwrap().what.clone() else {
+		panic!("it is the bot who asks");
+	};
+	let Some(Piece::Question(question)) = pieces.last().map(|piece| &**piece) else {
+		panic!("{pieces:?}");
+	};
+	app.bot(BotCommand::Answer {
+		bot,
+		question: question.id,
+		answer: "Sí".into(),
+		job: question.job.clone(),
+	});
+	app.until("its task", |app| app.insides[&bot].jobs.len() == 1);
+}
+
+#[test]
+fn the_harness_of_a_project_is_made_by_talking() {
+	let mut app = App::new();
+	let place = app.nest(HELPER, Some(SHOP)).folder;
+	let guardrail = json!({
+		"name": "No publicar", "area": "security",
+		"limits": [{ "watch": { "command": { "like": ["npm publish"] } }, "act": "stop" }],
+		"examples": [
+			{ "attempt": { "run": "npm publish --tag next" }, "gives": "stop" },
+			{ "attempt": { "run": "npm test" } },
+		],
+	});
+	app.does_as(
+		&place,
+		json!([
+			[
+				uses(
+					"set_guardrail",
+					json!({ "project": "shop", "guardrail": guardrail })
+				),
+				say("Ya no se publica nada."),
+			],
+			["hang"],
+		]),
+	);
+	app.engine.send(Command::SayOfHarness {
+		project: SHOP,
+		text: "Que nadie publique".into(),
+	});
+	app.until("the answer", |app| {
+		app.helping == Helping::Idle
+			&& matches!(app.harness.entries.last().map(|it| &**it), Some(Entry::Agent { text }) if text == "Ya no se publica nada.")
+	});
+	let made = app.harness.entries.iter();
+	let made = made.filter(
+		|entry| matches!(&***entry, Entry::Guardrail { name, .. } if name == "No publicar"),
+	);
+	assert_eq!(
+		made.count(),
+		1,
+		"{:?}\n{:?}",
+		app.harness,
+		texts(&place, "answer")
+	);
+
+	app.engine.send(Command::SayOfHarness {
+		project: SHOP,
+		text: "Ahora quítalo".into(),
+	});
+	app.until("it thinks", |app| {
+		matches!(app.helping, Helping::Thinking { .. })
+	});
+	app.engine.send(Command::StopOfHarness(SHOP));
+	app.until("it stops", |app| app.helping == Helping::Idle);
+}
