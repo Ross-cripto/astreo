@@ -22,14 +22,15 @@ use super::{
 		AddProject, FindFolder, Guardrails, Lets, MakeBot, NewProject, Overview, RemoveGuardrail,
 		SetGuardrail, read,
 	},
+	less,
 	look::{hide, short},
 	scene::date,
 };
 use crate::{
-	Agent, Entry, Failure, HarnessFailure, Need, ProjectFailure, ProjectId, Task, TaskId,
+	Agent, BotId, Entry, Failure, HarnessFailure, Need, ProjectFailure, ProjectId, Task, TaskId,
 	TaskState, TasksAtOnce,
 	agent::{Now, Trouble},
-	bots::{Ability, Heard, Leave, NewBot, Piece, Power, Verdict, Voice, Why},
+	bots::{Ability, Heard, Leave, NewBot, Piece, Power, Verdict, Voice, Why, is_never},
 	engine::State,
 	forge,
 	git::{self, GitError},
@@ -61,10 +62,7 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Result<String, Str
 		"overview" => {
 			let asked: Overview = read(input)?;
 			hands.step(&asked.step, || {
-				hands
-					.voice
-					.look(|state, _| overview(state))
-					.ok_or(CLOSING.into())
+				hands.voice.look(overview).ok_or(CLOSING.into())
 			})
 		}
 		"find_folder" => {
@@ -247,7 +245,7 @@ pub(super) fn tasks(
 	}
 }
 
-fn overview(state: &State) -> String {
+fn overview(state: &State, bot: BotId) -> String {
 	let mut text = String::new();
 	let world = &state.data.world;
 	if world.projects.is_empty() {
@@ -255,6 +253,13 @@ fn overview(state: &State) -> String {
 	}
 	for project in &world.projects {
 		_ = writeln!(text, "## Project {}: {}", project.id.0, project.name);
+		let read = Power::Read {
+			project: project.id,
+		};
+		if state.bot_could(bot, &read, SystemTime::now()) != Verdict::Yes {
+			text.push_str("The person does not want you to look in it by yourself.\n");
+			continue;
+		}
 		if let Some(theirs) = state.theirs(project.id) {
 			_ = writeln!(text, "It is of others, {} on GitHub.", theirs.project);
 		}
@@ -805,12 +810,8 @@ pub(super) fn make_bot(hands: &Hands, asked: MakeBot) -> Result<(), String> {
 		for lets in all {
 			let power = Some(hands.power(lets)?);
 			if !abilities.iter().any(|known| known.power == power) {
-				abilities.push(Ability {
-					// The window has its own words for what each power is.
-					text: String::new(),
-					power,
-					leave,
-				});
+				// The window has its own words for what each power is.
+				abilities.push(Ability::new("", power, leave));
 			}
 		}
 		Ok(())
@@ -822,6 +823,12 @@ pub(super) fn make_bot(hands: &Hands, asked: MakeBot) -> Result<(), String> {
 		return Err(format!("It can have {MOST_POWERS} things at most."));
 	}
 	abilities.sort_by_key(|ability| ability.leave == Leave::Ask);
+	let never = less::not_mine(hands, &asked.never)?;
+	let both = |known: &Ability| (known.power.as_ref()).is_some_and(|it| is_never(&never, it));
+	if abilities.iter().any(both) {
+		return Err("What is in `never` can't be in `can` nor in `asks`.".into());
+	}
+	abilities.extend(never);
 	let job = asked.job.map(|job| hands.job(job)).transpose()?;
 	hands.voice.tell(Heard::Question {
 		options: vec![yes, no],

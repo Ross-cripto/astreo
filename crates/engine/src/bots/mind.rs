@@ -156,7 +156,12 @@ pub enum Heard {
 		name: String,
 		purpose: String,
 		sentence: String,
+		/// What is not its thing, which it does not do nor ask for.
+		#[serde(default)]
+		never: Vec<Ability>,
 	},
+	/// Why what it does now is what it was let do it for.
+	Because(String),
 	/// It asks another bot, and its turn ends. The answer comes in another.
 	AskBot {
 		bot: BotId,
@@ -263,10 +268,18 @@ impl Voice {
 	}
 
 	/// Opens a task in a project, if the bot may. `text` is what its agent is asked, and its first
-	/// line the title. Also never from the engine's thread.
-	pub fn open_task(&self, project: ProjectId, text: String) -> (Verdict, Option<TaskId>) {
-		self.ask(move |state, bot| state.bot_opens_task(bot, project, &text, SystemTime::now()))
-			.unwrap_or((Verdict::No, None))
+	/// line the title. `because` is the reason, which is needed when it was let only for something.
+	/// Also never from the engine's thread.
+	pub fn open_task(
+		&self,
+		project: ProjectId,
+		text: String,
+		because: String,
+	) -> (Verdict, Option<TaskId>) {
+		self.ask(move |state, bot| {
+			state.bot_opens_task(bot, project, &text, &because, SystemTime::now())
+		})
+		.unwrap_or((Verdict::No, None))
 	}
 
 	/// Does something in the engine's thread and waits for what comes of it. A turn that was given

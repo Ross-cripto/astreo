@@ -752,22 +752,15 @@ fn scout_talk(clock: &Times) -> Vec<Said> {
 }
 
 fn can(text: &str, since: SystemTime) -> Ability {
-	Ability {
-		text: text.into(),
-		power: None,
-		leave: Leave::Given {
-			since,
-			per_day: None,
-		},
-	}
+	let leave = Leave::Given {
+		since,
+		per_day: None,
+	};
+	Ability::new(text, None, leave)
 }
 
 fn never(text: &str) -> Ability {
-	Ability {
-		text: text.into(),
-		power: None,
-		leave: Leave::Never,
-	}
+	Ability::new(text, None, Leave::Never)
 }
 
 fn job(clock: &Times, id: i64, name: &str, when: Schedule, view: View) -> Arc<Job> {
@@ -894,11 +887,11 @@ fn watch(clock: &Times) -> Inside {
 			can("Leer los registros de la tienda", december(18)),
 			can("Hacer pedidos de prueba", december(18)),
 			can("Medir el correo de aviso", december(28)),
-			Ability {
-				text: "Abrir tareas en tienda".into(),
-				power: Some(Power::OpenTasks { project: SHOP }),
-				leave: Leave::Ask,
-			},
+			Ability::new(
+				"Abrir tareas en tienda",
+				Some(Power::OpenTasks { project: SHOP }),
+				Leave::Ask,
+			),
 			never("Cambiar el código"),
 			never("Escribir a tus clientes"),
 		],

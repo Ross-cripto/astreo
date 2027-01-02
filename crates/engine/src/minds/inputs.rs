@@ -106,6 +106,10 @@ pub(super) struct Run {
 	pub project: String,
 	/// One command line.
 	pub command: String,
+	/// How this is for what the person let you do it, in one short sentence of their language that they
+	/// see. Only when <astreo> says that it is for something only.
+	#[serde(default)]
+	pub why: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -237,6 +241,56 @@ pub(super) enum What {
 	Browse,
 }
 
+/// Something that you can be let to do, in one place or in all of them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Anywhere {
+	pub what: What,
+	/// The name or the number of the project. Without it, it is all of them, also the ones to come.
+	#[serde(default)]
+	pub project: Option<String>,
+	/// For `browse`: the site, such as "example.com". Without it, it is all of them.
+	#[serde(default)]
+	pub site: Option<String>,
+}
+
+/// What the person no longer wants you to do by yourself.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DoLess {
+	pub what: Vec<Anywhere>,
+	pub from_now_on: HoldIn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum HoldIn {
+	/// You ask each time.
+	Ask,
+	/// You do not do it, nor ask for it.
+	Never,
+}
+
+/// Something that is not your thing.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NotMine {
+	/// In two to five words, in the infinitive: "Cambiar el código".
+	pub text: String,
+	/// What it is, when it is one of these. Then it can't be done at all.
+	#[serde(default)]
+	pub is: Option<Anywhere>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PauseBot {
+	/// The name or the number of the bot.
+	pub bot: String,
+	/// To pause it, or to wake it.
+	pub paused: bool,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AskLeave {
@@ -260,6 +314,10 @@ pub(super) struct OpenTask {
 	/// all it needs to know, because it does not see this conversation: what happens, where, and how
 	/// to know that it is done.
 	pub text: String,
+	/// How this is for what the person let you do it, in one short sentence of their language that they
+	/// see. Only when <astreo> says that it is for something only.
+	#[serde(default)]
+	pub why: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -418,6 +476,9 @@ pub(super) struct AboutMe {
 	pub purpose: String,
 	/// The same in a sentence that begins with a verb in the infinitive.
 	pub sentence: String,
+	/// What is not your thing, three at most. They take the place of the ones you said before.
+	#[serde(default)]
+	pub never: Vec<NotMine>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -467,6 +528,9 @@ pub(super) struct MakeBot {
 	/// What it has to ask for each time.
 	#[serde(default)]
 	pub asks: Vec<Lets>,
+	/// What is not its thing, three at most: what somebody could expect of it and it will not do.
+	#[serde(default)]
+	pub never: Vec<NotMine>,
 	#[serde(default)]
 	pub job: Option<JobIn>,
 	/// The answer that makes it, and the one that does not, in one to four words each.
@@ -551,6 +615,10 @@ pub(super) struct WebOpen {
 	pub step: String,
 	/// The address, such as "https://example.com/flights".
 	pub address: String,
+	/// How this is for what the person let you do it, in one short sentence of their language that they
+	/// see. Only when <astreo> says that it is for something only.
+	#[serde(default)]
+	pub why: Option<String>,
 }
 
 /// For what needs nothing more than being told.
@@ -715,6 +783,16 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 			"change_job",
 			"Change one of your own tasks, because the person asked for it now.",
 		),
+		tool::<DoLess>(
+			"do_less",
+			"Stop doing something by yourself, because the person said so now: from then on you ask each time, or \
+			 never do it. It only takes away. To be let do more, there is `ask_leave`.",
+		),
+		tool::<Nothing>(
+			"pause",
+			"Rest when this turn ends, because the person asked for it now: you do none of your own tasks until \
+			 they wake you or write to you.",
+		),
 		tool::<Outcome>(
 			"result",
 			"Say how it went, at the end of each of your own tasks.",
@@ -760,6 +838,11 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				"make_bot",
 				"Propose a bot, once you know what it is for. Write first in one or two sentences what it would \
 				 do and when. The person sees all it could do and says yes or no, and your turn ends.",
+			),
+			tool::<PauseBot>(
+				"pause_bot",
+				"Pause a bot or wake it, because the person asked for it now. While it is paused it does none of its \
+				 tasks, and what came due is not done when it wakes.",
 			),
 			tool::<FindProjects>(
 				"find_projects",

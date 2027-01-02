@@ -334,6 +334,7 @@ fn each_inside(inside: &mut Inside, change: &mut impl FnMut(&mut String)) {
 	change(&mut inside.purpose);
 	for ability in &mut inside.abilities {
 		change(&mut ability.text);
+		change(&mut ability.only);
 	}
 	for job in &mut inside.jobs {
 		change(&mut Arc::make_mut(job).name);
