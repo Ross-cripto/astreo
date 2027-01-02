@@ -7,6 +7,7 @@ use std::{
 };
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha512};
 
 use super::{
@@ -27,7 +28,7 @@ pub struct Adapter {
 	script: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AdapterError {
 	/// Nothing could be brought: there is no network, or no `curl`.
 	NotDownloaded,
@@ -35,7 +36,7 @@ pub enum AdapterError {
 	Altered,
 	/// This computer has no Node, and there is none to download for it.
 	NoNode,
-	Disk(io::ErrorKind),
+	Disk(#[serde(with = "crate::link::kind")] io::ErrorKind),
 }
 
 impl Adapter {

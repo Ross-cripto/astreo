@@ -1,9 +1,10 @@
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::link::Failure;
 
 /// Why the agent stopped without finishing, or is not there.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Trouble {
 	/// Nobody is signed in, or the sign-in is over.
 	SignedOut,

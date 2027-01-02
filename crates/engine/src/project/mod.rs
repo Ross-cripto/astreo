@@ -23,6 +23,7 @@ use history::last_commit;
 pub use history::{Commit, Cursor, FileStat, History, Page, branches, history, line_changes};
 pub use makeup::{Language, Makeup, Script, makeup};
 pub(crate) use pages::Pages;
+use serde::{Deserialize, Serialize};
 pub use summary::{
 	AgentTokens, ClosedTask, Closing, CommitLines, DayTotals, Finished, Lines, MissingKey, Model,
 	Period, Summary, TaskTokens, TaskUse, TasksPage, Use, day_of, summarize,
@@ -30,7 +31,7 @@ pub use summary::{
 pub use tree::{Tree, TreeEntry};
 
 /// Why something of a project could not be read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Error {
 	/// There is no `git` to run.
 	NoGit,

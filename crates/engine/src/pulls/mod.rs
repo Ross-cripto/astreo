@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// What the window asks about the pull request of a task.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PullCommand {
 	/// Commit what is not committed, push the branch and open the pull request if there is none.
 	Send(TaskId),
@@ -36,7 +36,7 @@ pub enum PullCommand {
 }
 
 /// The pull request of a task, and what is being done about it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Pull {
 	pub opened: Option<Opened>,
 	pub step: Option<PullStep>,
@@ -48,7 +48,7 @@ pub struct Pull {
 	pub unsent: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Opened {
 	pub number: u64,
 	pub url: String,
@@ -57,7 +57,7 @@ pub struct Opened {
 	pub read: Option<Arc<PullRequest>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PullStep {
 	Committing,
 	Pushing,
@@ -66,7 +66,7 @@ pub enum PullStep {
 	Fetching,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Trouble {
 	Forge(forge::Error),
 	Git(GitError),
@@ -241,6 +241,12 @@ impl State {
 			read: None,
 		});
 		held.record = Some(record);
+	}
+
+	pub(crate) fn tell_pulls(&self) {
+		for (task, held) in &self.pulls.of {
+			self.tell(Update::Pull(*task, held.view.clone()));
+		}
 	}
 
 	/// The task is on screen.

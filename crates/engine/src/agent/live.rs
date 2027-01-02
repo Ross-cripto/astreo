@@ -65,7 +65,7 @@ pub struct Spent {
 	pub worked: Duration,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Now {
 	/// The program is starting. It ends by itself, well or not.
 	Starting,
@@ -85,7 +85,7 @@ pub enum Now {
 }
 
 /// What it is doing in this moment.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Doing {
 	/// `about` is the last thing it thought, in its own words. It can be empty.
 	Thinking {
@@ -116,7 +116,7 @@ pub enum Doing {
 }
 
 /// What a question of the conversation does not say by itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ask {
 	pub question: QuestionId,
 	pub kind: AskKind,
@@ -128,7 +128,7 @@ pub struct Ask {
 	pub limit: Option<Hit>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AskKind {
 	Question,
 	/// It wants to do something and cannot without a yes. There is a choice for each option.
@@ -142,7 +142,7 @@ pub enum AskKind {
 	},
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Choice {
 	Yes,
 	/// Without asking again for the same.
@@ -165,7 +165,7 @@ pub enum Mode {
 	Plan,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
 	pub id: Arc<str>,
 	pub name: String,

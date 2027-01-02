@@ -10,15 +10,16 @@ use std::{
 };
 
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
 use super::{
-	Agents, Installed, Source, Specialist, SpecialistId, Title, catalog,
+	Agents, Found, Installed, Source, Specialist, SpecialistId, Title, catalog,
 	read::{self, Place},
 };
 use crate::{Agent, Look, ProjectId, StoreError, Update, engine::State};
 
 /// What the window asks about agents.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum AgentRequest {
 	/// Send what there is, reading it the first time and looking again at the folders.
 	Open,
@@ -90,7 +91,7 @@ impl State {
 		self.tell_agents();
 	}
 
-	fn tell_agents(&mut self) {
+	pub(crate) fn tell_agents(&mut self) {
 		mark_used(&mut self.data.agents);
 		self.tell(Update::Agents(Arc::new(self.data.agents.clone())));
 	}
@@ -185,6 +186,7 @@ impl State {
 				agents.looking = false;
 				agents.installed = installed;
 				agents.found = found.found;
+				agents.found.extend(state.links.agents());
 				agents.skipped = found.skipped;
 				state.tell_agents();
 			},
@@ -335,6 +337,27 @@ fn mark_used(agents: &mut Agents) {
 			Arc::make_mut(found).in_use = used;
 		}
 	}
+}
+
+/// How many agents of the person's each tool of this computer has. Their files are only counted: to
+/// read them they have to say yes first.
+pub fn see_own_agents() -> Vec<(Agent, usize)> {
+	let Some(home) = std::env::home_dir() else {
+		return Vec::new();
+	};
+	let seen = TOOLS.map(|(tool, folder)| {
+		let folder = home.join(folder).join("agents");
+		(tool, read::count(tool, &folder))
+	});
+	seen.into_iter().filter(|(_, count)| *count > 0).collect()
+}
+
+/// Those of these tools, for the computer this one is a device of.
+pub fn read_own_agents(tools: &[Agent]) -> Vec<Arc<Found>> {
+	let Some(home) = std::env::home_dir() else {
+		return Vec::new();
+	};
+	look(&home, tools, &[]).1.found
 }
 
 /// Which tools are here and the agents of the ones that may be read.

@@ -23,7 +23,7 @@ use super::{
 	pipe::{CallError, Heard, Line, lock},
 	point::{self, Pointed},
 };
-use crate::terminal::Viewer;
+use crate::clients::Viewer;
 
 /// What each page starts with.
 pub(super) const BLANK: &str = "about:blank";
@@ -404,15 +404,18 @@ impl Page {
 		Arc::new(Self { id, ..page })
 	}
 
-	/// What the other computer says of it. What was copied is for the clipboard of this one.
-	pub(crate) fn told(&self, sight: Sight, hands: Hands, copied: Option<String>) {
+	/// What the other computer says of it.
+	pub(crate) fn told(&self, sight: Sight, hands: Hands) {
 		let mut state = lock(&self.state);
 		state.sight = sight;
 		state.hands = hands;
-		if let Some(copied) = copied {
-			state.copied = Some((Viewer::default(), copied));
-		}
 		drop(state);
+		self.changed();
+	}
+
+	/// What the person copied in the other computer is for the clipboard of this one.
+	pub(crate) fn copied(&self, text: String) {
+		lock(&self.state).copied = Some((Viewer::HERE, text));
 		self.changed();
 	}
 

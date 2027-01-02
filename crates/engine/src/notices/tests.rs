@@ -4,7 +4,7 @@ use super::{
 	inbox::{About, Fact, Moment, Reason, Ringer, Say},
 	*,
 };
-use crate::{Mark, QuestionId, TaskId};
+use crate::{Mark, QuestionId, TaskId, clients::Viewer};
 
 const NOON: &str = "12:00";
 const NIGHT: &str = "23:00";
@@ -134,13 +134,15 @@ fn what_is_attended_elsewhere_goes_by_itself() {
 #[test]
 fn what_is_in_front_of_the_person_is_not_told() {
 	let mut bell = Bell::open(2, &[]);
-	bell.ringer.look_at(vec![About::Task(TaskId(1))]);
+	bell.ringer
+		.look_at(Viewer::HERE, vec![About::Task(TaskId(1))]);
 	bell.hear(NOON, &[(1, QUESTION), (2, QUESTION)]);
 	assert_eq!(bell.told(), [2]);
 	// Looking at it takes its notice away, and leaving does not bring it back.
-	bell.ringer.look_at(vec![About::Task(TaskId(2))]);
+	bell.ringer
+		.look_at(Viewer::HERE, vec![About::Task(TaskId(2))]);
 	bell.hear(NOON, &[(1, QUESTION), (2, QUESTION)]);
-	bell.ringer.look_at(Vec::new());
+	bell.ringer.look_at(Viewer::HERE, Vec::new());
 	bell.hear(NOON, &[(1, QUESTION), (2, QUESTION)]);
 	assert!(bell.told().is_empty());
 }

@@ -21,9 +21,11 @@ use alacritty_terminal::{
 };
 use polling::{Events, PollMode, Poller};
 
+use crate::clients::Viewer;
+
 use super::{
 	Act, Exit, Key, Mouse, MouseAction, Place, Screen, Select, SelectBy, Size, StartError,
-	Terminal, Viewer, Wheel, input, pty, screen,
+	Terminal, Wheel, input, pty, screen,
 };
 
 const FRAME: Duration = Duration::from_micros(16_667);

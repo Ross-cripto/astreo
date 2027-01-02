@@ -27,6 +27,7 @@ use std::{
 	sync::{Arc, PoisonError, RwLock},
 };
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_rustls::rustls::{self, crypto::CryptoProvider};
 
@@ -36,7 +37,7 @@ pub(super) use trust::Trust;
 
 /// One key among all those of this computer. It is made at random, so that two folders of Astreo never
 /// take each other's.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct KeyId(u128);
 
 impl KeyId {

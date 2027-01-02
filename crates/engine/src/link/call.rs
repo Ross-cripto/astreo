@@ -46,6 +46,12 @@ impl Home {
 		}
 	}
 
+	/// That address is the first one that is tried the next time.
+	pub(super) fn found_at(&mut self, address: SocketAddr) {
+		self.addresses.retain(|known| *known != address);
+		self.addresses.insert(0, address);
+	}
+
 	pub(crate) fn write(&self, folder: &Path) -> io::Result<()> {
 		write_private(&folder.join(FILE), &serde_json::to_vec(self)?)
 	}
@@ -67,6 +73,8 @@ pub enum PairFailure {
 	/// It isn't waiting for a device, or it isn't the computer of the command.
 	NotWaiting,
 	NotTheCode,
+	/// This computer can't keep what it needs to come back.
+	Disk,
 }
 
 /// Why there is no connection.
@@ -77,7 +85,21 @@ pub(super) enum Missing {
 	HungUp,
 }
 
-/// Makes this computer a device of the one of the invitation.
+/// Makes this computer a device of the one of the invitation, and remembers it in `folder`, which is
+/// the one of Astreo. It waits for the other.
+pub fn join(folder: &Path, invitation: &Invitation) -> Result<Home, PairFailure> {
+	let opened = fs::create_dir_all(folder).and_then(|()| Identity::open(folder));
+	let me = opened.map_err(|_| PairFailure::Disk)?;
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.map_err(|_| PairFailure::Disk)?;
+	let name = crate::computer::name();
+	let home = runtime.block_on(pair(&me, &name, invitation))?;
+	home.write(folder).map_err(|_| PairFailure::Disk)?;
+	Ok(home)
+}
+
 pub(super) async fn pair(
 	me: &Identity,
 	name: &str,

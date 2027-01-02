@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use tree_sitter::Node;
 
 use super::{DEEPEST, LONGEST_NAME, Syntax, name_node};
 
 /// Something with a name in the code of a file, and its lines, both in and counting from 1.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Named {
 	pub name: Box<str>,
 	pub kind: NameKind,
@@ -16,7 +17,7 @@ pub struct Named {
 	pub last: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NameKind {
 	Function,
 	Type,

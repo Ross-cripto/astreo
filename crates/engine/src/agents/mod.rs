@@ -13,5 +13,5 @@ mod shelf;
 mod types;
 
 pub use compare::{Side, compare};
-pub use shelf::AgentRequest;
+pub use shelf::{AgentRequest, read_own_agents, see_own_agents};
 pub use types::*;

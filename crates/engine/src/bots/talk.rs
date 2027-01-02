@@ -8,7 +8,7 @@ use super::{Measure, NewJob, Power};
 use crate::{BotId, CodeLine, ProjectId, QuestionId, TaskId};
 
 /// Everything a bot and the person have said, from the first day.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Talk {
 	pub said: Vec<Arc<Said>>,
 }

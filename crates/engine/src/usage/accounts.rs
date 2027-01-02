@@ -11,12 +11,13 @@ use super::{Cap, Caps, WeekCaps};
 use crate::{
 	Agent, Update,
 	agent::{HOURS, Quota, WEEK, Window},
+	clients::Viewer,
 	engine::State,
 	project::Period,
 };
 
 /// What is known of the account of an agent.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccountUse {
 	pub agent: Agent,
 	/// Without the windows that have renewed since the agent spoke of them.
@@ -25,7 +26,7 @@ pub struct AccountUse {
 	pub stopped: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mark {
 	Warning,
 	Stop,
@@ -62,8 +63,14 @@ const LOOK: Duration = Duration::from_secs(20);
 pub(crate) struct Accounts {
 	known: HashMap<Agent, Known>,
 	told: Arc<[AccountUse]>,
-	/// What the page of the usage shows, once it has been opened.
-	pub(super) open: Option<Period>,
+	/// What the page of the usage shows in each window, once it has been opened.
+	pub(super) open: HashMap<Viewer, Period>,
+}
+
+impl Accounts {
+	pub(crate) fn leave(&mut self, viewer: Viewer) {
+		self.open.remove(&viewer);
+	}
 }
 
 /// What is kept of an account until the next time.
@@ -182,12 +189,12 @@ impl State {
 		for agent in renewed {
 			self.save_account(agent);
 		}
-		self.tell_accounts(now);
+		self.note_accounts(now);
 		self.keep_marks();
 		self.keep_to_accounts(now);
 	}
 
-	fn tell_accounts(&mut self, now: SystemTime) {
+	fn note_accounts(&mut self, now: SystemTime) {
 		let mut accounts: Vec<_> = (self.accounts.known.iter())
 			.filter(|(_, known)| known.quota != Quota::default())
 			.map(|(&agent, known)| AccountUse {
@@ -199,8 +206,12 @@ impl State {
 		accounts.sort_by_key(|account| account.agent as u8);
 		if *self.accounts.told != *accounts {
 			self.accounts.told = accounts.into();
-			self.tell(Update::Accounts(self.accounts.told.clone()));
+			self.tell_accounts();
 		}
+	}
+
+	pub(crate) fn tell_accounts(&self) {
+		self.tell(Update::Accounts(self.accounts.told.clone()));
 	}
 
 	/// Each mark is told once in a week, also if Astreo is closed in between.

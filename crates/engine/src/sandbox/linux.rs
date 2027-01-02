@@ -87,7 +87,7 @@ fn tool(name: &'static str) -> Result<PathBuf, WallError> {
 	.iter()
 	.map(|folder| Path::new(folder).join(name))
 	.find(|tool| tool.is_file())
-	.ok_or(WallError::ToolMissing(name))
+	.ok_or(WallError::ToolMissing(name.into()))
 }
 
 /// The process that keeps what the programs of the task share.

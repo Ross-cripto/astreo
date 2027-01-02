@@ -258,7 +258,7 @@ impl fmt::Display for Invitation {
 impl FromStr for Invitation {
 	type Err = ();
 
-	/// The same address, or what the person reads in the other computer: `192.168.1.4:47916/482-916`.
+	/// The same address, or what the person reads in the other computer: `192.168.1.4:46916/482-916`.
 	fn from_str(text: &str) -> Result<Self, ()> {
 		let text = text.trim();
 		let text = text
@@ -301,16 +301,16 @@ mod tests {
 	fn an_invitation_is_read_as_it_is_copied_and_as_it_is_typed() {
 		let print = Print::from_bytes(&[7; 32]).unwrap();
 		let mut invitation = Invitation {
-			address: "[fd7a::1]:47916".parse().unwrap(),
+			address: "[fd7a::1]:46916".parse().unwrap(),
 			code: Code(482_916),
 			computer: Some(print),
 		};
 		assert_eq!(invitation.to_string().parse(), Ok(invitation));
 		invitation.computer = None;
 		for typed in [
-			"[fd7a::1]:47916/#482-916",
-			"http://[fd7a::1]:47916/#482-916",
-			"[fd7a::1]:47916/482916",
+			"[fd7a::1]:46916/#482-916",
+			"http://[fd7a::1]:46916/#482-916",
+			"[fd7a::1]:46916/482916",
 		] {
 			assert_eq!(typed.parse(), Ok(invitation), "{typed}");
 		}

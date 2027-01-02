@@ -60,6 +60,39 @@ pub(super) fn read(places: &[Place]) -> Reading {
 	out
 }
 
+/// How many files there are that may be of agents. None is read.
+pub(super) fn count(tool: Agent, folder: &Path) -> usize {
+	let mut entries = MOST_ENTRIES;
+	count_in(tool, folder, 0, &mut entries).min(MOST_AGENTS)
+}
+
+fn count_in(tool: Agent, folder: &Path, depth: usize, entries: &mut usize) -> usize {
+	let Ok(listed) = fs::read_dir(folder) else {
+		return 0;
+	};
+	let listed: Vec<_> = listed.take(*entries).filter_map(Result::ok).collect();
+	*entries -= listed.len();
+	let mut count = 0;
+	for entry in listed {
+		if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+			if tool == Agent::Claude && depth < DEEPEST {
+				count += count_in(tool, &entry.path(), depth + 1, entries);
+			}
+		} else if entry
+			.path()
+			.extension()
+			.is_some_and(|it| it == extension(tool))
+		{
+			count += 1;
+		}
+	}
+	count
+}
+
+fn extension(tool: Agent) -> &'static str {
+	if tool == Agent::Codex { "toml" } else { "md" }
+}
+
 fn walk(
 	place: &Place,
 	root: &Path,
@@ -79,11 +112,7 @@ fn walk(
 		.collect();
 	*entries -= listed.len();
 	listed.sort();
-	let extension = if place.tool == Agent::Codex {
-		"toml"
-	} else {
-		"md"
-	};
+	let extension = extension(place.tool);
 	for name in listed {
 		if out.found.len() >= MOST_AGENTS {
 			return;

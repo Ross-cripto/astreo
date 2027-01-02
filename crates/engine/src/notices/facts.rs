@@ -17,7 +17,7 @@ use crate::{
 impl State {
 	pub(crate) fn notice_command(&mut self, command: NoticeCommand) {
 		match command {
-			NoticeCommand::Looking(about) => self.ringer.look_at(about),
+			NoticeCommand::Looking(about) => self.ringer.look_at(self.clients.asker(), about),
 			// Every command is followed by a look at the notices, which reads the clock.
 			NoticeCommand::Tick => {}
 			NoticeCommand::Dismiss(serial) => self.ringer.dismiss(serial),
@@ -61,6 +61,11 @@ impl State {
 		if let Some(inbox) = self.ringer.news() {
 			self.tell(Update::Inbox(Arc::new(inbox)));
 		}
+	}
+
+	/// As it was told, for somebody that has just come.
+	pub(crate) fn tell_inbox(&self) {
+		self.tell(Update::Inbox(Arc::new(self.ringer.inbox_told().clone())));
 	}
 
 	fn reason(&self, task: &Task) -> Option<Reason> {

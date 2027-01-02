@@ -51,7 +51,7 @@ pub struct CommitLines {
 	pub files: Vec<FileStat>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Period {
 	Week,
 	#[default]
@@ -75,7 +75,7 @@ impl Period {
 	}
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Summary {
 	pub period: Period,
 	pub from: Day,
@@ -111,7 +111,7 @@ impl Summary {
 	}
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayTotals {
 	pub day: Day,
 	pub tokens: Vec<AgentTokens>,
@@ -119,13 +119,13 @@ pub struct DayTotals {
 	pub removed: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentTokens {
 	pub agent: Agent,
 	pub tokens: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskTokens {
 	pub task: TaskId,
 	pub title: String,
@@ -279,7 +279,7 @@ pub fn summarize(
 }
 
 /// What the list of tasks of a project shows besides the open tasks of [`World`](crate::World).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TasksPage {
 	/// What each open task has changed so far.
 	pub changed: Vec<(TaskId, Lines)>,
@@ -298,20 +298,20 @@ pub struct TasksPage {
 }
 
 /// An agent, with the model it worked with the last time.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
 	pub agent: Agent,
 	/// Empty when it has not worked yet.
 	pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lines {
 	pub added: u64,
 	pub removed: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClosedTask {
 	pub task: TaskId,
 	pub title: String,
@@ -332,7 +332,7 @@ pub enum Closing {
 }
 
 /// A key the project asks for and does not have.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MissingKey {
 	pub name: String,
 	/// What does not work without it, in the words of whoever asked for it.

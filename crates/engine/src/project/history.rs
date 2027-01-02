@@ -4,6 +4,8 @@ use std::{
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use serde::{Deserialize, Serialize};
+
 use super::{
 	CommitLines, Day, Error,
 	cli::{checked_revision, git},
@@ -11,7 +13,7 @@ use super::{
 	day_of,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commit {
 	pub id: String,
 	/// More than one for a merge, whose files are what it brought to the first.
@@ -36,7 +38,7 @@ impl Commit {
 	}
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStat {
 	/// From the top of the repository, with `/`.
 	pub path: String,

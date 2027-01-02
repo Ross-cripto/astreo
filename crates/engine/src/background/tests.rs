@@ -13,7 +13,7 @@ use async_channel::Receiver;
 use image::{ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
 use super::{Background, PhotoFailure, photo};
-use crate::{Command, Engine, Failure, Settings, Update};
+use crate::{Command, Engine, Failure, Settings, Update, reach::Dropped};
 
 /// A folder that goes away with the test.
 struct Temp(PathBuf);
@@ -78,7 +78,7 @@ fn with_exif(jpeg: &[u8], orientation: u8) -> Vec<u8> {
 }
 
 fn taken(temp: &Temp, path: &Path) -> RgbImage {
-	let kept = photo::take(path, &temp.data()).unwrap();
+	let kept = photo::take(&Dropped::File(path.into()), &temp.data()).unwrap();
 	assert!(fs::metadata(&kept).unwrap().len() <= 2 * 1024 * 1024);
 	image::open(kept).unwrap().to_rgb8()
 }
@@ -91,7 +91,7 @@ fn is_near(pixel: &Rgb<u8>, color: [u8; 3]) -> bool {
 fn a_photo_is_turned_as_it_was_held_and_says_nothing_of_the_camera() {
 	let temp = Temp::new();
 	let path = temp.write("photo.jpg", &with_exif(&jpeg(&halves(400, 400)), 6));
-	let kept = photo::take(&path, &temp.data()).unwrap();
+	let kept = photo::take(&Dropped::File(path), &temp.data()).unwrap();
 	let bytes = fs::read(&kept).unwrap();
 	assert!(!bytes.windows(4).any(|part| part == b"Exif"));
 	assert_eq!(
@@ -129,7 +129,7 @@ fn what_is_see_through_is_black() {
 #[test]
 fn what_is_not_a_good_picture_is_said() {
 	let temp = Temp::new();
-	let problem = |path: &Path| match photo::take(path, &temp.data()) {
+	let problem = |path: &Path| match photo::take(&Dropped::File(path.into()), &temp.data()) {
 		Err(Failure::Photo(failure)) => failure,
 		other => panic!("expected a failure, got {other:?}"),
 	};
@@ -180,11 +180,11 @@ fn a_photo_stays_behind_the_window_until_another_takes_its_place() {
 
 	let (engine, updates) = Engine::open(&database).unwrap();
 	let before = next_settings(&updates);
-	engine.send(Command::TakePhoto { path: first });
+	engine.send(Command::TakePhoto(Dropped::File(first)));
 	let with_first = next_settings(&updates);
 	assert_eq!(with_first.background, Background::Photo);
 	let old = with_first.photo.clone().unwrap();
-	engine.send(Command::TakePhoto { path: second });
+	engine.send(Command::TakePhoto(Dropped::File(second)));
 	let with_second = next_settings(&updates);
 	let photo = with_second.photo.clone().unwrap();
 	assert_ne!(photo, old);

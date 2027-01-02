@@ -6,11 +6,13 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
+use serde::{Deserialize, Serialize};
+
 use super::{Channel, Notice, Notices, Quiet, TimeOfDay};
-use crate::{Agent, BotId, Halt, Mark, QuestionId, TaskId, agent::Trouble};
+use crate::{Agent, BotId, Halt, Mark, QuestionId, TaskId, agent::Trouble, clients::Viewer};
 
 /// Who has something to tell the person.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum About {
 	Task(TaskId),
 	Bot(BotId),
@@ -19,7 +21,7 @@ pub enum About {
 }
 
 /// What there is to say of it. The words of `text`, `said` and `options` are of an agent.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Say {
 	Question {
 		question: QuestionId,
@@ -52,14 +54,14 @@ pub enum Say {
 	},
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Stuck {
 	Halt(Halt),
 	Trouble(Trouble),
 }
 
 /// One notice.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Alert {
 	/// Tells it from every other, also from one before about the same.
 	pub serial: u64,
@@ -84,7 +86,7 @@ impl Alert {
 }
 
 /// What the quiet hours held back, told once and together.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Missed {
 	pub serial: u64,
 	pub about: Vec<About>,
@@ -95,7 +97,7 @@ impl Missed {
 }
 
 /// What the window shows of all this.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Inbox {
 	/// The oldest first.
 	pub alerts: Vec<Arc<Alert>>,
@@ -104,7 +106,7 @@ pub struct Inbox {
 	pub waiting: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NoticeCommand {
 	/// What the person has in front of their eyes now. Nothing is told about it.
 	Looking(Vec<About>),
@@ -171,7 +173,8 @@ struct Seen {
 #[derive(Default)]
 pub(crate) struct Ringer {
 	seen: HashMap<About, Seen>,
-	looking: Vec<About>,
+	/// In each window.
+	looking: HashMap<Viewer, Vec<About>>,
 	/// What came up in quiet hours, in order.
 	held: Vec<About>,
 	inbox: Inbox,
@@ -194,8 +197,16 @@ impl Ringer {
 		})
 	}
 
-	pub fn look_at(&mut self, looking: Vec<About>) {
-		self.looking = looking;
+	pub fn inbox_told(&self) -> &Inbox {
+		&self.told
+	}
+
+	pub fn look_at(&mut self, viewer: Viewer, looking: Vec<About>) {
+		self.looking.insert(viewer, looking);
+	}
+
+	pub fn leave(&mut self, viewer: Viewer) {
+		self.looking.remove(&viewer);
 	}
 
 	pub fn dismiss(&mut self, serial: u64) {
@@ -210,7 +221,7 @@ impl Ringer {
 		let mut reasons = HashMap::new();
 		for fact in now.facts {
 			reasons.insert(fact.about, fact.reason);
-			let looked = self.looking.contains(&fact.about);
+			let looked = self.looking.values().flatten().any(|it| *it == fact.about);
 			// What is seen for the first time already was so, and is not news.
 			let before = self.seen.get(&fact.about).copied().unwrap_or(Seen {
 				reason: fact.reason,

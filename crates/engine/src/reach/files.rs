@@ -2,10 +2,12 @@
 
 use std::{fs, path::Path, path::PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::project::Tree;
 
 /// A file of a project, by its path from the folder of the project.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFile {
 	pub path: Box<str>,
 	/// Only of pictures and the like, which say nothing with their lines.

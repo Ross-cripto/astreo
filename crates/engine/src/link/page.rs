@@ -8,6 +8,7 @@
 
 use std::{io, net::SocketAddr};
 
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::identity::Print;
@@ -17,7 +18,7 @@ const PAGE: &str = include_str!("page.html");
 const SCRIPT: &str = include_str!("open.sh");
 
 /// What the person reads in the other computer.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Words {
 	/// As `es`.
 	pub language: String,
@@ -174,10 +175,18 @@ mod tests {
 	}
 
 	#[test]
+	fn the_script_looks_for_the_app_that_is_installed() {
+		let app = include_str!("../../../../packaging/macos/Info.plist.in");
+		let name = app.split("<key>CFBundleIdentifier</key>").nth(1).unwrap();
+		let name = name.split(['>', '<']).nth(2).unwrap();
+		assert!(SCRIPT.contains(&format!("open -b {name} ")));
+	}
+
+	#[test]
 	fn the_script_opens_astreo_and_takes_nothing_else_for_a_code() {
 		let folder = tempfile::tempdir().unwrap();
 		let print = Print::from_bytes(&[9; 32]).unwrap();
-		let script = script("10.0.0.2:47916".parse().unwrap(), print, &words());
+		let script = script("10.0.0.2:46916".parse().unwrap(), print, &words());
 		let run = |code: &str, path: &str| {
 			let done = Command::new("/bin/sh")
 				.args(["-c", &script, "sh", code])
@@ -221,14 +230,14 @@ mod tests {
 		let (well, said) = run("482-916", bin);
 		assert!(well, "{said}");
 		assert!(
-			said.contains(&format!("opened astreo://10.0.0.2:47916/482-916/{print}")),
+			said.contains(&format!("opened astreo://10.0.0.2:46916/482-916/{print}")),
 			"{said}"
 		);
 	}
 
 	#[test]
 	fn the_words_of_the_page_are_only_words() {
-		let page = page("10.0.0.2:47916".parse().unwrap(), &words());
+		let page = page("10.0.0.2:46916".parse().unwrap(), &words());
 		assert!(page.contains("&lt;b>&amp;"));
 		assert!(!page.contains('@'));
 	}

@@ -39,7 +39,7 @@ pub struct Example {
 }
 
 /// Why a proposal is not kept.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Problem {
 	/// What serde says of it.
 	Unreadable(String),

@@ -1,5 +1,7 @@
 use std::{fs, path::Path};
 
+use serde::{Deserialize, Serialize};
+
 use super::{
 	Error,
 	cli::{checked_revision, git},
@@ -14,7 +16,7 @@ const MOST_FILES: usize = 200_000;
 ///
 /// It keeps only their paths, and says what is inside a folder when asked, so a large project
 /// costs nothing until it is opened.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tree {
 	/// From the project's folder, with `/`, in byte order.
 	paths: Vec<Box<str>>,

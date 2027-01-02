@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{
 	ComputerFailure, HarnessFailure, KeyFailure, PhotoFailure, ProjectFailure, StoreError,
 	reach::CopyFailure,
@@ -5,7 +7,7 @@ use crate::{
 
 /// Something that was asked for, or that the engine does by itself, did not work. The window says
 /// it in the person's language. Each part of the engine adds its own kind.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Failure {
 	Store(StoreError),
 	Project(ProjectFailure),
@@ -14,6 +16,8 @@ pub enum Failure {
 	Harness(HarnessFailure),
 	Photo(PhotoFailure),
 	Key(KeyFailure),
+	/// It is done in the computer that has the projects, and not from a device.
+	OnlyThere,
 }
 
 impl From<StoreError> for Failure {

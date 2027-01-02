@@ -14,6 +14,8 @@ mod vault;
 
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
+
 pub use secret::Secret;
 pub(crate) use state::KeyState;
 pub(crate) use task::{INSTRUCTIONS, TaskKeys};
@@ -26,7 +28,7 @@ use crate::{
 };
 
 /// What the person sees of a key. Its value is never here.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {
 	pub id: KeyId,
 	pub project: ProjectId,
@@ -40,14 +42,14 @@ pub struct Key {
 
 /// A key that a task says it lacks. An agent wrote it, so it may be a trick: the host has to be in sight
 /// wherever the value is put.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskedKey {
 	pub task: TaskId,
 	pub name: String,
 	pub host: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keys {
 	/// Those of each project in the order they were put.
 	pub keys: Vec<Key>,
@@ -56,18 +58,20 @@ pub struct Keys {
 	pub removed: Option<Key>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum KeyCommand {
 	Put {
 		project: ProjectId,
 		name: String,
 		hosts: Vec<String>,
+		#[serde(with = "secret::given")]
 		value: Secret,
 	},
 	/// Without a value it keeps the one it has.
 	Change {
 		key: KeyId,
 		hosts: Vec<String>,
+		#[serde(with = "secret::maybe_given")]
 		value: Option<Secret>,
 	},
 	/// It stops working at once, and for a few seconds it can come back.
@@ -81,7 +85,7 @@ pub enum KeyCommand {
 }
 
 /// Why a key was not kept. None says the value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyFailure {
 	/// It isn't the name of a variable: letters, digits and `_`, and not a digit first.
 	BadName,
@@ -101,7 +105,7 @@ pub enum KeyFailure {
 }
 
 /// Why the storage of the system doesn't do what was asked. There is no other place for a value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StorageFailure {
 	/// This computer has none, or it isn't running: the Secret Service, on Linux.
 	Missing,

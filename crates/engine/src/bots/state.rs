@@ -7,6 +7,7 @@ use std::{
 };
 
 use chrono::{DateTime, Local};
+use serde::{Deserialize, Serialize};
 
 use super::{
 	Ability, Asked, Brings, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Inside, Job,
@@ -15,11 +16,12 @@ use super::{
 	may,
 };
 use crate::{
-	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Start, Update, engine::State,
+	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Start, Update,
+	clients::Viewer, engine::State,
 };
 
 /// What the window asks about the bots.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BotCommand {
 	/// The person looks at a bot: send what was said, now and each time it changes.
 	Open(BotId),
@@ -124,7 +126,7 @@ pub enum BotCommand {
 	SeeMemory(Owner),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum JobChange {
 	On(bool),
 	What(String),
@@ -142,7 +144,7 @@ pub(crate) struct Bots {
 	/// What each has to do after that.
 	later: HashMap<BotId, VecDeque<Later>>,
 	count: u64,
-	open: Option<BotId>,
+	open: HashMap<Viewer, BotId>,
 	clock: Option<Clock>,
 	pub(super) saved: keep::Saved,
 }
@@ -168,6 +170,11 @@ struct Now {
 }
 
 impl Bots {
+	/// Who looks at a window no longer looks at a bot in it.
+	pub(crate) fn leave(&mut self, viewer: Viewer) {
+		self.open.remove(&viewer);
+	}
+
 	pub(super) fn is_turn(&self, bot: BotId, number: u64) -> bool {
 		self.turns
 			.get(&bot)
@@ -191,13 +198,17 @@ impl State {
 			}
 		}
 		self.bots.clock = Some(Clock::start(self.back()));
+		self.tell_bots();
+		self.run_due(SystemTime::now());
+	}
+
+	pub(crate) fn tell_bots(&self) {
 		for (bot, inside) in &self.data.bots.insides {
 			self.tell(Update::Bot(*bot, inside.clone()));
 		}
 		if *self.data.bots.memory != Memory::default() {
 			self.tell_memory();
 		}
-		self.run_due(SystemTime::now());
 	}
 
 	pub(crate) fn set_mind(&mut self, mind: Arc<dyn Mind>) {
@@ -212,12 +223,12 @@ impl State {
 				if self.data.world.bot(bot).is_none() {
 					return;
 				}
-				self.bots.open = Some(bot);
+				self.bots.open.insert(self.clients.asker(), bot);
 				self.load_talk(bot);
 				self.tell_talk(bot);
 				self.read_bot(bot);
 			}
-			BotCommand::Leave => self.bots.open = None,
+			BotCommand::Leave => self.bots.leave(self.clients.asker()),
 			BotCommand::Helper {
 				name,
 				purpose,
@@ -1085,7 +1096,7 @@ impl State {
 			Some(_) => last_question(&words),
 			None => first_sentence(&words),
 		};
-		let open = self.bots.open == Some(bot);
+		let open = self.bots.open.values().any(|open| *open == bot);
 		if asks.is_some() || news && !open {
 			let question = asks.map(|id| (id, options(&said)));
 			let brings = turn.brings.unwrap_or_else(|| Brings {

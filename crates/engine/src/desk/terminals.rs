@@ -201,6 +201,14 @@ impl State {
 		}
 	}
 
+	/// How each place is, for somebody that has just come.
+	pub(crate) fn tell_places(&self) {
+		for (task, place) in &self.places.of {
+			self.tell(Update::Desk(*task, place.desk.clone()));
+			self.tell_terminals(*task);
+		}
+	}
+
 	pub(super) fn tell_terminals(&self, task: TaskId) {
 		let Some(place) = self.places.of.get(&task) else {
 			return;

@@ -5,6 +5,8 @@ use std::{
 	sync::Arc,
 };
 
+use serde::{Deserialize, Serialize};
+
 use super::{
 	Error,
 	cli::{checked_revision, git},
@@ -40,7 +42,7 @@ pub enum Content {
 	Submodule,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
 	#[default]
 	Utf8,

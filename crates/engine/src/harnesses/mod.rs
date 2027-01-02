@@ -10,6 +10,7 @@ mod tests;
 use std::{collections::HashMap, env, sync::Arc};
 
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 
 use crate::{
 	Conversation, Entry, Failure, ProjectId, StoreError, Update,
@@ -18,7 +19,7 @@ use crate::{
 };
 
 /// What holds in each project.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Harnesses {
 	/// What holds in all of them.
 	pub everywhere: Result<Harness, StoreError>,
@@ -33,7 +34,7 @@ pub struct Harnesses {
 }
 
 /// A change that lets through something that is not let through now.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Softer {
 	/// For the answer to be about what the person read, and not about what came after.
 	pub number: u64,
@@ -43,7 +44,7 @@ pub struct Softer {
 }
 
 /// Why a guardrail was not kept.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HarnessFailure {
 	/// It does not do what it says. The agent that wrote it can correct it.
 	Refused(Vec<Problem>),

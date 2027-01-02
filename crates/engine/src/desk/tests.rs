@@ -115,6 +115,15 @@ fn bring_fake(job: &Job) -> Result<Brought, Halt> {
 	Ok(Box::new(move |wall| wall.command("/bin/sh", [agent])))
 }
 
+/// The real wall, for terminals and pages, and no agent: the one of who runs the tests is theirs.
+pub(crate) fn without_agent(data: PathBuf) -> Tools {
+	Tools {
+		data,
+		raise: super::raise,
+		bring: |_| Err(Halt::Wall(WallError::Leaks)),
+	}
+}
+
 /// What the window would know.
 #[derive(Default)]
 struct Seen {

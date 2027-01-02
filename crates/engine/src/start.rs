@@ -4,6 +4,7 @@
 use std::{path::Path, sync::Arc, time::SystemTime};
 
 use rusqlite::params;
+use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
@@ -12,7 +13,7 @@ use crate::{
 };
 
 /// The branches a task of a project can start from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bases {
 	/// The one of [`Start::DefaultBranch`].
 	pub default: Option<String>,
@@ -164,7 +165,7 @@ impl State {
 }
 
 /// An agent of this computer a task can be given to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Available {
 	pub agent: Agent,
 	/// The best one first. Empty while nobody has asked the agent for them.

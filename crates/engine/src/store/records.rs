@@ -30,13 +30,13 @@ pub(super) fn from_json<T: DeserializeOwned>(row: &Row, column: usize) -> rusqli
 }
 
 /// Since 1970, in nanoseconds, so what is read back is equal to what was written.
-pub(super) fn stamp(time: SystemTime) -> i64 {
+pub(crate) fn stamp(time: SystemTime) -> i64 {
 	time.duration_since(UNIX_EPOCH).map_or(0, |since| {
 		i64::try_from(since.as_nanos()).unwrap_or(i64::MAX)
 	})
 }
 
-pub(super) fn time(stamp: i64) -> SystemTime {
+pub(crate) fn time(stamp: i64) -> SystemTime {
 	UNIX_EPOCH + Duration::from_nanos(stamp.max(0) as u64)
 }
 

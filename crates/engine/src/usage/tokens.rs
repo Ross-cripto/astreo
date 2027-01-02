@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+
+use serde::{Deserialize, Serialize};
 
 use crate::{
 	Agent, BotId, ProjectId, TaskId, Update,
@@ -7,7 +9,7 @@ use crate::{
 };
 
 /// What has been spent in tokens, whoever spent it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
 	pub period: Period,
 	pub from: Day,
@@ -29,20 +31,20 @@ impl Usage {
 	}
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayTokens {
 	pub day: Day,
 	pub tokens: Vec<AgentTokens>,
 }
 
 /// Who spends. A bot that works in a project is who spends, and not the project.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Spender {
 	Project(ProjectId),
 	Bot(BotId),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpenderTokens {
 	pub spender: Spender,
 	pub tokens: Vec<AgentTokens>,
@@ -54,7 +56,7 @@ impl SpenderTokens {
 	}
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentTask {
 	pub task: TaskId,
 	pub title: String,
@@ -133,7 +135,7 @@ pub fn add_up(spent: &[Spending], recent: Vec<RecentTask>, period: Period, today
 impl State {
 	/// Tells what was spent in a period, and again each time something else is.
 	pub(crate) fn open_usage(&mut self, period: Period) {
-		self.accounts.open = Some(period);
+		self.accounts.open.insert(self.clients.asker(), period);
 		self.tell_usage();
 	}
 
@@ -155,11 +157,12 @@ impl State {
 	}
 
 	fn tell_usage(&self) {
-		let Some(period) = self.accounts.open else {
+		let open: HashSet<Period> = self.accounts.open.values().copied().collect();
+		if open.is_empty() {
 			return;
-		};
+		}
 		let Some(store) = &self.store else {
-			if let Some(usage) = self.data.usage.get(&period) {
+			for usage in open.iter().filter_map(|period| self.data.usage.get(period)) {
 				self.tell(Update::Usage(usage.clone()));
 			}
 			return;
@@ -169,8 +172,10 @@ impl State {
 			.and_then(|spent| Ok((spent, store.recent_tasks()?)));
 		match read {
 			Ok((spent, recent)) => {
-				let usage = add_up(&spent, recent, period, today());
-				self.tell(Update::Usage(usage.into()));
+				for period in open {
+					let usage = add_up(&spent, recent.clone(), period, today());
+					self.tell(Update::Usage(usage.into()));
+				}
 			}
 			Err(error) => self.tell(Update::Failed(error.into())),
 		}

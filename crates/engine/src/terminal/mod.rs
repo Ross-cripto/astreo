@@ -29,6 +29,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::clients::Viewer;
+
 pub use input::{Key, Mouse, MouseAction, MouseButton, Wheel};
 pub use screen::{
 	Attrs, Color, Cursor, CursorShape, Exit, Link, LinkSpan, Screen, ScreenLine, ScreenRun,
@@ -83,11 +85,6 @@ pub(crate) enum Act {
 	Focus(bool),
 	Colors([u8; 3], [u8; 3]),
 }
-
-/// Each of those who look at the same terminal from a window of their own. The window of this
-/// computer is the first.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct Viewer(pub u64);
 
 /// The way to a terminal that runs in another computer.
 pub(crate) trait Far: Send + Sync {

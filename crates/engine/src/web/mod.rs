@@ -20,6 +20,8 @@ use std::{
 	thread::{self, JoinHandle},
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
 	Halt, Part, ProjectId, StoreError, TaskId, Update, Written,
 	browser::{self, Hands, OpenError, Options, Page, Pointed, Viewport},
@@ -41,7 +43,7 @@ pub struct Web {
 	pub page: Option<Arc<Page>>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum WebStage {
 	#[default]
 	Off,
@@ -55,7 +57,7 @@ pub enum WebStage {
 	Failed(WebTrouble),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Served {
 	/// For the browser of the task: `http://localhost:5173`.
 	pub address: String,
@@ -65,7 +67,7 @@ pub struct Served {
 	pub folder: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WebTrouble {
 	/// The place where the task works is not there.
 	Ground(Halt),
@@ -75,14 +77,14 @@ pub enum WebTrouble {
 	/// Nothing was chosen, and nothing of the project says how it starts.
 	NothingToRun,
 	NoProgram(String),
-	Start(io::ErrorKind),
+	Start(#[serde(with = "crate::link::kind")] io::ErrorKind),
 	/// The server, or what installs what it needs, ended. These are its last lines.
 	Ended {
 		said: Vec<String>,
 	},
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WebCommand {
 	/// Look for what can start the web of the task, and tell it.
 	Look,
@@ -337,6 +339,12 @@ impl State {
 	fn fail_web(&mut self, task: TaskId, trouble: WebTrouble) {
 		self.webs.of.entry(task).or_default().web.stage = WebStage::Failed(trouble);
 		self.tell_web(task);
+	}
+
+	pub(crate) fn tell_webs(&self) {
+		for (task, place) in &self.webs.of {
+			self.tell(Update::Web(*task, Arc::new(place.web.clone())));
+		}
 	}
 
 	fn tell_web(&mut self, task: TaskId) {

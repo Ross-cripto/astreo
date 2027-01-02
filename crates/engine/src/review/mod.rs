@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// What there is to review in a task, besides its [`Changes`](crate::Changes).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
 	/// From the first written to the last.
 	pub notes: Vec<Arc<Note>>,
@@ -54,7 +54,7 @@ pub struct ReviewData {
 }
 
 /// What the person does in the review of a task.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ReviewCommand {
 	/// Show what is behind the fold that starts at this line of the file as it is now.
 	OpenFold {

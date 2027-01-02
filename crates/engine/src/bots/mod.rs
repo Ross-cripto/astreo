@@ -122,7 +122,7 @@ pub struct Ran {
 }
 
 /// The browser of a bot, as it is now.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Browser {
 	pub host: String,
 	/// What goes after the host in the address.
@@ -148,7 +148,7 @@ pub enum Control {
 }
 
 /// Where the person moves a browser to, without touching the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Go {
 	Back,
 	Forward,

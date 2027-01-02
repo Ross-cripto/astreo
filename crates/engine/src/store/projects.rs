@@ -7,10 +7,12 @@ use std::{
 	sync::Arc,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Look, Origin, Project, ProjectId, TaskId, Update, World, engine::State};
 
 /// Why something asked about projects and tasks was not done.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectFailure {
 	/// There is nothing at that path.
 	NotFound { path: PathBuf },

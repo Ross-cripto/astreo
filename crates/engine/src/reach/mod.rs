@@ -12,14 +12,17 @@ mod written;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::SystemTime};
 
-pub(crate) use copies::bring as keep;
+use serde::{Deserialize, Serialize};
+
 pub use copies::{CopyFailure, Dropped};
+pub(crate) use copies::{bring as keep, read_whole};
 pub use files::{ProjectFile, is_text};
 pub use hand::{Found, Handed, MOST_OF_ALL, MOST_OF_ONE, Source, hand, is_address};
 pub use lately::Lately;
 pub use written::{Brought, Part, Who, Written};
 
 pub use crate::syntax::{NameKind, Named};
+
 use crate::{
 	CodeText, ProjectId, Task, TaskId, Update,
 	engine::State,
@@ -29,7 +32,7 @@ use crate::{
 };
 
 /// Where a message is being written, which says what files are beside it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Beside {
 	Task(TaskId),
 	/// A task that has not started.
@@ -39,7 +42,7 @@ pub enum Beside {
 }
 
 /// What the window asks of this part.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Reach {
 	/// Tell all there is to look for. The files of `first` arrive before those of other projects.
 	Everything { first: Option<ProjectId> },
@@ -58,7 +61,7 @@ pub enum Reach {
 }
 
 /// What this part tells.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reached {
 	Lately(Arc<Lately>),
 	/// The closed tasks of every project, the last closed first.
@@ -80,7 +83,7 @@ pub enum Reached {
 }
 
 /// What a message of a task can bring, besides what is in its project.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AtHand {
 	/// What the files it changed have.
 	pub names: Vec<Named>,

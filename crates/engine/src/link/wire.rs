@@ -20,13 +20,23 @@ pub(super) enum Lane {
 	Talk,
 	/// What is on the screens of the terminals, and what a page says.
 	Live,
+	/// What is long to read: code and changes.
+	Long,
 	/// What a page looks like.
 	Pictures,
 	Files,
 }
 
+const LANES: usize = 5;
+
 impl Lane {
-	const ALL: [Self; 4] = [Self::Talk, Self::Live, Self::Pictures, Self::Files];
+	const ALL: [Self; LANES] = [
+		Self::Talk,
+		Self::Live,
+		Self::Long,
+		Self::Pictures,
+		Self::Files,
+	];
 }
 
 /// What goes at once, which is the most that something urgent waits for.
@@ -53,9 +63,11 @@ pub(super) trait Parcel {
 	fn pack(self, memory: &mut Self::Memory) -> Option<Vec<u8>>;
 }
 
+type Waiting<P> = [VecDeque<(Option<<P as Parcel>::Key>, P)>; LANES];
+
 /// What waits to be sent.
 pub(super) struct Out<P: Parcel> {
-	waiting: Mutex<[VecDeque<(Option<P::Key>, P)>; 4]>,
+	waiting: Mutex<Waiting<P>>,
 	bell: Notify,
 }
 
@@ -69,7 +81,7 @@ impl<P: Parcel> Default for Out<P> {
 }
 
 impl<P: Parcel> Out<P> {
-	fn lanes(&self) -> MutexGuard<'_, [VecDeque<(Option<P::Key>, P)>; 4]> {
+	fn lanes(&self) -> MutexGuard<'_, Waiting<P>> {
 		self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 
@@ -87,6 +99,11 @@ impl<P: Parcel> Out<P> {
 		self.bell.notify_one();
 	}
 
+	/// What didn't go yet won't.
+	pub(super) fn clear(&self) {
+		*self.lanes() = Default::default();
+	}
+
 	fn take(&self, lane: Lane) -> Option<P> {
 		self.lanes()[lane as usize]
 			.pop_front()
@@ -96,14 +113,16 @@ impl<P: Parcel> Out<P> {
 	/// Sends all that there is, and what comes, until the connection ends.
 	pub(super) async fn send<W: AsyncWrite + Unpin>(&self, mut to: W) -> io::Result<()> {
 		let mut memory = P::Memory::default();
-		let mut going: [Option<(Vec<u8>, usize)>; 4] = Default::default();
+		let mut going: [Option<(Vec<u8>, usize)>; LANES] = Default::default();
 		loop {
 			let next = Lane::ALL.into_iter().find(|lane| {
 				let slot = &mut going[*lane as usize];
 				while slot.is_none()
 					&& let Some(parcel) = self.take(*lane)
 				{
-					*slot = parcel.pack(&mut memory).map(|bytes| (bytes, 0));
+					// The other would hang up on one that is too big, and on the same one each time.
+					let packed = parcel.pack(&mut memory);
+					*slot = (packed.filter(|it| it.len() <= MOST)).map(|bytes| (bytes, 0));
 				}
 				slot.is_some()
 			});
@@ -139,7 +158,7 @@ pub(super) async fn hear<R: AsyncRead + Unpin>(
 	mut from: R,
 	mut hear: impl FnMut(Vec<u8>) -> io::Result<()>,
 ) -> io::Result<()> {
-	let mut coming: [Vec<u8>; 4] = Default::default();
+	let mut coming: [Vec<u8>; LANES] = Default::default();
 	loop {
 		let mut head = [0; 4];
 		timeout(SILENCE, from.read_exact(&mut head)).await??;

@@ -5,7 +5,7 @@ use std::{
 		Arc, Mutex,
 		mpsc::{self, Receiver},
 	},
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use tokio::{
@@ -53,7 +53,7 @@ impl Computer {
 	}
 
 	fn invite(&self) -> Invitation {
-		let (code, _) = self.door.wait_for_device(Arc::new(Words::default()));
+		let code = self.door.wait_for_device(Arc::new(Words::default()));
 		Invitation {
 			address: self.at,
 			code,
@@ -308,8 +308,7 @@ fn what_is_served_is_there_only_while_a_device_is_added() {
 	let computer = Computer::new(Vec::new());
 	let page = || run(say(computer.at, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
 	assert_eq!(page(), b"");
-	let (code, until) = computer.door.wait_for_device(Arc::new(Words::default()));
-	assert!(until <= Instant::now() + Duration::from_secs(600));
+	let code = computer.door.wait_for_device(Arc::new(Words::default()));
 	let said = String::from_utf8(page()).unwrap();
 	assert!(said.starts_with("HTTP/1.1 200"), "{said}");
 	assert!(!said.contains(&code.to_string()));
@@ -328,7 +327,7 @@ fn the_command_runs_only_what_comes_from_the_right_computer() {
 		missing: "not here".into(),
 		..Words::default()
 	});
-	let (code, _) = computer.door.wait_for_device(words.clone());
+	let code = computer.door.wait_for_device(words.clone());
 	impostor.door.wait_for_device(words);
 	let paste = |at| {
 		let command = computer.door.command("mac", at, code);

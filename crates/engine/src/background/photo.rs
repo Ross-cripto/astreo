@@ -15,7 +15,7 @@ use image::{
 };
 
 use super::{PhotoFailure, convert};
-use crate::{Failure, StoreError};
+use crate::{Failure, StoreError, reach::Dropped};
 
 /// The heaviest file that is read.
 const MOST_BYTES: u64 = 200 * 1024 * 1024;
@@ -28,11 +28,33 @@ const COVERS: (u32, u32) = (2560, 1600);
 const SHAPES: (f64, f64) = (1., 2.4);
 const WEIGHS: usize = 2 * 1024 * 1024;
 
-/// Copies the photo at `path` into `folder` and says where it is.
-pub(super) fn take(path: &Path, folder: &Path) -> Result<PathBuf, Failure> {
-	let (bytes, format) = read(path, folder)?;
-	let photo = open(bytes, format).map_err(|problem| problem.of(path))?;
-	keep(&encode(&photo), folder).map_err(|error| StoreError::from(error).into())
+/// Copies a photo into `folder` and says where it is.
+pub(super) fn take(photo: &Dropped, folder: &Path) -> Result<PathBuf, Failure> {
+	let bytes = light(photo, folder)?;
+	keep(&bytes, folder).map_err(|error| StoreError::from(error).into())
+}
+
+/// A photo as it is kept. `folder` is for what is needed in between.
+pub(super) fn light(photo: &Dropped, folder: &Path) -> Result<Vec<u8>, Failure> {
+	let (path, read) = match photo {
+		Dropped::File(path) => (path.as_path(), read(path, folder)?),
+		Dropped::Picture { name, bytes } => {
+			let path = Path::new(name);
+			let format = image::guess_format(bytes).ok();
+			let format = format.filter(ImageFormat::reading_enabled);
+			let format = format.ok_or_else(|| Problem::NotAPicture.of(path))?;
+			(path, (bytes.to_vec(), format))
+		}
+	};
+	let photo = open(read.0, read.1).map_err(|problem| problem.of(path))?;
+	Ok(encode(&photo))
+}
+
+/// Whether it is one of those kept in `folder`.
+pub(crate) fn is_photo(path: &Path, folder: &Path) -> bool {
+	let name = path.file_name().and_then(|name| name.to_str());
+	path.parent() == Some(folder)
+		&& name.is_some_and(|name| name.starts_with("background-") && name.ends_with(".jpg"))
 }
 
 /// What is wrong with what is inside a file.

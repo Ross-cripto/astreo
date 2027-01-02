@@ -7,6 +7,7 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender, WeakSender};
+use serde::{Deserialize, Serialize};
 
 use crate::{
 	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
@@ -17,15 +18,17 @@ use crate::{
 	board::BoardState,
 	bots::{self, BotCommand, Bots, Mind},
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
+	clients::{Clients, Viewer},
 	computer::Looks,
 	desk::Places,
 	harnesses::Harnesses,
 	keys::{KeyCommand, KeyState, Keys},
 	limits::{Area, GuardrailId, Proposal, Scope},
+	link::{Folders, LinkCommand, Linking, Links, Listen, Print, There},
 	notices::{Inbox, NoticeCommand, Ringer},
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
-	reach::{self, AtHand, Beside, ProjectFile},
+	reach::{self, AtHand, Beside, Dropped, ProjectFile},
 	store::{Ids, Store},
 	terminal::{Session, TerminalCommand},
 	usage::{AccountUse, Accounts, Usage},
@@ -34,7 +37,7 @@ use crate::{
 };
 
 /// What the window asks for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Command {
 	/// Send what is inside a task, now and each time it changes.
 	OpenTask(TaskId),
@@ -187,19 +190,21 @@ pub enum Command {
 		project: ProjectId,
 		text: String,
 	},
-	/// Keep looking for a newer Astreo and put it in place of this one.
+	/// Keep looking for a newer Astreo and put it in place of this one. It is for the computer that
+	/// asks for it.
+	#[serde(skip)]
 	WatchReleases(crate::release::Releases),
 	/// Put a copy of this photo behind the window.
-	TakePhoto {
-		path: PathBuf,
-	},
+	TakePhoto(Dropped),
 	Terminal(TaskId, TerminalCommand),
 	Notice(NoticeCommand),
 	Key(KeyCommand),
+	/// Add another computer of the person to work from it with this one.
+	Link(LinkCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Update {
 	World(Arc<World>),
 	Conversation(TaskId, Arc<Conversation>),
@@ -216,11 +221,14 @@ pub enum Update {
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Reached(Reached),
+	/// It has a page that is alive, which the link takes to another computer in its own way.
+	#[serde(skip)]
 	Web(TaskId, Arc<Web>),
 	Writers(Arc<Vec<Writer>>),
 	Code(CodeOf, CodeUpdate),
 	Pull(TaskId, Arc<crate::Pull>),
 	/// The terminals of a task, in order. What is on their screens comes straight from each one.
+	#[serde(skip)]
 	Terminals(TaskId, Arc<[Session]>),
 	Failed(Failure),
 	/// A folder is this project, new or not.
@@ -245,6 +253,10 @@ pub enum Update {
 	Inbox(Arc<Inbox>),
 	/// The keys of the projects, without what they say.
 	Keys(Arc<Keys>),
+	/// How adding a device goes, while one is being added.
+	Linking(Option<Arc<Linking>>),
+	/// How it is with the computer that has the projects. Only a device is told, and the first of all.
+	There(Arc<There>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -257,6 +269,17 @@ pub(crate) enum Message {
 	Command(Command),
 	/// What to do with what some work outside the thread found out.
 	Apply(Box<dyn FnOnce(&mut State) + Send>),
+	/// The same, when the work was for a window.
+	ApplyFor(Viewer, Box<dyn FnOnce(&mut State) + Send>),
+	/// A window opens in another computer. It hears what the engine tells, asks for things and, one
+	/// day, leaves.
+	Enter(Viewer, Option<Print>, Sender<Update>),
+	Ask(Viewer, Command),
+	Leave(Viewer),
+	/// See [`Engine::far_picture`].
+	Picture(PathBuf, Sender<Vec<u8>>),
+	/// See [`Engine::far_folders`].
+	Folders(Option<PathBuf>, Sender<Folders>),
 	/// End. What is given goes when all that was running has ended.
 	Close(Sender<()>),
 }
@@ -265,16 +288,25 @@ impl Engine {
 	pub fn start(data: Data) -> (Self, Receiver<Update>) {
 		let (settings, ids) = (Settings::default(), Ids::default());
 		let webs = Webs::default();
-		Self::spawn(data, None, settings, ids, Places::default(), webs)
+		let places = Places::default();
+		Self::spawn(data, None, settings, ids, places, webs, Listen::default())
 	}
 
 	/// Starts with what is kept in the database at `path`, made if it is not there, and keeps it
 	/// saved. The settings are told first, then the world.
 	pub fn open(path: &Path) -> Result<(Self, Receiver<Update>), StoreError> {
+		Self::open_at(path, Listen::default())
+	}
+
+	/// The same, saying where the devices come in.
+	pub fn open_at(path: &Path, listen: Listen) -> Result<(Self, Receiver<Update>), StoreError> {
 		let (store, data, settings, ids) = Store::open(path)?;
 		let places = path.parent().map(Places::new).unwrap_or_default();
 		let webs = path.parent().map(Webs::new).unwrap_or_default();
-		Ok(Self::spawn(data, Some(store), settings, ids, places, webs))
+		let store = Some(store);
+		Ok(Self::spawn(
+			data, store, settings, ids, places, webs, listen,
+		))
 	}
 
 	fn spawn(
@@ -284,6 +316,7 @@ impl Engine {
 		ids: Ids,
 		places: Places,
 		webs: Webs,
+		listen: Listen,
 	) -> (Self, Receiver<Update>) {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
@@ -295,7 +328,7 @@ impl Engine {
 			ids,
 			places,
 			browsing: Browsing::default(),
-			updates,
+			clients: Clients::new(updates),
 			inbox: inbox.downgrade(),
 			closed: None,
 			bots: Bots::default(),
@@ -309,6 +342,7 @@ impl Engine {
 			ringer: Ringer::default(),
 			accounts: Accounts::default(),
 			keys,
+			links: Links::new(listen),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -389,13 +423,13 @@ pub struct Data {
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
 pub(crate) struct State {
 	pub(crate) data: Data,
-	/// Before `updates`: once the window sees that channel close, the database is free.
+	/// Before `clients`: once the window sees that channel close, the database is free.
 	pub(crate) store: Option<Store>,
 	pub(crate) settings: Settings,
 	pub(crate) ids: Ids,
 	pub(crate) places: Places,
 	pub(crate) browsing: Browsing,
-	updates: Sender<Update>,
+	pub(crate) clients: Clients,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
 	closed: Option<Closed>,
@@ -410,18 +444,28 @@ pub(crate) struct State {
 	pub(crate) ringer: Ringer,
 	pub(crate) accounts: Accounts,
 	pub(crate) keys: KeyState,
+	pub(crate) links: Links,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
 #[derive(Clone)]
-pub(crate) struct Back(WeakSender<Message>);
+pub(crate) struct Back(WeakSender<Message>, Option<Viewer>);
 
 impl Back {
+	pub(crate) fn engine(&self) -> WeakSender<Message> {
+		self.0.clone()
+	}
+
 	/// Runs `change` in the engine's thread. Returns false when the engine is gone, and the work should end.
 	pub(crate) fn apply(&self, change: impl FnOnce(&mut State) + Send + 'static) -> bool {
+		let change = Box::new(change);
+		let message = match self.1 {
+			Some(viewer) => Message::ApplyFor(viewer, change),
+			None => Message::Apply(change),
+		};
 		self.0
 			.upgrade()
-			.is_some_and(|inbox| inbox.try_send(Message::Apply(Box::new(change))).is_ok())
+			.is_some_and(|inbox| inbox.try_send(message).is_ok())
 	}
 }
 
@@ -462,17 +506,36 @@ impl State {
 			self.tell_keys();
 		}
 		self.start_bots();
+		self.load_devices();
 		// It is let go at the end, after the database.
 		let mut _closing = None;
 		while let Ok(message) = messages.recv_blocking() {
 			match message {
-				Message::Command(command) => self.handle(command),
+				Message::Command(command) => {
+					self.work_for(Some(Viewer::HERE));
+					self.handle(command);
+				}
+				Message::Ask(viewer, command) => {
+					if self.clients.has(viewer) {
+						self.work_for(Some(viewer));
+						self.handle(command);
+					}
+				}
 				Message::Apply(change) => change(&mut self),
+				Message::ApplyFor(viewer, change) => {
+					self.work_for(Some(viewer));
+					change(&mut self);
+				}
+				Message::Enter(viewer, device, updates) => self.enter(viewer, device, updates),
+				Message::Leave(viewer) => self.leave(viewer),
+				// They are in this computer, and the window reads them by itself.
+				Message::Picture(..) | Message::Folders(..) => {}
 				Message::Close(closing) => {
 					_closing = Some(closing);
 					break;
 				}
 			}
+			self.work_for(None);
 			self.save();
 			self.save_bots();
 			self.keep_awake();
@@ -482,13 +545,20 @@ impl State {
 		}
 		// What is said from now on is for nobody.
 		messages.close();
+		self.leave_links();
+		self.leave_windows();
 		self.leave_webs();
 		self.leave_places();
 		drop(self);
 	}
 
+	/// For what goes on for everybody, whoever asked for it first.
+	pub(crate) fn back_for_all(&self) -> Back {
+		Back(self.inbox.clone(), None)
+	}
+
 	pub(crate) fn back(&self) -> Back {
-		Back(self.inbox.clone())
+		Back(self.inbox.clone(), self.clients.asking())
 	}
 
 	/// Does slow work, such as reading a repository, in a thread of its own, and then `apply` with
@@ -573,7 +643,7 @@ impl State {
 				self.start_waiting();
 				self.settle_accounts(SystemTime::now());
 			}
-			Command::TakePhoto { path } => self.take_photo(path),
+			Command::TakePhoto(photo) => self.take_photo(photo),
 			Command::LookAtComputer => self.look_at_computer(),
 			Command::MeasureComputer => self.measure_computer(),
 			Command::MeasureCopies => self.measure_copies(),
@@ -618,6 +688,7 @@ impl State {
 			Command::Terminal(task, command) => self.terminal_command(task, command),
 			Command::Notice(command) => self.notice_command(command),
 			Command::Key(command) => self.key_command(command),
+			Command::Link(command) => self.link_command(command),
 		}
 	}
 
@@ -784,8 +855,7 @@ impl State {
 	}
 
 	pub(crate) fn tell(&self, update: Update) {
-		// Nobody listens once the window is gone, and the thread is about to end.
-		self.updates.try_send(update).ok();
+		self.clients.tell(update);
 	}
 }
 

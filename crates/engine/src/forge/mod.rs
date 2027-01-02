@@ -16,11 +16,13 @@ mod tests;
 
 use std::time::{Duration, SystemTime};
 
+use serde::{Deserialize, Serialize};
+
 pub use follow::{follow, next_wait};
 pub use github::GitHub;
 
 /// Why something could not be done with the forge.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Error {
 	/// There is no `gh` program.
 	NotInstalled,
@@ -101,7 +103,7 @@ pub struct Found {
 }
 
 /// All there is to know of a pull request at one moment.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
 	pub number: u64,
 	pub url: String,
@@ -121,7 +123,7 @@ pub struct PullRequest {
 	pub to_answer: Vec<Comment>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum State {
 	Open,
 	Draft,
@@ -133,7 +135,7 @@ pub enum State {
 }
 
 /// Whether it could be merged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Merging {
 	Clean,
 	/// A rule asks for something first: a review, a check.
@@ -145,7 +147,7 @@ pub enum Merging {
 	Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
 	pub name: String,
 	/// What it is part of, such as a workflow.
@@ -154,7 +156,7 @@ pub struct Check {
 	pub url: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckState {
 	/// Not started.
 	Pending,
@@ -166,7 +168,7 @@ pub enum CheckState {
 	Cancelled,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Review {
 	pub author: String,
 	pub bot: bool,
@@ -176,7 +178,7 @@ pub struct Review {
 	pub url: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Verdict {
 	Approved,
 	ChangesRequested,
@@ -185,7 +187,7 @@ pub enum Verdict {
 }
 
 /// What the reviews add up to, by the rules of the repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
 	Approved,
 	ChangesRequested,
@@ -193,7 +195,7 @@ pub enum Decision {
 }
 
 /// A comment of someone else. Its words are data of others.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comment {
 	pub author: String,
 	pub bot: bool,

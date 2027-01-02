@@ -7,6 +7,7 @@ use std::{
 	time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{account::Account, run::run};
@@ -31,12 +32,12 @@ pub enum SignIn {
 	Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FindError {
 	Missing,
 	TooOld {
 		found: String,
-		needed: &'static str,
+		needed: String,
 	},
 	/// It is there and does not answer.
 	Broken {
@@ -71,7 +72,7 @@ pub fn find(agent: Agent) -> Result<Installed, FindError> {
 			if !matches!(error, FindError::TooOld { .. }) {
 				error = FindError::TooOld {
 					found: version,
-					needed: oldest,
+					needed: oldest.into(),
 				};
 			}
 			continue;

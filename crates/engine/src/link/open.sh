@@ -10,7 +10,7 @@ main() {
 	esac
 	to=astreo://@ADDRESS@/$1/@KEY@
 	# Its installed app first, then the program.
-	if command -v open >/dev/null && open -b app.astreo.Astreo "$to" 2>/dev/null; then
+	if command -v open >/dev/null && open -b io.github.ross-cripto.astreo "$to" 2>/dev/null; then
 		return 0
 	fi
 	if command -v astreo >/dev/null; then

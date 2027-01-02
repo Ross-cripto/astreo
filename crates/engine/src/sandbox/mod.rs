@@ -40,6 +40,7 @@ use std::{
 };
 
 use async_channel::Receiver;
+use serde::{Deserialize, Serialize};
 
 use git::Repository;
 use keys::Keys;
@@ -99,10 +100,10 @@ impl Wall {
 }
 
 /// Why there is no wall. Nothing has started.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WallError {
 	/// The program of the system that puts it up isn't here: `bwrap` has to be installed.
-	ToolMissing(&'static str),
+	ToolMissing(String),
 	/// The system doesn't let people who aren't administrators make namespaces (Linux).
 	NamespacesDisabled,
 	/// Astreo itself runs inside a sandbox, and another one can't be put up in it.
@@ -120,7 +121,7 @@ pub enum WallError {
 	UnknownRepository,
 	/// There is no such program among what the wall opens.
 	NoProgram(PathBuf),
-	Io(io::ErrorKind),
+	Io(#[serde(with = "crate::link::kind")] io::ErrorKind),
 }
 
 impl From<io::Error> for WallError {

@@ -106,7 +106,7 @@ pub struct Specialist {
 	pub doing: Option<(String, SystemTime)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Section {
 	/// Nothing breaks.
 	Unbroken,
@@ -117,7 +117,7 @@ pub enum Section {
 }
 
 /// Something an agent may or may not do while it works.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Touch {
 	ReadsCode,
 	RunsTests,
@@ -126,7 +126,7 @@ pub enum Touch {
 }
 
 /// An agent that can be added.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Listing {
 	pub key: String,
 	pub title: Title,
@@ -145,7 +145,7 @@ pub struct Listing {
 }
 
 /// What two agents found in the same task.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Trial {
 	pub task: String,
 	pub rival: (String, Face),
@@ -154,7 +154,7 @@ pub struct Trial {
 	pub seconds: u32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrialRow {
 	pub text: String,
 	pub rival: bool,
@@ -164,7 +164,7 @@ pub struct TrialRow {
 }
 
 /// An agent file of one of the tools the person has.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Found {
 	pub path: PathBuf,
 	pub shown: String,
@@ -185,7 +185,7 @@ pub struct Found {
 }
 
 /// A coding agent installed here, which may have agents of its own.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Installed {
 	pub tool: Agent,
 	/// Where it keeps them, as it is shown.
@@ -194,14 +194,14 @@ pub struct Installed {
 	pub allowed: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FindingStatus {
 	Fixed,
 	Asks,
 }
 
 /// Something an agent saw in a task.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
 	pub face: Face,
 	pub text: String,
@@ -212,7 +212,7 @@ pub struct Finding {
 }
 
 /// Why an agent of the market would help one of the person's projects.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spotlight {
 	pub project: String,
 	pub look: Look,
@@ -222,7 +222,7 @@ pub struct Spotlight {
 }
 
 /// All there is about agents for one job.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Agents {
 	/// Where the tools keep their things. `None` without a database, which reads nothing.
 	pub(crate) home: Option<PathBuf>,

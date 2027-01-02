@@ -27,15 +27,17 @@ use std::{
 };
 
 use rusqlite::{Connection, ErrorCode, config::DbConfig};
+use serde::{Deserialize, Serialize};
 
 pub(crate) use projects::Ids;
 pub use projects::ProjectFailure;
+pub(crate) use records::{stamp, time};
 pub use settings::{Appearance, Language, Motion, Opens, Settings};
 
 use crate::{Changes, Conversation, Data, TaskId, Ticks, World};
 
 /// Why what Astreo knows could not be read or written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StoreError {
 	/// A newer Astreo wrote the database. It was left as it was.
 	Newer { found: u32, known: u32 },

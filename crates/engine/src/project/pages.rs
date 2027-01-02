@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
 	Agent, Need, ProjectId, StoreError, TaskId, TaskState, Update, agent,
+	clients::Viewer,
 	engine::State,
 	forge::{self, GitHub, PullRequest},
 	usage::Spender,
@@ -32,8 +33,8 @@ enum Page {
 /// What is being read. What was read is in [`Data`](crate::Data).
 #[derive(Default)]
 pub(crate) struct Pages {
-	/// The one the person opened last, which is read again when something of it changes.
-	open: Option<Page>,
+	/// The one the person opened last in each window, which is read again when something of it changes.
+	open: HashMap<Viewer, Page>,
 	/// Asked for, to start as soon as what this message changed is saved.
 	wanted: HashSet<Page>,
 	/// Only one of each at a time: who asks meanwhile gets another one after it.
@@ -42,6 +43,12 @@ pub(crate) struct Pages {
 	looks: HashMap<TaskId, (Instant, Duration)>,
 	/// None until someone asks: looking for the program reads the disk.
 	github: Option<GitHub>,
+}
+
+impl Pages {
+	pub(crate) fn leave(&mut self, viewer: Viewer) {
+		self.open.remove(&viewer);
+	}
 }
 
 #[cfg(test)]
@@ -70,13 +77,13 @@ impl State {
 	}
 
 	fn open_page(&mut self, page: Page) {
-		self.pages.open = Some(page);
+		self.pages.open.insert(self.clients.asker(), page);
 		self.pages.wanted.insert(page);
 	}
 
 	/// Something the page being looked at shows may have changed.
 	pub(crate) fn refresh_page(&mut self) {
-		self.pages.wanted.extend(self.pages.open);
+		self.pages.wanted.extend(self.pages.open.values());
 	}
 
 	/// Starts what is wanted and is not being read already. The engine calls it after each message,

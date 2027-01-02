@@ -44,7 +44,7 @@ pub fn places(world: &World, limit: TasksAtOnce) -> Places {
 }
 
 /// What the board says of the tasks, beyond what the [`World`] does.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Board {
 	/// Only of the tasks something is known about.
 	pub cards: HashMap<TaskId, Arc<Card>>,
@@ -54,7 +54,7 @@ pub struct Board {
 	pub side: SideBySide,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Card {
 	/// What the agent says of it, longer than the line of the sidebar.
 	pub note: Option<String>,
@@ -72,21 +72,21 @@ pub struct Card {
 	pub can_open: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Asked {
 	pub id: QuestionId,
 	pub options: Vec<String>,
 	pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changed {
 	pub added: usize,
 	pub removed: usize,
 	pub files: Option<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClosedTask {
 	pub task: Arc<Task>,
 	pub at: SystemTime,
@@ -94,7 +94,7 @@ pub struct ClosedTask {
 }
 
 /// Something a bot does on its own, every so often.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BotTask {
 	pub bot: BotId,
 	pub project: Option<ProjectId>,
@@ -123,7 +123,7 @@ impl SideBySide {
 }
 
 /// What the window asks about the board.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BoardCommand {
 	/// Send the board, now and each time it changes.
 	Watch,

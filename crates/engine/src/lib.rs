@@ -14,6 +14,7 @@ pub mod bots;
 pub mod browse;
 pub mod browser;
 mod changes;
+mod clients;
 mod code;
 mod computer;
 mod conversation;
@@ -51,7 +52,7 @@ mod world;
 pub use agents::{
 	AgentRequest, Agents, Face, Finding, FindingStatus, Found, Included, Installed, Listing,
 	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
-	Trial, TrialRow, compare,
+	Trial, TrialRow, compare, read_own_agents, see_own_agents,
 };
 pub use background::{Background, PhotoFailure};
 pub use board::{
@@ -62,7 +63,7 @@ pub use changes::{Changes, Fate, FileChange, LineChange, Numbers, Row, RowLine, 
 pub use code::{CodeText, Span, Token};
 pub use computer::{
 	Account, Computer, ComputerFailure, Copies, Device, DeviceId, DeviceKind, Load, ModelChoice,
-	Other, Program, ProgramTrouble, Service, Share, Signing,
+	Other, Program, ProgramTrouble, Service, Share, Signing, WITHOUT_WINDOW,
 };
 pub use conversation::{
 	Called, CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready,

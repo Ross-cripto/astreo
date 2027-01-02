@@ -7,11 +7,16 @@ mod photo;
 #[cfg(test)]
 mod tests;
 
-use std::{fs, path::PathBuf};
+use std::{
+	fs,
+	path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Failure, StoreError, Update, engine::State};
+pub(crate) use photo::is_photo;
+
+use crate::{Failure, StoreError, Update, engine::State, reach::Dropped};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -25,7 +30,7 @@ pub enum Background {
 }
 
 /// Why a photo could not go behind the window.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PhotoFailure {
 	NotFound {
 		path: PathBuf,
@@ -50,10 +55,15 @@ impl From<PhotoFailure> for Failure {
 	}
 }
 
+/// The photo of that file as it is kept, to take it to another computer.
+pub(crate) fn lighten(path: &Path) -> Result<Vec<u8>, Failure> {
+	photo::light(&Dropped::File(path.into()), &std::env::temp_dir())
+}
+
 impl State {
 	/// Keeps a copy of a photo, made small and without what the camera wrote in it, and puts it behind
 	/// the window.
-	pub(crate) fn take_photo(&mut self, path: PathBuf) {
+	pub(crate) fn take_photo(&mut self, photo: Dropped) {
 		let Some(store) = &self.store else {
 			let detail = "there is no folder to keep the photo in".into();
 			self.tell(Update::Failed(StoreError::Denied { detail }.into()));
@@ -62,7 +72,7 @@ impl State {
 		let folder = store.folder().to_path_buf();
 		self.work(
 			"photo",
-			move || photo::take(&path, &folder),
+			move || photo::take(&photo, &folder),
 			|state, taken| match taken {
 				Ok(photo) => {
 					let old = state.settings.photo.replace(photo);

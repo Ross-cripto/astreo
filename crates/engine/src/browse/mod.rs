@@ -13,6 +13,8 @@ mod tests;
 
 use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
+use serde::{Deserialize, Serialize};
+
 #[cfg(all(test, feature = "sample"))]
 pub(crate) use files::bars;
 pub(crate) use state::Browsing;
@@ -23,7 +25,7 @@ use crate::{
 };
 
 /// Whose code is looked at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CodeOf {
 	Project(ProjectId),
 	/// The files where a task works: its copy, if it has one.
@@ -31,7 +33,7 @@ pub enum CodeOf {
 }
 
 /// What is asked about some code. Each answer is a [`CodeUpdate`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CodeCommand {
 	/// Its files, as the folder has them now or as a branch does. To be asked again when they may be
 	/// others: it has to come before all the rest.
@@ -62,7 +64,7 @@ pub enum CodeCommand {
 	Close,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum CodeUpdate {
 	Files(Result<Arc<CodeFiles>, Error>),
 	File(Arc<CodeFile>),
@@ -81,7 +83,7 @@ pub enum CodeUpdate {
 	},
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CodeFiles {
 	/// The one whose files these are. None on no branch, or without git.
 	pub branch: Option<String>,
@@ -94,13 +96,13 @@ pub struct CodeFiles {
 	pub marks: BTreeMap<String, Mark>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mark {
 	New,
 	Changed,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CodeFile {
 	pub path: String,
 	pub content: Result<FileContent, Error>,
@@ -110,7 +112,7 @@ pub struct CodeFile {
 	pub bars: Vec<(u32, Mark)>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FileContent {
 	Text {
 		lines: Arc<[CodeText]>,
@@ -175,7 +177,7 @@ impl CodeFile {
 }
 
 /// Who made a commit, as far as it can be known.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Author {
 	pub name: String,
 	/// It signs as the person of this computer does.
@@ -185,7 +187,7 @@ pub struct Author {
 	pub task: Option<(TaskId, String)>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FileBlame {
 	pub parts: Vec<Arc<Written>>,
 	/// One for each line: its place in `parts`, or none for a line that is in no commit.
@@ -193,7 +195,7 @@ pub struct FileBlame {
 }
 
 /// A commit that wrote some lines.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Written {
 	pub commit: String,
 	pub summary: String,
@@ -201,7 +203,7 @@ pub struct Written {
 	pub by: Author,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CommitList {
 	pub branch: Option<String>,
 	/// The newest first.
@@ -210,7 +212,7 @@ pub struct CommitList {
 	pub more: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Signed {
 	pub commit: Arc<Commit>,
 	pub by: Author,

@@ -13,7 +13,7 @@ mod remember;
 mod shell;
 mod terminals;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{
 	collections::HashMap,
@@ -46,7 +46,7 @@ use crate::{
 };
 
 /// How the agent of a task is right now: what its conversation does not say.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Desk {
 	pub now: Now,
 	/// How to draw the open question of the conversation, while the agent waits for its answer.
@@ -80,7 +80,7 @@ impl Default for Desk {
 }
 
 /// What a task needs to start and is not there.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Halt {
 	/// Its copy of the project could not be made, or found.
 	Copy(GitError),
@@ -90,7 +90,7 @@ pub enum Halt {
 	/// The wall did not go up, and without it nothing runs.
 	Wall(WallError),
 	/// The system gave no terminal, or its program did not start.
-	Terminal(io::ErrorKind),
+	Terminal(#[serde(with = "crate::link::kind")] io::ErrorKind),
 	/// It, or its account, spent or failed as much as the person lets it.
 	Cap(Cap),
 }

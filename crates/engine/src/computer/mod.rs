@@ -17,15 +17,18 @@ use std::{
 	time::{Duration, Instant, SystemTime},
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Agent, Update, engine::State};
 
 pub(crate) use accounts::SigningIn;
 pub(crate) use apart::{Apart, leave_open_files};
 pub(crate) use awake::Awake;
 pub(crate) use load::Meter;
+pub use startup::WITHOUT_WINDOW;
 
 /// What is known of this computer. What is not known yet is not there.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Computer {
 	/// Of Astreo.
 	pub version: String,
@@ -48,28 +51,28 @@ pub struct Computer {
 }
 
 /// Where the person has an account. Each has a program, and only that one sees the password.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Service {
 	Claude,
 	Codex,
 	GitHub,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
 	pub service: Service,
 	/// What the person pays, in the words of the service: «max», «pro».
 	pub plan: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Other {
 	pub service: Service,
 	/// Without its program there is nothing to sign in with.
 	pub installed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signing {
 	pub service: Service,
 	/// What the person has to write in the browser, for a service that asks for it.
@@ -77,23 +80,23 @@ pub struct Signing {
 }
 
 /// An agent that is in this computer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
 	pub agent: Agent,
 	pub version: Option<String>,
 	pub trouble: Option<ProgramTrouble>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProgramTrouble {
 	TooOld {
-		needed: &'static str,
+		needed: String,
 	},
 	/// It is there and does not answer.
 	Broken,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelChoice {
 	pub agent: Agent,
 	/// What [`crate::Role::model`] keeps.
@@ -102,7 +105,7 @@ pub struct ModelChoice {
 }
 
 /// How busy the computer is. Memory and disk are in bytes.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Load {
 	/// From 0 to 1, of all its processors.
 	pub processor: f32,
@@ -111,7 +114,7 @@ pub struct Load {
 	pub disk: Share,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Share {
 	pub used: u64,
 	pub total: u64,
@@ -128,7 +131,7 @@ impl Share {
 }
 
 /// What the copies of the projects take, in bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Copies {
 	pub open: u64,
 	/// Of tasks that are not in the list any more.
@@ -136,10 +139,10 @@ pub struct Copies {
 	pub deleting: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DeviceId(pub i64);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
 	pub id: DeviceId,
 	pub kind: DeviceKind,
@@ -153,14 +156,14 @@ pub struct Device {
 	pub agent_count: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceKind {
 	Computer,
 	Phone,
 }
 
 /// Something of this computer that was asked for and did not work.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ComputerFailure {
 	/// The person did not finish, or the service said no.
 	SignIn(Service),
@@ -237,11 +240,14 @@ impl State {
 	pub(crate) fn tell_computer(&self) {
 		self.tell(Update::Computer(self.data.computer.clone()));
 	}
+}
 
-	/// Takes a machine off the list, so it can't come in any more.
-	pub(crate) fn forget_device(&mut self, device: DeviceId) {
-		self.change_computer(|computer| computer.devices.retain(|known| known.id != device));
-	}
+/// How the person knows this computer.
+pub(crate) fn name() -> String {
+	let name = sysinfo::System::host_name().unwrap_or_default();
+	// What the system adds for the network says nothing to them.
+	let name = name.strip_suffix(".local").unwrap_or(&name);
+	name.to_owned()
 }
 
 struct Found {

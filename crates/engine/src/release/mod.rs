@@ -153,18 +153,17 @@ fn signed(key: &str, manifest: &[u8], signature: &str) -> Result<(), ReleaseErro
 
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
-impl State {
-	/// Looks for a newer version now and from time to time, until one is in place.
-	pub(crate) fn watch_releases(&mut self, releases: Releases) {
-		let back = self.back();
+impl Releases {
+	/// Looks for a newer version now and from time to time, until one is in place. `tell` hears which,
+	/// and is asked in between, without any, whether somebody still wants to know.
+	pub(crate) fn watch(self, tell: impl Fn(Option<Arc<str>>) -> bool + Send + 'static) {
 		thread::Builder::new()
 			.name("releases".into())
 			.spawn(move || {
 				loop {
-					match update(&releases) {
+					match update(&self) {
 						Ok(Some(version)) => {
-							let version: Arc<str> = version.into();
-							back.apply(move |state| state.tell(Update::Release(version)));
+							tell(Some(version.into()));
 							return;
 						}
 						Ok(None) => {}
@@ -172,11 +171,24 @@ impl State {
 						Err(error) => eprintln!("astreo: no update: {error:?}"),
 					}
 					thread::sleep(EVERY);
-					if !back.apply(|_| {}) {
+					if !tell(None) {
 						return;
 					}
 				}
 			})
 			.expect("the system can start a thread");
+	}
+}
+
+impl State {
+	pub(crate) fn watch_releases(&mut self, releases: Releases) {
+		let back = self.back();
+		releases.watch(move |version| {
+			back.apply(|state| {
+				if let Some(version) = version {
+					state.tell(Update::Release(version));
+				}
+			})
+		});
 	}
 }

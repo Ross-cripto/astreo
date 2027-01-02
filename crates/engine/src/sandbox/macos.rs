@@ -170,7 +170,7 @@ pub(super) struct Beginning {
 impl Beginning {
 	pub(super) fn new(_: &Places) -> Result<Self, WallError> {
 		if !Path::new(SANDBOX_EXEC).is_file() {
-			return Err(WallError::ToolMissing("sandbox-exec"));
+			return Err(WallError::ToolMissing("sandbox-exec".into()));
 		}
 		Ok(Self {
 			members: Arc::new(Members::new()),

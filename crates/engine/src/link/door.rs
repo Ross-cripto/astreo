@@ -14,6 +14,7 @@ use std::{
 };
 
 use ring::hmac;
+use serde::{Deserialize, Serialize};
 use tokio::{
 	io::{AsyncReadExt, AsyncWriteExt},
 	net::{TcpListener, TcpStream},
@@ -31,14 +32,15 @@ use super::{
 	tls,
 };
 
-/// The first port that is tried. What is there is asked for by nobody who doesn't know it.
-const PORTS: std::ops::Range<u16> = 47916..47936;
+/// The first port that is tried. They are none of those that the walls keep for the tasks.
+const PORTS: std::ops::Range<u16> = 46916..46936;
 /// How long someone has to say who it is.
 const SOON: Duration = Duration::from_secs(10);
 /// How many can be saying it at once.
 const MOST_UNKNOWN: usize = 32;
 /// How often the addresses of the computer are looked at, which change when it goes to another network.
 const LOOK: Duration = Duration::from_secs(5);
+const GOODBYE: Duration = Duration::from_millis(1500);
 const KNOCKS_KEPT: usize = 4096;
 
 /// What a paired device says first.
@@ -71,11 +73,12 @@ pub(crate) enum Event {
 	New { paired: Paired, name: String },
 	/// The code is of no use any more, and why.
 	CodeEnded(CodeEnd),
-	/// A device came in. It is out when what is given closes, or its stream does.
+	/// A device came in. What is given says when it is taken out, and ends when the door closes.
+	/// Said inside the thread of the door, where its tasks can run.
 	In(Print, Box<TlsStream<TcpStream>>, watch::Receiver<bool>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CodeEnd {
 	Late,
 	/// It was tried too many times.
@@ -138,11 +141,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 	mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The door, open in a thread of its own until it is dropped.
+/// The door, open in a thread of its own until it is dropped. Then nobody else comes in, and who was
+/// in has a moment to hear why it is out.
 pub(crate) struct Door {
 	shared: Arc<Shared>,
-	open: Option<mpsc::Sender<()>>,
-	thread: Option<thread::JoinHandle<()>>,
+	/// The door closes with it.
+	_open: mpsc::Sender<()>,
 }
 
 impl Door {
@@ -172,7 +176,7 @@ impl Door {
 			.enable_all()
 			.build()?;
 		let (open, mut closed) = mpsc::channel(1);
-		let thread = thread::Builder::new().name("link door".into()).spawn({
+		thread::Builder::new().name("link door".into()).spawn({
 			let shared = shared.clone();
 			move || {
 				let inside = LocalSet::new();
@@ -181,18 +185,18 @@ impl Door {
 						() = listen_all(shared, port) => {}
 						_ = closed.recv() => {}
 					}
+					sleep(GOODBYE).await;
 				}));
 			}
 		})?;
 		Ok(Self {
 			shared,
-			open: Some(open),
-			thread: Some(thread),
+			_open: open,
 		})
 	}
 
 	/// From now on, and for a while, a device can come with the code that is given.
-	pub(crate) fn wait_for_device(&self, words: Arc<Words>) -> (Code, Instant) {
+	pub(crate) fn wait_for_device(&self, words: Arc<Words>) -> Code {
 		let (code, until) = (Code::new(), Instant::now() + pair::LASTS);
 		*lock(&self.shared.waiting) = Some(Waiting {
 			code,
@@ -200,7 +204,7 @@ impl Door {
 			tries: pair::TRIES,
 			words,
 		});
-		(code, until)
+		code
 	}
 
 	pub(crate) fn stop_waiting(&self) {
@@ -217,18 +221,6 @@ impl Door {
 	pub(crate) fn forget(&self, device: Print) {
 		if let Some(known) = lock(&self.shared.devices).remove(&device) {
 			known.out.send_replace(true);
-		}
-	}
-}
-
-impl Drop for Door {
-	fn drop(&mut self) {
-		for known in lock(&self.shared.devices).values() {
-			known.out.send_replace(true);
-		}
-		self.open.take();
-		if let Some(thread) = self.thread.take() {
-			thread.join().ok();
 		}
 	}
 }
@@ -273,12 +265,15 @@ async fn listen_all(shared: Arc<Shared>, mut port: Option<u16>) {
 			.iter()
 			.filter_map(|address| Some(SocketAddr::new(*address, open.get(address)?.0)))
 			.collect();
+		let at_none = at.is_empty();
 		lock(&shared.at).clone_from(&at);
 		if told.as_ref() != Some(&at) {
 			(shared.tell)(Event::At(at.clone()));
 			told = Some(at);
 		}
-		for _ in 0..LOOK.as_secs() {
+		// The port may be of a door of this same computer that is just closing.
+		let soon = if at_none { 1 } else { LOOK.as_secs() };
+		for _ in 0..soon {
 			sleep(Duration::from_secs(1)).await;
 			shared.check_the_time();
 		}
@@ -438,10 +433,8 @@ impl Shared {
 		};
 		// If it is lost here, the code is spent and nobody came in: the person asks for another.
 		let guest: Guest = pair::hear(&mut stream).await?;
-		let old = lock(&self.devices).insert(paired.print, Known::new(paired.clone()));
-		if let Some(old) = old {
-			old.out.send_replace(true);
-		}
+		// What it had open from before, if it is not new, is cut with what was known of it.
+		lock(&self.devices).insert(paired.print, Known::new(paired.clone()));
 		(self.tell)(Event::New {
 			paired,
 			name: guest.name,

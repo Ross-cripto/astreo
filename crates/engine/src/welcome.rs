@@ -35,7 +35,7 @@ pub enum Welcome {
 }
 
 /// Who can write the code, as this computer has it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Writer {
 	pub agent: Agent,
 	pub state: WriterState,
@@ -43,12 +43,12 @@ pub struct Writer {
 	pub has_specialists: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WriterState {
 	Missing,
 	TooOld {
 		found: String,
-		needed: &'static str,
+		needed: String,
 	},
 	/// It is there and does not answer.
 	Broken,

@@ -29,12 +29,14 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub use control::{Look, Refusal, Reins, Touch};
 pub use find::{Installed, installed};
 pub use frame::Frame;
 pub use input::{Input, Key, Modifiers, MouseButton, Spot};
+pub(crate) use page::{Act, Far};
 pub use page::{
 	Answer, Area, Asks, Choice, Download, Hands, List, NotAPage, Page, Sight, Trouble, Viewport,
 };
@@ -62,10 +64,10 @@ pub struct Options {
 	pub hands: Hands,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OpenError {
-	Folder(io::ErrorKind),
-	Start(io::ErrorKind),
+	Folder(#[serde(with = "crate::link::kind")] io::ErrorKind),
+	Start(#[serde(with = "crate::link::kind")] io::ErrorKind),
 	/// It started and does not work as a browser of this kind does.
 	Broken,
 }

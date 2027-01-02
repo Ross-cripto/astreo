@@ -9,13 +9,15 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 
+use serde::{Deserialize, Serialize};
+
 use super::Brought;
 
 /// What the person pasted or dropped.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Dropped {
 	File(PathBuf),
-	/// A picture that is in no file, and how to call it.
+	/// Something that is in no file of this computer, as a picture, and how to call it.
 	Picture {
 		name: String,
 		bytes: Arc<[u8]>,
@@ -23,7 +25,7 @@ pub enum Dropped {
 }
 
 /// Why something could not be brought into a message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CopyFailure {
 	NotFound {
 		path: PathBuf,
@@ -43,6 +45,25 @@ pub enum CopyFailure {
 
 /// More than this is for a disk and not for a message.
 const BIGGEST: u64 = 100 * 1024 * 1024;
+
+/// A file as it travels to the computer that has the projects.
+pub(crate) fn read_whole(path: &Path) -> Result<Dropped, CopyFailure> {
+	let path = path.to_path_buf();
+	let Ok(about) = fs::metadata(&path) else {
+		return Err(CopyFailure::NotFound { path });
+	};
+	if !about.is_file() {
+		return Err(CopyFailure::NotAFile { path });
+	}
+	if about.len() > BIGGEST {
+		return Err(CopyFailure::TooBig { path });
+	}
+	let name = path.file_name().unwrap_or_default().to_string_lossy();
+	Ok(Dropped::Picture {
+		name: name.into_owned(),
+		bytes: fs::read(&path)?.into(),
+	})
+}
 
 /// A file that is in the project is named where it is. Any other is copied into a folder of its own
 /// in `copies`, so two with the same name don't meet.

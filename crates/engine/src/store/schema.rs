@@ -183,6 +183,17 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		used INTEGER,
 		removed INTEGER NOT NULL
 	);",
+	// The devices that can come in, by their key. What each proves to have before it is answered is a
+	// secret of it and of this computer.
+	"CREATE TABLE devices (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		print BLOB NOT NULL UNIQUE,
+		knock BLOB NOT NULL,
+		since INTEGER NOT NULL,
+		seen INTEGER NOT NULL,
+		agents TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

@@ -29,3 +29,33 @@ impl PartialEq for Secret {
 		Arc::ptr_eq(&self.0, &other.0)
 	}
 }
+
+/// How the person gives a value from another computer of theirs. It is said where it is meant, and
+/// [`Secret`] by itself can't be written, so that nothing that has one travels without a thought.
+pub(super) mod given {
+	use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+	use super::Secret;
+
+	pub fn serialize<S: Serializer>(value: &Secret, to: S) -> Result<S::Ok, S::Error> {
+		value.reveal().serialize(to)
+	}
+
+	pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Secret, D::Error> {
+		String::deserialize(from).map(Secret::new)
+	}
+}
+
+pub(super) mod maybe_given {
+	use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+	use super::Secret;
+
+	pub fn serialize<S: Serializer>(value: &Option<Secret>, to: S) -> Result<S::Ok, S::Error> {
+		value.as_ref().map(Secret::reveal).serialize(to)
+	}
+
+	pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Option<Secret>, D::Error> {
+		Ok(Option::<String>::deserialize(from)?.map(Secret::new))
+	}
+}
