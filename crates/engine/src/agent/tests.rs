@@ -10,7 +10,7 @@ use std::{
 		mpsc::{Receiver, channel},
 	},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use serde_json::{Value, json};
@@ -725,8 +725,10 @@ fn what_it_does_becomes_the_conversation() {
 		matches!(&live.now, Now::Working { doing: Doing::Running { line }, .. } if line == "cargo test")
 	});
 	assert!(matches!(&running.now, Now::Working { step: Some(step), .. } if step == "Change it"));
+	let worked = SystemTime::now();
 
 	let live = trial.until(|live| live.now == WELL && live.conversation.entries.len() > 2);
+	assert!(live.rested.is_some_and(|rested| rested > worked));
 	let said = entries(&live);
 	assert_eq!(said[0], person(&folder));
 	assert_eq!(said[1], agent("I will change it."));

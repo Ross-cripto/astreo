@@ -231,6 +231,7 @@ struct Worker<T> {
 	/// When to take the program for lost, once it ended.
 	ending: Option<Instant>,
 	phase: Phase,
+	rested: Option<SystemTime>,
 	/// By the number of the message, so in the order they were sent.
 	expected: BTreeMap<i64, Expected>,
 	/// There is a session to talk to.
@@ -283,6 +284,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			link: None,
 			ending: None,
 			phase: Phase::Gone { trouble: None },
+			rested: None,
 			expected: BTreeMap::new(),
 			ready: false,
 			spoken: start.session.is_some(),
@@ -1118,6 +1120,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			self.phase = Phase::Idle {
 				trouble: self.greeting.take(),
 			};
+			self.rested = Some(SystemTime::now());
 			self.dirty = true;
 		}
 		if self.on_hold {
@@ -1192,6 +1195,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			self.unfinished |= self.progress;
 		}
 		self.phase = Phase::Idle { trouble };
+		self.rested = Some(SystemTime::now());
 	}
 
 	/// There is no program any more, or there will not be.
@@ -1361,6 +1365,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		Live {
 			conversation: self.story.conversation().clone(),
 			now,
+			rested: self.rested,
 			ask: self.asks.front().and_then(|ask| self.drawn(ask)),
 			session: self.start.session.clone().filter(|_| self.spoken),
 			mode: self.start.mode,

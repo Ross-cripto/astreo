@@ -981,6 +981,7 @@ impl State {
 		};
 		place.kept.session = live.session;
 		let ran = live.ran;
+		place.handed.rested = live.rested;
 		place.kept.unfinished = live.unfinished;
 		place.kept.mode = live.mode;
 		place.kept.model.clone_from(&live.model);

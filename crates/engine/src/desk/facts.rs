@@ -19,8 +19,8 @@ pub(super) struct HandedIn {
 	plan: Option<Version>,
 	audit: Option<Version>,
 	memory: Option<Version>,
-	/// When the agent came to rest, while it does.
-	rested: Option<SystemTime>,
+	/// When the agent came to rest, by its own clock: what it did in its turn is before.
+	pub(super) rested: Option<SystemTime>,
 	/// It is not told again that something is missing until the person says something.
 	told: bool,
 }
@@ -167,15 +167,9 @@ impl State {
 			return false;
 		};
 		let rests = matches!(place.desk.now, Now::Idle { trouble: None });
-		let handed = &mut place.handed;
-		handed.rested = match handed.rested {
-			_ if !rests => None,
-			None => Some(SystemTime::now()),
-			since => since,
-		};
 		let mut wrong = None;
 		let plan = version(&folder, Plan::FILE);
-		if plan.is_some() && plan != handed.plan {
+		if plan.is_some() && plan != place.handed.plan {
 			let read = self.read_plan(task, &folder);
 			// While it works, it may not have finished writing it.
 			if rests || read.is_ok() {
