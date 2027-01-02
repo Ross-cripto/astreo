@@ -68,6 +68,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Arc;
+
 	use super::*;
 	use crate::{Command, Engine, Settings};
 
@@ -94,7 +96,12 @@ mod tests {
 			opens: Opens::Home,
 			..Settings::default()
 		};
-		opened(&|engine| engine.send(Command::SetSettings(home.clone())));
+		opened(&|engine| {
+			engine.send(Command::ChangeSettings {
+				was: Arc::default(),
+				to: home.clone(),
+			})
+		});
 		assert_eq!(opened(&|_| {}), None);
 	}
 }

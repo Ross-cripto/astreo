@@ -444,7 +444,6 @@ fn road(command: &Command) -> Road {
 		| Command::BeginGit(_)
 		| Command::SetDraft { .. }
 		| Command::Review(..)
-		| Command::SetSettings(_)
 		| Command::ChangeSettings { .. }
 		| Command::ChangePermissions { .. }
 		| Command::Bot(_)

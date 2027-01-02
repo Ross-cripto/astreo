@@ -134,7 +134,6 @@ pub enum Command {
 	Review(TaskId, ReviewCommand),
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
-	SetSettings(Settings),
 	/// Only what is different between the two changes: `was` may be from before another change that
 	/// is on its way.
 	ChangeSettings {
@@ -700,7 +699,6 @@ impl State {
 				self.look_for_merged();
 				self.refresh_page();
 			}
-			Command::SetSettings(settings) => self.settings_asked(settings),
 			Command::ChangeSettings { was, to } => {
 				let settings = self.settings.changed(&was, to);
 				self.settings_asked(settings);

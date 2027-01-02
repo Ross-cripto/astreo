@@ -128,13 +128,16 @@ impl Trial {
 	}
 
 	fn let_it_open(&self, opens_pull: bool) {
-		self.send(Command::SetSettings(Settings {
-			permissions: Permissions {
-				opens_pull,
-				..Permissions::default()
+		self.send(Command::ChangeSettings {
+			was: Arc::default(),
+			to: Settings {
+				permissions: Permissions {
+					opens_pull,
+					..Permissions::default()
+				},
+				..Settings::default()
 			},
-			..Settings::default()
-		}));
+		});
 	}
 
 	fn say(&self, text: &str) {
@@ -276,13 +279,20 @@ fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_da
 	trial
 		.folder
 		.write("status", MERGED.replace(MERGED_AT, "2026-01-02T00:00:00Z"));
-	let after = |close_after_days| {
-		Command::SetSettings(Settings {
-			close_after_days,
+	let after = |was: u32, close_after_days| {
+		let was = Settings {
+			close_after_days: was,
 			..Settings::default()
-		})
+		};
+		Command::ChangeSettings {
+			was: was.into(),
+			to: Settings {
+				close_after_days,
+				..Settings::default()
+			},
+		}
 	};
-	trial.send(after(10_000));
+	trial.send(after(3, 10_000));
 	trial.another_day();
 	trial.until("the merge", |it| {
 		let opened = it.pull.opened.as_ref();
@@ -295,7 +305,7 @@ fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_da
 		it.pull.closes == Some(crate::forge::closes_at(merged, 10_000))
 	});
 	// Fewer days count at once.
-	trial.send(after(3));
+	trial.send(after(10_000, 3));
 	trial.until("the task to close", |it| {
 		!it.world.projects.is_empty() && it.state().is_none()
 	});

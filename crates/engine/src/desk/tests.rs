@@ -1122,10 +1122,13 @@ fn a_task_goes_on_by_itself_when_the_person_signs_in() {
 fn a_task_waits_for_a_place_and_starts_by_itself() {
 	let mut trial = Trial::new(raise_fake);
 	let first = trial.task();
-	trial.send(Command::SetSettings(Settings {
-		tasks_at_once: TasksAtOnce(1),
-		..Settings::default()
-	}));
+	trial.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			tasks_at_once: TasksAtOnce(1),
+			..Settings::default()
+		},
+	});
 	trial.say("RUN true");
 	trial.until("the first works", |seen| {
 		seen.desks

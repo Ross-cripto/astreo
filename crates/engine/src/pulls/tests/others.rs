@@ -285,13 +285,16 @@ fn letting_it_open_alone_is_not_for_projects_of_others() {
 	let mut it = Sending::new();
 	let data = it.trial.folder.path().join("data");
 	crate::desk::tests::use_fake_agent(&it.trial.engine, data);
-	it.trial.engine.send(Command::SetSettings(Settings {
-		permissions: Permissions {
-			opens_pull: true,
-			..Permissions::default()
+	it.trial.engine.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			permissions: Permissions {
+				opens_pull: true,
+				..Permissions::default()
+			},
+			..Settings::default()
 		},
-		..Settings::default()
-	}));
+	});
 	for (text, ends) in [("print the recipes", 1), ("and the photos", 2)] {
 		let (task, text) = (it.task, text.into());
 		it.trial.engine.send(Command::Say { task, text });

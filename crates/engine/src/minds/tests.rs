@@ -598,11 +598,15 @@ fn what_it_was_not_let_do_waits_for_the_yes_of_the_person() {
 fn it_stops_where_the_person_stops_the_account_and_goes_on_when_it_can() {
 	let mut app = App::new();
 	let stop_at = |app: &App, stop: u8| {
-		let mut settings = app.state(|state| state.settings.clone());
+		let was = app.state(|state| state.settings.clone());
+		let mut settings = was.clone();
 		settings
 			.caps
 			.set_week(Agent::Claude, WeekCaps { warn: 10, stop });
-		app.engine.send(Command::SetSettings(settings));
+		app.engine.send(Command::ChangeSettings {
+			was: was.into(),
+			to: settings,
+		});
 	};
 	let is_stopped = |app: &App| {
 		app.pieces().iter().any(|piece| {

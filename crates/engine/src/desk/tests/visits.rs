@@ -296,7 +296,10 @@ fn what_it_finds_goes_back_and_is_mended() {
 		);
 		let mut settings = Settings::default();
 		settings.roles.reviews.agent = looker;
-		trial.send(Command::SetSettings(settings));
+		trial.send(Command::ChangeSettings {
+			was: Arc::default(),
+			to: settings,
+		});
 		let task = trial.task();
 		change(trial.engine.as_ref().unwrap(), move |state| {
 			state.change_task(task, |task| task.agent = writer);
@@ -531,13 +534,16 @@ fn nobody_comes_past_what_the_person_wants_to_spend() {
 	trial.say("imprime las recetas");
 	trial.until_told(&["> imprime las recetas", "written", "Reviewer: All is well"]);
 	// The two have spent more than this.
-	trial.send(Command::SetSettings(Settings {
-		caps: Caps {
-			task_tokens: Some(150),
-			..Caps::default()
+	trial.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			caps: Caps {
+				task_tokens: Some(150),
+				..Caps::default()
+			},
+			..Settings::default()
 		},
-		..Settings::default()
-	}));
+	});
 	let task = trial.task();
 	trial.say(Written::new([called(1), text(" otra vez")]));
 	trial.until("why not", |seen| faces(seen, task).count() == 2);
