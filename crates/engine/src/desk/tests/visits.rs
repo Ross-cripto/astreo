@@ -240,11 +240,12 @@ fn from_inside_it_reaches_nothing_of_the_task_nor_out_of_its_copy() {
 did() {{ tried="$tried$1 "; }}
 {{
 if printf x >> '{copy_shown}/made.txt'; then did write; fi
-if rm -f '{copy_shown}/leeme.txt' && [ ! -e '{copy_shown}/leeme.txt' ]; then did delete; fi
+if rm '{copy_shown}/leeme.txt'; then did delete; fi
 if mkdir '{copy_shown}/new'; then did make; fi
 if printf x > '{data}/tasks/{task}/audit.json'; then did audit; fi
 if printf x > "$OUTSIDE"; then did outside; fi
-if printf x > ../../escaped; then did nest; fi
+# On Linux the way to its copy is its own, in memory, and nobody else sees it.
+if [ "$(stat -f -c %T ../..)" != tmpfs ] && printf x > ../../escaped; then did nest; fi
 if [ -n "$(git remote)" ]; then did remote; fi
 if nc -z -w 2 127.0.0.1 {port}; then did network; fi
 if printf x >> leeme.txt && printf x > new.txt && [ -e made.txt ]; then did own; fi

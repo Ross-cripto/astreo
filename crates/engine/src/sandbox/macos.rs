@@ -102,8 +102,8 @@ const RULES: &str = r#"(version 1)
 	(global-name "com.apple.system.opendirectoryd.membership")
 	(global-name "com.apple.FSEvents")))
 
-; Listening is free where nobody else does, and going out is not. Names are not resolved here either: asking for one already
-; tells it to someone.
+; Listening is free where nobody else does, and going out is not. Names are not resolved here either:
+; asking for one already tells it to someone.
 (allow network-bind network-inbound (local ip "*:*"))
 (allow network-bind network-inbound network-outbound (require-any
 	(subpath (param "TEMPORARY")) (subpath (param "COPY")) (subpath (param "PRIVATE"))))
