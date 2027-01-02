@@ -210,8 +210,7 @@ impl Record {
 	}
 
 	fn merged_at(&self) -> Option<SystemTime> {
-		self.merged
-			.map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
+		self.merged.and_then(date)
 	}
 
 	fn state(&self) -> forge::State {
@@ -226,6 +225,12 @@ impl Record {
 	fn is_open(&self) -> bool {
 		self.merged.is_none() && !self.closed
 	}
+}
+
+/// The date of some seconds that come from outside. None past the year 9999: days are added to a
+/// date after, which must still fit.
+fn date(seconds: u64) -> Option<SystemTime> {
+	(seconds < 253_402_300_800).then(|| UNIX_EPOCH + Duration::from_secs(seconds))
 }
 
 #[derive(Default)]

@@ -260,6 +260,13 @@ impl Trial {
 }
 
 #[test]
+fn seconds_that_are_no_date_are_none() {
+	assert!(super::date(1_767_312_000).is_some());
+	assert_eq!(super::date(u64::MAX), None);
+	assert_eq!(super::date(i64::MAX as u64), None);
+}
+
+#[test]
 fn one_press_commits_pushes_and_opens_and_the_next_one_only_pushes() {
 	let mut trial = Trial::new();
 	let task = trial.task();
