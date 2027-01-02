@@ -49,7 +49,7 @@ jobs:
           if [ "$GROUP" = browser ]; then
             timeout -k 10 300 cargo test --locked -p astreo-engine --features sample --lib -- browser::tests::it_works > "$HOME/look/tests.log" 2>&1
           else
-            timeout -k 10 1200 cargo test --locked --workspace --features astreo/sample,astreo-engine/sample > "$HOME/look/tests.log" 2>&1
+            timeout -k 10 1200 cargo test --locked --no-fail-fast --workspace --features astreo/sample,astreo-engine/sample > "$HOME/look/tests.log" 2>&1
           fi
           echo "ended with $?" >> "$HOME/look/tests.log"
           S
