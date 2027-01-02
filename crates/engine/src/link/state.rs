@@ -392,8 +392,8 @@ impl State {
 		let print = self.links.me.as_ref().map(|me| me.print());
 		let way = |address: &SocketAddr| Way {
 			address: *address,
-			mac: door.command("mac", *address, code),
-			linux: door.command("linux", *address, code),
+			mac: door.to_paste("mac", *address, code),
+			linux: door.to_paste("linux", *address, code),
 			page: format!("http://{address}/#{code}"),
 			invitation: Invitation {
 				address: *address,

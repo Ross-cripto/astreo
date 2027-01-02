@@ -330,7 +330,7 @@ fn the_command_runs_only_what_comes_from_the_right_computer() {
 	let code = computer.door.wait_for_device(words.clone());
 	impostor.door.wait_for_device(words);
 	let paste = |at| {
-		let command = computer.door.command("mac", at, code);
+		let command = computer.door.to_paste("mac", at, code);
 		// Nothing is opened: who runs the tests may have Astreo.
 		let command = command.replace("| sh", "| PATH=/nowhere /bin/sh");
 		let done = std::process::Command::new("/bin/sh")

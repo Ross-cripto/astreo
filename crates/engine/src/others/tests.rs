@@ -264,3 +264,9 @@ fn what_takes_no_changes_is_not_copied() {
 		assert_eq!(trial.posted(), 0);
 	}
 }
+
+#[test]
+fn the_yes_of_before_astreo_was_closed_is_for_nothing_of_after() {
+	let first = || super::Others::default().next_offer();
+	assert_ne!(first(), first());
+}

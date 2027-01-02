@@ -212,7 +212,7 @@ impl Door {
 	}
 
 	/// What has to be copied in the other computer, which knows this one by its key.
-	pub(crate) fn command(&self, system: &str, address: SocketAddr, code: Code) -> String {
+	pub(crate) fn to_paste(&self, system: &str, address: SocketAddr, code: Code) -> String {
 		let pin = self.shared.me.print().pin();
 		format!("curl -fsSk --pinnedpubkey {pin} https://{address}/{system} | sh -s {code}")
 	}
