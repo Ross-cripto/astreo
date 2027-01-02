@@ -57,10 +57,10 @@ while IFS= read -r line; do
 done
 "#;
 
-const WELL: &str = r#"leaves '{"findings": []}'; says 'All is well'"#;
-const FINDS: &str = r#"leaves '{"findings": [{"what": "It fails with 0", "where": "made.txt:1"}]}'; says 'It fails'"#;
+pub(super) const WELL: &str = r#"leaves '{"findings": []}'; says 'All is well'"#;
+pub(super) const FINDS: &str = r#"leaves '{"findings": [{"what": "It fails with 0", "where": "made.txt:1"}]}'; says 'It fails'"#;
 
-fn with_visitors(looks: &str) -> Trial {
+pub(super) fn with_visitors(looks: &str) -> Trial {
 	let mut trial = prepared(Trial::new(raise_fake), looks);
 	trial.add_agent("reviewer");
 	trial
@@ -97,7 +97,7 @@ fn faces(seen: &Seen, task: TaskId) -> impl Iterator<Item = &Called> {
 	})
 }
 
-fn wait(what: &str, is_it: impl Fn() -> bool) {
+pub(super) fn wait(what: &str, is_it: impl Fn() -> bool) {
 	let start = Instant::now();
 	while !is_it() {
 		assert!(start.elapsed() < Duration::from_secs(20), "{what}");
@@ -105,7 +105,7 @@ fn wait(what: &str, is_it: impl Fn() -> bool) {
 	}
 }
 
-fn is_running(line: &str) -> bool {
+pub(super) fn is_running(line: &str) -> bool {
 	let found = Program::new("pgrep").args(["-f", line]).output().unwrap();
 	!found.stdout.is_empty()
 }
@@ -115,25 +115,25 @@ impl Trial {
 		self.data().join("account")
 	}
 
-	fn looks(&self, script: &str) {
+	pub(super) fn looks(&self, script: &str) {
 		// What is not as it should be is told once, and it has nothing else to say.
 		fs::write(self.account().join("told"), "says again").unwrap();
 		fs::write(self.account().join("looks"), script).unwrap();
 	}
 
-	fn add_agent(&mut self, listing: &str) {
+	pub(super) fn add_agent(&mut self, listing: &str) {
 		let before = self.seen.agents.mine.len();
 		self.send(Command::Agents(AgentRequest::Add(listing.into())));
 		self.until("the agent", |seen| seen.agents.mine.len() > before);
 	}
 
-	fn came(&self) -> usize {
+	pub(super) fn came(&self) -> usize {
 		let came = fs::read_to_string(self.account().join("came"));
 		came.unwrap_or_default().lines().count()
 	}
 
 	/// All that was said, each thing with who said it.
-	fn told(&self) -> Vec<String> {
+	pub(super) fn told(&self) -> Vec<String> {
 		let conversation = self.seen.conversations.get(&self.task());
 		let entries = conversation.into_iter().flat_map(|it| &it.entries);
 		entries
@@ -151,7 +151,7 @@ impl Trial {
 	}
 
 	/// Until all this was said and nobody does anything else.
-	fn until_told(&mut self, told: &[&str]) {
+	pub(super) fn until_told(&mut self, told: &[&str]) {
 		let task = self.task();
 		let count = told.len();
 		self.until(&format!("{told:?}"), |seen| {
@@ -175,7 +175,7 @@ impl Trial {
 	}
 
 	/// Nothing of what was made for the visits is left.
-	fn until_clean(&self) {
+	pub(super) fn until_clean(&self) {
 		let visits = self.data().join("visits");
 		wait("the copies to go", || {
 			let openings = fs::read_dir(&visits).into_iter().flatten();

@@ -387,6 +387,7 @@ impl State {
 		for note in kept {
 			self.save_review(task, |store| records::save_note(store.db(), task, &note));
 		}
+		self.note_asked(task, &pending);
 		let sent = pending.iter().map(|note| message::sent(note)).collect();
 		let answered_in = self
 			.private_of(task)

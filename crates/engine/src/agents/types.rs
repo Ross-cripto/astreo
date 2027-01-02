@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::When;
-use crate::{Agent, BotShape, Called, Look, ProjectId, Said};
+use crate::{Agent, BotShape, Called, Look, NotLooked, ProjectId, Said, TaskId};
 
 #[derive(
 	Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
@@ -256,11 +256,12 @@ pub struct Listing {
 	pub touches: Vec<Touch>,
 }
 
-/// What two agents found in the same task.
+/// What two agents found in the same task, when both saw the same files.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Trial {
 	pub task: String,
-	pub rival: (String, Face),
+	/// The one that the agent does the job of.
+	pub rival: (Title, Face),
 	pub rows: Vec<TrialRow>,
 	pub rival_seconds: u32,
 	pub seconds: u32,
@@ -323,14 +324,66 @@ pub struct Finding {
 	pub at: SystemTime,
 }
 
-/// Why an agent of the market would help one of the person's projects.
+/// A task where an agent of the market can be seen beside the one it does the job of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToTry {
+	pub listing: String,
+	pub task: TaskId,
+	pub title: String,
+	/// It looked at it already, so to see it spends nothing.
+	pub is_tried: bool,
+}
+
+/// An agent of the market that looks at a task only so that the person sees what it finds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Trying {
+	pub listing: String,
+	pub task: TaskId,
+	pub title: String,
+	/// Nothing while it is at it.
+	pub failed: Option<Untried>,
+}
+
+/// Why there is nothing to compare after a trial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Untried {
+	NotLooked(NotLooked),
+	/// The task is not as the other agent saw it.
+	Changed,
+}
+
+/// Why an agent of the market would help one of the person's projects: what got away from the one that
+/// does its job there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spotlight {
 	pub project: String,
 	pub look: Look,
-	pub headline: String,
-	pub body: String,
+	pub from: Title,
+	/// The last one first.
+	pub missed: Vec<Escaped>,
 	pub listing: String,
+	/// What it does about it, when it has words for that. Without them, what it does is enough.
+	pub promise: Option<String>,
+}
+
+/// A failure that was in what an agent looked at, and of which it said nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Escaped {
+	pub task: String,
+	/// In the words of who found it. For the checks, the name of the one that failed.
+	pub what: String,
+	pub by: Witness,
+}
+
+/// Who found what an agent did not.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Witness {
+	/// The person, who asked for a change.
+	Person,
+	/// Those of the pull request.
+	Checks,
+	/// Another agent. Its finding was mended after.
+	Agent(Title),
 }
 
 /// All there is about agents for one job.
@@ -352,6 +405,11 @@ pub struct Agents {
 	pub looking: bool,
 	pub findings: Vec<Finding>,
 	pub spotlight: Option<Spotlight>,
+	/// The last ones first, for each agent of the market.
+	#[serde(default)]
+	pub to_try: Vec<ToTry>,
+	#[serde(default)]
+	pub trying: Option<Trying>,
 	/// Ayudante can make an agent the person describes.
 	pub helper_makes: bool,
 }

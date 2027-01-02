@@ -111,6 +111,9 @@ impl State {
 			self.note_merged(task, commit);
 		}
 		self.keep_record(task, record);
+		if !self.is_of_others(task) {
+			self.note_checks(task, &read);
+		}
 		self.change_pull(task, |pull| {
 			pull.unread = None;
 			pull.opened = Some(Opened {

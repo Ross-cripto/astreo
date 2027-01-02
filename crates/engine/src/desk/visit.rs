@@ -23,11 +23,13 @@ use super::{
 	in_words,
 	nest::{Nest, VISITS, Without, note_changes},
 	round::{self, Left, Open, Round},
+	trial::Trial,
 };
 use crate::{
 	Agent, Called, Duty, Entry, GitError, NotLooked, Origin, Repository, Said, Specialist,
-	SpecialistId, TaskId, TaskState, Ticks, WorkCopy, Written,
+	SpecialistId, Spender, TaskId, TaskState, Ticks, Untried, WorkCopy, Written,
 	agent::{Doing, Live, Mode, Model, Now, Quota, Session, Spent, Start, Told, Trouble},
+	agents::proof::{Glance, files_of},
 	engine::State,
 	limits::{Act, Attempt},
 	others::words,
@@ -74,7 +76,7 @@ pub(super) struct Visit {
 	turn: u64,
 	who: Arc<Specialist>,
 	agent: Agent,
-	why: Why,
+	pub why: Why,
 	nest: Arc<Nest>,
 	/// Nothing until it is ready to start.
 	session: Option<Session>,
@@ -88,7 +90,7 @@ pub(super) struct Visit {
 	rested: Option<SystemTime>,
 	said: String,
 	/// The changes that it sees.
-	print: Option<u64>,
+	files: Option<Vec<(String, u64)>>,
 	/// It was told once that what it left is not as it has to be.
 	told: bool,
 }
@@ -100,6 +102,8 @@ pub(super) enum Why {
 		open: Vec<Open>,
 	},
 	Call(Call),
+	/// The person wants to see what it finds, and nobody else hears of it.
+	Trial(Trial),
 }
 
 /// All that it needs to start.
@@ -111,8 +115,8 @@ struct Ready {
 	base: String,
 	/// The files of the task that changed.
 	changed: Vec<String>,
-	/// What the changes are, to know whether it has seen them.
-	print: u64,
+	/// The same with the versions they have, to know whether it has seen them.
+	files: Vec<(String, u64)>,
 }
 
 impl Visits {
@@ -141,15 +145,25 @@ impl Visits {
 
 	/// Leaves it. What is given ends it, and waits until it has ended and nothing of it is left.
 	pub fn leave(&mut self) -> impl FnOnce() + Send + use<> {
-		let visit = self.on.take();
-		if let Some(visit) = &visit {
-			visit.nest.give_up();
-		}
+		let ending = self.on.take().map(Visit::leave);
 		move || {
-			if let Some(visit) = visit {
-				drop(visit.session);
-				visit.nest.clear();
+			if let Some(ending) = ending {
+				ending();
 			}
+		}
+	}
+}
+
+impl Visit {
+	fn is_trial(&self) -> bool {
+		matches!(self.why, Why::Trial(_))
+	}
+
+	pub fn leave(self) -> impl FnOnce() + Send + use<> {
+		self.nest.give_up();
+		move || {
+			drop(self.session);
+			self.nest.clear();
 		}
 	}
 }
@@ -170,7 +184,8 @@ impl State {
 			return;
 		};
 		self.places.turns = turn;
-		place.visits.on = Some(Visit {
+		let is_trial = matches!(why, Why::Trial(_));
+		let visit = Visit {
 			turn,
 			who,
 			agent,
@@ -186,14 +201,19 @@ impl State {
 			},
 			rested: None,
 			said: String::new(),
-			print: None,
+			files: None,
 			told: false,
-		});
+		};
 		let has_copy = place.kept.copy.is_some();
-		self.show_visit(task);
+		if is_trial {
+			self.places.trial = Some((task, visit));
+		} else {
+			place.visits.on = Some(visit);
+			self.show_visit(task);
+		}
 		self.tell_visits();
-		if self.has_spent_all(task, agent) {
-			return self.visit_ends(task, Err(NotLooked::NothingLeft));
+		if self.has_visit_spent_all(task, turn) {
+			return self.visit_ends(task, turn, Err(NotLooked::NothingLeft));
 		}
 		if has_copy {
 			return self.ready_visit(task, turn, doer);
@@ -205,7 +225,7 @@ impl State {
 			}
 			match wall {
 				Ok(_) => state.ready_visit(task, turn, doer),
-				Err(_) => state.visit_ends(task, Err(NotLooked::Failed)),
+				Err(_) => state.visit_ends(task, turn, Err(NotLooked::Failed)),
 			}
 		});
 	}
@@ -243,7 +263,25 @@ impl State {
 		account.is_some() || caps.task_tokens.is_some_and(|most| spent >= most)
 	}
 
+	/// A trial has nothing to do with what the task can spend.
+	fn has_visit_spent_all(&mut self, task: TaskId, turn: u64) -> bool {
+		let Some(visit) = self.visit_at(task, turn) else {
+			return false;
+		};
+		let agent = visit.agent;
+		if !visit.is_trial() {
+			return self.has_spent_all(task, agent);
+		}
+		let caps = &self.settings.caps;
+		let stop = self.accounts.stop(agent, caps, SystemTime::now());
+		stop.is_some()
+	}
+
 	fn visit_at(&mut self, task: TaskId, turn: u64) -> Option<&mut Visit> {
+		let trial = self.places.trial.as_mut().map(|(_, visit)| visit);
+		if let Some(trial) = trial.filter(|visit| visit.turn == turn) {
+			return Some(trial);
+		}
 		let visit = self.places.of.get_mut(&task)?.visits.on.as_mut()?;
 		(visit.turn == turn).then_some(visit)
 	}
@@ -258,9 +296,13 @@ impl State {
 			return;
 		};
 		let (agent, nest) = (visit.agent, visit.nest.clone());
+		let wanted = match &visit.why {
+			Why::Trial(trial) => Some(trial.files.clone()),
+			_ => None,
+		};
 		// Without knowing what holds, it is not known what it can read.
 		let (Some(at), Some(project), Some(harness)) = (at, project, harness) else {
-			return self.visit_ends(task, Err(NotLooked::Failed));
+			return self.visit_ends(task, turn, Err(NotLooked::Failed));
 		};
 		let Some(tools) = &self.places.tools else {
 			return;
@@ -276,9 +318,10 @@ impl State {
 			packages: Vec::new(),
 			objects: None,
 		};
+		let is_trial = wanted.is_some();
 		let make = move || -> Result<Ready, Halt> {
 			let brought = bring(&job)?;
-			let (mut base, mut changed, mut print) = (String::new(), Vec::new(), 0);
+			let (mut base, mut changed, mut files) = (String::new(), Vec::new(), Vec::new());
 			// What is closed for the agents of the task is closed for this one.
 			let scene = Scene::new(project, &at.copy, nest.folder());
 			let closed = |file: &Path| {
@@ -290,13 +333,17 @@ impl State {
 				links: others,
 			};
 			nest.rise(|| {
-				let look = || -> Result<(String, u64), GitError> {
+				let look = || -> Result<(String, Vec<(String, u64)>), GitError> {
 					let repository = Repository::open(&at.project, &at.data.join("copies"))?;
 					let changes = repository.changes(&at.copy, &Ticks::new())?;
-					Ok((repository.base(&at.copy)?, round::print(&changes)))
+					Ok((repository.base(&at.copy)?, files_of(&changes)))
 				};
-				(base, print) = look().map_err(Halt::Copy)?;
+				(base, files) = look().map_err(Halt::Copy)?;
 				let (copy, objects) = nest.fill(&at.copy, &without).map_err(Halt::Copy)?;
+				// Somebody can have gone on with the task while it was copied.
+				if is_trial && look().map_err(Halt::Copy)?.1 != files {
+					files.clear();
+				}
 				let private = &job.folders.private;
 				super::private_folder(private).map_err(|error| Halt::Wall(error.into()))?;
 				if !others {
@@ -315,7 +362,7 @@ impl State {
 				copy: job.copy,
 				base,
 				changed,
-				print,
+				files,
 			})
 		};
 		self.work("visit", make, move |state, ready| {
@@ -323,8 +370,11 @@ impl State {
 				return;
 			}
 			match ready {
+				Ok(ready) if wanted.is_some_and(|wanted| wanted != ready.files) => {
+					state.trial_ends(Err(Untried::Changed));
+				}
 				Ok(ready) => state.start_visit(task, turn, doer, ready),
-				Err(_) => state.visit_ends(task, Err(NotLooked::Failed)),
+				Err(_) => state.visit_ends(task, turn, Err(NotLooked::Failed)),
 			}
 		});
 	}
@@ -338,6 +388,7 @@ impl State {
 		let findings = private.join(round::FILE);
 		let (asked, leaves) = match &visit.why {
 			Why::Round { open } => (round::instructions(&findings, open).into(), Some(findings)),
+			Why::Trial(_) => (round::instructions(&findings, &[]).into(), Some(findings)),
 			Why::Call(call) => (call.said.clone(), None),
 		};
 		let Some(known) = self.data.world.task(task).cloned() else {
@@ -400,7 +451,7 @@ impl State {
 		});
 		if let Some(visit) = self.visit_at(task, turn) {
 			visit.session = Some(session);
-			visit.print = Some(ready.print);
+			visit.files = Some(ready.files);
 		}
 	}
 
@@ -413,13 +464,12 @@ impl State {
 		if let (Some(ask), Some(session)) = (&live.ask, &visit.session) {
 			session.answer(ask.question, Vec::new());
 		}
-		let agent = visit.agent;
 		let is_late = visit.began.elapsed().is_ok_and(|since| since > LONGEST);
 		match live.now {
 			Now::Idle { trouble: Some(why) } | Now::Gone { trouble: Some(why) } => {
-				self.visit_ends(task, Err(why_not(&why)));
+				self.visit_ends(task, turn, Err(why_not(&why)));
 			}
-			Now::Gone { trouble: None } => self.visit_ends(task, Err(NotLooked::Failed)),
+			Now::Gone { trouble: None } => self.visit_ends(task, turn, Err(NotLooked::Failed)),
 			Now::Idle { trouble: None } => {
 				if live.unsent == 0 && live.rested != visit.rested {
 					visit.rested = live.rested;
@@ -431,21 +481,24 @@ impl State {
 					self.visit_rests(task, turn);
 				}
 			}
-			_ if is_late => self.visit_ends(task, Err(NotLooked::TooLong)),
+			_ if is_late => self.visit_ends(task, turn, Err(NotLooked::TooLong)),
 			Now::Working { doing, .. } => {
 				if visit.doing != doing {
 					visit.doing = doing;
-					self.show_visit(task);
+					if !visit.is_trial() {
+						self.show_visit(task);
+					}
 				}
-				if self.has_spent_all(task, agent) {
-					self.visit_ends(task, Err(NotLooked::NothingLeft));
+				if self.has_visit_spent_all(task, turn) {
+					self.visit_ends(task, turn, Err(NotLooked::NothingLeft));
 				}
 			}
 			Now::Starting | Now::Asking | Now::Stopping => {}
 		}
 	}
 
-	/// What it spends is of the task, and of the account of its own agent.
+	/// What it spends is of the task, and of the account of its own agent. In a trial the task has
+	/// nothing to do with it, so it is only of its project.
 	fn note_spent_by_visit(&mut self, task: TaskId, turn: u64, live: &Live) {
 		let Some(visit) = self.visit_at(task, turn) else {
 			return;
@@ -457,13 +510,17 @@ impl State {
 		if has_spent {
 			visit.noted = live.spent;
 		}
-		let agent = visit.agent;
+		let (agent, is_trial) = (visit.agent, visit.is_trial());
 		let has_models = !live.models.is_empty() && visit.models != live.models;
 		visit.models.clone_from(&live.models);
 		let before = visit.quota.unwrap_or_default();
 		let quota = live.quota.filter(|quota| visit.quota != Some(*quota));
 		visit.quota = live.quota;
-		if has_spent {
+		if has_spent && is_trial {
+			if let Some(known) = self.data.world.task(task) {
+				self.spend(Spender::Project(known.project), agent, tokens);
+			}
+		} else if has_spent {
 			if let Some(place) = self.places.of.get_mut(&task) {
 				place.spent = place.spent.saturating_add(tokens);
 			}
@@ -482,34 +539,46 @@ impl State {
 		let Some(visit) = self.visit_at(task, turn) else {
 			return;
 		};
-		let Why::Round { open } = &visit.why else {
-			return self.visit_ends(task, Ok(None));
+		let open = match &visit.why {
+			Why::Round { open } => open.len(),
+			Why::Trial(_) => 0,
+			Why::Call(_) => return self.visit_ends(task, turn, Ok(None)),
 		};
 		let folder = private_of(&visit.nest);
-		match Left::read(&folder, open.len()) {
-			Ok(left) => self.visit_ends(task, Ok(Some(left))),
+		match Left::read(&folder, open) {
+			Ok(left) => self.visit_ends(task, turn, Ok(Some(left))),
 			Err(bad) if !visit.told => {
 				visit.told = true;
 				if let Some(session) = &visit.session {
 					session.note(bad.for_agent(&folder.join(round::FILE).to_string_lossy()));
 				}
 			}
-			Err(_) => self.visit_ends(task, Ok(None)),
+			Err(_) => self.visit_ends(task, turn, Ok(None)),
 		}
 	}
 
 	/// The visit is over: what it saw, or why it could not look.
-	fn visit_ends(&mut self, task: TaskId, seen: Result<Option<Left>, NotLooked>) {
-		let Some(visit) = (self.places.of.get_mut(&task)).and_then(|it| it.visits.on.as_mut())
-		else {
+	fn visit_ends(&mut self, task: TaskId, turn: u64, seen: Result<Option<Left>, NotLooked>) {
+		let Some(visit) = self.visit_at(task, turn) else {
 			return;
 		};
+		let files = visit.files.take();
+		let glance = Glance::new(files.clone().unwrap_or_default(), visit.noted.worked);
+		if visit.is_trial() {
+			return self.trial_ends(match seen {
+				Ok(Some(left)) => Ok(Glance {
+					found: left.faults(),
+					..glance
+				}),
+				Ok(None) => Err(Untried::NotLooked(NotLooked::Failed)),
+				Err(why) => Err(Untried::NotLooked(why)),
+			});
+		}
 		let who = visit.who.clone();
 		let mut said = std::mem::take(&mut visit.said);
 		if let (true, Ok(Some(left))) = (said.is_empty(), &seen) {
 			said = left.in_words();
 		}
-		let print = visit.print;
 		let why = std::mem::replace(&mut visit.why, Why::Round { open: Vec::new() });
 		let shown = match seen {
 			Ok(_) => Said::Text(said.clone()),
@@ -521,13 +590,14 @@ impl State {
 		}
 		if seen.is_ok() {
 			self.note_visit(task, who.id);
-			if let (Some(place), Some(print)) = (self.places.of.get_mut(&task), print) {
-				place.kept.rounds.saw(who.id, print);
+			if let (Some(place), Some(files)) = (self.places.of.get_mut(&task), files) {
+				place.kept.rounds.saw(who.id, round::print(&files));
 			}
 		}
 		match why {
-			Why::Round { open } => self.looked_in_round(task, &who, &open, seen),
+			Why::Round { open } => self.looked_in_round(task, &who, &open, seen, glance),
 			Why::Call(call) => self.looked_for_call(task, &who, &call, seen.map(|_| said)),
+			Why::Trial(_) => {}
 		}
 		self.tell_visits();
 	}

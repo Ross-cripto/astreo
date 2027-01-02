@@ -15,6 +15,7 @@ use crate::{
 	QuestionId, Reach, Reached, Review, ReviewCommand, ReviewData, Service, Settings, Start,
 	StoreError, Task, TaskId, TaskState, World, Writer, Written,
 	agent::Mode,
+	agents::proof::Proofs,
 	board::BoardState,
 	bots::{self, BotCommand, Bots, Mind},
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
@@ -384,6 +385,7 @@ impl Engine {
 			accounts: Accounts::default(),
 			keys,
 			links: Links::new(listen),
+			proofs: Proofs::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -490,6 +492,7 @@ pub(crate) struct State {
 	pub(crate) links: Links,
 	/// What gives orders to what watches for newer versions of Astreo, if something does.
 	pub(crate) releases: Option<std::sync::mpsc::Sender<crate::release::Order>>,
+	pub(crate) proofs: Proofs,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.

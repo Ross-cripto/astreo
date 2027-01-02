@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use astreo_engine::{Concern, Included, NotLooked, Specialist, Title, When};
+use astreo_engine::{Concern, Escaped, Included, NotLooked, Specialist, Title, When, Witness};
 use gpui::App;
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -53,11 +53,23 @@ texts! {
 	add = "Add" / "Añadir";
 	you_have_it = "You have it" / "Lo tienes";
 	nothing_matches = "Nothing matches" / "Nada coincide";
-
+	and_more[count] = "and 1 more" | "and {count} more" / "y 1 más" | "y {count} más";
+	never_again = "Don't suggest it again" / "No volver a recomendarlo";
 	instead_of(name: &str) = "Use it instead of {name}" / "Ponerlo en lugar de {name}";
 	tried_on(task: &str) = "Tried on {task}" / "Probado con {task}";
 	other_task = "Another task" / "Otra tarea";
 	failures_found = "Failures they found" / "Fallos que encontraron";
+	none_found = "Neither of them found any" / "Ninguno encontró nada";
+	try_on_yours = "Try it on a task of yours" / "Probar con una tarea tuya";
+	tried_already = "Tried" / "Ya probada";
+	try_on(name: &str, task: &str) = "Try {name} on {task}?" / "¿Pruebo a {name} con {task}?";
+	trial_spends(account: &str) = "It looks at a copy and spends from your {account} account. What it finds is only shown here." / "Mira una copia y gasta de tu cuenta de {account}. Lo que encuentre solo se ve aquí.";
+	try_now = "Try" / "Probar";
+	is_looking(name: &str, task: &str) = "{name} is looking at {task}" / "{name} está mirando {task}";
+	stop_it = "Stop" / "Parar";
+	not_compared(name: &str, task: &str) = "{name} was not tried on {task}" / "{name} no se ha probado con {task}";
+	task_changed = "The task is not as it was any more" / "La tarea ya no está como estaba";
+	close = "Close" / "Cerrar";
 	time_taken = "Time they took" / "Lo que tardaron";
 	may_touch = "What it may touch" / "Qué puede tocar";
 	reads_code = "Read the code of the task" / "Leer el código de la tarea";
@@ -100,6 +112,78 @@ texts! {
 	instead(name: &str) = "In place of {name} as it is now" / "En lugar de {name} como está ahora";
 	changes_files = "Can change the files of the task" / "Puede cambiar los archivos de la tarea";
 	is_told = "What it is told" / "Lo que se le dice";
+}
+
+/// What the banner says of who let something pass.
+pub fn missed(name: &str, count: usize, cx: &App) -> String {
+	const ENGLISH: [&str; 9] = [
+		"two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+	];
+	const SPANISH: [&str; 9] = [
+		"dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez",
+	];
+	let in_words = |words: [&str; 9]| {
+		let word = count.checked_sub(2).and_then(|at| words.get(at));
+		word.map_or_else(|| count.to_string(), |word| (*word).to_owned())
+	};
+	match (language(cx), count) {
+		(Language::English, 1) => format!("{name} missed a failure"),
+		(Language::English, _) => format!("{name} missed {} failures", in_words(ENGLISH)),
+		(Language::Spanish, 1) => format!("A {name} se le ha escapado un fallo"),
+		(Language::Spanish, _) => {
+			format!("A {name} se le han escapado {} fallos", in_words(SPANISH))
+		}
+	}
+}
+
+/// Who found what got away, when it was always the same one.
+pub fn found_by(missed: &[Escaped], cx: &App) -> String {
+	let first = missed.first().map(|it| &it.by);
+	let is_one = missed.iter().all(|it| Some(&it.by) == first);
+	let many = missed.len() != 1;
+	match (language(cx), first.filter(|_| is_one)) {
+		(Language::English, None) => "They came out later.".into(),
+		(Language::English, Some(Witness::Person)) => {
+			format!("You found {}.", if many { "them" } else { "it" })
+		}
+		(Language::English, Some(Witness::Checks)) => {
+			format!(
+				"The checks on GitHub found {}.",
+				if many { "them" } else { "it" }
+			)
+		}
+		(Language::English, Some(Witness::Agent(title))) => {
+			let it = if many { "them" } else { "it" };
+			format!("{} found {it}.", name(title, cx))
+		}
+		(Language::Spanish, None) => "Salieron después.".into(),
+		(Language::Spanish, Some(by)) => {
+			let it = if many { "Los" } else { "Lo" };
+			match by {
+				Witness::Person => format!("{it} encontraste tú."),
+				Witness::Checks => format!("{it} encontraron las pruebas de GitHub."),
+				Witness::Agent(title) => format!("{it} encontró {}.", name(title, cx)),
+			}
+		}
+	}
+}
+
+/// What the one that is recommended does about it.
+pub fn is_for_that(title: &Title, cx: &App) -> String {
+	let (who, does) = (name(title, cx), summary(title, cx));
+	let does = does.trim_end_matches('.');
+	let mut letters = does.chars();
+	// A name or an acronym stays as it is.
+	let does = match (letters.next(), letters.clone().next()) {
+		(Some(first), Some(next)) if !next.is_uppercase() => {
+			format!("{}{}", first.to_lowercase(), letters.as_str())
+		}
+		_ => does.to_owned(),
+	};
+	match language(cx) {
+		Language::English => format!("{who} is for that: {does}."),
+		Language::Spanish => format!("Para eso está {who}: {does}."),
+	}
 }
 
 pub fn in_places(count: usize, cx: &App) -> String {
