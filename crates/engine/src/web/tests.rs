@@ -203,6 +203,13 @@ fn the_web_of_a_task_goes_on_and_off() {
 	let name = "no-such-program-here".into();
 	assert_eq!(web.stage, WebStage::Failed(WebTrouble::NoProgram(name)));
 
+	// What never stops talking is shown a few times each second, and not line by line.
+	scene.start(Some("perl -e '$| = 1; print qq(y\n) while 1'"));
+	scene.web(|web| matches!(&web.stage, WebStage::Starting { said, .. } if said == "y"));
+	thread::sleep(Duration::from_secs(1));
+	let told = std::iter::from_fn(|| scene.updates.try_recv().ok()).count();
+	assert!((1..20).contains(&told), "{told}");
+
 	// Nothing of it is left when the engine closes, not even while it starts.
 	scene.start(Some("perl server.pl"));
 	scene.web(|web| matches!(web.stage, WebStage::Starting { .. }));

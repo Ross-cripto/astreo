@@ -265,7 +265,11 @@ impl Folder<'_> {
 			})
 		};
 		let all = launch["configurations"].as_array();
-		all.into_iter().flatten().filter_map(read).collect()
+		all.into_iter()
+			.flatten()
+			.filter_map(read)
+			.take(MOST)
+			.collect()
 	}
 
 	/// The one that the project uses to install, and where it does.

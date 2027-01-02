@@ -61,6 +61,8 @@ const LOOK: Duration = Duration::from_millis(250);
 const BETTER: Duration = Duration::from_secs(3);
 const GOODBYE: Duration = Duration::from_secs(4);
 const LINES_KEPT: usize = 14;
+/// More than any project has. Each is asked in a thread of its own.
+const MOST_ASKED: usize = 64;
 
 /// Turns the web on and stays with it until it ends or it is told to. `show` gives each step to who
 /// looks at it, and says whether there is still someone.
@@ -91,6 +93,8 @@ pub(super) fn serve(job: Job, show: impl Fn(WebStage, Option<&Browser>) -> bool)
 		show: &show,
 		program: None,
 		said: Vec::new(),
+		is_new: false,
+		shown: Instant::now(),
 		browser: None,
 	};
 	if let Err(End::Trouble(trouble)) = web.live(&run) {
@@ -117,6 +121,10 @@ struct Serving<'a, S> {
 	program: Option<Program>,
 	/// The last lines.
 	said: Vec<String>,
+	/// The very last was not shown yet.
+	is_new: bool,
+	/// When one was.
+	shown: Instant,
 	browser: Option<Browser>,
 }
 
@@ -151,11 +159,21 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 		}
 	}
 
-	fn starting(&self, run: &Run) -> Result<(), End> {
+	fn starting(&mut self, run: &Run) -> Result<(), End> {
+		self.is_new = false;
+		self.shown = Instant::now();
 		self.show(WebStage::Starting {
 			run: run.clone(),
 			said: self.said.last().cloned().unwrap_or_default(),
 		})
+	}
+
+	/// Shows what it says, a few times each second: it can say thousands of lines in one.
+	fn go_on(&mut self, run: &Run) -> Result<(), End> {
+		if self.is_new && self.shown.elapsed() > LOOK / 2 {
+			self.starting(run)?;
+		}
+		Ok(())
 	}
 
 	/// The next note that is not for everyone, or None when `wait` passes.
@@ -171,8 +189,9 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 				if self.said.len() == LINES_KEPT {
 					self.said.remove(0);
 				}
-				self.said.push(line.clone());
-				Ok(Some(Note::Said(line)))
+				self.said.push(line);
+				self.is_new = true;
+				Ok(None)
 			}
 			Ok(note) => Ok(Some(note)),
 			Err(RecvTimeoutError::Timeout) => Ok(None),
@@ -250,11 +269,10 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 		self.starting(run)?;
 		self.launch(run, None)?;
 		loop {
-			match self.hear(Duration::from_secs(3600))? {
-				Some(Note::Said(_)) => self.starting(run)?,
-				Some(Note::Silent) => break,
-				_ => {}
+			if let Some(Note::Silent) = self.hear(LOOK)? {
+				break;
 			}
+			self.go_on(run)?;
 		}
 		let good = self.program.take().is_some_and(Program::end);
 		let said = std::mem::take(&mut self.said);
@@ -275,11 +293,11 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 		loop {
 			let wait = next.saturating_duration_since(Instant::now());
 			match self.hear(wait)? {
-				Some(Note::Said(_)) => self.starting(run)?,
 				Some(Note::Silent) => silent = true,
 				Some(Note::Talks(port, talk)) => search.heard(port, talk),
 				_ => {}
 			}
+			self.go_on(run)?;
 			if let Some(found) = search.best() {
 				return Ok(found);
 			}
@@ -306,11 +324,12 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 	/// The one of some servers that has a page.
 	fn best(&mut self, ports: &[u16], run: &Run) -> Result<Option<(u16, Talk)>, End> {
 		let mut search = Search::new(run.port, &[]);
-		for port in search.look(ports) {
-			ask(&self.ground.wall, port, self.tell);
+		let asked = search.look(ports);
+		for port in &asked {
+			ask(&self.ground.wall, *port, self.tell);
 		}
 		let until = Instant::now() + BETTER;
-		let mut waiting = ports.len();
+		let mut waiting = asked.len();
 		while waiting > 0 && Instant::now() < until {
 			if let Some(Note::Talks(port, talk)) = self.hear(LOOK)? {
 				waiting -= 1;
@@ -412,7 +431,8 @@ impl Search {
 		// One that closed and opens again is a server that started again.
 		self.asked.retain(|port| ports.contains(port));
 		let is_new = |port: &&u16| !self.known.contains(port) && !self.asked.contains(port);
-		let new: Vec<u16> = ports.iter().filter(is_new).copied().collect();
+		let most = MOST_ASKED.saturating_sub(self.asked.len());
+		let new: Vec<u16> = ports.iter().filter(is_new).copied().take(most).collect();
 		self.asked.extend(&new);
 		new
 	}
@@ -527,7 +547,11 @@ impl Program {
 		let reads = thread::spawn(move || {
 			let mut lines = BufReader::new(says);
 			let mut line = Vec::new();
-			loop {
+			for count in 1_u64.. {
+				// No faster than it is heard, or what waits would fill the memory.
+				if count.is_multiple_of(100) {
+					thread::sleep(Duration::from_millis(5));
+				}
 				line.clear();
 				const LONGEST: u64 = 4096;
 				match (&mut lines).take(LONGEST).read_until(b'\n', &mut line) {
@@ -644,6 +668,9 @@ mod tests {
 		assert_eq!(search.best(), None);
 		search.heard(3, Talk::Page);
 		assert_eq!(search.best(), Some((3, Talk::Page)));
+		let all: Vec<u16> = (1..1000).collect();
+		search.look(&all);
+		assert_eq!(search.asked.len(), MOST_ASKED);
 
 		let mut search = Search::new(Some(9), &[]);
 		search.look(&[8, 9]);
