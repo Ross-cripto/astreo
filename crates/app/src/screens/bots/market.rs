@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use astreo_engine::{
-	Agent, AgentRequest, Agents, Command, Found, Listing, Machine, Section, Side, Touch, compare,
+	Agent, AgentRequest, Agents, Command, Found, Listing, Machine, Section, Side, TaskId, Touch,
+	compare,
 };
 use astreo_ui::{
 	ActiveTheme, ButtonKind, IconName, SearchField, Searched, TextExt, agent_mark, button, card,
@@ -23,8 +24,14 @@ use crate::{
 	text::{agents as words, common},
 };
 
+mod spotlight;
+mod trial;
+
 /// The sidebar and the edges of the window, which the main area does not have.
 const AROUND: f32 = 264.;
+/// What shows more when the pointer is over it.
+const HEADER: &str = "listing-header";
+const BANNER: &str = "listing-banner";
 /// How much of a long file is drawn.
 const MOST_LINES: usize = 400;
 
@@ -39,6 +46,8 @@ pub struct MarketScreen {
 	only: Option<Section>,
 	/// The name of the found agent whose row is open.
 	expanded: Option<String>,
+	/// The task where the person is asked whether to try the one that is open.
+	trying: Option<TaskId>,
 	instructions: bool,
 	differences: bool,
 	machine: Option<Machine>,
@@ -83,6 +92,7 @@ impl MarketScreen {
 			open: None,
 			only: None,
 			expanded: None,
+			trying: None,
 			instructions: false,
 			differences: false,
 			machine: None,
@@ -96,6 +106,7 @@ impl MarketScreen {
 	/// Shows all about one agent of the market.
 	pub fn open_listing(&mut self, key: &str, cx: &mut Context<Self>) {
 		self.open = Some(key.into());
+		self.trying = None;
 		self.instructions = false;
 		cx.notify();
 	}
@@ -337,19 +348,32 @@ impl MarketScreen {
 	}
 
 	/// What is on top of the market while nothing is searched.
-	fn head(&self, agents: &Agents, inside: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+	fn head(
+		&self,
+		agents: &Agents,
+		inside: f32,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Option<AnyElement> {
 		let narrow = inside < 760.;
 		let banner = agents.spotlight.as_ref().and_then(|spotlight| {
 			let listing = agents
 				.market
 				.iter()
 				.find(|listing| listing.key == spotlight.listing)?;
+			let never_again = self.never_again(&listing.key, window, cx);
+			let (missed, over_words) = self.what_got_away(&spotlight.missed, window, cx);
 			let theme = cx.theme();
 			let key = listing.key.clone();
 			let name = words::name(&listing.title, cx);
+			let from = words::name(&spotlight.from, cx);
+			let promise = spotlight.promise.clone();
+			let promise = promise.unwrap_or_else(|| words::is_for_that(&listing.title, cx));
 			let tint = gpui::Hsla::from(gpui::rgb(listing.face.color)).opacity(0.15);
 			Some(
 				div()
+					.id("banner")
+					.group(BANNER)
 					.relative()
 					.overflow_hidden()
 					.flex_1()
@@ -389,17 +413,26 @@ impl MarketScreen {
 							.type_size(24., 30.)
 							.weight(600.)
 							.letter_spacing(-0.01)
-							.child(spotlight.headline.clone()),
+							.line_clamp(2)
+							.child(words::missed(&from, spotlight.missed.len(), cx)),
 					)
 					.child(
 						div()
+							.id("got-away")
 							.relative()
 							.mt(px(6.))
 							.max_w(px(440.))
 							.type_size(14., 20.)
 							.text_color(theme.text_2)
-							.child(spotlight.body.clone()),
+							.line_clamp(2)
+							.on_hover(over_words)
+							.child(format!(
+								"{} {promise}",
+								words::found_by(&spotlight.missed, cx)
+							)),
 					)
+					.children(missed)
+					.child(never_again)
 					.child(
 						div().relative().mt_auto().child(
 							button("try", words::try_it(&name, cx))
@@ -407,7 +440,8 @@ impl MarketScreen {
 								.height(32.)
 								.padding(13.)
 								.on_click(cx.listener(move |screen, _, _, cx| {
-									screen.open_listing(&key, cx)
+									screen.open_listing(&key, cx);
+									screen.ask_to_try(cx);
 								})),
 						),
 					),
@@ -459,7 +493,7 @@ impl MarketScreen {
 		}
 	}
 
-	fn front(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+	fn front(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
 		let agents = self.state.read(cx).agents.clone();
 		let inside = (width - 64.).min(1060.);
 		let columns = if inside >= 880. {
@@ -472,7 +506,7 @@ impl MarketScreen {
 		let search = self.search_box(words::worries(cx), true, cx);
 		let searching = !self.query.is_empty();
 		let head = (!searching && self.only.is_none())
-			.then(|| self.head(&agents, inside, cx))
+			.then(|| self.head(&agents, inside, window, cx))
 			.flatten();
 		let mut sections = Vec::new();
 		for section in [Section::Unbroken, Section::Safe, Section::Pleasant] {
@@ -520,19 +554,15 @@ impl MarketScreen {
 			.into_any_element()
 	}
 
-	fn detail(&self, listing: &Listing, width: f32, cx: &mut Context<Self>) -> AnyElement {
+	fn detail(
+		&self,
+		listing: &Listing,
+		width: f32,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> AnyElement {
 		let agents = self.state.read(cx).agents.clone();
 		let theme = cx.theme();
-		let heading = |title: SharedString| {
-			div()
-				.flex()
-				.items_center()
-				.justify_between()
-				.min_h(px(28.))
-				.mt(px(28.))
-				.mb(px(8.))
-				.child(div().type_size(16., 22.).weight(600.).child(title))
-		};
 		let replaced = listing
 			.instead_of
 			.as_ref()
@@ -582,6 +612,7 @@ impl MarketScreen {
 			}
 		};
 		let header = div()
+			.group(HEADER)
 			.flex()
 			.when(width < 640., |header| header.flex_wrap())
 			.items_center()
@@ -606,125 +637,17 @@ impl MarketScreen {
 							.child(words::pitch(&listing.title, cx)),
 					),
 			)
-			.child(div().flex().gap(px(8.)).children(replace).child(add));
-
-		let trial = listing.trial.as_ref().map(|trial| {
-			let cell = || {
+			.child(
 				div()
-					.w(px(104.))
-					.flex_none()
+					.relative()
 					.flex()
-					.items_center()
-					.justify_center()
 					.gap(px(8.))
-			};
-			let seen = |seen: bool| {
-				cell().child(if seen {
-					icon(IconName::Check)
-						.size(17.)
-						.stroke(1.6)
-						.color(theme.ok)
-						.into_any_element()
-				} else {
-					div()
-						.w(px(10.))
-						.h(px(1.5))
-						.bg(theme.text_3)
-						.into_any_element()
-				})
-			};
-			let who = |n: usize, name: &str, face| {
-				cell()
-					.weight(500.)
-					.child(look::face(("trial", n), face, 22.))
-					.child(div().min_w_0().truncate().child(name.to_owned()))
-			};
-			let rows = trial.rows.iter().enumerate().map(|(n, row)| {
-				let tint = gpui::Hsla::from(gpui::rgb(listing.face.color)).opacity(0.1);
-				let first = n == 0 && !row.shots.is_empty();
-				div()
-					.border_t_1()
-					.border_color(theme.line_1)
-					.when(first, |block| block.bg(tint))
-					.child(
-						div()
-							.flex()
-							.items_center()
-							.min_h(px(46.))
-							.pl(px(18.))
-							.pr(px(8.))
-							.type_size(14., 20.)
-							.when(first, |line| line.weight(500.))
-							.child(div().flex_1().min_w_0().child(row.text.clone()))
-							.child(seen(row.rival))
-							.child(seen(row.found)),
-					)
-					.when(!row.shots.is_empty(), |block| {
-						block.child(
-							div()
-								.flex()
-								.flex_wrap()
-								.gap(px(40.))
-								.pt(px(4.))
-								.px(px(18.))
-								.pb(px(18.))
-								.children(
-									row.shots
-										.iter()
-										.map(|(title, note, whole)| shot(title, note, *whole, cx)),
-								),
-						)
-					})
-			});
-			div()
-				.child(
-					heading(words::tried_on(&trial.task, cx).into()).child(
-						// The market only has the one task tried.
-						button("other-task", words::other_task(cx))
-							.kind(ButtonKind::Bare)
-							.height(28.)
-							.icon(IconName::Reload),
-					),
-				)
-				.child(
-					card(cx)
-						.rounded(px(14.))
-						.overflow_hidden()
-						.child(
-							div()
-								.flex()
-								.items_center()
-								.h(px(46.))
-								.pl(px(18.))
-								.pr(px(8.))
-								.child(
-									div()
-										.flex_1()
-										.text_color(theme.text_3)
-										.child(words::failures_found(cx)),
-								)
-								.child(who(0, &trial.rival.0, trial.rival.1))
-								.child(who(1, &words::name(&listing.title, cx), listing.face)),
-						)
-						.children(rows)
-						.child(
-							div()
-								.flex()
-								.items_center()
-								.h(px(43.))
-								.border_t_1()
-								.border_color(theme.line_1)
-								.pl(px(18.))
-								.pr(px(8.))
-								.text_color(theme.text_3)
-								.tabular()
-								.child(div().flex_1().child(words::time_taken(cx)))
-								.child(cell().child(took(trial.rival_seconds.into(), cx)))
-								.child(cell().child(took(trial.seconds.into(), cx))),
-						),
-				)
-		});
+					.children(replace)
+					.child(add)
+					.children(self.try_on(listing, window, cx)),
+			);
 
+		let trial = self.trial(listing, cx);
 		let touches = (!listing.touches.is_empty()).then(|| {
 			let column = (width - 64.).min(760.);
 			let touch_width = if width < 640. {
@@ -764,7 +687,7 @@ impl MarketScreen {
 					)
 			});
 			div()
-				.child(heading(words::may_touch(cx).into()))
+				.child(heading(words::may_touch(cx)))
 				.child(div().flex().flex_wrap().gap_x(px(24.)).children(lines))
 		});
 
@@ -1392,9 +1315,9 @@ impl Render for MarketScreen {
 			_ if !agents.ready => (None, None),
 			(_, Some(listing)) => (
 				Some(words::name(&listing.title, cx)),
-				Some(self.detail(listing, width, cx)),
+				Some(self.detail(listing, width, window, cx)),
 			),
-			(MarketPage::Front, None) => (None, Some(self.front(width, cx))),
+			(MarketPage::Front, None) => (None, Some(self.front(width, window, cx))),
 			(MarketPage::Yours, None) => (
 				Some(words::you_had(cx).to_owned()),
 				Some(self.yours(window, cx)),
@@ -1425,6 +1348,17 @@ impl Render for MarketScreen {
 }
 
 /// The part of a screen that scrolls.
+fn heading(title: impl Into<SharedString>) -> Div {
+	div()
+		.flex()
+		.items_center()
+		.justify_between()
+		.min_h(px(28.))
+		.mt(px(28.))
+		.mb(px(8.))
+		.child(div().type_size(16., 22.).weight(600.).child(title.into()))
+}
+
 fn scroll(id: &'static str) -> Stateful<Div> {
 	div()
 		.id(id)
