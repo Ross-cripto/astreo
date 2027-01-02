@@ -38,6 +38,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 		boxed: env::var_os("TALK_FREE").is_some(),
 		mode: Mode::Free,
 		instructions: None,
+		tools: None,
+		bare: false,
 		judge: env::var("TALK_STOP").ok().map(|word| {
 			Judge::new(move |action, _| {
 				println!("{:.1?} judged {action:?}", began.elapsed());

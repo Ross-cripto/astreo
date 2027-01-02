@@ -66,6 +66,16 @@ impl Quota {
 	}
 }
 
+impl Quota {
+	/// Only what is new in it since this same session said `before`: another one of the account can
+	/// know better what was said then.
+	pub(crate) fn since(mut self, before: Self) -> Self {
+		self.hours.take_if(|hours| before.hours == Some(*hours));
+		self.week.take_if(|week| before.week == Some(*week));
+		self
+	}
+}
+
 fn date(text: &str) -> Option<SystemTime> {
 	let seconds = u64::try_from(seconds(text)?).ok()?;
 	Some(UNIX_EPOCH + Duration::from_secs(seconds))

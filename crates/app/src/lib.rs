@@ -214,7 +214,21 @@ fn open_engine() -> Result<Started, StoreError> {
 		Err(StoreError::InUse) => {
 			Engine::beside(&single::windows(&path)).map_err(|_| StoreError::InUse)
 		}
-		opened => opened,
+		opened => {
+			if let Ok((engine, _)) = &opened {
+				think(engine, &path);
+			}
+			opened
+		}
+	}
+}
+
+/// Gives the bots of the engine that has the projects who thinks for them.
+fn think(engine: &Engine, database: &Path) {
+	if let Some(data) = database.parent() {
+		engine.set_mind(std::sync::Arc::new(astreo_engine::Minds::new(data)));
+		// A bot thinks with the one that is signed in.
+		engine.send(astreo_engine::Command::FindWriters);
 	}
 }
 

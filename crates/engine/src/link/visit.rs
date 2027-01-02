@@ -212,6 +212,7 @@ fn key(update: &Update) -> Option<Key> {
 		Update::Bot(bot, _) | Update::Talk(bot, _) => (bot.0, 0),
 		Update::TasksPage(project, _)
 		| Update::HarnessTalk(project, _)
+		| Update::Helping(project, _)
 		| Update::Bases(project, _) => (project.0, 0),
 		Update::Summary(project, summary) => (project.0, summary.period as u8),
 		Update::Usage(usage) => (0, usage.period as u8),

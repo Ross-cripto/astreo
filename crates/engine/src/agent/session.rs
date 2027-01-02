@@ -21,11 +21,11 @@ use super::{
 	judge::{Action, Ruling, Wanted},
 	link::{Failure, Heard, Link},
 	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start, Told},
-	settings::{Change, Settings, claude_meta},
+	settings::{self, Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
 };
-use crate::{Agent, Duty, Effort, Entry, LineId, Question, QuestionId};
+use crate::{Agent, Duty, Effort, Entry, LineId, Question, QuestionId, tools};
 
 /// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
 /// else is told.
@@ -407,7 +407,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		self.greeting = None;
 		self.searches = self.may_search();
 		if let Some(searches) = self.searches {
-			codex::guard(&mut self.command, &self.start.folder, searches);
+			codex::guard(&mut self.command, &self.start, searches);
 		}
 		let (events, life) = (self.events.clone(), self.life);
 		let hear = move |heard| events.send(Event::Heard(life, heard)).is_ok();
@@ -416,7 +416,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.phase = Phase::Starting {
 					until: Instant::now() + self.limits.start,
 				};
-				let id = link.ask("initialize", &hello());
+				let id = link.ask("initialize", &hello(self.start.bare));
 				self.expected.insert(id, Expected::Hello);
 				self.link = Some(link);
 			}
@@ -428,10 +428,14 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	/// Codex never asks before it searches: it is told when it starts whether it can.
 	fn may_search(&self) -> Option<bool> {
-		let judge = self.start.judge.as_ref();
-		let judge = judge.filter(|_| self.start.agent == Agent::Codex)?;
+		let told = self.start.agent == Agent::Codex && self.start.judge.is_some();
+		told.then(|| self.lets_search())
+	}
+
+	fn lets_search(&self) -> bool {
 		let search = Action::Search(String::new());
-		Some(judge.about(&search, self.start.mode) == Ruling::Go)
+		let judge = self.start.judge.as_ref();
+		judge.is_some_and(|judge| judge.about(&search, self.start.mode) == Ruling::Go)
 	}
 
 	/// In the middle of something, it starts again with what holds now and goes on from where it was.
@@ -530,6 +534,18 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				"mode": "append",
 				"content": [{ "type": "text", "text": text }],
 			});
+		}
+		if let Some(door) = &self.start.tools {
+			match self.start.agent {
+				Agent::Codex => codex::give_tools(&mut params, door),
+				_ => settings::give_tools(&mut params, door),
+			}
+		}
+		if self.start.bare {
+			match self.start.agent {
+				Agent::Codex => codex::strip(&mut params),
+				_ => settings::strip(&mut params, self.lets_search()),
+			}
 		}
 		params
 	}
@@ -978,7 +994,13 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				.judge
 				.as_ref()
 				.filter(|_| !asked.is_plan())
-				.map(|judge| judge.rule(&wanted, self.start.mode));
+				.map(
+					|judge| match self.start.tools.is_some() && tools::is_own(wanted.tool) {
+						// What they do is looked at where it is done, and no other server can have the name.
+						true => Ruling::Go,
+						false => judge.rule(&wanted, self.start.mode),
+					},
+				);
 			let yes = matches!(ruling, Some(Ruling::Go));
 			let reply = permission.reply(yes);
 			match (ruling, reply) {
@@ -1495,8 +1517,8 @@ fn allowed(mode: Mode, boxed: bool) -> Mode {
 	}
 }
 
-fn hello() -> Value {
-	json!({
+fn hello(bare: bool) -> Value {
+	let mut hello = json!({
 		"protocolVersion": 1,
 		"clientInfo": { "name": "astreo", "title": "Astreo", "version": env!("CARGO_PKG_VERSION") },
 		"clientCapabilities": {
@@ -1505,7 +1527,12 @@ fn hello() -> Value {
 			"session": { "tokenUsage": {} },
 			"_meta": { "terminal_output": true, "terminal_output_delta": true },
 		},
-	})
+	});
+	if bare {
+		// Else a warning of the program comes as words of who is speaking.
+		hello["clientCapabilities"]["session"]["notices"] = json!({});
+	}
+	hello
 }
 
 /// The only no that Codex takes to a change of files. What is said to it after that is lost, until

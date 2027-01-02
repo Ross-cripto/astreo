@@ -197,6 +197,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	);",
 	// The models each agent had the last time it worked.
 	"CREATE TABLE agent_models (agent TEXT PRIMARY KEY, models TEXT NOT NULL);",
+	// The conversation where the harness of each project is made.
+	"CREATE TABLE harness_talk (
+		project INTEGER PRIMARY KEY,
+		content TEXT NOT NULL
+	);",
 	// The devices that can come in, by their key. What each proves to have before it is answered is a
 	// secret of it and of this computer.
 	"CREATE TABLE devices (

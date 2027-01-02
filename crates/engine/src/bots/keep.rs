@@ -37,13 +37,13 @@ pub(super) struct Saved {
 	failing: bool,
 }
 
-fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
+pub(super) fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
 	serde_json::from_str(text).map_err(|error| StoreError::Damaged {
 		detail: error.to_string(),
 	})
 }
 
-fn to_json(value: &impl Serialize) -> String {
+pub(super) fn to_json(value: &impl Serialize) -> String {
 	serde_json::to_string(value)
 		.expect("what the engine holds has no map with other than text keys")
 }
@@ -133,6 +133,7 @@ impl State {
 
 	/// Writes down what changed since the last time. The engine calls it after each message.
 	pub(crate) fn save_bots(&mut self) {
+		self.save_harness_talks();
 		let Some(store) = &self.store else {
 			return;
 		};

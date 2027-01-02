@@ -68,6 +68,7 @@ fn run(listen: Listen, said: &'static Terminal) -> Result<(), String> {
 		}
 		Err(error) => return Err(cannot(error)),
 	};
+	crate::think(&engine, &database);
 	engine
 		.let_windows_in(&socket)
 		.map_err(|error| cannot(error.into()))?;

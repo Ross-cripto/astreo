@@ -28,6 +28,7 @@ mod ids;
 mod keys;
 pub mod limits;
 pub mod link;
+mod minds;
 mod notices;
 mod permissions;
 mod place;
@@ -45,6 +46,7 @@ mod start;
 mod store;
 mod syntax;
 pub mod terminal;
+pub mod tools;
 mod usage;
 pub mod web;
 mod welcome;
@@ -80,6 +82,7 @@ pub use keys::{
 	AskedKey, Key, KeyCommand, KeyFailure, Keys, Secret, StorageFailure, key_host, key_hosts,
 	key_name, key_value,
 };
+pub use minds::Minds;
 pub use notices::{
 	About, Alert, Channel, Channels, Inbox, Missed, Notice, NoticeCommand, Notices, Quiet, Say,
 	Stuck, TimeOfDay,

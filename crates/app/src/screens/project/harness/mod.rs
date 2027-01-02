@@ -59,7 +59,7 @@ pub struct HarnessScreen {
 	project: ProjectId,
 	state: Entity<AppState>,
 	page: Page,
-	/// Where the harness is changed. Nothing until Ayudante has that conversation.
+	/// Where the harness is changed. Nothing until there is a bot to talk with.
 	talk: Option<Entity<Talk>>,
 	open_kinds: HashSet<Area>,
 	open_rules: HashSet<GuardrailId>,
@@ -88,6 +88,7 @@ impl HarnessScreen {
 						this.find_talk(window, cx);
 						cx.notify();
 					}
+					Changed::Bot(_) => this.find_talk(window, cx),
 					Changed::World | Changed::Time | Changed::Layout => cx.notify(),
 					Changed::Screen => {
 						let here = Screen::Project(this.project, ProjectPage::Harness);
@@ -165,9 +166,10 @@ impl HarnessScreen {
 	}
 
 	fn find_talk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.talk.is_none() && self.state.read(cx).harness_talk(self.project).is_some() {
+		if self.talk.is_none() && self.state.read(cx).helper().is_some() {
 			let (project, state) = (self.project, self.state.clone());
 			self.talk = Some(cx.new(|cx| Talk::new(project, state, window, cx)));
+			cx.notify();
 		}
 	}
 

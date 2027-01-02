@@ -597,6 +597,8 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		boxed: true,
 		mode: Mode::Free,
 		instructions: Some("Be kind".into()),
+		tools: None,
+		bare: false,
 		judge: None,
 		duty: Duty::Writes,
 		model: None,

@@ -463,6 +463,8 @@ fn road(command: &Command) -> Road {
 		| Command::SeeGuardrails { .. }
 		| Command::RepairHarness(_)
 		| Command::SayOfHarness { .. }
+		| Command::StopOfHarness(_)
+		| Command::RetryOfHarness(_)
 		| Command::Terminal(..)
 		| Command::Notice(_)
 		| Command::Link(_)

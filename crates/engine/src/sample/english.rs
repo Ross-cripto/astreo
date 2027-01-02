@@ -304,15 +304,7 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 	for conversation in in_front.into_iter().chain(data.harness_talks.values_mut()) {
 		for entry in &mut Arc::make_mut(conversation).entries {
 			match Arc::make_mut(entry) {
-				Entry::Person { text } => {
-					let mut parts = text.parts().to_vec();
-					for part in &mut parts {
-						if let Part::Text(text) = part {
-							change(text);
-						}
-					}
-					*text = Written::new(parts);
-				}
+				Entry::Person { text } => change_written(text, &mut change),
 				Entry::Agent { text } => change(text),
 				Entry::Result { name, .. } | Entry::Guardrail { name, .. } => change(name),
 				Entry::Question(question) => {
@@ -326,6 +318,16 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 			}
 		}
 	}
+}
+
+fn change_written(written: &mut Written, change: &mut impl FnMut(&mut String)) {
+	let mut parts = written.parts().to_vec();
+	for part in &mut parts {
+		if let Part::Text(text) = part {
+			change(text);
+		}
+	}
+	*written = Written::new(parts);
 }
 
 fn each_inside(inside: &mut Inside, change: &mut impl FnMut(&mut String)) {
@@ -345,7 +347,7 @@ fn each_said(talk: &mut Talk, change: &mut impl FnMut(&mut String)) {
 	for said in &mut talk.said {
 		let pieces = match &mut Arc::make_mut(said).what {
 			bots::What::Person { text } => {
-				change(text);
+				change_written(text, change);
 				continue;
 			}
 			bots::What::Bot { pieces } => pieces,

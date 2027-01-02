@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	Conversation, Entry, Failure, OwnPermissions, ProjectId, StoreError, Update,
+	Failure, OwnPermissions, ProjectId, StoreError, Update,
 	engine::State,
 	limits::{Area, Check, Guardrail, GuardrailId, Harness, Name, Place, Problem, Proposal, Scope},
 };
@@ -247,7 +247,7 @@ impl State {
 	fn put_guardrail(
 		&mut self,
 		mut new: Guardrail,
-		replaces: Option<GuardrailId>,
+		mut replaces: Option<GuardrailId>,
 	) -> Result<Change, Failure> {
 		let harnesses = &mut self.data.harnesses;
 		harnesses.readable(new.scope)?;
@@ -256,10 +256,13 @@ impl State {
 		{
 			return Err(HarnessFailure::Gone.into());
 		}
+		// One that waits for its first yes is corrected where it waits, and not asked about twice.
+		let waiting = replaces.take_if(|id| self.is_new(id));
 		let old = replaces.map(|id| self.guardrail(&id)).transpose()?;
-		new.id = match &old {
-			Some(old) => old.id.clone(),
-			None => {
+		new.id = match (waiting, &old) {
+			(Some(id), _) => id,
+			(None, Some(old)) => old.id.clone(),
+			(None, None) => {
 				let harnesses = &mut self.data.harnesses;
 				harnesses.given += 1;
 				GuardrailId(format!("g{}", harnesses.given))
@@ -277,8 +280,19 @@ impl State {
 		Ok(Change::Made)
 	}
 
-	/// Asks the person to take a guardrail out.
+	/// True for one that the person has not said yes to, and that did not hold before either.
+	fn is_new(&self, id: &GuardrailId) -> bool {
+		let mut softer = self.data.harnesses.softer.iter();
+		softer.any(|softer| softer.id == *id && softer.old.is_none())
+	}
+
+	/// Asks the person to take a guardrail out. One that never held only stops waiting.
 	pub(crate) fn remove_guardrail(&mut self, id: &GuardrailId) -> Result<Change, Failure> {
+		if self.is_new(id) {
+			self.data.harnesses.softer.retain(|softer| softer.id != *id);
+			self.tell_harnesses();
+			return Ok(Change::Made);
+		}
 		let old = self.guardrail(id)?;
 		self.ask_softer(id.clone(), Some(old), None);
 		Ok(Change::Waits)
@@ -417,18 +431,8 @@ impl State {
 			.retain(|softer| !softer.old.iter().chain(&softer.new).any(about));
 		harnesses.own.remove(&project);
 		harnesses.permissions.remove(&project);
-		self.data.harness_talks.remove(&project);
+		self.forget_harness_talk(project);
 		self.tell_harnesses();
-	}
-
-	/// Says something in the conversation where the harness of a project is made, if there is one.
-	pub(crate) fn say_of_harness(&mut self, project: ProjectId, text: String) {
-		if let Some(talk) = self.data.harness_talks.get_mut(&project) {
-			let entry = Arc::new(Entry::Person { text: text.into() });
-			Arc::make_mut(talk).entries.push(entry);
-			let talk: Arc<Conversation> = talk.clone();
-			self.tell(Update::HarnessTalk(project, talk));
-		}
 	}
 
 	pub(crate) fn tell_harnesses(&self) {

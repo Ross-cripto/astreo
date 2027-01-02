@@ -8,11 +8,13 @@ use std::{
 use astreo_engine::{
 	Cap, GitError, Halt,
 	agent::{AdapterError, FindError, Trouble},
+	bots::Snag,
 	sandbox::WallError,
 };
 use gpui::App;
 
-use super::{common, project, texts, usage};
+use super::{bots, common, project, texts, usage};
+use crate::look::agent_name;
 
 texts! {
 	again = "Try again" / "Probar otra vez";
@@ -42,6 +44,7 @@ texts! {
 	not_prepared(agent: &str) = "{agent} could not be prepared" / "No se pudo preparar {agent}";
 
 	no_wall = "The task can't be closed in" / "No se puede aislar la tarea";
+	no_wall_bot = "It can't be closed in" / "No se puede aislar";
 	no_wall_tool(tool: &str) = "{tool} has to be installed to close tasks in" / "Falta instalar {tool} para aislar las tareas";
 
 	not_sent(agent: &str) = "{agent} didn't get your message" / "{agent} no recibió tu mensaje";
@@ -67,6 +70,7 @@ texts! {
 	got_to_the_stop(agent: &str) = "{agent} got to your limit" / "{agent} ha llegado a tu límite";
 	goes_on(when: &str) = "Resumes {when}" / "Sigue sola {when}";
 	until(when: &str) = "Until {when}" / "Hasta {when}";
+	goes_on_alone(when: &str) = "Resumes {when}" / "Sigue solo {when}";
 	change_it = "Change it" / "Cambiarlo";
 	has_spent(tokens: &str) = "It has spent {tokens} tokens" / "Ha gastado {tokens} de tokens";
 	failed_again[count] = "It failed" | "The same failed {count} times" / "Ha fallado" | "Lo mismo ha fallado {count} veces";
@@ -179,6 +183,35 @@ pub fn say_cap(cap: &Cap, agent: &str, alone: bool, now: SystemTime, cx: &App) -
 		}
 		Cap::Failures { what, times } => {
 			Said::new(failed_again(*times as usize, cx), go_on(cx)).detail(what)
+		}
+	}
+}
+
+/// What keeps a bot from going on. With `alone`, one that its account stopped goes on by itself.
+pub fn say_snag(snag: &Snag, alone: bool, now: SystemTime, cx: &App) -> Said {
+	let again = again(cx);
+	match snag {
+		Snag::Other => Said::new(bots::not_finished(cx), again),
+		Snag::SignedOut { agent } => Said::new(signed_out(agent_name(*agent), cx), sign_in(cx)),
+		Snag::Missing { agent } => Said::new(missing(agent_name(*agent), cx), again),
+		Snag::Offline { agent } => Said::new(offline(agent_name(*agent), cx), again),
+		Snag::Busy { agent } => Said::new(too_busy(agent_name(*agent), cx), again),
+		Snag::Stopped { agent, trouble } => say_trouble(trouble, agent_name(*agent), now, cx),
+		Snag::NotReady { agent } => Said::new(not_prepared(agent_name(*agent), cx), again),
+		Snag::NoWall { tool: Some(tool) } => Said::new(missing(tool, cx), again),
+		Snag::NoWall { tool: None } => Said::new(no_wall_bot(cx), again),
+		Snag::NoQuota {
+			agent,
+			renews_at,
+			used_up,
+		} => {
+			let (renews_at, used_up) = (*renews_at, *used_up);
+			let cap = Cap::Account { renews_at, used_up };
+			let said = say_cap(&cap, agent_name(*agent), false, now, cx);
+			match renews_at.filter(|at| alone && *at > now) {
+				Some(at) => said.detail(goes_on_alone(&usage::moment(at, now, cx).when, cx)),
+				None => said,
+			}
 		}
 	}
 }

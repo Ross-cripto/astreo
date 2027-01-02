@@ -8,7 +8,8 @@ use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path, process::Comma
 
 use serde_json::{Map, Value, json};
 
-use super::link::Failure;
+use super::{Start, link::Failure};
+use crate::tools::{self, Door};
 
 /// The mode where it asks for everything because the wall is its sandbox: one inside another can't be
 /// put up.
@@ -61,13 +62,69 @@ pub(super) fn config_file() -> String {
 }
 
 /// Puts in the command what wins over anything that is written in its folder or in the project.
-pub(super) fn guard(command: &mut Command, folder: &Path, searches: bool) {
+pub(super) fn guard(command: &mut Command, start: &Start, searches: bool) {
+	let mut config = session(&start.folder, searches);
+	if let Some(config) = config.as_object_mut() {
+		if start.tools.is_some() {
+			for (key, value) in tools() {
+				put(config, &key, value);
+			}
+		}
+		if start.bare {
+			for key in HANDS {
+				put(config, key, false.into());
+			}
+		}
+	}
 	command
-		.env("CODEX_CONFIG", session(folder, searches).to_string())
+		.env("CODEX_CONFIG", config.to_string())
 		.env("CODEX_ACP_EXTERNAL_SANDBOX", "true")
 		.env("INITIAL_AGENT_MODE", ASKS)
 		// A guess of what the person will say next, which nobody would see.
 		.env("CODEX_ACP_PROMPT_SUGGESTIONS", "false");
+}
+
+/// What it writes code with, for one that has nothing to write, and its own ways to ask the person,
+/// who would not see it.
+const HANDS: &[&str] = &[
+	// Some models have helpers whatever the features say.
+	"agents.enabled",
+	"tools.experimental_request_user_input.enabled",
+	"features.shell_tool",
+	"features.unified_exec",
+	"features.multi_agent",
+	"features.multi_agent_v2",
+	"features.worktrees",
+];
+
+/// How the tools of Astreo are for it: what they do is looked at where it is done, and each one has
+/// its own time.
+fn tools() -> [(String, Value); 4] {
+	let server = |key: &str| format!("mcp_servers.{}.{key}", tools::NAME);
+	[
+		(server("default_tools_approval_mode"), "approve".into()),
+		(server("tool_timeout_sec"), tools::PATIENCE.as_secs().into()),
+		// Else it only knows that they exist until it searches for them.
+		(server("omit_tools_from"), json!(["deferred"])),
+		("features.mcp_lazy_stdio_startup".into(), false.into()),
+	]
+}
+
+/// Adds them to what starts a session, which waits for them.
+pub(super) fn give_tools(params: &mut Value, door: &Door) {
+	params["mcpServers"] = json!([{
+		"name": tools::NAME,
+		"command": door.program,
+		"args": door.arguments,
+		"env": [],
+	}]);
+	params["_meta"]["mcpStartupAwaitTimeoutMs"] = 10_000.into();
+}
+
+/// What was said is kept by Astreo, so it leaves nothing in the disk. It doesn't spend in giving it a
+/// name either.
+pub(super) fn strip(params: &mut Value) {
+	params["_meta"]["codex"]["ephemeral"] = true.into();
 }
 
 fn session(folder: &Path, searches: bool) -> Value {

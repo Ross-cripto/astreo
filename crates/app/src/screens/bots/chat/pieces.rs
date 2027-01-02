@@ -1,12 +1,12 @@
 //! What a bot shows between its words: what it did, what it found, what it asks for.
 
-use std::sync::Arc;
+use std::{iter, sync::Arc};
 
 use astreo_engine::{
 	BotId, Need, TaskId, TaskState,
 	bots::{
-		Asked, BotCommand, Browser, Chart, Choices, Did, Figure, Finding, NewJob, Picture, Piece,
-		Power, Request, Row, Said, Steps, What,
+		Asked, BotCommand, Browser, Chart, Choices, Did, Figure, Finding, Leave, NewBot, NewJob,
+		Picture, Piece, Power, Request, Row, Said, Steps, What,
 	},
 };
 use astreo_ui::{
@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{
 	AppState, Screen, far, look,
+	screens::bots::snag::trouble,
 	text::{bots as text, sidebar},
 };
 
@@ -94,7 +95,12 @@ impl TalkView {
 			}
 			Piece::Question(question) => self.question(place, question, cx).into_any_element(),
 			Piece::Wants(request) => self.wants(place, request, cx).into_any_element(),
-			Piece::Trouble { detail } => self.trouble(detail, last, cx).into_any_element(),
+			Piece::Trouble { why, .. } => {
+				let bot = self.bot;
+				let again = (last && !self.is_working(cx))
+					.then_some(move |state: &AppState| state.send_bots(BotCommand::Retry(bot)));
+				trouble(why, again, &self.state, cx).into_any_element()
+			}
 		})
 	}
 
@@ -610,14 +616,82 @@ impl TalkView {
 					cx,
 				))
 		});
-		div()
-			.id(("question", place.1))
+		let answers = div()
 			.flex()
 			.flex_wrap()
 			.items_center()
 			.gap(px(6.))
 			.children(answers)
-			.children(when)
+			.children(when);
+		let lets = question.power.as_ref().map(|power| {
+			div()
+				.flex()
+				.items_center()
+				.gap(px(8.))
+				.type_size(13., 18.)
+				.text_color(theme.text_2)
+				.child(icon(sign_of(power)).size(14.).color(theme.text_3))
+				.child(div().min_w_0().child(self.says(power, cx)))
+		});
+		let bot = question.bot.as_ref().map(|bot| self.new_bot(bot, cx));
+		div()
+			.id(("question", place.1))
+			.flex()
+			.flex_col()
+			.gap(px(12.))
+			.children(lets)
+			.children(bot)
+			.child(answers)
+	}
+
+	fn says(&self, power: &Power, cx: &App) -> String {
+		text::power(power, &self.state.read(cx).world, cx)
+	}
+
+	/// The bot that a yes makes, with all that the yes lets it do.
+	fn new_bot(&self, bot: &NewBot, cx: &App) -> Div {
+		let theme = cx.theme();
+		let abilities = bot.abilities.iter().filter_map(|ability| {
+			let power = ability.power.as_ref()?;
+			let asks = (ability.leave == Leave::Ask).then(|| {
+				div()
+					.flex_none()
+					.type_size(12., 16.)
+					.text_color(theme.text_3)
+					.child(text::asks_first(cx))
+			});
+			Some(row(sign_of(power), self.says(power, cx), cx).children(asks))
+		});
+		let job = bot.job.as_ref().map(|job| {
+			row(IconName::Clock, job.name.clone(), cx).child(
+				div()
+					.flex_none()
+					.type_size(12., 16.)
+					.text_color(theme.text_3)
+					.child(text::schedule(job.when, cx)),
+			)
+		});
+		card(cx)
+			.rounded(px(10.))
+			.child(
+				div()
+					.px(px(14.))
+					.py(px(11.))
+					.child(
+						div()
+							.type_size(14., 20.)
+							.weight(600.)
+							.child(bot.name.clone()),
+					)
+					.child(
+						div()
+							.type_size(13., 18.)
+							.text_color(theme.text_2)
+							.child(bot.sentence.clone()),
+					),
+			)
+			.children(abilities)
+			.children(job)
 	}
 
 	/// The card stays once the person says yes, as it says what the bot does from then on.
@@ -628,26 +702,7 @@ impl TalkView {
 			Some(chosen) => *chosen,
 			None => request.per_day,
 		};
-		let row = |glyph, label: String| {
-			div()
-				.flex()
-				.items_center()
-				.gap(px(11.))
-				.min_h(px(41.))
-				.pl(px(14.))
-				.pr(px(10.))
-				.border_t_1()
-				.border_color(theme.line_1)
-				.child(icon(glyph).size(15.).color(theme.text_3))
-				.child(
-					div()
-						.flex_1()
-						.min_w_0()
-						.py(px(4.))
-						.type_size(14., 20.)
-						.child(label),
-				)
-		};
+		let row = |glyph, label: String| row(glyph, label, cx);
 		let amount = |amount: Option<u32>| {
 			amount.map_or_else(
 				|| text::any_number(cx).to_owned(),
@@ -655,6 +710,14 @@ impl TalkView {
 			)
 		};
 		let counts = matches!(request.power, Power::OpenTasks { .. });
+		// What a yes lets is said in our words, unless the card already says it: that it is about
+		// opening tasks is there, and the bot has named the project.
+		let is_said = counts && request.also.is_empty() && self.names_project(request, cx);
+		let lets = iter::once(&request.power).chain(&request.also);
+		let lets: Vec<_> = lets
+			.filter(|_| !is_said)
+			.map(|power| row(sign_of(power), self.says(power, cx)))
+			.collect();
 		let counts = counts.then(|| {
 			let choice = asks.then(|| {
 				let mut amounts = vec![Some(1), Some(2), Some(3), Some(5), Some(10), None];
@@ -717,6 +780,7 @@ impl TalkView {
 			.when(!request.only.is_empty(), |all| {
 				all.child(row(IconName::SearchCheck, request.only.clone()))
 			})
+			.children(lets)
 			.children(counts);
 		let (yes, no) = request
 			.options
@@ -751,38 +815,46 @@ impl TalkView {
 			})
 	}
 
-	/// It could not finish. Only what went wrong last can be tried again.
-	fn trouble(&self, detail: &str, last: bool, cx: &mut Context<Self>) -> Div {
-		let theme = cx.theme();
-		let retry = (last && !self.is_working(cx)).then(|| {
-			button("retry", text::retry(cx)).on_click(cx.listener(|this, _, _, cx| {
-				this.state.read(cx).send_bots(BotCommand::Retry(this.bot));
-			}))
-		});
-		let detail = detail.trim();
-		div()
-			.child(
-				div()
-					.flex()
-					.items_center()
-					.gap(px(9.))
-					.min_h(px(26.))
-					.text_color(theme.text_2)
-					.child(icon(IconName::Warning).size(15.).color(theme.warn))
-					.child(text::not_finished(cx))
-					.children(retry.map(|retry| div().ml(px(3.)).child(retry))),
-			)
-			.when(!detail.is_empty(), |trouble| {
-				trouble.child(
-					div()
-						.max_w(px(620.))
-						.pl(px(24.))
-						.type_size(13., 18.)
-						.text_color(theme.text_3)
-						.line_clamp(4)
-						.child(detail.to_owned()),
-				)
-			})
+	fn names_project(&self, request: &Request, cx: &App) -> bool {
+		let world = &self.state.read(cx).world;
+		let project = request.power.project().and_then(|it| world.project(it));
+		project.is_some_and(|project| {
+			let words = format!("{} {}", request.title, request.only).to_lowercase();
+			words.contains(&project.name.to_lowercase())
+		})
+	}
+}
+
+fn row(glyph: IconName, label: String, cx: &App) -> Div {
+	let theme = cx.theme();
+	div()
+		.flex()
+		.items_center()
+		.gap(px(11.))
+		.min_h(px(41.))
+		.pl(px(14.))
+		.pr(px(10.))
+		.border_t_1()
+		.border_color(theme.line_1)
+		.child(icon(glyph).size(15.).color(theme.text_3))
+		.child(
+			div()
+				.flex_1()
+				.min_w_0()
+				.py(px(4.))
+				.type_size(14., 20.)
+				.child(label),
+		)
+}
+
+fn sign_of(power: &Power) -> IconName {
+	match power {
+		Power::Read { .. } => IconName::File,
+		Power::Run { .. } => IconName::Terminal,
+		Power::OpenTasks { .. } => IconName::Tasks,
+		Power::Browse { .. } => IconName::Globe,
+		Power::Tool { .. } => IconName::Box,
+		Power::AddProject { .. } => IconName::Folder,
 	}
 }
 

@@ -12,7 +12,7 @@ use astreo_engine::{
 	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Permissions,
 	Place, Project, ProjectId, Pull, Review, Settings, Task, TaskId, TaskState, Update, Usage,
 	Welcome, World, Writer, Written,
-	bots::{BotCommand, Face, Inside, Memory, Talk},
+	bots::{BotCommand, Face, Helping, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	link::{Connection, Folders, Invitation, Linking, There},
 	project::{Period, Summary, TasksPage},
@@ -68,6 +68,8 @@ pub struct AppState {
 	/// What interrupts the person now.
 	pub inbox: Arc<Inbox>,
 	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
+	/// What goes on in each of them.
+	helping: HashMap<ProjectId, Helping>,
 	/// Those of every project, without what they say.
 	pub keys: Arc<Keys>,
 	pub screen: Screen,
@@ -339,6 +341,7 @@ impl AppState {
 			harnesses: Arc::default(),
 			inbox: Arc::default(),
 			harness_talks: HashMap::new(),
+			helping: HashMap::new(),
 			keys: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
@@ -472,6 +475,10 @@ impl AppState {
 			}
 			Update::HarnessTalk(project, talk) => {
 				self.harness_talks.insert(project, talk);
+				cx.emit(Changed::Harness);
+			}
+			Update::Helping(project, now) => {
+				self.helping.insert(project, now);
 				cx.emit(Changed::Harness);
 			}
 			Update::Inbox(inbox) => {
@@ -804,9 +811,22 @@ impl AppState {
 		self.send(Command::Code(of, CodeCommand::Close));
 	}
 
-	/// Where the harness of a project is made by talking, once Ayudante has that conversation.
-	pub fn harness_talk(&self, project: ProjectId) -> Option<Arc<Conversation>> {
-		self.harness_talks.get(&project).cloned()
+	/// The bot that is there from the start.
+	pub fn helper(&self) -> Option<BotId> {
+		let mut bots = self.world.bots.iter().map(|bot| bot.id);
+		bots.find(|bot| self.inside(*bot).helper)
+	}
+
+	/// Where the harness of a project is made by talking with the helper.
+	pub fn harness_talk(&self, project: ProjectId) -> Arc<Conversation> {
+		self.harness_talks
+			.get(&project)
+			.cloned()
+			.unwrap_or_default()
+	}
+
+	pub fn helping(&self, project: ProjectId) -> Helping {
+		self.helping.get(&project).cloned().unwrap_or_default()
 	}
 
 	/// Nothing until the engine has looked at what the task changed.

@@ -10,8 +10,8 @@ use chrono::{DateTime, Local, NaiveTime};
 
 use super::{MINUTE, PDF, data};
 use crate::{
-	Bot, BotId, BotShape, BotState, CodeLine, CodeText, Data, JobId, ProjectId, QuestionId, Span,
-	TaskId, Token, World,
+	Agent, Bot, BotId, BotShape, BotState, CodeLine, CodeText, Data, JobId, ProjectId, QuestionId,
+	Span, TaskId, Token, World,
 	bots::{
 		Ability, Asked, Brings, Browser, Chart, Choices, Control, Day, Did, Figure, Finding,
 		Friend, Heard, Hour, Inside, Job, Keeps, Kept, Leave, Measure, Memory, NewJob, Owner,
@@ -255,16 +255,20 @@ pub fn lines() -> Vec<Vec<Heard>> {
 			tells: Tells::Failing,
 			runs: Vec::new(),
 		}),
+		bot: None,
 	});
 	let mut keeps = text("Hecho. ");
-	keeps.push(Heard::Remember(
-		"Te gusta que mire los registros por la mañana.".into(),
-	));
+	keeps.push(Heard::Remember {
+		text: "Te gusta que mire los registros por la mañana.".into(),
+		of_person: false,
+		line: None,
+	});
 	let mut asks = text("Ya van tres veces que me lo pides. ¿Lo hago yo cuando haga falta?");
 	asks.push(Heard::Wants {
 		title: "Abrir tareas sin preguntarte".into(),
 		only: "Solo por errores de la tienda".into(),
 		power: Power::OpenTasks { project: SHOP },
+		also: Vec::new(),
 		per_day: Some(3),
 		options: None,
 	});
@@ -335,6 +339,7 @@ fn question(id: i64, yes: &str, no: &str) -> Piece {
 		options: vec![yes.into(), no.into()],
 		power: None,
 		job: None,
+		bot: None,
 		answer: None,
 	})
 }
@@ -345,6 +350,7 @@ fn answered(id: i64, answer: &str) -> Piece {
 		options: vec![answer.into()],
 		power: None,
 		job: None,
+		bot: None,
 		answer: Some(answer.into()),
 	})
 }
@@ -495,6 +501,7 @@ fn grows(clock: &Times) -> Vec<Said> {
 					title: "Abrir tareas sin preguntarte".into(),
 					only: "Solo por errores de la tienda".into(),
 					power: Power::OpenTasks { project: SHOP },
+					also: Vec::new(),
 					per_day: Some(3),
 					options: Some(("Sí, ábrelas tú".into(), "Sigue preguntando".into())),
 					given: None,
@@ -734,6 +741,7 @@ fn making(clock: &Times) -> Vec<Said> {
 					options: vec!["Me gusta".into(), "Más corto".into()],
 					power: None,
 					job: Some(weekly),
+					bot: None,
 					answer: None,
 				}),
 			],
@@ -1001,6 +1009,7 @@ fn teller(clock: &Times) -> Inside {
 		made_at: clock.minutes_ago(3),
 		making: true,
 		model: Some("Opus 5.6".into()),
+		agent: Some(Agent::Claude),
 		last: LAST,
 		..Inside::default()
 	}

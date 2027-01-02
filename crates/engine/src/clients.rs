@@ -90,6 +90,7 @@ impl Audience {
 			| Update::Accounts(_)
 			| Update::Harnesses(_)
 			| Update::HarnessTalk(..)
+			| Update::Helping(..)
 			| Update::Release(_)
 			| Update::Inbox(_)
 			| Update::Linking(_)
@@ -193,6 +194,7 @@ impl State {
 		}
 		self.tell_harnesses();
 		self.tell_harness_talks();
+		self.tell_helpings();
 		self.tell_world();
 		self.tell_computer();
 		self.tell_accounts();
@@ -217,7 +219,7 @@ impl State {
 			self.work_for(Some(Viewer::HERE));
 		}
 		self.pages.leave(viewer);
-		self.bots.leave(viewer);
+		self.leave_bot(viewer);
 		self.accounts.leave(viewer);
 		self.ringer.leave(viewer);
 	}

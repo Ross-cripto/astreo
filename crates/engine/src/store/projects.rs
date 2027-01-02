@@ -144,6 +144,27 @@ impl State {
 		);
 	}
 
+	/// Makes a folder a project without taking the person to it. `answer` runs in the engine's
+	/// thread with the one it is now.
+	pub(crate) fn add_project_apart(
+		&self,
+		path: PathBuf,
+		answer: impl FnOnce(&mut State, Result<ProjectId, ProjectFailure>) + Send + 'static,
+	) {
+		let known = self.folders();
+		self.work(
+			"add project",
+			move || bring(&path, &known),
+			|state, found| {
+				let project = found.map(|found| match found {
+					Brought::New(path, folder) => state.put_project(path, folder),
+					Brought::Known(project) => project,
+				});
+				answer(state, project);
+			},
+		);
+	}
+
 	fn folders(&self) -> Vec<(ProjectId, PathBuf)> {
 		self.data
 			.world
@@ -154,10 +175,14 @@ impl State {
 	}
 
 	fn insert_project(&mut self, path: PathBuf, folder: Folder) {
+		let project = self.put_project(path, folder);
+		self.tell(Update::Added(project));
+	}
+
+	fn put_project(&mut self, path: PathBuf, folder: Folder) -> ProjectId {
 		// The same folder may have been asked for twice before the first was looked at.
 		if let Some(known) = self.data.world.projects.iter().find(|p| p.path == path) {
-			self.tell(Update::Added(known.id));
-			return;
+			return known.id;
 		}
 		let name = path.file_name().map_or_else(
 			|| path.to_string_lossy().into_owned(),
@@ -176,7 +201,7 @@ impl State {
 		};
 		self.data.world.projects.push(Arc::new(project));
 		self.tell_world();
-		self.tell(Update::Added(id));
+		id
 	}
 
 	/// The folder of a project was moved, and the person says where it is now.

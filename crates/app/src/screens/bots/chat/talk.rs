@@ -12,7 +12,7 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, BotMood, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
-	agent_mark, composer, icon_button, pane, pill, sheen,
+	composer, icon_button, pane, sheen,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, ImageSource,
@@ -21,8 +21,11 @@ use gpui::{
 
 use super::{browser::Page, face::Maker, widths};
 use crate::{
-	AppState, Changed, look,
+	AppState, Changed,
+	bring::{self, Bring},
+	look,
 	marks::{self, Mark},
+	screens::bots::writer::{bubble, model},
 	text::bots as text,
 };
 
@@ -41,6 +44,8 @@ enum Row {
 	Said(usize, Arc<Said>),
 	/// What it is doing now.
 	Working,
+	/// It begins when another bot ends.
+	Queued,
 }
 
 impl Row {
@@ -58,7 +63,9 @@ impl Row {
 	fn is_same(&self, other: &Self) -> bool {
 		match (self, other) {
 			(Self::Said(a, before), Self::Said(b, after)) => a == b && Arc::ptr_eq(before, after),
-			(Self::Face, Self::Face) | (Self::Working, Self::Working) => true,
+			(Self::Face, Self::Face)
+			| (Self::Working, Self::Working)
+			| (Self::Queued, Self::Queued) => true,
 			_ => false,
 		}
 	}
@@ -90,7 +97,10 @@ pub struct TalkView {
 	beside: Option<(bool, f32)>,
 	maker: Entity<Maker>,
 	field: Entity<Field>,
-	_subscriptions: [Subscription; 2],
+	bring: Entity<Bring>,
+	/// It goes as soon as what was pasted in it is there.
+	is_going: bool,
+	_subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<TalkEvent> for TalkView {}
@@ -120,7 +130,20 @@ impl TalkView {
 		if let Some(draft) = draft {
 			field.update(cx, |field, cx| field.set_text(&draft, window, cx));
 		}
+		let beside = {
+			let state = state.read(cx);
+			state.inside(bot).beside(&state.world)
+		};
+		let bring = cx.new(|cx| {
+			Bring::new(state.clone(), field.clone(), beside, window, cx).read_by(Some(bot))
+		});
 		let subscriptions = [
+			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
+				if std::mem::take(&mut this.is_going) {
+					this.say(window, cx);
+				}
+				cx.notify();
+			}),
 			cx.subscribe(&state, move |this: &mut Self, _, event, cx| match event {
 				Changed::Talk(id) if *id == bot => this.load(cx),
 				Changed::Bot(id) if *id == bot => {
@@ -166,6 +189,8 @@ impl TalkView {
 			beside: None,
 			maker,
 			field,
+			bring,
+			is_going: false,
 			_subscriptions: subscriptions,
 		};
 		this.name_field(cx);
@@ -189,7 +214,11 @@ impl TalkView {
 			.world
 			.bot(self.bot)
 			.is_some_and(|bot| bot.state == BotState::Working);
-		let making = state.inside(self.bot).making;
+		let inside = state.inside(self.bot);
+		let (making, queued) = (inside.making, inside.queued);
+		let beside = inside.beside(&state.world);
+		self.bring
+			.update(cx, |bring, cx| bring.set_beside(beside, cx));
 		let said = self.talk.said.iter().enumerate();
 		let said = said
 			.filter(|(_, said)| self.shows(said, cx))
@@ -199,6 +228,7 @@ impl TalkView {
 			.into_iter()
 			.chain(said)
 			.chain(working.then_some(Row::Working))
+			.chain((queued && !working).then_some(Row::Queued))
 			.collect();
 		let old = &self.rows;
 		let pairs = || old.iter().zip(&new);
@@ -263,7 +293,12 @@ impl TalkView {
 	}
 
 	fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let text = self.field.read(cx).text().trim().to_owned();
+		let bring = self.bring.read(cx);
+		if bring.is_waiting() {
+			self.is_going = true;
+			return;
+		}
+		let text = bring.written(cx);
 		if text.is_empty() {
 			return;
 		}
@@ -302,10 +337,17 @@ impl TalkView {
 					What::Person { text } => bubble(text, cx).into_any_element(),
 					What::Bot { pieces } => {
 						let last = index + 1 == self.rows.len()
-							|| matches!(self.rows.get(index + 1), Some(Row::Working));
+							|| matches!(self.rows.get(index + 1), Some(Row::Working | Row::Queued));
 						self.said(*said, pieces, last, cx).into_any_element()
 					}
 				}
+			}
+			Row::Queued => {
+				let line = div()
+					.type_size(14., 21.)
+					.text_color(theme.text_3)
+					.child(text::waits_its_turn(cx));
+				self.by_the_bot(true, cx).child(line).into_any_element()
 			}
 			Row::Working => {
 				let bot = self.state.read(cx).world.bot(self.bot);
@@ -444,18 +486,9 @@ impl TalkView {
 		let theme = cx.theme();
 		let state = self.state.read(cx);
 		let name = state.world.bot(self.bot).map(|bot| bot.name.clone());
-		let model = state.inside(self.bot).model.clone();
-		let stops = self.is_working(cx) && self.field.read(cx).is_empty();
-		let bring = icon_button("bring", IconName::Mention, text::bring(cx))
-			.size(30., 14.)
-			.key("@")
-			.hint(HintSide::Above, HintAlign::Right)
-			.on_click(cx.listener(|this, _, window, cx| {
-				this.field.update(cx, |field, cx| {
-					field.insert_text("@", window, cx);
-					field.focus_handle(cx).focus(window, cx);
-				});
-			}));
+		let inside = state.inside(self.bot);
+		let at_work = self.is_working(cx) || inside.queued;
+		let stops = at_work && self.field.read(cx).is_empty();
 		let go = if stops {
 			icon_button("stop", IconName::Stop, text::stop(cx))
 				.key("esc")
@@ -472,38 +505,20 @@ impl TalkView {
 			.background(theme.fill_3)
 			.color(theme.text_1)
 			.hint(HintSide::Above, HintAlign::Right);
-		let model = model.map(|model| {
-			let mark = agent_mark(look::mark(astreo_engine::Agent::Claude), 13., false, cx);
-			pill("model", model, Some(mark.into_any_element()), cx).ml(px(-4.))
-		});
+		let now = inside.agent.zip(inside.model.clone());
 		let writer = composer(text::write_to(name.as_deref().unwrap_or_default(), cx))
 			.field(&self.field)
-			.children(model)
-			.action(bring);
-		// Nothing listens yet, so only the drawings have it.
-		let writer = if cfg!(feature = "sample") {
-			writer.action(
-				icon_button("dictate", IconName::Microphone, text::dictate(cx))
-					.size(30., 14.)
-					.hint(HintSide::Above, HintAlign::Right),
-			)
+			.children(model(self.bot, now, &self.state, cx))
+			.map(|composer| bring::actions(composer, &self.bring, cx))
+			.action(go);
+		let above = if self.bring.read(cx).is_open() {
+			8.
 		} else {
-			writer
+			16.
 		};
-		div()
-			.flex_none()
-			.flex()
-			.justify_center()
-			.mt(px(16.))
+		column(bring::lit_by_files(div(), cx).child(writer))
+			.mt(px(above))
 			.mb(px(14.))
-			.px(px(28.))
-			.child(
-				div()
-					.w_full()
-					.min_w_0()
-					.max_w(px(720.))
-					.child(writer.action(go)),
-			)
 	}
 }
 
@@ -514,7 +529,11 @@ impl Render for TalkView {
 		let narrow = width < NARROW;
 		let name = self.state.read(cx).world.bot(self.bot);
 		let name = name.map_or_else(String::new, |bot| text::talk_with(&bot.name, cx));
-		pane(true, cx)
+		let menu = column(div().min_h_0().flex().flex_col().child(self.bring.clone()))
+			.flex_shrink_1()
+			.min_h_0()
+			.when(self.bring.read(cx).is_open(), |menu| menu.pt(px(14.)));
+		bring::takes_files(pane(true, cx), &self.bring)
 			.id("talk")
 			.role(gpui::Role::Group)
 			.aria_label(name)
@@ -527,24 +546,17 @@ impl Render for TalkView {
 				.flex_1()
 				.min_h_0(),
 			)
+			.child(menu)
 			.child(self.writer(cx))
 	}
 }
 
-/// What the person said.
-fn bubble(text: &str, cx: &App) -> Div {
-	div().flex().justify_end().child(
-		div()
-			.max_w(px(440.))
-			.mt(px(8.))
-			.mb(px(4.))
-			.px(px(16.))
-			.py(px(10.))
-			.rounded(px(18.))
-			.rounded_br(px(6.))
-			.bg(cx.theme().bubble)
-			.type_size(14., 20.)
-			.text_pretty()
-			.child(text.to_owned()),
-	)
+/// What sits under the conversation, as wide as it reads well.
+fn column(content: Div) -> Div {
+	div()
+		.flex_none()
+		.flex()
+		.justify_center()
+		.px(px(28.))
+		.child(content.w_full().min_w_0().max_w(px(720.)))
 }

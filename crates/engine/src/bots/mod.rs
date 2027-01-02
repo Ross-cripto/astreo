@@ -5,7 +5,9 @@
 //! any, and [`Engine::set_mind`](crate::Engine::set_mind) is the only place where one comes in.
 
 mod ability;
+mod caps;
 mod clock;
+mod in_harness;
 mod job;
 mod keep;
 mod memory;
@@ -21,6 +23,7 @@ use std::{sync::Arc, time::SystemTime};
 use serde::{Deserialize, Serialize};
 
 pub use ability::{Ability, Leave, Power, Verdict, may};
+pub use in_harness::Helping;
 pub use job::{Job, Measure, Run, Tells, View};
 pub use keep::Kept;
 pub use memory::{
@@ -28,16 +31,16 @@ pub use memory::{
 };
 #[cfg(any(test, feature = "sample"))]
 pub use mind::Scripted;
-pub use mind::{Heard, Mind, NewJob, Turn, Voice, Why};
+pub use mind::{Heard, Mind, NewBot, NewJob, Turn, Voice, Why};
 pub use schedule::{Day, Days, Hour, Schedule};
 pub(crate) use state::Bots;
 pub use state::{BotCommand, JobChange};
 pub use talk::{
-	Asked, Chart, Choices, Did, Figure, Finding, Picture, Piece, Point, Request, Row, Said, Steps,
-	Talk, What,
+	Asked, Chart, Choices, Did, Figure, Finding, Picture, Piece, Point, Request, Row, Said, Snag,
+	Steps, Talk, What,
 };
 
-use crate::{BotId, BotShape, QuestionId, TaskId};
+use crate::{Agent, BotId, BotShape, ProjectId, QuestionId, Role, TaskId, World, reach::Beside};
 
 /// What a bot is, besides its row in the sidebar, which is a [`Bot`](crate::Bot), and what it has
 /// said, which is a [`Talk`].
@@ -61,6 +64,13 @@ pub struct Inside {
 	pub commands: Vec<Ran>,
 	/// The name of its model, as people know it, once there is one.
 	pub model: Option<String>,
+	/// Whose that model is. It can be another than the one that was chosen, when that one can't.
+	pub agent: Option<Agent>,
+	/// What it thinks with, when the person chose it for this bot and not for all.
+	pub role: Option<Role>,
+	/// It has something to do and waits for others to end: only some can work at once.
+	#[serde(skip)]
+	pub queued: bool,
 	/// Nobody keeps this: it is gone when Astreo closes.
 	#[serde(skip)]
 	pub browser: Option<Browser>,
@@ -70,6 +80,31 @@ pub struct Inside {
 	pub(crate) done: Vec<(Power, SystemTime)>,
 	/// The last id given to a task or a question of this bot.
 	pub(crate) last: i64,
+}
+
+impl Inside {
+	/// The projects it can read.
+	pub fn reads(&self, world: &World) -> Vec<ProjectId> {
+		let reads = |project: &ProjectId| {
+			let power = Some(Power::Read { project: *project });
+			let mut known = self.abilities.iter().filter(|known| known.power == power);
+			match known.next() {
+				Some(known) => matches!(known.leave, Leave::Given { .. }),
+				None => self.helper,
+			}
+		};
+		let all = world.projects.iter().map(|project| project.id);
+		all.filter(reads).collect()
+	}
+
+	/// Whose files can be brought into what is said to it: with several projects, a path says
+	/// nothing of which one it is in.
+	pub fn beside(&self, world: &World) -> Beside {
+		match self.reads(world)[..] {
+			[project] => Beside::Project(project),
+			_ => Beside::Nothing,
+		}
+	}
 }
 
 impl Default for Inside {
@@ -85,6 +120,9 @@ impl Default for Inside {
 			brings: None,
 			commands: Vec::new(),
 			model: None,
+			agent: None,
+			role: None,
+			queued: false,
 			browser: None,
 			once: Vec::new(),
 			done: Vec::new(),

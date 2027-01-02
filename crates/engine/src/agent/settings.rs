@@ -6,7 +6,10 @@ use super::{
 	codex,
 	live::{Mode, Model},
 };
-use crate::{Agent, Effort};
+use crate::{
+	Agent, Effort,
+	tools::{self, Door},
+};
 
 /// What can be changed in a session, as the agent last told it.
 #[derive(Default)]
@@ -239,6 +242,34 @@ pub(super) fn claude_meta(
 	}
 	let meta = json!({ "claudeCode": { "options": options } });
 	meta.as_object().cloned()
+}
+
+/// Adds the tools of Astreo to what starts a session. Here and not with the other servers, where
+/// there is no place to say that the first turn waits for them.
+pub(super) fn give_tools(params: &mut Value, door: &Door) {
+	params["_meta"]["claudeCode"]["options"]["mcpServers"] = json!({
+		tools::NAME: {
+			"type": "stdio",
+			"command": door.program,
+			"args": door.arguments,
+			"alwaysLoad": true,
+			// Each tool has its own time, which is counted here.
+			"timeout": tools::PATIENCE.as_millis() as u64,
+		},
+	});
+}
+
+/// Leaves it without what makes it somebody who writes code. What it searches for in the web, its
+/// maker does for it.
+pub(super) fn strip(params: &mut Value, searches: bool) {
+	let tools: &[&str] = if searches { &["WebSearch"] } else { &[] };
+	let options = &mut params["_meta"]["claudeCode"]["options"];
+	options["tools"] = json!(tools);
+	// Nobody opens it again, and what was said in it is kept by Astreo.
+	options["persistSession"] = false.into();
+	if params["systemPrompt"].is_object() {
+		params["systemPrompt"]["mode"] = "override".into();
+	}
 }
 
 /// A rule to ask is above every other rule and every mode.

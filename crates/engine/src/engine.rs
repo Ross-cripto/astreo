@@ -208,8 +208,12 @@ pub enum Command {
 	/// Say something in the conversation where the harness of a project is made.
 	SayOfHarness {
 		project: ProjectId,
-		text: String,
+		text: Written,
 	},
+	/// Stop what is being answered there.
+	StopOfHarness(ProjectId),
+	/// Answer again what could not be answered there.
+	RetryOfHarness(ProjectId),
 	/// Keep looking for a newer Astreo and put it in place of this one. It is for the computer that
 	/// asks for it.
 	#[serde(skip)]
@@ -267,6 +271,8 @@ pub enum Update {
 	Harnesses(Arc<Harnesses>),
 	/// The conversation where the harness of a project is made.
 	HarnessTalk(ProjectId, Arc<Conversation>),
+	/// What the one who answers there is doing.
+	Helping(ProjectId, bots::Helping),
 	/// A newer version is in place, and runs the next time Astreo starts.
 	Release(Arc<str>),
 	/// What interrupts the person now.
@@ -571,6 +577,11 @@ impl State {
 		self.leave_windows();
 		self.leave_webs();
 		self.leave_places();
+		if let Some(mind) = self.bots.take_mind() {
+			// Nobody may be left waiting for an answer that is not going to come.
+			while messages.try_recv().is_ok() {}
+			mind.close();
+		}
 		drop(self);
 	}
 
@@ -710,6 +721,8 @@ impl State {
 				self.change_permissions(project, &was, &to);
 			}
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
+			Command::StopOfHarness(project) => self.stop_of_harness(project),
+			Command::RetryOfHarness(project) => self.retry_of_harness(project),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
 			Command::Terminal(task, command) => self.terminal_command(task, command),
 			Command::Notice(command) => self.notice_command(command),

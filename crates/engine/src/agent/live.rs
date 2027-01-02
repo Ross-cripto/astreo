@@ -7,7 +7,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Attachment, Judge, Quota, Trouble};
-use crate::{Agent, Conversation, Duty, Effort, QuestionId, Written, limits::Hit, reach::Source};
+use crate::{
+	Agent, Conversation, Duty, Effort, QuestionId, Written, limits::Hit, reach::Source, tools::Door,
+};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +192,11 @@ pub struct Start {
 	pub judge: Option<Judge>,
 	/// What it is told once, besides what its maker tells it.
 	pub instructions: Option<String>,
+	/// The tools of Astreo that it has besides its own. The judge is not asked about them.
+	pub tools: Option<Door>,
+	/// Of the tools of its maker it only has the one to search in the web, and it is told nothing but
+	/// the instructions.
+	pub bare: bool,
 	pub duty: Duty,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,

@@ -1,0 +1,638 @@
+//! What a bot is given to do things with, and what it has to say to each. The notes of each field
+//! are for the model, which reads them in the schema.
+
+use schemars::{JsonSchema, generate::SchemaSettings};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::Value;
+
+use crate::tools::Tool;
+
+/// What a bot is, which says what it is given. It is the same for as long as it is awake.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Kind {
+	/// The one that comes with Astreo.
+	pub helper: bool,
+	/// It answers where the harness of a project is made.
+	pub in_harness: bool,
+	/// The person is still saying what it is.
+	pub making: bool,
+	/// It can run commands in some project.
+	pub runs: bool,
+	/// The person lets agents look for things in the web, in all of its projects.
+	pub searches: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Files {
+	/// What you are doing, in 3 to 6 words of the person's language: "Busco dónde se cobra".
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// Only the files whose path has all these words.
+	#[serde(default)]
+	pub find: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Read {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// From the folder of the project.
+	pub path: String,
+	/// The first line to read.
+	#[serde(default)]
+	pub first: Option<u32>,
+	/// The last one.
+	#[serde(default)]
+	pub last: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Search {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// The exact text to look for. Upper and lower case are the same.
+	pub text: String,
+	/// Only in this folder or file.
+	#[serde(default)]
+	pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct History {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// Only what changed this file.
+	#[serde(default)]
+	pub path: Option<String>,
+	/// A commit, to read what it changed.
+	#[serde(default)]
+	pub commit: Option<String>,
+	/// How many commits, 20 if not said.
+	#[serde(default)]
+	pub most: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Tasks {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// The number of one task, to read what was said in it and what it changed.
+	#[serde(default)]
+	pub task: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Run {
+	/// What you are doing, in 3 to 6 words of the person's language: "Paso las pruebas".
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// One command line.
+	pub command: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShowFinding {
+	/// What is wrong, in one short sentence.
+	pub title: String,
+	/// Where and since when, in a few words.
+	#[serde(default)]
+	pub detail: String,
+	/// It had not happened before.
+	#[serde(default)]
+	pub new: bool,
+	/// The name or the number of the project.
+	pub project: String,
+	pub path: String,
+	/// The line that fails. The ones around it are shown with it.
+	pub line: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShowRows {
+	/// From 1 to 8.
+	pub rows: Vec<RowIn>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RowIn {
+	pub title: String,
+	/// Under the title, in a few words.
+	#[serde(default)]
+	pub detail: String,
+	/// The figure to compare: a price, a time, a size.
+	#[serde(default)]
+	pub value: String,
+	/// Only for the best one: why it is, in two or three words.
+	#[serde(default)]
+	pub best: Option<String>,
+	/// The address of its page, if you have seen it.
+	#[serde(default)]
+	pub link: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShowChart {
+	pub title: String,
+	/// What the values are of: "s", "MB", "%".
+	#[serde(default)]
+	pub unit: String,
+	/// From the oldest to the newest, at least two.
+	pub points: Vec<PointIn>,
+	/// Over this it is bad.
+	#[serde(default)]
+	pub limit: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PointIn {
+	/// The day, or the day and the time: "2026-12-31" or "2026-12-31T09:30".
+	pub at: String,
+	pub value: f64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShowPictures {
+	pub title: String,
+	/// From 1 to 6.
+	pub pictures: Vec<PictureIn>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PictureIn {
+	/// The name or the number of the project it is in.
+	pub project: String,
+	/// A PNG or a JPEG.
+	pub path: String,
+	/// What it is, in a few words.
+	pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Ask {
+	/// From 2 to 4 answers of one to four words. The first one is the yes.
+	pub options: Vec<String>,
+	/// What the first answer lets you do, one time, when it is something you ask for each time.
+	#[serde(default)]
+	pub lets: Option<Lets>,
+	/// The task of your own that the first answer makes. The person can change its time.
+	#[serde(default)]
+	pub job: Option<JobIn>,
+	/// A folder that the first answer makes a project. Only Astreo's own helper can.
+	#[serde(default)]
+	pub add_project: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Lets {
+	pub what: What,
+	/// The name or the number of the project.
+	pub project: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum What {
+	/// Read its files, its history and its tasks.
+	Read,
+	/// Run commands in a copy of it, closed in.
+	Run,
+	/// Open tasks in it for an agent to do.
+	OpenTasks,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AskLeave {
+	/// What you would do by yourself, in the infinitive and without the project: "Leer el código".
+	pub title: String,
+	/// What you would use it for and nothing else: "Solo para buscar el fallo del pago".
+	pub only: String,
+	/// What it takes. The fewest that serve, and no more than 6.
+	pub lets: Vec<Lets>,
+	/// How many times a day at most, when it is something you do and not something you read.
+	#[serde(default)]
+	pub per_day: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OpenTask {
+	/// The name or the number of the project.
+	pub project: String,
+	/// What its agent has to do. The first line is the title of the task, of up to 60 letters. Then
+	/// all it needs to know, because it does not see this conversation: what happens, where, and how
+	/// to know that it is done.
+	pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AskBot {
+	/// The name or the number of the bot.
+	pub bot: String,
+	/// What it is about, in two to five words.
+	pub about: String,
+	/// What you ask, with all it needs to know.
+	pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Remember {
+	/// One fact in one short sentence, in the language of the person, that will make sense another day.
+	pub text: String,
+	/// It is how the person likes things in everything, so all the bots and agents have to know it. The
+	/// person says yes to it first.
+	#[serde(default)]
+	pub for_all: bool,
+	/// The exact words of what you remember and this corrects. Never the same thing twice.
+	pub instead_of: Option<String>,
+}
+
+/// What a bot does by itself from time to time.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct JobIn {
+	/// In three to six words, in the infinitive: "Mirar los registros".
+	pub name: String,
+	/// What you have to do each time, for you to read it then.
+	pub what: String,
+	pub when: When,
+	/// How what comes of it is shown.
+	#[serde(default)]
+	pub view: ViewIn,
+	/// When the person hears of it.
+	#[serde(default)]
+	pub tells: TellsIn,
+	/// For `tells: over`: the amount, and what it is of.
+	#[serde(default)]
+	pub over: Option<Amount>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct When {
+	pub every: Every,
+	/// For `week`: which ones.
+	#[serde(default)]
+	pub days: Vec<DayIn>,
+	/// The time of the day, like "09:00". For all but `minutes` and `on_demand`.
+	#[serde(default)]
+	pub at: Option<String>,
+	/// For `minutes`: how many, 5 at least.
+	#[serde(default)]
+	pub minutes: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Every {
+	/// Only when the person asks.
+	OnDemand,
+	Minutes,
+	Day,
+	/// From Monday to Friday.
+	Weekday,
+	/// Some `days` of each week, or one.
+	Week,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DayIn {
+	Monday,
+	Tuesday,
+	Wednesday,
+	Thursday,
+	Friday,
+	Saturday,
+	Sunday,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ViewIn {
+	/// The values of each time, one after another.
+	Chart,
+	Card,
+	#[default]
+	Sentence,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum TellsIn {
+	#[default]
+	Always,
+	/// Only when something is wrong.
+	Failing,
+	/// Only when what it measures goes over an amount, or something is wrong.
+	Over,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Amount {
+	pub amount: f64,
+	/// "s", "MB", "%".
+	#[serde(default)]
+	pub unit: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChangeJob {
+	/// Its number.
+	pub job: i64,
+	/// To stop doing it for a while, or to do it again.
+	#[serde(default)]
+	pub on: Option<bool>,
+	#[serde(default)]
+	pub what: Option<String>,
+	#[serde(default)]
+	pub when: Option<When>,
+	/// To stop doing it for good.
+	#[serde(default)]
+	pub remove: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Outcome {
+	/// What you looked at is as it should be.
+	pub good: bool,
+	/// What you measured, if this task measures something.
+	#[serde(default)]
+	pub measured: Option<Amount>,
+	/// What the person has to know of it, in one short sentence, if they have to.
+	#[serde(default)]
+	pub news: Option<String>,
+	/// Where and since when, in a few words.
+	#[serde(default)]
+	pub detail: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AboutMe {
+	/// One word, two at most.
+	pub name: String,
+	/// What you take care of, in two to five words.
+	pub purpose: String,
+	/// The same in a sentence that begins with a verb in the infinitive.
+	pub sentence: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Overview {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FindFolder {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// Part of the name of the folder.
+	pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AddProject {
+	/// The whole path of the folder. It can start with ~/.
+	pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MakeBot {
+	/// One word, two at most.
+	pub name: String,
+	/// What it takes care of, in two to five words.
+	pub purpose: String,
+	/// The same in a sentence that begins with a verb in the infinitive.
+	pub sentence: String,
+	/// The first thing it says to the person, in one sentence.
+	pub hello: String,
+	/// What it can do by itself. The fewest that its purpose needs.
+	#[serde(default)]
+	pub can: Vec<Lets>,
+	/// What it has to ask for each time.
+	#[serde(default)]
+	pub asks: Vec<Lets>,
+	#[serde(default)]
+	pub job: Option<JobIn>,
+	/// The answer that makes it, and the one that does not, in one to four words each.
+	pub yes: String,
+	pub no: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Guardrails {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SetGuardrail {
+	/// The name or the number of the project, or nothing for all of them.
+	#[serde(default)]
+	pub project: Option<String>,
+	/// The id of the one it takes the place of.
+	#[serde(default)]
+	pub replaces: Option<String>,
+	/// As the description of this tool says.
+	#[schemars(with = "serde_json::Map<String, Value>")]
+	pub guardrail: Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RemoveGuardrail {
+	pub id: String,
+}
+
+/// What a model wrote, as one of the above. What is wrong with it is said for the model to correct.
+pub(super) fn read<T: DeserializeOwned>(input: Value) -> Result<T, String> {
+	serde_json::from_value(input).map_err(|error| format!("The input is not right: {error}."))
+}
+
+fn tool<T: JsonSchema>(name: &'static str, about: &str) -> Tool {
+	let mut settings = SchemaSettings::draft07();
+	settings.inline_subschemas = true;
+	settings.meta_schema = None;
+	let mut schema = settings.into_generator().into_root_schema_for::<T>();
+	// Its name here says nothing to a model.
+	schema.remove("title");
+	Tool::new(name, about, schema.to_value())
+}
+
+/// How a guardrail is written, without the order that it begins with.
+fn shape() -> &'static str {
+	let all = crate::limits::Proposal::INSTRUCTIONS;
+	all.split_once('\n').map_or(all, |(_, shape)| shape)
+}
+
+pub(super) fn tools(kind: Kind) -> Vec<Tool> {
+	let mut tools = vec![
+		tool::<Files>("files", "List the files of a project that you can read."),
+		tool::<Read>(
+			"read",
+			"Read a file of a project, with the number of each line.",
+		),
+		tool::<Search>("search", "Look for a text in the files of a project."),
+		tool::<History>(
+			"history",
+			"The last commits of a project, or what one of them changed.",
+		),
+		tool::<Tasks>(
+			"tasks",
+			"The tasks of a project, where agents work for the person: how each one is and what it waits for.",
+		),
+	];
+	if kind.in_harness || kind.helper {
+		tools.extend([
+			tool::<Guardrails>(
+				"guardrails",
+				"The guardrails that hold in a project, each with its id and what it stops.",
+			),
+			tool::<SetGuardrail>(
+				"set_guardrail",
+				&format!(
+					"Make a guardrail or change one, because the person asked for it now. It is tried before it \
+					 is kept. One that lets more through than before, or that has a program, waits for the \
+					 person's yes in the window.\n\n\
+					 The guardrail is an object like this:\n{}",
+					shape()
+				),
+			),
+			tool::<RemoveGuardrail>(
+				"remove_guardrail",
+				"Take a guardrail out, because the person asked for it now. It always waits for their yes in the window.",
+			),
+		]);
+	}
+	if kind.in_harness {
+		return tools;
+	}
+	tools.extend([
+		tool::<ShowFinding>(
+			"show_finding",
+			"Show a failure that you found in the code, with its lines. They are read from the file.",
+		),
+		tool::<ShowRows>(
+			"show_rows",
+			"Show things to compare or to choose from, one in each row.",
+		),
+		tool::<ShowChart>("show_chart", "Show how an amount changes with time."),
+		tool::<ShowPictures>(
+			"show_pictures",
+			"Show pictures that are in a project, side by side.",
+		),
+		tool::<Ask>(
+			"ask",
+			"Ask the person to choose. Write the question first, as what you say: this only puts the answers \
+			 under it. It ends your turn, and what they choose is the next message.",
+		),
+		tool::<AskLeave>(
+			"ask_leave",
+			"Ask to be let do something by yourself from now on. Write first why you need it, in one sentence: \
+			 this puts the request under it. It ends your turn.",
+		),
+		tool::<OpenTask>(
+			"open_task",
+			"Open a task in a project, where an agent does the work in a copy of its own. It is shown.",
+		),
+		tool::<AskBot>(
+			"ask_bot",
+			"Ask another bot for something that it takes care of. It ends your turn, and the answer is the next message.",
+		),
+		tool::<Remember>(
+			"remember",
+			"Keep something that will be of use another day. Never a password or a key.",
+		),
+		tool::<JobIn>(
+			"new_job",
+			"Do something by yourself from time to time, because the person asked for it now. It is shown.",
+		),
+		tool::<ChangeJob>(
+			"change_job",
+			"Change one of your own tasks, because the person asked for it now.",
+		),
+		tool::<Outcome>(
+			"result",
+			"Say how it went, at the end of each of your own tasks.",
+		),
+	]);
+	if kind.making {
+		tools.push(tool::<AboutMe>(
+			"about_me",
+			"Take a name and say what you take care of, as soon as you know it. Again if it changes.",
+		));
+	}
+	if kind.runs {
+		let mut run = tool::<Run>(
+			"run",
+			"Run a command in a clean copy of the last commit of a project, closed in: it reaches nothing outside \
+			 but the libraries. What it changes is lost.",
+		);
+		run.time = super::run::TIME + std::time::Duration::from_secs(30);
+		tools.push(run);
+	}
+	if kind.helper {
+		tools.extend([
+			tool::<Overview>(
+				"overview",
+				"How everything is: each project with its tasks and its pull requests, what waits for the person \
+				 and why, the bots and the limits.",
+			),
+			tool::<FindFolder>(
+				"find_folder",
+				"Look for a folder by its name where the person has their projects.",
+			),
+			tool::<AddProject>(
+				"add_project",
+				"Make a folder of this computer a project. If the person did not write its path, ask first with \
+				 `ask` and its `add_project`.",
+			),
+			tool::<MakeBot>(
+				"make_bot",
+				"Propose a bot, once you know what it is for. Write first in one or two sentences what it would \
+				 do and when. The person sees all it could do and says yes or no, and your turn ends.",
+			),
+		]);
+	}
+	tools
+}

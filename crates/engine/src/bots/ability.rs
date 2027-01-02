@@ -1,7 +1,7 @@
 //! What a bot may do. [`may`] is the only place where it is decided, and its answer is no unless
 //! the person said yes.
 
-use std::time::SystemTime;
+use std::{path::PathBuf, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,8 @@ pub enum Power {
 	Browse { host: String },
 	/// Use a tool of a server the person connected, by its name.
 	Tool { name: String },
+	/// Make a folder a project. Only the bot that comes with Astreo does it, and it always asks.
+	AddProject { path: PathBuf },
 }
 
 impl Power {
@@ -46,7 +48,7 @@ impl Power {
 			Self::Read { project } | Self::Run { project } | Self::OpenTasks { project } => {
 				Some(*project)
 			}
-			Self::Browse { .. } | Self::Tool { .. } => None,
+			Self::Browse { .. } | Self::Tool { .. } | Self::AddProject { .. } => None,
 		}
 	}
 }

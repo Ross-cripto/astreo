@@ -1,7 +1,7 @@
 //! Who a bot is: its name and face, what it can do, what it remembers and who it has talked with.
 
 use astreo_engine::{
-	BotId, LineId,
+	BotId, LineId, World,
 	bots::{Ability, BotCommand, Friend, Leave, Owner},
 };
 use astreo_ui::{
@@ -408,6 +408,7 @@ impl Profile {
 
 impl Render for Profile {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let world = self.state.read(cx).world.clone();
 		let theme = cx.theme();
 		let inside = self.state.read(cx).inside(self.bot);
 		let (never, can): (Vec<_>, Vec<_>) = inside
@@ -439,10 +440,12 @@ impl Render for Profile {
 			.overflow_y_scroll()
 			.children(self.head(cx))
 			.when(!can.is_empty(), |all| {
-				all.child(section(text::can(cx), since, cx).children(rows(&can, cx)))
+				all.child(section(text::can(cx), since, cx).children(rows(&can, &world, cx)))
 			})
 			.when(!never.is_empty(), |all| {
-				all.child(section(text::not_its_thing(cx), None, cx).children(rows(&never, cx)))
+				all.child(
+					section(text::not_its_thing(cx), None, cx).children(rows(&never, &world, cx)),
+				)
 			})
 			.child(self.remembers(cx))
 			.when(!friends.is_empty(), |all| {
@@ -469,15 +472,19 @@ fn section(name: &'static str, tool: Option<AnyElement>, cx: &App) -> Div {
 		)
 }
 
-fn rows(abilities: &[&Ability], cx: &App) -> Vec<Stateful<Div>> {
+fn rows(abilities: &[&Ability], world: &World, cx: &App) -> Vec<Stateful<Div>> {
 	let rows = abilities.iter().enumerate();
-	rows.map(|(index, ability)| self::ability(index, ability, cx))
+	rows.map(|(index, ability)| self::ability(index, ability, world, cx))
 		.collect()
 }
 
 /// What it can or can't do. It changes only by talking with the bot, so nothing here is a button.
-fn ability(index: usize, ability: &Ability, cx: &App) -> Stateful<Div> {
+fn ability(index: usize, ability: &Ability, world: &World, cx: &App) -> Stateful<Div> {
 	let theme = cx.theme();
+	let lets = ability
+		.power
+		.as_ref()
+		.map(|power| text::power(power, world, cx));
 	let (glyph, size, color) = match ability.leave {
 		Leave::Given { .. } => (IconName::Check, 13., theme.ok),
 		Leave::Ask => (IconName::Question, 15., theme.text_2),
@@ -508,6 +515,16 @@ fn ability(index: usize, ability: &Ability, cx: &App) -> Stateful<Div> {
 		}
 		_ => None,
 	};
+	// The words of a bot can say less than what it is let to do, so ours are always at hand.
+	let words = match lets {
+		Some(lets) if ability.text.is_empty() => div().child(lets).into_any_element(),
+		Some(lets) => hint(("lets", index), lets)
+			.side(HintSide::Above)
+			.align(HintAlign::Left)
+			.child(div().child(ability.text.clone()))
+			.into_any_element(),
+		None => div().child(ability.text.clone()).into_any_element(),
+	};
 	div()
 		.id(("ability", index))
 		.flex()
@@ -519,13 +536,7 @@ fn ability(index: usize, ability: &Ability, cx: &App) -> Stateful<Div> {
 			row.text_color(theme.text_2)
 		})
 		.child(sign)
-		.child(
-			div()
-				.flex_1()
-				.min_w_0()
-				.type_size(13., 18.)
-				.child(ability.text.clone()),
-		)
+		.child(div().flex_1().min_w_0().type_size(13., 18.).child(words))
 		.children(note.map(|note| {
 			div()
 				.flex_none()
