@@ -91,7 +91,7 @@ pub use reach::{Brought, Part, Reach, Reached, Written};
 pub use review::{
 	Columns, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };
-pub use roles::{Effort, Role, Roles};
+pub use roles::{Duty, Effort, Role, Roles};
 pub use start::{Available, Bases};
 pub use store::{
 	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,

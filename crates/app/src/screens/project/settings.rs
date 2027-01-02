@@ -12,6 +12,7 @@ use gpui::{
 
 use crate::{
 	AppState,
+	backgrounds::walk,
 	text::{project as text, settings as words},
 };
 
@@ -278,6 +279,9 @@ fn over(asking: &Entity<Asking>, question: AnyElement, cx: &App) -> impl IntoEle
 			if event.keystroke.key == "escape" {
 				cx.stop_propagation();
 				keys.update(cx, |asking, cx| asking.close(window, cx));
+			} else if event.keystroke.key == "tab" {
+				let focus = keys.read(cx).focus.clone();
+				walk(&focus, event, window, cx);
 			}
 		});
 	div()

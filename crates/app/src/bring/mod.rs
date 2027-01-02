@@ -2,7 +2,7 @@
 //! or dropped.
 //!
 //! Any composer can have one: it makes a [`Bring`] for its field, draws it over the composer, puts
-//! [`button`] with its actions and sends [`Bring::written`].
+//! [`actions`] before its own and sends [`Bring::written`].
 
 mod item;
 mod lines;
@@ -21,8 +21,8 @@ use astreo_engine::{
 	reach::{Beside, Dropped, Who, is_address},
 };
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, MenuKey, TextExt, float,
-	icon_button,
+	ActiveTheme, Composer, Field, FieldEvent, HintAlign, HintSide, IconName, MenuKey, TextExt,
+	can_dictate, float, icon_button,
 };
 use gpui::{
 	AnyElement, App, BoxShadow, ClipboardEntry, Context, Div, Entity, ExternalPaths, Focusable,
@@ -153,6 +153,16 @@ impl Bring {
 		!self.waiting.is_empty()
 	}
 
+	/// The project a task would start in is another.
+	pub fn set_beside(&mut self, beside: Beside, cx: &mut Context<Self>) {
+		if self.beside != beside {
+			self.beside = beside;
+			self.places = None;
+			self.has_asked_for_all = false;
+			cx.notify();
+		}
+	}
+
 	/// What the field says, with what was brought as what it is.
 	pub fn written(&self, cx: &App) -> Written {
 		mention::written(self.field.read(cx).pieces()).trimmed()
@@ -201,10 +211,33 @@ impl Bring {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) {
-		for path in paths.paths() {
-			self.keep(Dropped::File(path.clone()), cx);
-		}
 		self.field.focus_handle(cx).focus(window, cx);
+		let paths = paths.paths().to_vec();
+		if self.task().is_some() {
+			for path in paths {
+				self.keep(Dropped::File(path), cx);
+			}
+			return;
+		}
+		// Where a task starts, a folder is one more project, as in the rest of the window.
+		let sorted = cx.background_spawn(async move {
+			let (folders, files): (Vec<_>, Vec<_>) =
+				paths.into_iter().partition(|path| path.is_dir());
+			(folders, files)
+		});
+		cx.spawn(async move |this, cx| {
+			let (folders, files) = sorted.await;
+			this.update(cx, |this, cx| {
+				if !folders.is_empty() {
+					this.state.read(cx).send(Command::AddProjects(folders));
+				}
+				for path in files {
+					this.keep(Dropped::File(path), cx);
+				}
+			})
+			.ok();
+		})
+		.detach();
 	}
 
 	fn keep(&mut self, what: Dropped, cx: &mut Context<Self>) {
@@ -817,8 +850,25 @@ impl Bring {
 	}
 }
 
-/// What opens the menu with the mouse, for the actions of the composer.
-pub fn button(bring: &Entity<Bring>, cx: &App) -> impl IntoElement + use<> {
+/// What brings things to the message, for the composer of a [`Bring`]: its menu and the voice.
+pub fn actions(composer: Composer, bring: &Entity<Bring>, cx: &App) -> Composer {
+	let field = bring.read(cx).field.clone();
+	composer
+		.action(button(bring, cx))
+		.when(can_dictate(), |composer| {
+			composer.action(
+				icon_button("dictate", IconName::Microphone, task_text::dictate(cx))
+					.size(30., 14.)
+					.hint(HintSide::Above, HintAlign::Right)
+					.on_click(move |_, window, cx| {
+						field.update(cx, |field, cx| field.dictate(window, cx));
+					}),
+			)
+		})
+}
+
+/// What opens the menu with the mouse.
+fn button(bring: &Entity<Bring>, cx: &App) -> impl IntoElement + use<> {
 	let (is_open, field) = (bring.read(cx).is_open(), bring.read(cx).field.clone());
 	let button = icon_button("bring", IconName::Mention, task_text::bring(cx))
 		.size(30., 14.)

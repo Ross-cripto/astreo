@@ -97,6 +97,7 @@ impl Project {
 	}
 }
 
+mod begin;
 mod changes;
 mod copies;
 mod hostile;

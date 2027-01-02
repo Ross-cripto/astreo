@@ -4,6 +4,7 @@
 //! asked to the `git` program (`run.rs`); the lines are compared here, because both texts are needed
 //! whole for their colours.
 
+mod begin;
 mod commit;
 pub(crate) mod compare;
 mod copies;
@@ -19,6 +20,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use begin::begin;
 pub use commit::BranchState;
 pub use copies::{Repository, Start, WorkCopy};
 pub use live::Watching;

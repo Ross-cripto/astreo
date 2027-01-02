@@ -440,6 +440,7 @@ fn road(command: &Command) -> Road {
 		| Command::RenameProject { .. }
 		| Command::MoveProject { .. }
 		| Command::NewTask { .. }
+		| Command::BeginGit(_)
 		| Command::SetDraft { .. }
 		| Command::Review(..)
 		| Command::SetSettings(_)

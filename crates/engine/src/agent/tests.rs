@@ -11,7 +11,7 @@ use std::{
 		mpsc::{Receiver, channel},
 	},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ use tempfile::TempDir;
 
 use super::{session::Limits, *};
 use crate::{
-	Agent, Context, Conversation, Entry, Outcome, PlanStep, Question, QuestionId, Step, Work,
+	Agent, Context, Conversation, Duty, Entry, Outcome, PlanStep, Question, QuestionId, Step, Work,
 	limits::Attempt,
 };
 
@@ -598,6 +598,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		mode: Mode::Free,
 		instructions: Some("Be kind".into()),
 		judge: None,
+		duty: Duty::Writes,
 		model: None,
 		effort: None,
 		session: session.map(Arc::from),
@@ -721,6 +722,7 @@ const WELL: Now = Now::Idle { trouble: None };
 fn what_it_does_becomes_the_conversation() {
 	let trial = open("work");
 	let folder = trial.folder.path().to_str().unwrap().to_owned();
+	let began = Instant::now();
 	trial.say(&folder);
 	trial.until(|live| {
 		live.now
@@ -736,8 +738,11 @@ fn what_it_does_becomes_the_conversation() {
 		matches!(&live.now, Now::Working { doing: Doing::Running { line }, .. } if line == "cargo test")
 	});
 	assert!(matches!(&running.now, Now::Working { step: Some(step), .. } if step == "Change it"));
+	let worked = SystemTime::now();
 
 	let live = trial.until(|live| live.now == WELL && live.conversation.entries.len() > 2);
+	assert!(live.rested.is_some_and(|rested| rested > worked));
+	let took = began.elapsed().as_secs_f32();
 	let said = entries(&live);
 	assert_eq!(said[0], person(&folder));
 	assert_eq!(said[1], agent("I will change it."));
@@ -745,7 +750,8 @@ fn what_it_does_becomes_the_conversation() {
 	let Entry::Work(work) = &said[2] else {
 		panic!("{said:?}")
 	};
-	assert_eq!((work.files, work.seconds), (1, 2));
+	assert_eq!(work.files, 1);
+	assert!((2..=took.round() as u64).contains(&work.seconds));
 	let done = |text: &str| PlanStep {
 		text: text.into(),
 		done: true,
@@ -767,7 +773,7 @@ fn what_it_does_becomes_the_conversation() {
 	});
 	assert!(
 		matches!(&work.steps[3], Step::Command { line, outcome, seconds }
-		if line == "cargo test" && *outcome == passed && (1.5..2.5).contains(seconds))
+		if line == "cargo test" && *outcome == passed && (1.5..took).contains(seconds))
 	);
 	assert_eq!(work.steps.len(), 4);
 	assert_eq!(

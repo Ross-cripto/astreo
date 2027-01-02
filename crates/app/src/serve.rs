@@ -5,7 +5,7 @@ use std::{fs, io::ErrorKind, net::IpAddr, path::Path, process, sync::Arc, thread
 
 use astreo_engine::{
 	Command, Computer, Engine, StoreError, Update, WITHOUT_WINDOW, default_database,
-	link::{LinkCommand, Linking, Listen, Waiting, wait_to_be_stopped},
+	link::{Connection, LinkCommand, Linking, Listen, Waiting, wait_to_be_stopped},
 	sandbox::{Enclosure, Wall, WallError},
 };
 use async_channel::Receiver;
@@ -134,7 +134,16 @@ fn add_with(
 ) -> Result<(), String> {
 	add(engine);
 	let mut computer = Arc::default();
+	let mut is_there = false;
 	while let Ok(update) = updates.recv_blocking() {
+		if let Update::There(there) = &update {
+			let was_there = is_there;
+			is_there = there.connection == Connection::On;
+			// It was closed, and its code with it.
+			if was_there && !is_there {
+				break;
+			}
+		}
 		if tell(update, &mut computer, said) {
 			return Ok(());
 		}

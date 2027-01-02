@@ -3,6 +3,8 @@
 //! Nothing has to ask for its work to be saved: after each message the engine's thread handles,
 //! what is no longer the same `Arc` as the last time is written again.
 
+mod held;
+mod models;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(not(target_os = "macos"), path = "linux.rs")]
 mod place;

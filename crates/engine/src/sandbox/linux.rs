@@ -601,6 +601,14 @@ impl System {
 		Ok(address)
 	}
 
+	/// A door stays open with nobody behind it, and nobody else could use its port.
+	pub(super) fn close_unused(&self) {
+		let tables = ["tcp", "tcp6"].map(|name| self._holder.sockets(name));
+		let ports: BTreeSet<u16> = tables.iter().flat_map(|table| listening(table)).collect();
+		let mut doors = self.doors.lock().unwrap_or_else(PoisonError::into_inner);
+		doors.retain(|port, _| ports.contains(port));
+	}
+
 	pub(super) fn can_commit(&self, repository: &Repository) -> bool {
 		matches!(repository, Repository::Whole)
 	}

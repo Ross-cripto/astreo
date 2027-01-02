@@ -163,6 +163,30 @@ fn the_night_is_told_once_and_together() {
 }
 
 #[test]
+fn what_the_night_held_back_is_told_when_astreo_was_closed_in_between() {
+	let folder = crate::project::testing::Folder::new();
+	let path = folder.path().join("astreo.db");
+	let about = |id| About::Task(TaskId(id));
+	let mut bell = Bell::open(3, &[3]);
+	bell.hear(NIGHT, &[(1, QUESTION), (2, READY), (3, PLAN)]);
+	{
+		let (store, ..) = crate::store::Store::open(&path).unwrap();
+		store.keep_held(bell.ringer.to_keep().unwrap()).unwrap();
+		assert_eq!(bell.ringer.to_keep(), None);
+	}
+	let held = crate::store::Store::open(&path).unwrap().0.held().unwrap();
+	assert_eq!(held, [about(1), about(2)]);
+	bell.ringer = Ringer::holding(held);
+	// What it waits for is known only once its conversation has been read.
+	bell.hear(NIGHT, &[(1, READY), (2, READY), (3, PLAN)]);
+	assert_eq!(bell.ringer.to_keep(), None);
+	bell.hear(NIGHT, &[(1, QUESTION), (2, READY), (3, PLAN)]);
+	bell.hear("8:00", &[(1, QUESTION), (2, READY), (3, PLAN)]);
+	assert_eq!((bell.told(), bell.missed()), (vec![], vec![1, 2]));
+	assert_eq!(bell.ringer.to_keep(), Some(&[][..]));
+}
+
+#[test]
 fn one_thing_of_the_night_is_told_as_itself() {
 	let mut bell = Bell::open(1, &[]);
 	bell.hear(NIGHT, &[(1, PLAN)]);

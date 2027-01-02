@@ -5,6 +5,7 @@ use astreo_engine::{
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
+use crate::screens::home::starter::Starter;
 
 const THIS: TaskId = TaskId(1);
 
@@ -127,6 +128,47 @@ fn text(text: &str) -> Part {
 
 fn file(path: &str) -> Part {
 	Part::Brought(Brought::File { path: path.into() })
+}
+
+#[gpui::test]
+fn what_is_brought_before_a_task_starts_waits_with_its_draft(cx: &mut TestAppContext) {
+	cx.update(crate::prepare);
+	let mut world = world();
+	let mut shop = (*world.projects[0]).clone();
+	(shop.id, shop.name, shop.tasks) = (ProjectId(2), "shop".into(), Vec::new());
+	world.projects.push(shop.into());
+	let data = Data {
+		world: world.clone(),
+		..Data::default()
+	};
+	let (engine, _) = Engine::start(data);
+	let state = cx.new(|cx| AppState::new(engine, cx));
+	let here = Beside::Project(ProjectId(1));
+	state.update(cx, |state, cx| {
+		state.apply(Update::World(world.into()), cx);
+		let files = files(&["src/Photo.tsx"]);
+		state.apply(Update::Reached(Reached::Files(here, files)), cx);
+		state.start_in(ProjectId(1), cx);
+	});
+	let (starter, cx) = {
+		let state = state.clone();
+		cx.add_window_view(|window, cx| Starter::new(None, state, window, cx))
+	};
+	cx.update(|window, cx| {
+		window.activate_window();
+		window.focus(&starter.focus_handle(cx), cx);
+	});
+	cx.simulate_input("look at @phot");
+	cx.simulate_keystrokes("enter");
+	let draft = |cx: &mut VisualTestContext, project| {
+		state.read_with(cx, |state, _| state.draft(ProjectId(project)).trimmed())
+	};
+	let brought = Written::new([text("look at "), file("src/Photo.tsx")]);
+	assert_eq!(draft(cx, 1), brought);
+	// In another project that file is not there: it stays as what it says.
+	starter.update(cx, |starter, cx| starter.choose_project(ProjectId(2), cx));
+	assert_eq!(draft(cx, 2), "look at src/Photo.tsx".into());
+	assert!(draft(cx, 1).is_empty());
 }
 
 #[gpui::test]

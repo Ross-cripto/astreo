@@ -1,11 +1,12 @@
 //! What to say when something did not work, and what the person can do about it.
 
 use astreo_engine::{
-	ComputerFailure, Failure, PhotoFailure, ProjectFailure, StoreError, reach::CopyFailure,
+	ComputerFailure, Failure, GitError, PhotoFailure, ProjectFailure, StoreError,
+	reach::CopyFailure,
 };
 use gpui::{App, SharedString};
 
-use super::{harness, secrets, texts};
+use super::{halt, harness, secrets, texts};
 
 texts! {
 	only_there = "That is done on the computer that has the projects" / "Eso se hace en el ordenador que tiene los proyectos";
@@ -83,6 +84,17 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 		},
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
 		Failure::Key(failure) => secrets::failure(failure, cx),
+		Failure::Git(error) => {
+			let detail = match error {
+				GitError::Failed(detail) => detail.clone(),
+				GitError::NoGit => halt::no_git(cx).into(),
+				GitError::NotOwned => halt::not_owned(cx).into(),
+				GitError::Gone => halt::no_folder(cx).into(),
+				GitError::Busy => halt::git_busy(cx).into(),
+				_ => return (halt::not_begun(cx).into(), None),
+			};
+			(halt::not_begun(cx).into(), Some(detail))
+		}
 		Failure::OnlyThere => (only_there(cx).into(), None),
 		Failure::Photo(failure) => {
 			let (what, path) = match failure {

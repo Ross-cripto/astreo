@@ -3,7 +3,7 @@
 use astreo_engine::{Appearance, Motion, Settings};
 use astreo_ui::{
 	ActiveTheme, IconName, LineChange, TextExt, Theme, Token, code_line, edge, form_box, form_row,
-	hint, icon, menu_item, ring, section, select, stepper,
+	hint, icon, menu_item, ring, section, select, spot, stepper,
 };
 use gpui::{
 	App, BoxShadow, Context, Div, Entity, FocusHandle, Hsla, Render, Role, SharedString,
@@ -132,6 +132,8 @@ impl LookPage {
 			.id("theme")
 			.role(Role::RadioGroup)
 			.aria_label(words::theme(cx))
+			.relative()
+			.child(spot(words::theme(cx)).inset(0.))
 			.flex()
 			.gap(px(20.))
 			.p(px(4.))
@@ -187,6 +189,8 @@ impl LookPage {
 			.group("theme")
 			.flex_1()
 			.min_w_0()
+			.relative()
+			.child(spot(name).inset(-4.))
 			.rounded(px(10.))
 			.text_center()
 			.map(|button| {
@@ -268,6 +272,8 @@ impl LookPage {
 					.h(px(24.))
 					.mb(px(7.))
 					.ml(px(4.))
+					.relative()
+					.child(spot(words::background(cx)).inset(-4.))
 					.child(div().weight(600.).child(words::background(cx)))
 					.child(all),
 			)
@@ -350,16 +356,23 @@ impl LookPage {
 		let font = select("code-font", words::code_font(cx), label, cx).items(fonts);
 		section(words::letters(cx)).child(
 			form_box()
-				.row(form_row(words::text(cx)).child(text_size))
 				.row(
-					form_row(words::code(cx)).child(
-						div()
-							.flex_none()
-							.flex()
-							.gap(px(8.))
-							.child(font)
-							.child(code_size),
-					),
+					form_row(words::text(cx))
+						.child(text_size)
+						.child(spot(words::text_size(cx))),
+				)
+				.row(
+					form_row(words::code(cx))
+						.child(
+							div()
+								.flex_none()
+								.flex()
+								.gap(px(8.))
+								.child(font)
+								.child(code_size),
+						)
+						.child(spot(words::code_font(cx)))
+						.child(spot(words::code_size(cx))),
 				)
 				.row(
 					div().px(px(1.)).pb(px(1.)).child(

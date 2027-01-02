@@ -188,6 +188,15 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
 		content TEXT NOT NULL
 	);",
+	// What was brought into a draft, in the place where it is. Without anything brought, it has none.
+	"ALTER TABLE drafts ADD COLUMN parts TEXT;",
+	// What the quiet hours hold back, in the order it came.
+	"CREATE TABLE held (
+		position INTEGER PRIMARY KEY,
+		about TEXT NOT NULL
+	);",
+	// The models each agent had the last time it worked.
+	"CREATE TABLE agent_models (agent TEXT PRIMARY KEY, models TEXT NOT NULL);",
 	// The devices that can come in, by their key. What each proves to have before it is answered is a
 	// secret of it and of this computer.
 	"CREATE TABLE devices (

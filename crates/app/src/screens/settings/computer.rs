@@ -8,7 +8,7 @@ use astreo_engine::{
 use astreo_ui::{
 	ActiveTheme, BotColor, BotShape, ButtonKind, HintAlign, HintSide, IconName, TextExt,
 	agent_mark, bot, button, dot, form_box, form_row, icon_button, menu, menu_item, meter, section,
-	switch,
+	spot, switch,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, Render, Role, SharedString, Subscription, Task, Window,
@@ -288,7 +288,13 @@ impl Render for ComputerPage {
 		let (computer, settings) = (state.computer.clone(), state.settings.clone());
 		page(name(state, cx))
 			.mark(dot(theme.ok, 8.))
-			.action(div().mr(px(2.)).child(self.restart(cx)))
+			.action(
+				div()
+					.relative()
+					.mr(px(2.))
+					.child(spot(words::restart(cx)).inset(-4.))
+					.child(self.restart(cx)),
+			)
 			.children(
 				computer
 					.load

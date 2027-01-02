@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	ComputerFailure, HarnessFailure, KeyFailure, PhotoFailure, ProjectFailure, StoreError,
-	reach::CopyFailure,
+	ComputerFailure, GitError, HarnessFailure, KeyFailure, PhotoFailure, ProjectFailure,
+	StoreError, reach::CopyFailure,
 };
 
 /// Something that was asked for, or that the engine does by itself, did not work. The window says
@@ -16,6 +16,7 @@ pub enum Failure {
 	Harness(HarnessFailure),
 	Photo(PhotoFailure),
 	Key(KeyFailure),
+	Git(GitError),
 	/// It is done in the computer that has the projects, and not from a device.
 	OnlyThere,
 }

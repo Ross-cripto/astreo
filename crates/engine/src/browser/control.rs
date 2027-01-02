@@ -5,7 +5,13 @@
 //! always the person's: the page is asked what each part is right before it is touched, and a form
 //! that the page tries to send on its own doesn't leave.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+	sync::{
+		Arc,
+		mpsc::{self, Receiver},
+	},
+	time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -112,13 +118,15 @@ impl Reins {
 	/// Presses what had that number in the last look.
 	pub fn press(&self, part: usize) -> Result<(), Refusal> {
 		let turn = self.turn()?;
-		self.press_at(turn, part, false)
+		self.press_at(turn, part, false).map(drop)
 	}
 
 	/// Writes in a field, instead of what it had. With `enter`, it ends with that key.
 	pub fn write(&self, part: usize, text: &str, enter: bool) -> Result<(), Refusal> {
 		let turn = self.turn()?;
-		self.press_at(turn, part, enter)?;
+		let heard = self.press_at(turn, part, enter)?;
+		// What is asked of the page can get to it before what was pressed.
+		heard.recv_timeout(WAIT).map_err(|_| Refusal::Broken)?;
 		if self.ask(turn, &format!("astreoBot.clear({part})"))? != true {
 			return Err(Refusal::Gone);
 		}
@@ -164,10 +172,12 @@ impl Reins {
 		Ok(turn)
 	}
 
-	fn press_at(&self, turn: u64, part: usize, sending: bool) -> Result<(), Refusal> {
+	/// It gives what tells that the page has heard it.
+	fn press_at(&self, turn: u64, part: usize, sending: bool) -> Result<Receiver<()>, Refusal> {
 		let touch = self.reach(turn, part, sending)?;
 		self.page.touched_by_bot(turn, Some(touch))?;
 		let (at, button, modifiers) = (touch.at, MouseButton::Left, Modifiers::default());
+		let (tell, heard) = mpsc::sync_channel(1);
 		// All at once, for the person never to find a button held.
 		self.page.as_bot(turn, |page| {
 			page.act(Input::Move {
@@ -181,13 +191,11 @@ impl Reins {
 				clicks: 1,
 				modifiers,
 			});
-			page.act(Input::Release {
-				at,
-				button,
-				clicks: 1,
-				modifiers,
+			page.release(at, button, 1, modifiers, move |_| {
+				let _ = tell.send(());
 			});
-		})
+		})?;
+		Ok(heard)
 	}
 
 	fn reach(&self, turn: u64, part: usize, sending: bool) -> Result<Touch, Refusal> {
@@ -210,7 +218,7 @@ impl Reins {
 	}
 
 	fn ask(&self, turn: u64, script: &str) -> Result<Value, Refusal> {
-		let (tell, told) = std::sync::mpsc::sync_channel(1);
+		let (tell, told) = mpsc::sync_channel(1);
 		let script = format!("globalThis.astreoBot || {SCRIPT}\n;{script}");
 		self.page.as_bot(turn, |page| {
 			page.in_page(script, move |found| {

@@ -5,7 +5,7 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, IconName, TextExt, agent_mark, chart_step, dashes, edge, focus, form_box,
-	form_row, hint, icon, switch, tile,
+	form_row, hint, icon, spot, switch, tile,
 };
 use gpui::{
 	AnyElement, App, BoxShadow, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, Entity,
@@ -666,6 +666,8 @@ impl LimitsPage {
 			.h(px(47.))
 			.pl(px(14.))
 			.pr(px(10.))
+			.relative()
+			.child(spot(text::same_failure(cx)))
 			.child(
 				div()
 					.flex_1()
@@ -730,11 +732,13 @@ fn group(name: &'static str, note: Option<String>, body: impl IntoElement, cx: &
 		.flex_none()
 		.child(
 			div()
+				.relative()
 				.flex()
 				.items_center()
 				.min_h(px(18.))
 				.mx(px(2.))
 				.mb(px(7.))
+				.child(spot(name).inset(-4.))
 				.child(div().type_size(13., 16.).weight(600.).child(name))
 				.children(note.map(|note| {
 					div()

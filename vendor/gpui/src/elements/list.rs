@@ -61,6 +61,7 @@ impl std::fmt::Debug for ListState {
 struct StateInner {
     last_layout_bounds: Option<Bounds<Pixels>>,
     last_padding: Option<Edges<Pixels>>,
+    last_rem_size: Option<Pixels>,
     items: SumTree<ListItem>,
     scroll_anchor: Option<ScrollAnchor>,
     alignment: ListAlignment,
@@ -311,6 +312,7 @@ impl ListState {
         Self(Rc::new(RefCell::new(StateInner {
             last_layout_bounds: None,
             last_padding: None,
+            last_rem_size: None,
             items: Self::unmeasured_items(item_count, None),
             scroll_anchor: None,
             alignment,
@@ -1553,8 +1555,9 @@ impl Element for List {
 
         let padding = content_insets(&style, bounds.size, window.rem_size());
 
-        // If the width of the list or the list content insets have changed,
-        // invalidate all cached item heights
+        // If the width of the list, the list content insets or the size of the text
+        // have changed, invalidate all cached item heights
+        let rem_size = Some(window.rem_size());
         let last_item_width =
             state
                 .last_layout_bounds
@@ -1564,6 +1567,7 @@ impl Element for List {
                 });
         if last_item_width
             .is_none_or(|width| width != bounds.size.width - padding.along(Axis::Horizontal))
+            || state.last_rem_size != rem_size
         {
             let new_items = SumTree::from_iter(
                 state.items.iter().map(|item| ListItem::Unmeasured {
@@ -1597,6 +1601,7 @@ impl Element for List {
 
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
+        state.last_rem_size = rem_size;
         ListPrepaintState { hitbox, layout }
     }
 

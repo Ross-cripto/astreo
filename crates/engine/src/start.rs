@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
 	Agent, Entry, Failure, GitError, ProjectId, Repository, Start, Task, TaskId, TaskState, Update,
-	engine::State,
+	Written, agent::Model, engine::State, git,
 };
 
 /// The branches a task of a project can start from.
@@ -19,6 +19,8 @@ pub struct Bases {
 	pub default: Option<String>,
 	/// The one of [`Start::CheckedOut`], when it is not the same.
 	pub checked_out: Option<String>,
+	/// The rest, for [`Start::Branch`], the newest first.
+	pub others: Vec<String>,
 }
 
 impl State {
@@ -26,13 +28,13 @@ impl State {
 	pub(crate) fn new_task(
 		&mut self,
 		project: ProjectId,
-		text: &str,
+		text: Written,
 		agent: Agent,
 		model: Option<Arc<str>>,
 		base: Start,
 	) {
 		if let Some(id) = self.add_task(project, text, agent) {
-			self.set_draft(project, "");
+			self.set_draft(project, &Written::default());
 			self.tell(Update::Started(id));
 			self.start_agent_from(id, base, model);
 		}
@@ -42,10 +44,10 @@ impl State {
 	pub(crate) fn add_task(
 		&mut self,
 		project: ProjectId,
-		text: &str,
+		text: impl Into<Written>,
 		agent: Agent,
 	) -> Option<TaskId> {
-		let text = text.trim();
+		let text = text.into().trimmed();
 		if text.is_empty() {
 			return None;
 		}
@@ -54,7 +56,7 @@ impl State {
 		let task = Task {
 			id,
 			project,
-			title: title(text),
+			title: title(&text.plain()),
 			agent,
 			state: TaskState::Paused,
 			changed_at: SystemTime::now(),
@@ -62,9 +64,7 @@ impl State {
 		};
 		Arc::make_mut(known).tasks.insert(0, Arc::new(task));
 		let conversation = Arc::make_mut(self.data.conversations.entry(id).or_default());
-		conversation
-			.entries
-			.push(Arc::new(Entry::Person { text: text.into() }));
+		conversation.entries.push(Arc::new(Entry::Person { text }));
 		self.tell_world();
 		self.tell_conversation(id);
 		Some(id)
@@ -101,21 +101,53 @@ impl State {
 		);
 	}
 
+	pub(crate) fn begin_git(&self, id: ProjectId) {
+		let Some(project) = self.data.world.project(id) else {
+			return;
+		};
+		let path = project.path.clone();
+		self.work(
+			"begin with git",
+			move || git::begin(&path),
+			move |state, done| match done {
+				Ok(()) => {
+					state.look_at_bases(id);
+					state.start_without_git(id);
+				}
+				Err(error) => state.tell(Update::Failed(Failure::Git(error))),
+			},
+		);
+	}
+
+	/// Only an agent at work says which models it has, and a task of another day can choose one.
+	pub(crate) fn keep_models(&self, agent: Agent, models: &[Model]) {
+		let kept = (self.store.as_ref()).map(|store| store.keep_agent_models(agent, models));
+		if let Some(Err(error)) = kept {
+			self.tell(Update::Failed(error.into()));
+		}
+	}
+
 	/// Looks for the agents of this computer that Astreo can work with.
 	pub(crate) fn find_agents(&self) {
 		if self.store.is_none() {
 			self.tell(Update::Available(self.data.available.clone()));
 			return;
 		}
+		let known = (self.store.as_ref())
+			.and_then(|store| store.agent_models().ok())
+			.unwrap_or_default();
 		self.work(
 			"find agents",
-			|| {
+			move || {
 				[Agent::Claude, Agent::Codex]
 					.into_iter()
 					.filter_map(|agent| crate::agent::find(agent).ok())
 					.map(|found| Available {
 						agent: found.agent,
-						models: Arc::default(),
+						models: (known.iter())
+							.find(|(agent, _)| *agent == found.agent)
+							.map(|(_, models)| models.clone())
+							.unwrap_or_default(),
 					})
 					.collect::<Vec<_>>()
 			},
@@ -124,16 +156,19 @@ impl State {
 	}
 
 	/// Keeps what the person is writing for a project and has not sent.
-	pub(crate) fn set_draft(&mut self, project: ProjectId, text: &str) {
+	pub(crate) fn set_draft(&mut self, project: ProjectId, text: &Written) {
+		let parts = (text.has_brought())
+			.then(|| serde_json::to_string(text).ok())
+			.flatten();
 		self.keep(|db| {
 			if text.is_empty() {
 				db.execute("DELETE FROM drafts WHERE project = ?1", [project.0])
 			} else {
 				db.prepare_cached(
-					"INSERT OR REPLACE INTO drafts (project, text)
-					SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
+					"INSERT OR REPLACE INTO drafts (project, text, parts)
+					SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
 				)?
-				.execute(params![project.0, text])
+				.execute(params![project.0, text.plain(), parts])
 			}
 		});
 	}
@@ -142,11 +177,15 @@ impl State {
 		let Some(store) = &self.store else {
 			return;
 		};
-		let drafts = (|| -> rusqlite::Result<Vec<(ProjectId, String)>> {
+		let drafts = (|| -> rusqlite::Result<Vec<(ProjectId, Written)>> {
 			store
 				.db()
-				.prepare("SELECT project, text FROM drafts")?
-				.query_map([], |row| Ok((ProjectId(row.get(0)?), row.get(1)?)))?
+				.prepare("SELECT project, text, parts FROM drafts")?
+				.query_map([], |row| {
+					let (text, parts): (String, Option<String>) = (row.get(1)?, row.get(2)?);
+					let parts = parts.and_then(|parts| serde_json::from_str(&parts).ok());
+					Ok((ProjectId(row.get(0)?), parts.unwrap_or_else(|| text.into())))
+				})?
 				.collect()
 		})();
 		match drafts {
@@ -168,9 +207,12 @@ impl State {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Available {
 	pub agent: Agent,
-	/// The best one first. Empty while nobody has asked the agent for them.
-	pub models: Arc<[crate::agent::Model]>,
+	/// The best one first, as it was the last time it worked. Empty until then.
+	pub models: Arc<[Model]>,
 }
+
+/// Nobody looks for an older one in a menu.
+const MOST_BRANCHES: usize = 50;
 
 fn bases(project: &Path, copies: &Path) -> Result<Bases, GitError> {
 	let repository = Repository::open(project, copies)?;
@@ -178,9 +220,13 @@ fn bases(project: &Path, copies: &Path) -> Result<Bases, GitError> {
 	let checked_out = repository
 		.branch_of(Start::CheckedOut)?
 		.filter(|branch| Some(branch) != default.as_ref());
+	let mut others = repository.branches()?;
+	others.retain(|branch| ![&default, &checked_out].contains(&&Some(branch.clone())));
+	others.truncate(MOST_BRANCHES);
 	Ok(Bases {
 		default,
 		checked_out,
+		others,
 	})
 }
 

@@ -17,7 +17,7 @@ use crate::{
 		About, AddProject, ChooseBackground, CloseLayer, LAYER, NewTask, OpenSettings, Search,
 		ShowNotices, ToggleSidebar, UndoClose, UseComputer,
 	},
-	backgrounds::{self, BackgroundMenu},
+	backgrounds::{self, BackgroundMenu, walk},
 	keys, motion, place,
 	screens::{
 		self,
@@ -50,6 +50,7 @@ pub struct Workspace {
 
 struct OpenLayer {
 	view: AnyView,
+	focus: FocusHandle,
 	/// Where the keyboard goes back to when the layer closes.
 	before: Option<FocusHandle>,
 }
@@ -199,7 +200,13 @@ impl Workspace {
 	/// Tab goes around what can be pressed, unless what has the keyboard keeps that key for itself.
 	fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
 		let Keystroke { key, modifiers, .. } = &event.keystroke;
-		if key != "tab" || self.layer.is_some() {
+		if key != "tab" {
+			return;
+		}
+		if let Some(layer) = &self.layer {
+			if !modifiers.modified() || *modifiers == Modifiers::shift() {
+				walk(&layer.focus, event, window, cx);
+			}
 			return;
 		}
 		if *modifiers == Modifiers::shift() {
@@ -229,7 +236,11 @@ impl Workspace {
 			Some(layer) => {
 				let (view, focus) = screens::build_layer(layer, &self.state, window, cx);
 				focus.focus(window, cx);
-				self.layer = Some(OpenLayer { view, before });
+				self.layer = Some(OpenLayer {
+					view,
+					focus,
+					before,
+				});
 			}
 			None => before.unwrap_or(self.focus.clone()).focus(window, cx),
 		}
@@ -264,9 +275,11 @@ impl Workspace {
 		if choosing && self.background_menu.is_none() {
 			let before = window.focused(cx);
 			let menu = cx.new(|cx| BackgroundMenu::new(self.state.clone(), window, cx));
-			menu.focus_handle(cx).focus(window, cx);
+			let focus = menu.focus_handle(cx);
+			focus.focus(window, cx);
 			self.background_menu = Some(OpenLayer {
 				view: menu.into(),
+				focus,
 				before,
 			});
 		} else if !choosing && let Some(menu) = self.background_menu.take() {
@@ -456,5 +469,59 @@ pub fn window_options(cx: &App) -> WindowOptions {
 		app_id: Some("astreo".into()),
 		window_decorations: Some(WindowDecorations::Client),
 		..Default::default()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::{Duration, Instant, SystemTime};
+
+	use astreo_engine::{Engine, sample};
+	use gpui::TestAppContext;
+
+	use super::*;
+
+	#[gpui::test]
+	fn tab_stays_in_what_is_over_the_screen_and_escape_goes_back(cx: &mut TestAppContext) {
+		// The engine answers from its own thread.
+		cx.executor().allow_parking();
+		let state = cx.update(|cx| {
+			crate::prepare(cx);
+			let started = Engine::start(sample::data(SystemTime::now()));
+			crate::start(started, cx)
+		});
+		let (workspace, cx) =
+			cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
+		let start = Instant::now();
+		while !state.read_with(cx, |state, _| state.is_ready()) {
+			assert!(start.elapsed() < Duration::from_secs(5), "no world came");
+			std::thread::sleep(Duration::from_millis(2));
+			cx.run_until_parked();
+		}
+		cx.run_until_parked();
+		let before = cx
+			.update(|window, cx| window.focused(cx))
+			.expect("the composer");
+		for layer in [
+			Layer::About,
+			Layer::Notices,
+			Layer::Search,
+			Layer::Settings(SettingsPage::General),
+		] {
+			state.update(cx, |state, cx| state.show_layer(Some(layer), cx));
+			cx.run_until_parked();
+			for key in ["tab", "tab", "shift-tab", "shift-tab", "shift-tab"] {
+				cx.simulate_keystrokes(key);
+				let is_in = workspace.update_in(cx, |workspace, window, cx| {
+					let layer = workspace.layer.as_ref().expect("it is open");
+					layer.focus.contains_focused(window, cx)
+				});
+				assert!(is_in, "{key} left {layer:?}");
+			}
+			cx.simulate_keystrokes("escape");
+			assert!(workspace.read_with(cx, |workspace, _| workspace.layer.is_none()));
+			let now = cx.update(|window, cx| window.focused(cx));
+			assert_eq!(now.as_ref(), Some(&before), "{layer:?}");
+		}
 	}
 }
