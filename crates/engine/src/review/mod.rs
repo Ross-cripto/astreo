@@ -9,6 +9,7 @@
 //! [`State::add_fact`]: crate::engine::State::add_fact
 //! [`State::set_plan`]: crate::engine::State::set_plan
 
+mod answers;
 mod columns;
 mod message;
 mod note;
@@ -21,8 +22,9 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use answers::FILE as ANSWERS_FILE;
 pub use columns::Columns;
-pub use note::{Note, NoteLine, Standing};
+pub use note::{Exchange, Note, NoteLine, Standing};
 
 use crate::{
 	NoteId,
