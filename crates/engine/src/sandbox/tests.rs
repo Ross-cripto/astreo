@@ -587,6 +587,19 @@ pub(super) fn wait_for<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
 }
 
 #[test]
+fn nothing_inside_is_of_the_group_of_astreo() {
+	use rustix::process::{Pid, getpgid};
+	let scene = Scene::new();
+	let wall = scene.raise();
+	let command = wall.command("/bin/sh", ["-c", "read -r _"]);
+	let mut child = command.unwrap().stdin(Stdio::piped()).spawn().unwrap();
+	let first = Pid::from_child(&child);
+	assert_eq!(getpgid(Some(first)).unwrap(), first);
+	drop(child.stdin.take());
+	child.wait().unwrap();
+}
+
+#[test]
 fn everything_ends_with_the_wall() {
 	let scene = Scene::new();
 	let wall = scene.raise();
@@ -709,6 +722,7 @@ fn it_has_the_terminal_it_is_given() {
 	// SAFETY: calls to the system with numbers. It is what the terminal part does.
 	unsafe {
 		command.pre_exec(|| {
+			libc::setpgid(0, libc::getpgid(libc::getppid()));
 			if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1 {
 				return Err(io::Error::last_os_error());
 			}
