@@ -148,6 +148,11 @@ pub struct Terminal {
 	pub failed: &'static str,
 	pub silent: &'static str,
 	pub not_set_up: &'static str,
+	pub opens: &'static str,
+	pub serves: &'static str,
+	pub version: &'static str,
+	/// Before what was written.
+	pub not_an_option: &'static str,
 }
 
 pub fn terminal(language: Language) -> &'static Terminal {
@@ -177,6 +182,10 @@ pub fn terminal(language: Language) -> &'static Terminal {
 			failed: "Astreo has stopped: something failed inside",
 			silent: "Astreo doesn’t answer. See why with: systemctl --user status astreo",
 			not_set_up: "It could not be set to keep running",
+			opens: "Opens Astreo",
+			serves: "Runs it without a window, for your other computers",
+			version: "Says which one it is",
+			not_an_option: "There is no option",
 		},
 		Language::Spanish => &Terminal {
 			walls: "Los agentes, encerrados en la copia de su tarea",
@@ -203,6 +212,10 @@ pub fn terminal(language: Language) -> &'static Terminal {
 			failed: "Astreo se ha parado: algo ha fallado por dentro",
 			silent: "Astreo no responde. Mira por qué con: systemctl --user status astreo",
 			not_set_up: "No se ha podido dejar en marcha",
+			opens: "Abre Astreo",
+			serves: "Lo deja en marcha sin ventana, para tus otros ordenadores",
+			version: "Dice cuál es",
+			not_an_option: "No existe la opción",
 		},
 	}
 }

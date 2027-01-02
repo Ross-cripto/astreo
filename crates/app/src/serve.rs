@@ -32,16 +32,16 @@ use crate::{
 };
 
 /// Writes the service that keeps it serving, and ends: for the install script.
-const SET_UP: &str = "--set-up";
+pub const SET_UP: &str = "--set-up";
 /// Gives a code of the one that is serving, if it has no device yet: for the install script.
-const ADD: &str = "--add";
+pub const ADD: &str = "--add";
 /// How long the one that was just started is waited for.
 const STARTING: Duration = Duration::from_secs(20);
 /// How often the one that runs by itself looks for what changed.
 const LOOKS: Duration = Duration::from_secs(20);
 
 /// Where to listen, instead of in every private network of this computer.
-const LISTEN: &str = "--listen";
+pub const LISTEN: &str = "--listen";
 
 /// Whether Astreo was started to run without a window, and where the devices come in.
 pub fn asked() -> Option<Listen> {
