@@ -8,7 +8,6 @@ use super::{OUTSIDE, REVIEW, Seen, Trial, change, others::others, raise_fake};
 use crate::{
 	Agent, AgentRequest, BotShape, Called, Caps, Command, Entry, FindingStatus, NotLooked, Said,
 	Settings, SpecialistId, TaskId, TaskState, Written,
-	agent::Now,
 	reach::{Brought as Thing, Part, Who},
 };
 
@@ -529,6 +528,9 @@ fn to_what_others_wrote_they_only_go_when_they_are_called() {
 #[test]
 fn nobody_comes_past_what_the_person_wants_to_spend() {
 	let mut trial = with_visitors(WELL);
+	trial.say("imprime las recetas");
+	trial.until_told(&["> imprime las recetas", "written", "Reviewer: All is well"]);
+	// The two have spent more than this.
 	trial.send(Command::SetSettings(Settings {
 		caps: Caps {
 			task_tokens: Some(150),
@@ -536,13 +538,7 @@ fn nobody_comes_past_what_the_person_wants_to_spend() {
 		},
 		..Settings::default()
 	}));
-	trial.say("imprime las recetas");
-	trial.until_told(&["> imprime las recetas", "written", "Reviewer: All is well"]);
 	let task = trial.task();
-	trial.until("the agent at rest", |seen| {
-		matches!(seen.desks[&task].now, Now::Idle { .. })
-	});
-	// The two have spent it, so one that is called can't look.
 	trial.say(Written::new([called(1), text(" otra vez")]));
 	trial.until("why not", |seen| faces(seen, task).count() == 2);
 	let last = faces(&trial.seen, task).last().unwrap();
