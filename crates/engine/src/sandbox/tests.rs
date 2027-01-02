@@ -1144,7 +1144,11 @@ for address in ['127.0.0.1', '::1', '0.0.0.0', '::']:
 		assert_eq!(listens(wall.ports()[0]), "yes\n".repeat(4));
 		let free = of_person[0].local_addr().unwrap().port();
 		drop(of_person);
-		assert_eq!(listens(free), "yes\n".repeat(4));
+		// A program that another test starts in that moment still has it, until it is on its own.
+		let limit = Instant::now() + Duration::from_secs(60);
+		while listens(free) != "yes\n".repeat(4) {
+			assert!(Instant::now() < limit, "the port is still taken");
+		}
 	}
 
 	/// As nginx does: who listened first is gone when somebody comes.
