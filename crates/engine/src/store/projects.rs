@@ -255,11 +255,13 @@ impl State {
 			self.data.conversations.remove(&task.id);
 			self.data.changes.remove(&task.id);
 			self.data.reviews.remove(&task.id);
+			self.forget_web(task.id);
 			self.forget_place(task.id);
 		}
 		self.forget_closed(id);
 		self.forget_project(id);
 		self.forget_harness(id);
+		self.forget_keys(id);
 		self.tell_world();
 	}
 

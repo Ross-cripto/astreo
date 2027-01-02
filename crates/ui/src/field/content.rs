@@ -1,6 +1,7 @@
 use std::{borrow::Cow, ops::Range, rc::Rc};
 
 use gpui::{AnyElement, App, IntoElement, Pixels, SharedString, px};
+use zeroize::Zeroize;
 
 /// The character that stands for a mention in the text of a field.
 pub(super) const MENTION: char = '\u{FFFC}';
@@ -97,6 +98,11 @@ impl Content {
 			text: clean(text).into_owned(),
 			mentions: Vec::new(),
 		}
+	}
+
+	/// Leaves nothing of it in the memory.
+	pub fn wipe(mut self) {
+		self.text.zeroize();
 	}
 
 	pub fn from_pieces(pieces: impl IntoIterator<Item = Piece>) -> Self {

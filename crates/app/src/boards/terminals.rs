@@ -9,7 +9,7 @@ use astreo_engine::{
 use astreo_ui::{ActiveTheme, Appearance, TextExt};
 use gpui::{App, Context, Entity, Render, Window, div, prelude::*, px};
 
-use super::{Board, board};
+use super::{Board, board, point_in};
 use crate::{
 	AppState, Workspace,
 	screens::task::panel::{Panel, PanelView},
@@ -69,10 +69,22 @@ pub fn boards() -> Vec<Board> {
 		board("Terminal", |workspace, window, cx| {
 			show(workspace, three(TESTS), TERMINAL, window, cx);
 		}),
-		board("Dividido", |workspace, window, cx| {
-			let views = (PanelView::Preview, Some(PanelView::Terminal));
-			show(workspace, three(FEW_TESTS), views, window, cx);
-		}),
+		Board {
+			data: |now| {
+				let mut data = sample::data(now);
+				data.webs.insert(sample::PDF, sample::web_over_another());
+				data
+			},
+			..board("Dividido", |workspace, window, cx| {
+				if let Some(screen) = workspace.read(cx).task(sample::PDF) {
+					let panel = screen.read(cx).panel().clone();
+					let preview = panel.update(cx, |panel, cx| panel.preview(window, cx));
+					point_in(&preview, window, cx);
+				}
+				let views = (PanelView::Preview, Some(PanelView::Terminal));
+				show(workspace, three(FEW_TESTS), views, window, cx);
+			})
+		},
 		Board {
 			size: (1440., 460.),
 			..board("VacioPaneles", |workspace, window, cx| {

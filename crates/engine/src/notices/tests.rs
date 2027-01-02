@@ -4,7 +4,7 @@ use super::{
 	inbox::{About, Fact, Moment, Reason, Ringer, Say},
 	*,
 };
-use crate::{QuestionId, TaskId};
+use crate::{Mark, QuestionId, TaskId};
 
 const NOON: &str = "12:00";
 const NIGHT: &str = "23:00";
@@ -68,6 +68,7 @@ fn id(about: About) -> i64 {
 	match about {
 		About::Task(task) => task.0,
 		About::Bot(bot) => bot.0,
+		About::Account(_) => 0,
 	}
 }
 
@@ -177,4 +178,13 @@ fn only_what_is_wanted_interrupts_and_all_is_counted() {
 	bell.notices.set(Notice::Ready, Channel::Computer, false);
 	bell.hear(NOON, &[(1, PLAN), (2, READY)]);
 	assert!(bell.told().is_empty());
+}
+
+#[test]
+fn an_account_that_was_near_its_limit_another_day_tells_when_it_gets_there() {
+	let mut bell = Bell::open(0, &[]);
+	bell.hear(NOON, &[(1, Some(Reason::Mark(Mark::Warning, None)))]);
+	assert!(bell.told().is_empty());
+	bell.hear(NOON, &[(1, Some(Reason::Mark(Mark::Stop, None)))]);
+	assert_eq!(bell.told(), [1]);
 }

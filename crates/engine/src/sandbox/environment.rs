@@ -99,7 +99,12 @@ pub(super) fn build(
 			inside.proxy
 		)
 	});
-	set("JAVA_TOOL_OPTIONS", &java.join(" "));
+	// Without the first one it goes to 127.0.0.1 by IPv6, and the wall has no door there.
+	let java = java.join(" ");
+	set(
+		"JAVA_TOOL_OPTIONS",
+		&format!("-Djava.net.preferIPv4Stack=true {java}"),
+	);
 	set(
 		"ASTREO_PORTS",
 		&inside

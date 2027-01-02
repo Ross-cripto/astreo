@@ -171,6 +171,11 @@ pub fn new_project(now: SystemTime) -> Data {
 		changed_at: now,
 		pinned: true,
 	};
+	// Without it, the app makes the helper that every person has.
+	let inside = crate::bots::Inside {
+		helper: true,
+		..Default::default()
+	};
 	let nothing = summarize(&[], &[], Period::Month, day_of(now));
 	Data {
 		world: World {
@@ -178,6 +183,10 @@ pub fn new_project(now: SystemTime) -> Data {
 			bots: vec![Arc::new(helper)],
 		},
 		summaries: HashMap::from([((id, Period::Month), Arc::new(nothing))]),
+		bots: crate::bots::Kept {
+			insides: HashMap::from([(BotId(1), Arc::new(inside))]),
+			..Default::default()
+		},
 		..Data::default()
 	}
 }

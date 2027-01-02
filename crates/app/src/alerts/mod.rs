@@ -11,14 +11,14 @@ mod words;
 
 use std::{collections::HashMap, time::Duration};
 
-use astreo_engine::{About, Alert, Command, Missed, NoticeCommand};
+use astreo_engine::{About, Agent, Alert, Command, Missed, NoticeCommand};
 use gpui::{AnyWindowHandle, App, AppContext, Context, Entity, Global, Task, WindowHandle};
 
 pub use view::Stack;
 
 use crate::{
 	Changed,
-	state::{AppState, Screen},
+	state::{AppState, Layer, Screen, SettingsPage},
 };
 
 const TICK: Duration = Duration::from_secs(1);
@@ -102,6 +102,23 @@ pub fn watch(state: &Entity<AppState>, main: AnyWindowHandle, cx: &mut App) {
 	cx.set_global(Watching(alerts));
 }
 
+/// Where a notice leads.
+#[derive(Clone, Copy)]
+enum Place {
+	Screen(Screen),
+	Settings(SettingsPage),
+}
+
+impl From<About> for Place {
+	fn from(about: About) -> Self {
+		match about {
+			About::Task(task) => Self::Screen(Screen::Task(task)),
+			About::Bot(bot) => Self::Screen(Screen::Bot(bot)),
+			About::Account(_) => Self::Settings(SettingsPage::Limits),
+		}
+	}
+}
+
 impl Alerts {
 	fn look(&mut self, cx: &mut Context<Self>) {
 		let main = self.main;
@@ -121,7 +138,13 @@ impl Alerts {
 	fn look_while(&mut self, active: bool, cx: &mut Context<Self>) {
 		let state = self.state.read(cx);
 		let looking = match state.screen {
-			_ if !active || state.layer.is_some() => Vec::new(),
+			_ if !active => Vec::new(),
+			_ if let Some(layer) = state.layer => match layer {
+				Layer::Settings(SettingsPage::Usage | SettingsPage::Limits) => {
+					Agent::ALL.map(About::Account).to_vec()
+				}
+				_ => Vec::new(),
+			},
 			Screen::Task(task) => vec![About::Task(task)],
 			Screen::Tasks => {
 				let side = &state.board.side;
@@ -274,16 +297,19 @@ impl Alerts {
 	}
 
 	/// Opens the app on what a notice was about.
-	fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
+	fn open(&mut self, place: Place, cx: &mut Context<Self>) {
 		let main = self.main;
 		let state = self.state.clone();
 		cx.defer(move |cx| {
 			cx.activate(true);
 			main.update(cx, |_, window, _| window.activate_window())
 				.ok();
-			state.update(cx, |state, cx| {
-				state.show_layer(None, cx);
-				state.open(screen, cx);
+			state.update(cx, |state, cx| match place {
+				Place::Screen(screen) => {
+					state.show_layer(None, cx);
+					state.open(screen, cx);
+				}
+				Place::Settings(page) => state.show_layer(Some(Layer::Settings(page)), cx),
 			});
 		});
 	}

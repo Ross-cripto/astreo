@@ -277,7 +277,11 @@ impl System {
 			_ if said.contains("sandbox_apply: Operation not permitted") => {
 				Err(WallError::AlreadyInside)
 			}
-			_ => Err(WallError::Rejected(said.trim().to_owned())),
+			_ => Err(WallError::Rejected(format!(
+				"{}: {}",
+				done.status,
+				said.trim()
+			))),
 		}
 	}
 
@@ -287,6 +291,22 @@ impl System {
 
 	pub(super) fn proxy_port(&self) -> u16 {
 		self.proxy
+	}
+
+	pub(super) fn servers(&self) -> Vec<u16> {
+		let inside = |process: &libc::pid_t| self.members.is_inside(*process);
+		let ports: BTreeSet<u16> = every_process()
+			.into_iter()
+			.filter(inside)
+			.flat_map(sockets)
+			.filter(|socket| socket.listens)
+			.map(|socket| socket.port)
+			.collect();
+		ports.into_iter().collect()
+	}
+
+	pub(super) fn way_out(&self) -> io::Result<SocketAddr> {
+		Ok(SocketAddr::from(([127, 0, 0, 1], self.proxy)))
 	}
 
 	pub(super) fn ports(&self) -> &[u16] {
@@ -593,14 +613,9 @@ impl Members {
 				)
 			}
 		};
-		refused(&self.own) == 0 && refused(&self.other) == 1
-	}
-
-	fn all(&self) -> Vec<libc::pid_t> {
-		every_process()
-			.into_iter()
-			.filter(|process| self.is_inside(*process) || self.is_entering(*process))
-			.collect()
+		// In this order. A process may be putting its own wall on right now, ours or of any other app, and
+		// until then it may look for everything: asked the other way, it would pass for one of this wall.
+		refused(&self.other) == 1 && refused(&self.own) == 0
 	}
 
 	/// `sandbox-exec` with our profile, that hasn't put it on yet.
@@ -632,15 +647,14 @@ impl Members {
 		let mut empty = 0;
 		// Twice, because while the list is being made one can leave another behind.
 		while empty < 2 && Instant::now() < limit {
-			let all: Vec<_> = self
-				.all()
-				.into_iter()
-				.filter(|process| !is_dead(*process))
-				.collect();
-			empty = if all.is_empty() { empty + 1 } else { 0 };
-			for process in all {
-				// SAFETY: a call with numbers.
-				unsafe { libc::kill(process, libc::SIGKILL) };
+			empty += 1;
+			for process in every_process() {
+				let ours = self.is_inside(process) || self.is_entering(process);
+				if ours && !is_dead(process) {
+					// SAFETY: a call with numbers.
+					unsafe { libc::kill(process, libc::SIGKILL) };
+					empty = 0;
+				}
 			}
 			if empty == 0 {
 				thread::sleep(Duration::from_millis(2));
@@ -818,5 +832,25 @@ fn sockets(process: libc::pid_t) -> Vec<TcpSocket> {
 			}
 		}
 		found
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_program_that_is_putting_its_own_wall_on_is_not_taken_for_ours() {
+		const ANOTHER: &str = "(version 1)(allow default)(deny mach-lookup)";
+		let nobody = Members::new();
+		for _ in 0..100 {
+			let mut other = Command::new(SANDBOX_EXEC);
+			other.args(["-p", ANOTHER, "/usr/bin/true"]);
+			let mut other = other.spawn().unwrap();
+			while other.try_wait().unwrap().is_none() {
+				let taken = (0..200).any(|_| nobody.is_inside(other.id() as libc::pid_t));
+				assert!(!taken);
+			}
+		}
 	}
 }

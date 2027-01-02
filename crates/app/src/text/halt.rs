@@ -6,13 +6,13 @@ use std::{
 };
 
 use astreo_engine::{
-	GitError, Halt,
+	Cap, GitError, Halt,
 	agent::{AdapterError, FindError, Trouble},
 	sandbox::WallError,
 };
 use gpui::App;
 
-use super::{common, texts};
+use super::{common, project, texts, usage};
 
 texts! {
 	again = "Try again" / "Probar otra vez";
@@ -41,6 +41,8 @@ texts! {
 	no_wall = "The task can't be closed in" / "No se puede aislar la tarea";
 	no_wall_tool(tool: &str) = "{tool} has to be installed to close tasks in" / "Falta instalar {tool} para aislar las tareas";
 
+	not_sent(agent: &str) = "{agent} didn't get your message" / "{agent} no recibió tu mensaje";
+
 	no_terminal = "The terminal did not start" / "La terminal no arrancó";
 	no_program = "Its program is not on this computer" / "Su programa no está en este ordenador";
 
@@ -58,6 +60,13 @@ texts! {
 	not_started(agent: &str) = "{agent} did not start" / "{agent} no ha arrancado";
 	died(agent: &str) = "{agent} closed by itself" / "{agent} se ha cerrado";
 	failed(agent: &str) = "{agent} could not go on" / "{agent} no ha podido seguir";
+
+	got_to_the_stop(agent: &str) = "{agent} got to your limit" / "{agent} ha llegado a tu límite";
+	goes_on(when: &str) = "Resumes {when}" / "Sigue sola {when}";
+	until(when: &str) = "Until {when}" / "Hasta {when}";
+	change_it = "Change it" / "Cambiarlo";
+	has_spent(tokens: &str) = "It has spent {tokens} tokens" / "Ha gastado {tokens} de tokens";
+	failed_again[count] = "It failed" | "The same failed {count} times" / "Ha fallado" | "Lo mismo ha fallado {count} veces";
 }
 
 pub struct Said {
@@ -83,7 +92,12 @@ impl Said {
 	}
 }
 
-pub fn say_halt(halt: &Halt, agent: &str, cx: &App) -> Said {
+/// What was said to it stayed here, and the reason went away when Astreo closed.
+pub fn say_unsent(agent: &str, cx: &App) -> Said {
+	Said::new(not_sent(agent, cx), again(cx))
+}
+
+pub fn say_halt(halt: &Halt, agent: &str, now: SystemTime, cx: &App) -> Said {
 	let again = again(cx);
 	let said = |what: &str| Said::new(what, again);
 	match halt {
@@ -131,8 +145,38 @@ pub fn say_halt(halt: &Halt, agent: &str, cx: &App) -> Said {
 			| WallError::Leaks
 			| WallError::UnknownRepository => said(no_wall(cx)),
 		},
+		Halt::Cap(cap) => say_cap(cap, agent, false, now, cx),
 		Halt::Terminal(ErrorKind::NotFound) => said(no_terminal(cx)).detail(no_program(cx)),
 		Halt::Terminal(kind) => said(no_terminal(cx)).detail(kind.to_string()),
+	}
+}
+
+/// With `alone`, what an account stopped goes on by itself.
+pub fn say_cap(cap: &Cap, agent: &str, alone: bool, now: SystemTime, cx: &App) -> Said {
+	match cap {
+		Cap::Account { renews_at, used_up } => {
+			let said = if *used_up {
+				Said::new(no_quota(cx), again(cx))
+			} else {
+				Said::new(got_to_the_stop(agent, cx), go_on(cx))
+			};
+			let Some(at) = renews_at.filter(|at| *at > now) else {
+				return said;
+			};
+			let at = usage::moment(at, now, cx);
+			said.detail(if alone {
+				goes_on(&at.when, cx)
+			} else {
+				until(&at.until, cx)
+			})
+		}
+		Cap::Tokens { most } => {
+			let most = project::round_tokens(*most as f32, cx);
+			Said::new(has_spent(&most, cx), go_on(cx))
+		}
+		Cap::Failures { what, times } => {
+			Said::new(failed_again(*times as usize, cx), go_on(cx)).detail(what)
+		}
 	}
 }
 

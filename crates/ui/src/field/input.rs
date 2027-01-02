@@ -86,7 +86,8 @@ impl EntityInputHandler for Field {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) {
-		if !self.can_edit() {
+		// The enter that sends also comes as a letter, which would take the place of what is selected.
+		if !self.can_edit() || (self.is_one_line() && text == "\n") {
 			return;
 		}
 		let range = range.map(|range| range_from_utf16(self.model.text(), &range));

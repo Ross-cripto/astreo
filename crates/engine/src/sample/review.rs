@@ -20,7 +20,11 @@ pub(super) fn reviews(now: SystemTime) -> HashMap<TaskId, ReviewData> {
 
 /// What there is to review in a task of the sample.
 pub fn review(task: TaskId, now: SystemTime) -> Review {
-	let data = reviews(now).remove(&task).unwrap_or_default();
+	review_of(reviews(now).remove(&task).unwrap_or_default())
+}
+
+/// What is shown of it beside the changes of the example.
+pub fn review_of(data: ReviewData) -> Review {
 	let changes = super::changes();
 	Review {
 		audit: (!data.facts.log.is_empty()).then(|| data.facts.audit(&changes).into()),

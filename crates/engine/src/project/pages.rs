@@ -16,6 +16,7 @@ use crate::{
 	Agent, Need, ProjectId, StoreError, TaskId, TaskState, Update, agent,
 	engine::State,
 	forge::{self, GitHub, PullRequest},
+	usage::Spender,
 };
 
 /// How often a pull request no one is looking at is asked about.
@@ -346,7 +347,11 @@ impl State {
 			.map(|known| known.path.clone())
 	}
 
-	fn change_tasks_page(&mut self, project: ProjectId, change: impl FnOnce(&mut TasksPage)) {
+	pub(crate) fn change_tasks_page(
+		&mut self,
+		project: ProjectId,
+		change: impl FnOnce(&mut TasksPage),
+	) {
 		if self.data.world.project(project).is_none() {
 			return;
 		}
@@ -377,6 +382,9 @@ impl State {
 		};
 		if let Err(error) = store.add_use(task, used) {
 			self.tell(Update::Failed(error.into()));
+		}
+		if let Some(known) = self.data.world.task(task) {
+			self.spend(Spender::Project(known.project), known.agent, tokens);
 		}
 	}
 

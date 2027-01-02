@@ -43,6 +43,11 @@ actions!(
 		CloseRow,
 		ChooseRow,
 		CloseFile,
+		PageEscape,
+		PageReload,
+		PageBack,
+		PageForward,
+		PageAddress,
 		Quit,
 		About,
 		ShowNotices,
@@ -72,6 +77,10 @@ pub const TOUR: &str = "Tour";
 pub const ROWS: &str = "Rows";
 /// The open files of a project.
 pub const FILES: &str = "Files";
+/// A page of a browser. Every other key that is pressed in it is for the page.
+pub const PAGE: &str = "Page";
+/// A page with what is around it.
+pub const PAGE_BAR: &str = "PageBar";
 /// A terminal with the keyboard, as its view calls itself: what is written there is for its program.
 pub const TERMINAL: &str = "Terminal";
 /// What is over the screen.
@@ -128,6 +137,11 @@ pub(crate) fn bind(cx: &mut App) {
 		key("left", CloseRow, Some(ROWS), cx),
 		key("enter", ChooseRow, Some(ROWS), cx),
 		key("secondary-w", CloseFile, Some(FILES), cx),
+		key("escape", PageEscape, Some(PAGE), cx),
+		key("secondary-r", PageReload, Some(PAGE), cx),
+		key("secondary-[", PageBack, Some(PAGE), cx),
+		key("secondary-]", PageForward, Some(PAGE), cx),
+		key("secondary-l", PageAddress, Some(PAGE_BAR), cx),
 		key("secondary-c", code_keys::Copy, Some(CODE), cx),
 		key("secondary-a", code_keys::SelectAll, Some(CODE), cx),
 		key("up", code_keys::LineUp, Some(CODE), cx),

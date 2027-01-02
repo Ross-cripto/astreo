@@ -12,6 +12,7 @@ mod written;
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::SystemTime};
 
+pub(crate) use copies::bring as keep;
 pub use copies::{CopyFailure, Dropped};
 pub use files::{ProjectFile, is_text};
 pub use hand::{Found, Handed, MOST_OF_ALL, MOST_OF_ONE, Source, hand, is_address};
@@ -277,6 +278,7 @@ impl State {
 			.map(|file| file.path.clone())
 			.collect();
 		let terminals = self.terminals_of(task);
+		let preview = self.page_of(task).is_some();
 		let back = self.back();
 		self.work(
 			"gather",
@@ -289,8 +291,7 @@ impl State {
 				};
 				Some(AtHand {
 					names: changed.iter().flat_map(|path| names(path)).collect(),
-					// Nothing takes pictures of a preview yet.
-					preview: false,
+					preview,
 					terminal: last_said(&terminals).is_some(),
 				})
 			},
@@ -324,7 +325,7 @@ impl State {
 	}
 
 	/// Where what is pasted is kept: next to the database.
-	fn copies(&self) -> PathBuf {
+	pub(crate) fn copies(&self) -> PathBuf {
 		self.store
 			.as_ref()
 			.and_then(|store| {
@@ -372,7 +373,7 @@ impl State {
 			changes: self.data.changes.get(&task).cloned(),
 			tasks,
 			agents,
-			preview: None,
+			preview: self.page_of(task),
 			terminal: brings_terminal
 				.then(|| last_said(&self.terminals_of(task)))
 				.flatten(),

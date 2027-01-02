@@ -46,7 +46,7 @@ const BIGGEST: u64 = 100 * 1024 * 1024;
 
 /// A file that is in the project is named where it is. Any other is copied into a folder of its own
 /// in `copies`, so two with the same name don't meet.
-pub(super) fn bring(
+pub(crate) fn bring(
 	what: &Dropped,
 	project: Option<&Path>,
 	copies: &Path,

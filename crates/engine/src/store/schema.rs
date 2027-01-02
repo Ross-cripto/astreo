@@ -149,6 +149,40 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		thing TEXT PRIMARY KEY,
 		used_at INTEGER NOT NULL
 	) WITHOUT ROWID;",
+	// How the web of each project starts, when it was chosen.
+	"CREATE TABLE webs (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		run TEXT NOT NULL
+	);",
+	// What is spent by whoever spends, which is not always a task. And what each agent last said of its
+	// account.
+	"CREATE TABLE spending (
+		day TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		spender INTEGER NOT NULL,
+		agent TEXT NOT NULL,
+		tokens INTEGER NOT NULL,
+		PRIMARY KEY (day, kind, spender, agent)
+	) WITHOUT ROWID;
+	INSERT INTO spending (day, kind, spender, agent, tokens)
+		SELECT day, 'project', project, agent, SUM(tokens) FROM task_use JOIN tasks ON id = task
+		GROUP BY day, project, agent HAVING SUM(tokens) > 0;
+	CREATE TABLE accounts (
+		agent TEXT PRIMARY KEY,
+		content TEXT NOT NULL
+	) WITHOUT ROWID;",
+	// What each key is for. Its value is in the storage of the system and never here. It does not go
+	// with its project by itself: first its value has to be deleted.
+	"CREATE TABLE keys (
+		id TEXT PRIMARY KEY NOT NULL,
+		project INTEGER NOT NULL,
+		name TEXT NOT NULL,
+		hosts TEXT NOT NULL,
+		seed BLOB NOT NULL,
+		version INTEGER NOT NULL,
+		used INTEGER,
+		removed INTEGER NOT NULL
+	);",
 	// What each project asks for besides what holds in all.
 	"CREATE TABLE permissions (
 		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,

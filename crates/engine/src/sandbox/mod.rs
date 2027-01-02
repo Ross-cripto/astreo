@@ -10,6 +10,7 @@
 mod environment;
 mod git;
 mod hosts;
+mod keys;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -35,15 +36,20 @@ use std::{
 	os::unix::fs::DirBuilderExt,
 	path::{Path, PathBuf},
 	process::Command,
+	sync::Arc,
 };
 
 use async_channel::Receiver;
 
 use git::Repository;
+use keys::Keys;
 use proxy::{Proxy, Ways};
 use toolchains::{Toolchains, outermost};
 
+pub(crate) use hosts::host_name;
 pub use hosts::{HostRule, NotAHost};
+pub use keys::{KeyId, Keyring, StandIn, WallKey};
+pub(crate) use keys::{certificate_variables, random};
 pub use proxy::{Refusal, Why};
 
 /// What a task has inside its wall.
@@ -70,6 +76,8 @@ pub struct Wall {
 	/// What is added to the variables, which are made from nothing. None of the person's gets in by
 	/// itself, not even who signs the commits: `GIT_AUTHOR_NAME` and its like come here.
 	pub environment: Vec<(OsString, OsString)>,
+	/// The keys that the task uses without seeing them.
+	pub keys: Option<Arc<dyn Keyring>>,
 }
 
 impl Wall {
@@ -85,6 +93,7 @@ impl Wall {
 			sealed: Vec::new(),
 			path: std::env::var_os("PATH").unwrap_or_default(),
 			environment: Vec::new(),
+			keys: None,
 		}
 	}
 }
@@ -211,6 +220,9 @@ impl Enclosure {
 		}
 
 		let base = Base::new()?;
+		let of_keys = base.0.join("keys");
+		fs::DirBuilder::new().mode(0o700).create(&of_keys)?;
+		readable.push(of_keys.clone());
 		let places = Places {
 			temporary: base.0.join("t"),
 			base: base.0.clone(),
@@ -228,8 +240,9 @@ impl Enclosure {
 		fs::create_dir_all(&task_home)?;
 
 		let beginning = system::Beginning::new(&places)?;
-		let (proxy, refusals) =
-			Proxy::open(beginning.door()?, wall.hosts, ways(beginning.own_server()))?;
+		let ways = ways(beginning.own_server());
+		let keys = Keys::new(of_keys, &ways.trust, wall.keys)?;
+		let (proxy, refusals) = Proxy::open(beginning.door()?, wall.hosts, ways, keys)?;
 		let system = beginning.finish(&places)?;
 		system.check()?;
 
@@ -251,6 +264,7 @@ impl Enclosure {
 				.map(|(name, value)| (name.into(), value)),
 		);
 		environment.extend(system.environment(&places));
+		proxy.keys().trust_in(&mut environment);
 		environment.extend(wall.environment);
 
 		let ports = system.ports().to_vec();
@@ -281,6 +295,7 @@ impl Enclosure {
 		command
 			.args(arguments)
 			.env_clear()
+			.envs(self.proxy.keys().variables())
 			.envs(&self.environment)
 			.current_dir(&self.places.copy);
 		Ok(command)
@@ -315,6 +330,13 @@ impl Enclosure {
 		self.proxy.set_rules(hosts);
 	}
 
+	/// Takes what [`Wall::keys`] says now. What starts from here on finds the keys in its variables, and
+	/// what already runs in the file that `ASTREO_KEYS_ENV` says. What is open to a host that has others
+	/// closes. It waits for the disk.
+	pub fn renew_keys(&self) -> io::Result<()> {
+		self.proxy.renew_keys()
+	}
+
 	/// What the task asked for and was not opened, each thing once until the hosts change.
 	pub fn refusals(&self) -> Receiver<Refusal> {
 		self.refusals.clone()
@@ -323,6 +345,17 @@ impl Enclosure {
 	/// Where the person's browser finds a server of the task.
 	pub fn reach(&self, port: u16) -> io::Result<SocketAddr> {
 		self.system.reach(port)
+	}
+
+	/// The ports where something of the task listens now, in order.
+	pub fn servers(&self) -> Vec<u16> {
+		self.system.servers()
+	}
+
+	/// The proxy that the task goes out through, for a program that is not behind the wall and has to
+	/// reach the same: the browser that shows its pages.
+	pub fn way_out(&self) -> io::Result<SocketAddr> {
+		self.system.way_out()
 	}
 
 	/// The ports of this computer that the task can use for anything. In the others it can listen, and

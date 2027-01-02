@@ -3,14 +3,14 @@
 use std::collections::HashMap;
 
 use astreo_engine::{About, Alert, Command, NoticeCommand};
-use astreo_ui::{ActiveTheme, ButtonKind, TextExt, button, focus, tile};
+use astreo_ui::{ActiveTheme, ButtonKind, TextExt, agent_mark, button, focus, tile};
 use gpui::{
 	AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent, MouseButton,
 	Role, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 
 use super::{
-	Alerts,
+	Alerts, Place,
 	card::{Button, Card, card, in_sight, name},
 	platform,
 };
@@ -117,6 +117,11 @@ impl Stack {
 					.map(|project| tile(look::tile(project.look), 32.).into_any_element()),
 				About::Bot(bot) => {
 					(state.world.bot(bot)).map(|bot| look::bot(bot, 32., false).into_any_element())
+				}
+				About::Account(agent) => {
+					let mark = agent_mark(look::mark(agent), 24., false, cx);
+					let place = div().flex().flex_none().items_center().justify_center();
+					Some(place.size(px(32.)).child(mark).into_any_element())
 				}
 			}
 		};
@@ -264,18 +269,14 @@ impl Stack {
 	}
 
 	fn open(&mut self, about: About, serial: u64, cx: &mut Context<Self>) {
-		let screen = match about {
-			About::Task(task) => Screen::Task(task),
-			About::Bot(bot) => Screen::Bot(bot),
-		};
-		self.go(screen, serial, cx);
+		self.go(about.into(), serial, cx);
 	}
 
 	fn open_all(&mut self, serial: u64, cx: &mut Context<Self>) {
-		self.go(Screen::Board, serial, cx);
+		self.go(Place::Screen(Screen::Board), serial, cx);
 	}
 
-	fn go(&mut self, screen: Screen, serial: u64, cx: &mut Context<Self>) {
+	fn go(&mut self, place: Place, serial: u64, cx: &mut Context<Self>) {
 		// The card of what is behind has no serial of its own, and goes once the others do.
 		if serial != 0 {
 			self.state
@@ -283,7 +284,7 @@ impl Stack {
 				.send(Command::Notice(NoticeCommand::Dismiss(serial)));
 		}
 		self.alerts
-			.update(cx, |alerts, cx| alerts.open(screen, cx))
+			.update(cx, |alerts, cx| alerts.open(place, cx))
 			.ok();
 	}
 }

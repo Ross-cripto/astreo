@@ -189,7 +189,7 @@ impl Rules {
 		};
 		let attempt = match action {
 			Action::Search(_) if self.searches => return (Ruling::Go, None),
-			Action::Search(_) => return (Ruling::Ask, None),
+			Action::Search(_) => return (Ruling::Ask(None), None),
 			Action::Try(attempt) => attempt,
 		};
 		let place = &scene.place;
@@ -224,10 +224,10 @@ impl Rules {
 		let hit = verdict.hit().cloned();
 		let ruling = match verdict.act() {
 			Some(Act::Stop) => stop(verdict.for_agent().unwrap_or_else(|| NO_HIT.into())),
-			Some(Act::Ask) => Ruling::Ask,
-			_ if self.asks_first(place, attempt) => Ruling::Ask,
+			Some(Act::Ask) => Ruling::Ask(hit.clone()),
+			_ if self.asks_first(place, attempt) => Ruling::Ask(None),
 			Some(Act::Warn) | None if self.is_free(scene, attempt, mode) => Ruling::Go,
-			Some(Act::Warn) | None => Ruling::Ask,
+			Some(Act::Warn) | None => Ruling::Ask(None),
 		};
 		if !matches!(ruling, Ruling::Stop { .. }) {
 			self.let_through.extend(writes(attempt, place));
@@ -357,14 +357,17 @@ mod tests {
 	fn careful_asks_for_what_changes_something() {
 		let mut trial = Trial::new();
 		assert_eq!(trial.write("src/a.ts", Mode::Free), Ruling::Go);
-		assert_eq!(trial.write("src/b.ts", Mode::Careful), Ruling::Ask);
-		assert_eq!(trial.run("npm test", Mode::Careful), Ruling::Ask);
+		assert_eq!(trial.write("src/b.ts", Mode::Careful), Ruling::Ask(None));
+		assert_eq!(trial.run("npm test", Mode::Careful), Ruling::Ask(None));
 		assert_eq!(trial.run("git status", Mode::Careful), Ruling::Go);
 		let plan = trial.scene.private.join(Plan::FILE);
 		assert_eq!(trial.write(plan.to_str().unwrap(), Mode::Plan), Ruling::Go);
 		trial.scene.place.home = trial.scene.private.join("home");
 		let home = trial.scene.place.home.join(".zshenv");
-		assert_eq!(trial.write(home.to_str().unwrap(), Mode::Plan), Ruling::Ask);
+		assert_eq!(
+			trial.write(home.to_str().unwrap(), Mode::Plan),
+			Ruling::Ask(None)
+		);
 	}
 
 	#[test]
@@ -383,7 +386,7 @@ mod tests {
 	fn searching_is_what_the_person_says() {
 		let mut trial = Trial::new();
 		let search = || Action::Search("tamaños de papel".into());
-		assert_eq!(trial.rule(search(), Mode::Free), Ruling::Ask);
+		assert_eq!(trial.rule(search(), Mode::Free), Ruling::Ask(None));
 		trial.rules.searches = true;
 		assert_eq!(trial.rule(search(), Mode::Careful), Ruling::Go);
 	}
@@ -397,7 +400,7 @@ mod tests {
 				sends: false,
 			})
 		};
-		assert_eq!(trial.rule(page(), Mode::Free), Ruling::Ask);
+		assert_eq!(trial.rule(page(), Mode::Free), Ruling::Ask(None));
 		trial.rules.searches = true;
 		assert_eq!(trial.rule(page(), Mode::Free), Ruling::Go);
 	}
@@ -414,7 +417,7 @@ mod tests {
 			"sleep 1; npm run dev",
 			"bash -c 'npm run dev'",
 		] {
-			assert_eq!(trial.run(line, Mode::Free), Ruling::Ask, "{line}");
+			assert_eq!(trial.run(line, Mode::Free), Ruling::Ask(None), "{line}");
 			trial.rules.starts_web = true;
 			assert_eq!(trial.run(line, Mode::Free), Ruling::Go, "{line}");
 			assert_eq!(trial.run(line, Mode::Careful), Ruling::Go, "{line}");
@@ -425,7 +428,7 @@ mod tests {
 		trial.rules.starts_web = true;
 		assert_eq!(
 			trial.run("npm run dev && npm test", Mode::Careful),
-			Ruling::Ask
+			Ruling::Ask(None)
 		);
 	}
 

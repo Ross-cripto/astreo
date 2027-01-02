@@ -7,13 +7,15 @@ use std::{
 };
 
 use super::{Channel, Notice, Notices, Quiet, TimeOfDay};
-use crate::{BotId, Halt, QuestionId, TaskId, agent::Trouble};
+use crate::{Agent, BotId, Halt, Mark, QuestionId, TaskId, agent::Trouble};
 
-/// Who waits for the person.
+/// Who has something to tell the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum About {
 	Task(TaskId),
 	Bot(BotId),
+	/// The account of an agent.
+	Account(Agent),
 }
 
 /// What there is to say of it. The words of `text`, `said` and `options` are of an agent.
@@ -40,6 +42,13 @@ pub enum Say {
 	Stuck(Stuck),
 	Bot {
 		said: String,
+	},
+	/// Its week has got to one of its marks.
+	Account {
+		mark: Mark,
+		/// In hundredths.
+		used: f32,
+		renews_at: Option<SystemTime>,
 	},
 }
 
@@ -115,6 +124,8 @@ pub(crate) enum Reason {
 	Quota,
 	/// A bot, and when it said it.
 	Bot(SystemTime),
+	/// The week of an account got to a mark, and when that week ends.
+	Mark(Mark, Option<SystemTime>),
 }
 
 impl Reason {
@@ -124,13 +135,13 @@ impl Reason {
 			Self::Plan => Notice::Plan,
 			Self::Ready => Notice::Ready,
 			Self::Stuck => Notice::Stuck,
-			Self::Quota => Notice::Limit,
+			Self::Quota | Self::Mark(..) => Notice::Limit,
 			Self::Bot(_) => Notice::Bot,
 		}
 	}
 }
 
-/// One task or bot there is now.
+/// One task, bot or account there is now.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fact {
 	pub about: About,
@@ -142,7 +153,7 @@ pub(crate) struct Fact {
 
 /// What is known when deciding.
 pub(crate) struct Moment<'a> {
-	/// Every task and bot there is, in the order of the sidebar.
+	/// Every task, bot and account there is, in the order of the sidebar.
 	pub facts: &'a [Fact],
 	pub notices: &'a Notices,
 	pub quiet: &'a Quiet,
@@ -206,7 +217,9 @@ impl Ringer {
 				old: fact.reason.is_some(),
 			});
 			let changed = before.reason != fact.reason;
-			let old = before.old && fact.reason.is_some();
+			// Nobody attends an account, so what it had got to does not hide what it gets to now.
+			let is_mark = matches!(fact.reason, Some(Reason::Mark(..)));
+			let old = before.old && fact.reason.is_some() && !(changed && is_mark);
 			let seen = Seen {
 				reason: fact.reason,
 				old,

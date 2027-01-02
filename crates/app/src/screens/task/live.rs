@@ -107,7 +107,7 @@ pub fn options(
 					.size(px(18.))
 					.rounded(px(5.))
 					.bg(theme.fill_2)
-					.text_size(px(11.))
+					.text_px(11.)
 					.text_color(theme.text_2)
 					.child((index + 1).to_string()),
 			)

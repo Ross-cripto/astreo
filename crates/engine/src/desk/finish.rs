@@ -78,6 +78,11 @@ impl Finish {
 		self.step != Step::Rest
 	}
 
+	/// There is something for the agent to begin with.
+	pub fn has_told(&self) -> bool {
+		self.step == Step::Told
+	}
+
 	/// What was being looked at is not as it was, or is gone.
 	pub fn leave(&mut self) {
 		self.stop.store(true, Ordering::Relaxed);
@@ -126,7 +131,8 @@ impl State {
 			_ => return false,
 		}
 		if finish.is_busy() {
-			return true;
+			// What it was told waits with it when a cap stops it.
+			return !finish.has_told() || place.cap.is_none();
 		}
 		let (due, again, looked) = (finish.due, finish.again, finish.looked);
 		let is_up = matches!((&place.stage, &place.wall), (Stage::On(_), Barrier::Up(_)));
@@ -192,10 +198,13 @@ impl State {
 		(finish.turn == turn && finish.step == Step::Looking).then_some(finish)
 	}
 
-	/// It does not wait for the person.
+	/// It does not wait for the person, and no cap cut what it was doing.
 	fn is_finished(&self, task: TaskId) -> bool {
+		let place = self.places.of.get(&task);
 		let conversation = self.data.conversations.get(&task);
-		!self.plan_waits(task) && conversation.is_none_or(|it| it.open_question().is_none())
+		place.is_some_and(|it| !it.kept.unfinished)
+			&& !self.plan_waits(task)
+			&& conversation.is_none_or(|it| it.open_question().is_none())
 	}
 
 	/// The agent changed something, after `since` if there is one. What the person changes by hand later
@@ -343,6 +352,10 @@ impl State {
 			finish.step = Step::Told;
 			finish.again = true;
 			(place.handed.rested, place.handed.told) = (None, false);
+			if place.cap.is_some() {
+				self.show_cap(task);
+				self.follow_agent(task);
+			}
 			return;
 		}
 		finish.step = Step::Rest;

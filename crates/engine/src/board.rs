@@ -9,7 +9,7 @@ use crate::{
 	BotId, Changes, Conversation, Entry, Need, ProjectId, QuestionId, Step, Task, TaskId,
 	TaskState, Update, World,
 	engine::State,
-	plan::{Plan, PlanRule, PlanState, Reason},
+	plan::{PlanState, Reason},
 };
 
 /// How many tasks run at the same time.
@@ -155,7 +155,6 @@ pub(crate) struct BoardState {
 struct Read {
 	conversation: Arc<Conversation>,
 	changes: Option<Arc<Changes>>,
-	plan: Option<Arc<Plan>>,
 	working: bool,
 	card: Arc<Card>,
 }
@@ -296,6 +295,13 @@ impl State {
 
 	fn board_now(&mut self) -> Board {
 		let data = &self.data;
+		let wait: HashMap<TaskId, Vec<Reason>> = (data.reviews.iter())
+			.filter_map(|(task, review)| {
+				let plan = review.plan.as_ref()?;
+				let waits = matches!(plan.state, PlanState::Waiting | PlanState::Later);
+				waits.then(|| (*task, self.why_plan(*task, plan)))
+			})
+			.collect();
 		let read = &mut self.board.read;
 		let mut cards = HashMap::new();
 		for task in data.world.tasks() {
@@ -309,23 +315,17 @@ impl State {
 				continue;
 			};
 			let changes = data.changes.get(&task.id);
-			let plan = data
-				.reviews
-				.get(&task.id)
-				.and_then(|review| review.plan.as_ref());
+			let plan = wait.get(&task.id);
 			let working = matches!(task.state, TaskState::Working { .. });
 			let known = read.get(&task.id).is_some_and(|read| {
 				Arc::ptr_eq(&read.conversation, conversation)
 					&& read.changes.as_ref().map(Arc::as_ptr) == changes.map(Arc::as_ptr)
-					&& read.plan.as_ref().map(Arc::as_ptr) == plan.map(Arc::as_ptr)
+					&& read.card.plan.as_ref() == plan
 					&& read.working == working
 			});
 			if !known {
-				let asks = data
-					.harnesses
-					.permissions_in(task.project, &self.settings.permissions);
 				let card = Card {
-					plan: plan.and_then(|plan| waits(plan, &asks.plan_rule())),
+					plan: plan.cloned(),
 					..card_of(conversation, changes.map(|it| &**it), working)
 				};
 				let card = Arc::new(card);
@@ -334,7 +334,6 @@ impl State {
 					Read {
 						conversation: conversation.clone(),
 						changes: changes.cloned(),
-						plan: plan.cloned(),
 						working,
 						card,
 					},
@@ -386,19 +385,6 @@ impl State {
 			card.can_open = can_open;
 		}
 	}
-}
-
-/// Why a plan needs a yes, while it can be given.
-fn waits(plan: &Plan, rule: &PlanRule) -> Option<Vec<Reason>> {
-	matches!(plan.state, PlanState::Waiting | PlanState::Later).then(|| {
-		let reasons = plan.reasons(rule);
-		if reasons.is_empty() {
-			// It was asked for before the person changed what needs one.
-			plan.reasons(&PlanRule::default())
-		} else {
-			reasons
-		}
-	})
 }
 
 fn card_of(conversation: &Conversation, changes: Option<&Changes>, working: bool) -> Card {

@@ -1,10 +1,13 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+	path::PathBuf,
+	sync::Arc,
+	time::{Duration, SystemTime},
+};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, Conversation, Effort, QuestionId, Written, reach::Source};
-
-use super::{Attachment, Judge, Trouble};
+use super::{Attachment, Judge, Quota, Trouble};
+use crate::{Agent, Conversation, Effort, QuestionId, Written, limits::Hit, reach::Source};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +26,34 @@ pub struct Live {
 	/// How many messages the person wrote and the agent has not received.
 	pub unsent: usize,
 	pub spent: Spent,
+	/// The last its agent said of the account, if it has said anything.
+	pub quota: Option<Quota>,
+	/// What has failed more times in the same way since the person last said something.
+	pub failing: Option<Failing>,
+	/// The commands that came to their end since the last picture.
+	pub ran: Vec<Ran>,
+	/// A turn was cut before its end, and goes on with [`Session::go_on`](super::Session::go_on).
+	pub unfinished: bool,
+}
+
+/// A command that the agent ran, from its beginning to its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ran {
+	pub line: String,
+	pub started: SystemTime,
+	pub ended: SystemTime,
+	/// Nothing if it was cut before its end.
+	pub exit: Option<i32>,
+	/// Its end, when it wrote a lot.
+	pub output: String,
+}
+
+/// Something that fails again and again in the same way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failing {
+	/// The command, or what the tool was going to touch.
+	pub what: String,
+	pub times: u32,
 }
 
 /// What a session has spent since it was opened.
@@ -93,6 +124,8 @@ pub struct Ask {
 	pub details: Vec<String>,
 	/// More than one option can be chosen.
 	pub several: bool,
+	/// The limit of the person that asks for it.
+	pub limit: Option<Hit>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,6 +197,8 @@ pub struct Start {
 	pub answered: Vec<(QuestionId, String)>,
 	/// What the person said since then, which is not in the conversation. It gets it first.
 	pub said: Vec<Told>,
+	/// [`Live::unfinished`] of the last time: it goes on with that first.
+	pub unfinished: bool,
 }
 
 /// What the person says to an agent.

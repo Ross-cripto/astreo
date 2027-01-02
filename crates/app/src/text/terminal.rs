@@ -24,13 +24,3 @@ texts! {
 	written_at_the_end = "It is written at the end" / "La escribe al terminar";
 	nothing_touched = "Nothing has been touched yet" / "Aún no ha tocado nada";
 }
-
-#[cfg(feature = "sample")]
-pub mod drawn {
-	use super::texts;
-
-	texts! {
-		web_is_off = "The site is off" / "La web está apagada";
-		turn_on = "Turn it on" / "Encenderla";
-	}
-}

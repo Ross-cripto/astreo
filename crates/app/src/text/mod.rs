@@ -11,20 +11,24 @@ pub mod app;
 pub mod backgrounds;
 pub mod board;
 pub mod bots;
+pub mod browser;
 pub mod code;
 pub mod common;
 pub mod failure;
 pub mod halt;
 pub mod harness;
 pub mod home;
+pub mod preview;
 pub mod project;
 pub mod pull_request;
 pub mod review;
 pub mod search;
+pub mod secrets;
 pub mod settings;
 pub mod sidebar;
 pub mod task;
 pub mod terminal;
+pub mod usage;
 pub mod welcome;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language {

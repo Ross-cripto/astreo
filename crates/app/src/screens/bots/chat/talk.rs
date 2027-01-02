@@ -20,7 +20,11 @@ use gpui::{
 };
 
 use super::{browser::Page, face::Maker, widths};
-use crate::{AppState, Changed, look, text::bots as text};
+use crate::{
+	AppState, Changed, look,
+	marks::{self, Mark},
+	text::bots as text,
+};
 
 /// A piece of what was said: which entry, and which piece of it.
 pub(super) type Place = (usize, usize);
@@ -382,7 +386,29 @@ impl TalkView {
 				.children(block);
 			div().id(("block", index)).child(block)
 		});
-		div().flex().flex_col().gap(px(16.)).children(blocks)
+		let found = (pieces.iter()).any(|piece| matches!(**piece, Piece::Finding(_)));
+		let mark = |number| {
+			found
+				.then(|| marks::mark(Mark::Found, number, cx))
+				.flatten()
+		};
+		// The second is over the face, which is out of the box.
+		let (all, face) = (mark(0), mark(1));
+		div()
+			.relative()
+			.flex()
+			.flex_col()
+			.gap(px(16.))
+			.children(blocks)
+			.children(all)
+			.children(face.map(|face| {
+				div()
+					.absolute()
+					.left(px(-38.))
+					.top(px(-2.))
+					.size(px(25.))
+					.child(face)
+			}))
 	}
 
 	/// What a bot says, with its face beside. Only the last one is how the bot is now.

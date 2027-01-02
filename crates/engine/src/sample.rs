@@ -8,6 +8,7 @@ mod browse;
 mod english;
 mod harness;
 mod home;
+mod keys;
 mod notices;
 mod plan;
 mod project_code;
@@ -20,6 +21,8 @@ mod review;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod usage;
+mod web;
 mod welcome;
 
 pub use audit::{audit, facts};
@@ -29,6 +32,7 @@ pub use browse::DrawnCode;
 pub use english::in_english;
 pub use harness::{harness, harness_talk, harness_talk_after, harnesses, harnesses_after};
 pub use home::{ADDED, available, empty_project, first_day, lost, others_added};
+pub use keys::keys;
 pub use notices::inbox;
 pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
@@ -36,15 +40,15 @@ pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
 pub use project_tasks::{pull_request, tasks_page};
 pub use reach::{calling, looking_for};
-pub use review::{BIZUM, note, review};
+pub use review::{BIZUM, note, review, review_of};
 pub use settings::{computer, settings};
-pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
-
 use std::{
 	collections::HashMap,
 	sync::Arc,
 	time::{Duration, SystemTime},
 };
+
+use usage::{accounts, usage};
 
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, Changes, CodeLine, Context, Conversation, Data, Entry,
@@ -52,6 +56,9 @@ use crate::{
 	Ready, Row, Step, Task, TaskId, TaskState, Work, World, project::Period,
 };
 
+pub use usage::{all_at_work, nothing_spent};
+pub use web::{flights, payment, pointed, web, web_at, web_over_another};
+pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
 /// The task open in most screens.
 pub const PDF: TaskId = TaskId(1);
 pub const AYUDANTE: BotId = BotId(1);
@@ -78,6 +85,8 @@ pub fn data(now: SystemTime) -> Data {
 			.into(),
 		tasks_pages: HashMap::from([(RECETARIO, Arc::new(tasks_page(now)))]),
 		reviews: review::reviews(now),
+		usage: usage(),
+		accounts: accounts(now),
 		agents: agents::sample(now),
 		harnesses: harnesses(now),
 		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness_talk()))]),
@@ -86,6 +95,8 @@ pub fn data(now: SystemTime) -> Data {
 		code: browse::code(now),
 		files: reach::files(),
 		at_hand: HashMap::from([(PDF, Arc::new(reach::at_hand()))]),
+		webs: HashMap::new(),
+		keys: keys(now),
 	};
 	board::add(&mut data, now);
 	data

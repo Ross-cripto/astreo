@@ -9,8 +9,8 @@ use super::{
 	inbox::{Fact, Moment, Reason},
 };
 use crate::{
-	BotState, Conversation, Entry, Need, Task, TaskState, Update,
-	agent::{AskKind, Now, Trouble},
+	Agent, BotState, Cap, Conversation, Entry, Halt, Need, Task, TaskState, Update,
+	agent::{AskKind, Now, Trouble, Window},
 	engine::State,
 };
 
@@ -42,7 +42,13 @@ impl State {
 				.then_some(Reason::Bot(bot.changed_at)),
 			counts: bot.state == BotState::Waiting,
 		});
-		let facts: Vec<Fact> = tasks.chain(bots).collect();
+		let accounts = Agent::ALL.into_iter().map(|agent| Fact {
+			about: About::Account(agent),
+			reason: (self.accounts.mark(agent, &self.settings.caps))
+				.map(|(mark, week)| Reason::Mark(mark, week.renews_at)),
+			counts: false,
+		});
+		let facts: Vec<Fact> = tasks.chain(bots).chain(accounts).collect();
 		let mut ringer = std::mem::take(&mut self.ringer);
 		let moment = Moment {
 			facts: &facts,
@@ -70,7 +76,10 @@ impl State {
 			TaskState::Waiting(Need::Review { question: false }) => Some(Reason::Ready),
 			// Paused by the person is not in anybody's way.
 			TaskState::Paused => match self.stuck(task)? {
-				Stuck::Trouble(Trouble::NoQuota { .. }) => Some(Reason::Quota),
+				// The notice of its account already says so.
+				Stuck::Halt(Halt::Cap(Cap::Account { used_up: false, .. })) => None,
+				Stuck::Trouble(Trouble::NoQuota { .. })
+				| Stuck::Halt(Halt::Cap(Cap::Account { used_up: true, .. })) => Some(Reason::Quota),
 				_ => Some(Reason::Stuck),
 			},
 			TaskState::Working { .. } | TaskState::Sent | TaskState::Done => None,
@@ -97,6 +106,21 @@ impl State {
 				let since = bot.map_or_else(SystemTime::now, |bot| bot.changed_at);
 				return (Say::Bot { said }, since);
 			}
+			About::Account(agent) => {
+				let mark = self.accounts.mark(agent, &self.settings.caps);
+				let (mark, week) = mark.expect("only what has a reason is told");
+				let Window {
+					used,
+					renews_at,
+					seen_at,
+				} = week;
+				let say = Say::Account {
+					mark,
+					used,
+					renews_at,
+				};
+				return (say, seen_at);
+			}
 		};
 		let task = self.data.world.task(id);
 		let since = task.map_or_else(SystemTime::now, |task| task.changed_at);
@@ -120,10 +144,10 @@ impl State {
 			Reason::Plan => Say::Plan {
 				why: self.data.reviews.get(&id).and_then(|review| {
 					let plan = review.plan.as_ref()?;
-					plan.reasons(&self.plan_rule(id)).into_iter().next()
+					self.why_plan(id, plan).into_iter().next()
 				}),
 			},
-			Reason::Ready | Reason::Bot(_) => Say::Ready {
+			Reason::Ready | Reason::Bot(_) | Reason::Mark(..) => Say::Ready {
 				files: conversation.ready.map_or(0, |ready| ready.files),
 				said: conversation
 					.entries

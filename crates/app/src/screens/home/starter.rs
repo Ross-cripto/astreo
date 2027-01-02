@@ -9,8 +9,8 @@ use astreo_ui::{
 	agent_mark, composer, icon, icon_button, menu, menu_item, pill, tile,
 };
 use gpui::{
-	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Hsla, Render, Role, Stateful,
-	Subscription, Window, div, prelude::*, px,
+	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Hsla, Render, Role,
+	SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
 	projects::told_apart,
 	screens::task::branch_name,
 	state::ProjectPage,
-	text::{halt, home as text, sidebar, task},
+	text::{halt, home as text, sidebar, task, usage},
 };
 
 pub struct Starter {
@@ -65,6 +65,7 @@ impl Starter {
 					this.look(cx);
 					this.follow(window, cx);
 				}
+				Changed::Usage | Changed::Time => cx.notify(),
 				Changed::Settings => {
 					let placeholder = text::placeholder(cx);
 					this.field
@@ -288,6 +289,16 @@ impl Starter {
 		)
 	}
 
+	/// Said before the task starts: it will wait until its account renews.
+	fn stopped(&self, cx: &App) -> Option<Div> {
+		let (agent, _) = self.agent(cx)?;
+		let state = self.state.read(cx);
+		let account =
+			(state.accounts.iter()).find(|known| known.agent == agent && known.stopped)?;
+		let words = usage::say_stopped(account, look::agent_name(agent), state.now, cx);
+		Some(warning(words, cx.theme().warn_ink))
+	}
+
 	fn model_choice(&self, cx: &mut Context<Self>) -> AnyElement {
 		let theme = cx.theme();
 		let Some((agent, model)) = self.agent(cx) else {
@@ -435,7 +446,8 @@ impl Render for Starter {
 					.then(|| self.project_choice(cx))
 					.flatten(),
 			)
-			.children(self.base_choice(cx));
+			.children(self.base_choice(cx))
+			.children(self.stopped(cx));
 		with_actions(writer, cx).action(
 			send_button(cx).on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
 		)
@@ -480,7 +492,7 @@ fn why(failure: &GitError, cx: &App) -> &'static str {
 	}
 }
 
-fn warning(words: &'static str, color: Hsla) -> Div {
+fn warning(words: impl Into<SharedString>, color: Hsla) -> Div {
 	div()
 		.flex_none()
 		.flex()
@@ -489,7 +501,7 @@ fn warning(words: &'static str, color: Hsla) -> Div {
 		.text_color(color)
 		.whitespace_nowrap()
 		.child(icon(IconName::Warning).size(13.))
-		.child(words)
+		.child(words.into())
 }
 
 fn centered(content: impl IntoElement) -> Div {

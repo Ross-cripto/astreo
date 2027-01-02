@@ -8,13 +8,15 @@ use std::{
 };
 
 use astreo_engine::{
-	Agents, Available, Bases, Board, BotId, Changes, Command, Computer, Conversation, Desk, Engine,
-	Failure, GitError, Harnesses, Inbox, Place, Project, ProjectId, Pull, Review, Settings, Task,
-	TaskId, Update, Welcome, World, Writer,
+	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
+	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Place,
+	Project, ProjectId, Pull, Review, Settings, Task, TaskId, Update, Usage, Welcome, World,
+	Writer,
 	bots::{BotCommand, Face, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
 	terminal::Session,
+	web::Web,
 };
 use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
@@ -47,6 +49,7 @@ pub struct AppState {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	reviews: HashMap<TaskId, Arc<Review>>,
 	code: HashMap<CodeOf, KnownCode>,
+	webs: HashMap<TaskId, Arc<Web>>,
 	pulls: HashMap<TaskId, Arc<Pull>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
 	pub settings: Arc<Settings>,
@@ -56,10 +59,15 @@ pub struct AppState {
 	pub board: Arc<Board>,
 	/// Who can write the code. Empty until someone asks.
 	pub writers: Arc<Vec<Writer>>,
+	/// What is known of the account of each agent.
+	pub accounts: Arc<[AccountUse]>,
+	usages: HashMap<Period, Arc<Usage>>,
 	pub harnesses: Arc<Harnesses>,
 	/// What interrupts the person now.
 	pub inbox: Arc<Inbox>,
 	harness_talks: HashMap<ProjectId, Arc<Conversation>>,
+	/// Those of every project, without what they say.
+	pub keys: Arc<Keys>,
 	pub screen: Screen,
 	/// What is over the screen, which waits dimmed.
 	pub layer: Option<Layer>,
@@ -195,6 +203,8 @@ pub enum Changed {
 	Review(TaskId),
 	/// Some code that someone looks at, or its history.
 	Code(CodeOf),
+	/// The web of a task goes on or off, or its page is another.
+	Web(TaskId),
 	/// Its pull request is not as it was.
 	Pull(TaskId),
 	/// It has one more or one less, or one of them is not as it was.
@@ -207,6 +217,10 @@ pub enum Changed {
 	Writers,
 	/// The guardrails of some project, or the conversation where they are made.
 	Harness,
+	/// What has been spent, or how an account is.
+	Usage,
+	/// The keys of some project, or what a task asks for.
+	Keys,
 	/// A newer version is in place.
 	Release,
 	/// The person went somewhere else.
@@ -285,6 +299,7 @@ impl AppState {
 			desks: HashMap::new(),
 			reviews: HashMap::new(),
 			code: HashMap::new(),
+			webs: HashMap::new(),
 			pulls: HashMap::new(),
 			terminals: HashMap::new(),
 			settings: Arc::default(),
@@ -292,9 +307,12 @@ impl AppState {
 			agents: Arc::default(),
 			board: Arc::default(),
 			writers: Arc::default(),
+			accounts: Arc::default(),
+			usages: HashMap::new(),
 			harnesses: Arc::default(),
 			inbox: Arc::default(),
 			harness_talks: HashMap::new(),
+			keys: Arc::default(),
 			screen: Screen::default(),
 			layer: None,
 			sidebar_open: true,
@@ -367,6 +385,10 @@ impl AppState {
 				self.code.entry(of).or_default().apply(update);
 				cx.emit(Changed::Code(of));
 			}
+			Update::Web(task, web) => {
+				self.webs.insert(task, web);
+				cx.emit(Changed::Web(task));
+			}
 			Update::Pull(task, pull) => {
 				self.pulls.insert(task, pull);
 				cx.emit(Changed::Pull(task));
@@ -418,6 +440,18 @@ impl AppState {
 			Update::Inbox(inbox) => {
 				self.inbox = inbox;
 				cx.emit(Changed::Inbox);
+			}
+			Update::Usage(usage) => {
+				self.usages.insert(usage.period, usage);
+				cx.emit(Changed::Usage);
+			}
+			Update::Accounts(accounts) => {
+				self.accounts = accounts;
+				cx.emit(Changed::Usage);
+			}
+			Update::Keys(keys) => {
+				self.keys = keys;
+				cx.emit(Changed::Keys);
 			}
 			Update::Release(version) => {
 				self.release = Some(version);
@@ -630,6 +664,17 @@ impl AppState {
 		self.summaries.get(&(project, period)).cloned()
 	}
 
+	/// None until the engine has read it once.
+	pub fn usage(&self, period: Period) -> Option<Arc<Usage>> {
+		self.usages.get(&period).cloned()
+	}
+
+	/// No task of this agent works until its account renews.
+	pub fn is_stopped(&self, agent: Agent) -> bool {
+		let account = self.accounts.iter().find(|known| known.agent == agent);
+		account.is_some_and(|account| account.stopped)
+	}
+
 	pub fn tasks_page(&self, project: ProjectId) -> Arc<TasksPage> {
 		self.tasks_pages.get(&project).cloned().unwrap_or_default()
 	}
@@ -641,6 +686,10 @@ impl AppState {
 	/// The last that was told of some code, if anything was.
 	pub fn code(&self, of: CodeOf) -> Option<&KnownCode> {
 		self.code.get(&of)
+	}
+
+	pub fn web(&self, task: TaskId) -> Arc<Web> {
+		self.webs.get(&task).cloned().unwrap_or_default()
 	}
 
 	/// Nobody looks at some code any more.
@@ -848,7 +897,10 @@ impl AppState {
 
 	/// Brings back what was just closed or taken out.
 	pub fn undo_close(&mut self, cx: &mut Context<Self>) {
-		if self.closed.take().is_some() {
+		let in_keys = self.layer == Some(Layer::Settings(SettingsPage::Secrets));
+		if in_keys && self.keys.removed.is_some() {
+			self.send(Command::Key(KeyCommand::UndoRemove));
+		} else if self.closed.take().is_some() {
 			self.send(Command::UndoClose);
 			cx.emit(Changed::World);
 		} else if self.removed.take().is_some() {

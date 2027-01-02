@@ -158,7 +158,7 @@ fn port_number(text: &str) -> Option<u16> {
 
 /// The name as it is compared: in lower case and without the final dot. Names with other letters are
 /// taken only in their `xn--` form, which is the one that programs ask for.
-pub(super) fn host_name(text: &str) -> Option<String> {
+pub(crate) fn host_name(text: &str) -> Option<String> {
 	let name = text.strip_suffix('.').unwrap_or(text);
 	let labels_fit = name.split('.').all(|label| {
 		(1..=63).contains(&label.len())
