@@ -208,6 +208,16 @@ impl Enclosure {
 		Self::raise_with(wall, Ways::real)
 	}
 
+	/// Every name leads to a server of the test, as if it was out there.
+	#[cfg(test)]
+	pub(crate) fn raise_to(wall: Wall, server: SocketAddr) -> Result<Self, WallError> {
+		Self::raise_with(wall, |own_server| Ways {
+			resolve: Box::new(move |_, _| Ok(vec![server])),
+			is_outside: |_| true,
+			..Ways::real(own_server)
+		})
+	}
+
 	fn raise_with(
 		wall: Wall,
 		ways: impl FnOnce(Box<proxy::OwnServer>) -> Ways,

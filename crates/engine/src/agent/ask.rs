@@ -6,12 +6,16 @@ use agent_client_protocol_schema::v1::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{live::Choice, story::one_line};
-use crate::{QuestionId, limits::Hit};
+use super::{
+	hosts::{Host, cancelled},
+	live::Choice,
+	story::one_line,
+};
+use crate::{QuestionId, Reaching, limits::Hit};
 
 /// Something the agent asked the person, from when it arrives until it is answered.
 pub(super) struct Asked {
-	/// The id of the message to answer.
+	/// The id of the message to answer. A host has one for each that waits for it.
 	pub request: Value,
 	/// The one of the conversation, once it is shown.
 	pub question: Option<QuestionId>,
@@ -25,6 +29,7 @@ pub(super) struct Asked {
 pub(super) enum What {
 	Permission(Permission),
 	Form(Form),
+	Host(Host),
 }
 
 pub(super) struct Permission {
@@ -69,6 +74,7 @@ pub(super) struct Shown {
 	pub several: bool,
 	/// What each option does, when it is a permission.
 	pub choices: Option<Vec<Choice>>,
+	pub reaching: Option<Reaching>,
 }
 
 /// What an answer makes.
@@ -174,8 +180,19 @@ impl Asked {
 		})
 	}
 
+	pub fn host(host: Host, limit: Option<Hit>) -> Self {
+		Self {
+			request: Value::Null,
+			question: None,
+			stops: true,
+			limit,
+			what: What::Host(host),
+		}
+	}
+
 	pub fn shown(&self) -> Shown {
 		match &self.what {
+			What::Host(host) => host.shown(),
 			What::Permission(permission) => {
 				let labels = permission
 					.options
@@ -193,6 +210,7 @@ impl Asked {
 							.map(|(_, choice)| *choice)
 							.collect(),
 					),
+					reaching: None,
 				}
 			}
 			What::Form(form) => match form.fields.front() {
@@ -209,6 +227,7 @@ impl Asked {
 						details: details.map(|option| option.detail.clone()).collect(),
 						several: field.several,
 						choices: None,
+						reaching: None,
 					}
 				}
 				None => Shown {
@@ -217,23 +236,26 @@ impl Asked {
 					details: Vec::new(),
 					several: false,
 					choices: Some(vec![Choice::Yes, Choice::No]),
+					reaching: None,
 				},
 			},
 		}
 	}
 
 	/// With the texts of the options that were chosen, or something else the person wrote.
+	/// A host is not answered here: who opens it is in the session.
 	pub fn answer(&mut self, answers: &[String]) -> Answered {
 		match &mut self.what {
 			What::Permission(permission) => permission.answer(answers),
 			What::Form(form) => form.answer(answers),
+			What::Host(_) => Answered::default(),
 		}
 	}
 
 	/// What to send when nobody will answer.
 	pub fn nobody(&self) -> Value {
 		match &self.what {
-			What::Permission(_) => json!({ "outcome": { "outcome": "cancelled" } }),
+			What::Permission(_) | What::Host(_) => cancelled(),
 			What::Form(_) => json!({ "action": "cancel" }),
 		}
 	}
@@ -252,7 +274,7 @@ impl Asked {
 	}
 
 	pub fn is_permission(&self) -> bool {
-		matches!(&self.what, What::Permission(_))
+		matches!(&self.what, What::Permission(_) | What::Host(_))
 	}
 }
 
@@ -278,7 +300,7 @@ impl Permission {
 				.find(|(_, choice)| *choice == Choice::No)
 		});
 		let Some((option, choice)) = chosen else {
-			let reply = Some(json!({ "outcome": { "outcome": "cancelled" } }));
+			let reply = Some(cancelled());
 			return Answered {
 				reply,
 				say,

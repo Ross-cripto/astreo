@@ -328,6 +328,7 @@ impl Story {
 			options: shown.options,
 			details: shown.details,
 			about,
+			reaching: shown.reaching,
 			answer: None,
 		}));
 		id

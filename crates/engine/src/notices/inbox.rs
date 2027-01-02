@@ -9,7 +9,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Channel, Notice, Notices, Quiet, TimeOfDay};
-use crate::{Agent, BotId, Halt, Mark, QuestionId, TaskId, agent::Trouble, clients::Viewer};
+use crate::{
+	Agent, BotId, Halt, Mark, QuestionId, Reaching, TaskId, agent::Trouble, clients::Viewer,
+};
 
 /// Who has something to tell the person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -28,6 +30,8 @@ pub enum Say {
 		question: QuestionId,
 		text: String,
 		options: Vec<String>,
+		#[serde(default)]
+		reaching: Option<Reaching>,
 		/// It asks for a yes to do something, so nobody should answer without reading all of it.
 		permission: bool,
 		/// More than one option can be chosen, which one button can't do.

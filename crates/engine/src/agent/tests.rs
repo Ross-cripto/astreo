@@ -1,5 +1,7 @@
 //! The whole part against an agent that is not one: this same program, which plays a script.
 
+mod hosts;
+
 use crate::testing::PATIENCE;
 use std::{
 	env, fs,
@@ -54,6 +56,8 @@ fn fake_agent() {
 		"permission" => play_permission(&mut fake),
 		"question" => play_question(&mut fake),
 		"plan" => play_plan(&mut fake),
+		"waits" => hosts::play_waiting(&mut fake),
+		"page" => hosts::play_page(&mut fake),
 		"late" => play_late(&mut fake),
 		"never begins" => play_never_beginning(&mut fake),
 		"deaf" => play_deaf(&mut fake),
@@ -613,6 +617,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		mode: Mode::Free,
 		instructions: Some("Be kind".into()),
 		tools: None,
+		hosts: None,
 		bare: false,
 		strange: false,
 		judge: None,
@@ -1296,6 +1301,7 @@ fn a_question_of_another_day_can_be_answered() {
 		options: vec!["A".into(), "B".into()],
 		details: Vec::new(),
 		about: None,
+		reaching: None,
 		answer: None,
 	};
 	let entry = Arc::new(Entry::Question(question));

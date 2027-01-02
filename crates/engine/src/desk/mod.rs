@@ -15,6 +15,7 @@ mod facts;
 mod finish;
 mod guard;
 mod hear;
+mod hosts;
 mod nest;
 mod project_terminals;
 mod remember;
@@ -148,6 +149,9 @@ pub(crate) struct Kept {
 	/// What it had spent when the person last let it go on past its cap.
 	tokens_from: u64,
 	rounds: Rounds,
+	/// What the person let it get into, by name.
+	hosts: Vec<String>,
+	refused_hosts: Vec<String>,
 	/// The agents that the person called and have not come.
 	calls: Vec<Call>,
 	/// What the ones that came said, until the one that writes has it.
@@ -268,7 +272,7 @@ pub(crate) struct Place {
 	/// The same for the start of the agent.
 	turn: u64,
 	stage: Stage,
-	/// The ones its agent has in a project of others.
+	/// The ones its agent has.
 	tools: Option<Server>,
 	/// What the agent has spent that is already noted in the task.
 	noted: Spent,
@@ -692,6 +696,7 @@ impl State {
 			desk.visit = None;
 		});
 		self.forget_calls(task);
+		self.leave_asked_hosts(task);
 		let state = self.data.world.task(task).map(|task| &task.state);
 		if matches!(state, Some(TaskState::Working { .. })) {
 			self.set_state(task, TaskState::Paused);

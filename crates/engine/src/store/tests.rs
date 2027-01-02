@@ -175,6 +175,7 @@ fn everything_is_the_same_the_next_time() {
 				options: vec!["a".into()],
 				details: Vec::new(),
 				about: None,
+				reaching: None,
 				answer: None,
 			})));
 		conversation.model = "a model".into();

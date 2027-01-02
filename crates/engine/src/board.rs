@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc, time::SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	BotId, Changes, Conversation, Entry, Need, ProjectId, QuestionId, Step, Task, TaskId,
+	BotId, Changes, Conversation, Entry, Need, ProjectId, QuestionId, Reaching, Step, Task, TaskId,
 	TaskState, Update, World,
 	bots::{Schedule, Tells},
 	engine::State,
@@ -80,6 +80,8 @@ pub struct Asked {
 	pub id: QuestionId,
 	pub options: Vec<String>,
 	pub text: String,
+	#[serde(default)]
+	pub reaching: Option<Reaching>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,6 +442,7 @@ fn card_of(conversation: &Conversation, changes: Option<&Changes>, working: bool
 			id: question.id,
 			options: question.options.clone(),
 			text: question.text.clone(),
+			reaching: question.reaching.clone(),
 		}),
 		..Card::default()
 	};

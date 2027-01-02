@@ -7,7 +7,11 @@ mod records;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashMap, env, sync::Arc};
+use std::{
+	collections::{BTreeSet, HashMap},
+	env,
+	sync::Arc,
+};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -31,6 +35,13 @@ pub struct Harnesses {
 	pub own: HashMap<ProjectId, Result<Vec<Guardrail>, StoreError>>,
 	/// What its agents have to ask otherwise than [`Settings::permissions`](crate::Settings) says.
 	pub permissions: HashMap<ProjectId, Result<OwnPermissions, StoreError>>,
+	/// The hosts that the person lets all the tasks of a project get into, by name. One with none is
+	/// not here.
+	#[serde(default)]
+	pub hosts: HashMap<ProjectId, Result<BTreeSet<String>, StoreError>>,
+	/// The last one that was taken away, while it can come back.
+	#[serde(default)]
+	pub closed_host: Option<(ProjectId, String)>,
 	/// The agents that look at the tasks of each project. One with none is not here.
 	#[serde(default)]
 	pub(crate) reviewers: HashMap<ProjectId, Vec<Reviewer>>,
@@ -117,6 +128,8 @@ impl Harnesses {
 			everywhere,
 			own,
 			permissions: HashMap::new(),
+			hosts: HashMap::new(),
+			closed_host: None,
 			reviewers: HashMap::new(),
 			softer: Vec::new(),
 			damaged: Vec::new(),
@@ -374,13 +387,20 @@ impl State {
 		{
 			done = self.save_permissions(project, None);
 		}
+		if let Scope::Project(project) = scope
+			&& done.is_ok()
+		{
+			done = self.forget_unread_hosts(project);
+		}
 		if let Err(error) = done {
 			return self.tell(Update::Failed(error.into()));
 		}
 		let before = std::mem::take(&mut self.data.harnesses);
 		self.read_harnesses();
 		self.read_permissions();
+		self.read_hosts();
 		let harnesses = &mut self.data.harnesses;
+		harnesses.closed_host = before.closed_host;
 		harnesses.softer = before.softer;
 		harnesses.reviewers = before.reviewers;
 		harnesses.given = harnesses.given.max(before.given);
@@ -455,6 +475,8 @@ impl State {
 			.retain(|softer| !softer.old.iter().chain(&softer.new).any(about));
 		harnesses.own.remove(&project);
 		harnesses.permissions.remove(&project);
+		harnesses.hosts.remove(&project);
+		harnesses.closed_host.take_if(|(of, _)| *of == project);
 		self.forget_harness_talk(project);
 		self.tell_harnesses();
 	}

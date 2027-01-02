@@ -11,6 +11,7 @@ use super::{live::Mode, settings::JUDGED};
 use crate::{
 	Agent,
 	limits::{Attempt, Hit},
+	sandbox::HostRule,
 	tools,
 };
 
@@ -37,6 +38,15 @@ pub enum Ruling {
 	Go,
 	/// The person decides. With what asked for it, when it is a limit of theirs.
 	Ask(Option<Hit>),
+	/// The person decides whether one more host opens for the agent, and with a yes it goes there.
+	Reach {
+		host: HostRule,
+		/// Where in it, in the agent's words.
+		address: String,
+		/// The yes can be for the whole project.
+		always: bool,
+		limit: Option<Hit>,
+	},
 	/// It does not happen, and the agent is told why.
 	Stop {
 		why: String,
@@ -62,7 +72,12 @@ impl Judge {
 		for action in &actions {
 			match self.about(action, mode) {
 				stop @ Ruling::Stop { .. } => return stop,
-				ask @ Ruling::Ask(_) if !matches!(ruling, Ruling::Ask(Some(_))) => ruling = ask,
+				reach @ Ruling::Reach { .. } => ruling = reach,
+				ask @ Ruling::Ask(_)
+					if !matches!(ruling, Ruling::Ask(Some(_)) | Ruling::Reach { .. }) =>
+				{
+					ruling = ask;
+				}
 				Ruling::Ask(_) | Ruling::Go => {}
 			}
 		}

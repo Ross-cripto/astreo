@@ -3,21 +3,24 @@
 
 use std::{
 	path::{Path, PathBuf},
-	sync::{Arc, Mutex, PoisonError},
+	sync::{Arc, Mutex, PoisonError, Weak},
 };
 
+use super::hosts;
 use crate::{
 	Changes, GitError, ProjectId, WorkCopy,
-	agent::{Action, Judge, Mode, Ruling},
-	limits::{self, Act, Attempt, Harness, Hit, Place, path},
+	agent::{Action, Judge, Known, Mode, Ruling},
+	limits::{self, Act, Attempt, Harness, Hit, Place, Verdict, path},
 	permissions::{
 		library,
 		web::{self, Starts},
 	},
 	plan::{Delicate, Plan},
+	sandbox::{Enclosure, HostRule},
 };
 
 const NO_LIMITS: &str = "Astreo could not read the limits of the person, so nothing can be done. End your turn and say so.";
+const NO_BOX: &str = "The task is closed, so nothing opens in it.";
 const NO_COMMIT: &str = "Astreo could not read what this commit would add, so it was stopped. Do not try another way. Go on without it, or say so.";
 const NO_SHELL: &str = "Your shell is off in this project, because its code is of people that nobody here knows. Use the tool `run` of astreo: it runs the command in another box, in the same folder.";
 const NO_WAY_OUT: &str = "In this project you only see its copy and what you hand in. Go on without anything from outside.";
@@ -47,6 +50,8 @@ pub(super) struct Rules {
 	pub searches: bool,
 	/// The same to put the web of the project to work.
 	pub starts_web: bool,
+	/// The hosts that the person did not want to open in this task.
+	pub refused: Vec<HostRule>,
 	/// The files of the task that have changed, from its copy.
 	changed: Vec<String>,
 	/// The ones it was let to change and that nobody has seen changed yet.
@@ -62,6 +67,8 @@ pub(super) struct Scene {
 	pub plans: Option<PathBuf>,
 	/// The box where the code of the project runs, when it is of others.
 	pub apart: Option<Place>,
+	/// The box where the person can open one more host for it to read its pages.
+	pub wall: Option<Weak<Enclosure>>,
 	/// A file of the copy as it was before the task, by its path from there.
 	pub before: Before,
 }
@@ -104,6 +111,7 @@ impl Scene {
 			private: private.to_owned(),
 			plans: None,
 			apart: None,
+			wall: None,
 			before: Box::new(|_| None),
 		}
 	}
@@ -370,10 +378,68 @@ impl Rules {
 			Some(Act::Warn) | None if self.is_free(scene, attempt, mode) => Ruling::Go,
 			Some(Act::Warn) | None => Ruling::Ask(None),
 		};
+		let ruling = match attempt {
+			Attempt::Reach { url, sends: false } => self.open_first(scene, url, ruling),
+			_ => ruling,
+		};
 		if !matches!(ruling, Ruling::Stop { .. }) {
 			self.let_through.extend(writes(attempt, place));
 		}
 		(ruling, hit)
+	}
+
+	/// What is known of a host that the agent asks for. `shared`: the yes can be for the whole project.
+	pub fn look_at_host(
+		&self,
+		place: &Place,
+		wall: Option<&Enclosure>,
+		host: &HostRule,
+		shared: bool,
+	) -> Known {
+		let Some(harness) = &self.harness else {
+			return Known::Against(NO_LIMITS.into());
+		};
+		let Some(wall) = wall else {
+			return Known::Against(NO_BOX.into());
+		};
+		let verdict = over_host(harness, place, host);
+		if verdict.act() == Some(Act::Stop) {
+			return Known::Against(verdict.for_agent().unwrap_or_else(|| NO_HIT.into()));
+		}
+		if wall.lets(host.name(), 443) {
+			return Known::Open;
+		}
+		if self.refused.contains(host) {
+			return Known::Against(hosts::refused(host));
+		}
+		let asks = verdict.hit().filter(|hit| hit.act == Act::Ask);
+		Known::Ask {
+			always: shared && asks.is_none(),
+			limit: asks.cloned(),
+		}
+	}
+
+	/// To read a page its host has to be open, so that is what the person is asked. One that can't be
+	/// asked for is left to the wall, which does not let it through.
+	fn open_first(&self, scene: &Scene, url: &str, ruling: Ruling) -> Ruling {
+		let (Some(wall), Ruling::Go | Ruling::Ask(_), Ok(host)) =
+			(&scene.wall, &ruling, HostRule::asked(url))
+		else {
+			return ruling;
+		};
+		// Who wants to be asked each time does not want it open for everything that comes.
+		let shared = ruling == Ruling::Go;
+		let wall = wall.upgrade();
+		match self.look_at_host(&scene.place, wall.as_deref(), &host, shared) {
+			Known::Open => ruling,
+			Known::Against(why) => Ruling::Stop { why },
+			Known::Ask { always, limit } => Ruling::Reach {
+				host,
+				address: url.to_owned(),
+				always,
+				limit,
+			},
+		}
 	}
 
 	/// The person wants to say yes to this each time, however much the agent does without asking.
@@ -404,6 +470,21 @@ impl Rules {
 	}
 }
 
+/// What the limits say of opening a host. Once it is open anything can be sent there too, so one that
+/// stops only that stops it. One that asks for it goes on asking each time.
+pub(super) fn over_host(harness: &Harness, place: &Place, host: &HostRule) -> Verdict {
+	let judge = |sends| {
+		let url = format!("https://{}/", host.name());
+		harness.judge(place, &Attempt::Reach { url, sends })
+	};
+	let sending = judge(true);
+	if sending.act() == Some(Act::Stop) {
+		sending
+	} else {
+		judge(false)
+	}
+}
+
 fn writes(attempt: &Attempt, place: &Place) -> Vec<String> {
 	match attempt {
 		Attempt::Run(line) => limits::writes(line, place),
@@ -418,8 +499,13 @@ fn writes(attempt: &Attempt, place: &Place) -> Vec<String> {
 mod tests {
 	use std::fs;
 
+	use serde_json::json;
+
 	use super::*;
-	use crate::limits::{Deed, tests::Computer};
+	use crate::{
+		limits::{Deed, GuardrailId, Proposal, Scope, tests::Computer},
+		sandbox::Wall,
+	};
 
 	struct Trial {
 		computer: Computer,
@@ -443,6 +529,7 @@ mod tests {
 					private,
 					plans: None,
 					apart: None,
+					wall: None,
 					before: Box::new(|_| None),
 				},
 			}
@@ -626,6 +713,73 @@ mod tests {
 		assert_eq!(trial.rule(page(), Mode::Free), Ruling::Ask(None));
 		trial.rules.searches = true;
 		assert_eq!(trial.rule(page(), Mode::Free), Ruling::Go);
+	}
+
+	#[test]
+	fn a_page_of_a_closed_host_is_asked_for_by_its_host() {
+		let mut trial = Trial::new();
+		let place = &trial.scene.place;
+		let wall = Wall::new(&place.copy, &place.writable[0]);
+		let wall = Arc::new(Enclosure::raise(wall).unwrap());
+		trial.scene.wall = Some(Arc::downgrade(&wall));
+		let address = "https://docs.example.com/cards";
+		let page = |sends| {
+			let url = address.into();
+			Action::Try(Attempt::Reach { url, sends })
+		};
+		let host = HostRule::asked(address).unwrap();
+		let asks = |always, limit| Ruling::Reach {
+			host: host.clone(),
+			address: address.into(),
+			always,
+			limit,
+		};
+		// Who is asked for each page does not give one for always.
+		assert_eq!(trial.rule(page(false), Mode::Free), asks(false, None));
+		trial.rules.searches = true;
+		assert_eq!(trial.rule(page(false), Mode::Careful), asks(true, None));
+
+		let limit = |act: &str, sending: bool| {
+			let gives = json!({ "reach": { "url": address, "sends": true } });
+			let other = json!({ "reach": { "url": "https://example.org/", "sends": false } });
+			let proposal = json!({
+				"name": "Nothing of there",
+				"area": "security",
+				"limits": [{ "watch": { "host": { "like": ["docs.example.com"], "sending": sending } }, "act": act }],
+				"examples": [{ "attempt": gives, "gives": act }, { "attempt": other }],
+			});
+			let id = GuardrailId("host".into());
+			let proposal = Proposal::read(&proposal.to_string()).unwrap();
+			proposal.keep(id, Scope::Everywhere, &trial.scene.place)
+		};
+		let limits = [
+			limit("stop", false).unwrap(),
+			limit("stop", true).unwrap(),
+			limit("ask", false).unwrap(),
+		];
+		let mut ruled = limits.map(|limit| {
+			let harness = trial.rules.harness.as_mut().unwrap();
+			harness.guardrails.insert(0, limit);
+			let ruling = trial.rule(page(false), Mode::Free);
+			trial.rules.harness.as_mut().unwrap().guardrails.remove(0);
+			ruling
+		});
+		assert!(matches!(&ruled[0], Ruling::Stop { .. }), "{ruled:?}");
+		// Once it is open, what is sent there can not be seen.
+		assert!(matches!(&ruled[1], Ruling::Stop { .. }), "{ruled:?}");
+		let Ruling::Reach { always, limit, .. } = &mut ruled[2] else {
+			panic!("{ruled:?}");
+		};
+		assert!(!*always && limit.is_some());
+
+		trial.rules.refused.push(host.clone());
+		let refused = trial.rule(page(false), Mode::Free);
+		assert!(matches!(refused, Ruling::Stop { .. }));
+		wall.open_host(host.clone());
+		assert_eq!(trial.rule(page(false), Mode::Free), Ruling::Go);
+		drop(wall);
+		let without = trial.rule(page(false), Mode::Free);
+		assert!(matches!(without, Ruling::Stop { .. }));
 	}
 
 	#[test]

@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{Attachment, Judge, Quota, Trouble};
+use super::{Attachment, Hosts, Judge, Quota, Trouble};
 use crate::{
 	Agent, Called, Conversation, Duty, Effort, QuestionId, Written, limits::Hit, reach::Source,
 	tools::Door,
@@ -200,6 +200,8 @@ pub struct Start {
 	pub instructions: Option<String>,
 	/// The tools of Astreo that it has besides its own. The judge is not asked about them.
 	pub tools: Option<Door>,
+	/// Who opens more hosts for it. Without one it can't ask for any.
+	pub hosts: Option<Arc<dyn Hosts>>,
 	/// Of the tools of its maker it only has the one to search in the web, and it is told nothing but
 	/// the instructions.
 	pub bare: bool,

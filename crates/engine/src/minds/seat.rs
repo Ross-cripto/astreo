@@ -552,6 +552,7 @@ impl Seat {
 			judge: Some(judge(shape.kind.searches)),
 			instructions: Some(words::instructions(shape.kind, shape.language)),
 			tools: Some(server.door()),
+			hosts: None,
 			bare: true,
 			strange: false,
 			model: role.model.as_deref().map(Into::into),

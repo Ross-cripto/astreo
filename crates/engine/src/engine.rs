@@ -213,6 +213,13 @@ pub enum Command {
 		was: Permissions,
 		to: Permissions,
 	},
+	/// Take away from a project a host that the person let it get into.
+	CloseHost {
+		project: ProjectId,
+		host: String,
+	},
+	/// Give it back the last one.
+	UndoCloseHost,
 	/// Say something in the conversation where the harness of a project is made.
 	SayOfHarness {
 		project: ProjectId,
@@ -384,6 +391,7 @@ impl Engine {
 			inbox: inbox.downgrade(),
 			closed: HashMap::new(),
 			removed: None,
+			host_closed: None,
 			releases: None,
 			bots: Bots::default(),
 			looks: Looks::default(),
@@ -502,6 +510,8 @@ pub(crate) struct State {
 	pub(crate) closed: HashMap<TaskId, Closed>,
 	/// Where the project that was removed was, and since when it is.
 	pub(crate) removed: Option<(usize, Instant)>,
+	/// When the last host was taken away from a project.
+	pub(crate) host_closed: Option<Instant>,
 	pub(crate) bots: Bots,
 	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
@@ -575,6 +585,7 @@ impl State {
 		self.tell_unread();
 		self.read_harnesses();
 		self.read_permissions();
+		self.read_hosts();
 		self.count_visits();
 		self.tell_harnesses();
 		self.tell_harness_talks();
@@ -787,6 +798,8 @@ impl State {
 			Command::ChangePermissions { project, was, to } => {
 				self.change_permissions(project, &was, &to);
 			}
+			Command::CloseHost { project, host } => self.close_host(project, host),
+			Command::UndoCloseHost => self.undo_close_host(),
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::StopOfHarness(project) => self.stop_of_harness(project),
 			Command::RetryOfHarness(project) => self.retry_of_harness(project),
