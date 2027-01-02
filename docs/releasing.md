@@ -50,12 +50,24 @@ The first three sign; the last three also notarize.
 
 A published version can't be taken back from those who have it: to fix it, release a higher one.
 
+## A PC with one command
+
+The release also publishes `install.sh`, with the public key written into it:
+
+```sh
+curl -fsSL https://github.com/Ross-cripto/astreo/releases/latest/download/install.sh | sh
+```
+
+It checks the signature of `latest.json` with OpenSSL 3 and the SHA-256 of the tarball, installs it
+for the person without `sudo`, and keeps it serving with a `systemd --user` service. Running it again
+updates; `... | sh -s -- --remove` takes it away. Without a key there is no `install.sh`.
+
 ## Who updates itself
 
 | Installed from | Updates itself |
 | --- | --- |
 | The `.dmg`, dragged to a folder | Yes |
-| The Linux tarball, with `install.sh` or unpacked anywhere you can write | Yes |
+| The one-line install, or the Linux tarball with `install.sh` or unpacked anywhere you can write | Yes |
 | The `.deb` | No: whoever installed it does |
 | A build of the source | No |
 

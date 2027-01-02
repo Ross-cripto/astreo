@@ -8,6 +8,17 @@ program=$HOME/.local/lib/astreo
 command=$HOME/.local/bin/astreo
 
 if [ "${1:-}" = --remove ]; then
+	config=${XDG_CONFIG_HOME:-$HOME/.config}
+	unit=$config/systemd/user/astreo.service
+	# The service that keeps this copy serving, and not that of another one.
+	if grep -qsF "\"$program/astreo\"" "$unit"; then
+		systemctl --user stop astreo.service 2>/dev/null || true
+		rm -f "$unit" "$config/systemd/user/default.target.wants/astreo.service"
+		systemctl --user daemon-reload 2>/dev/null || true
+	fi
+	if grep -qsF "\"$program/astreo\"" "$config/autostart/astreo.desktop"; then
+		rm -f "$config/autostart/astreo.desktop"
+	fi
 	rm -rf "$program"
 	rm -f "$command" "$data/applications/astreo.desktop" \
 		"$data/metainfo/astreo.metainfo.xml" "$data"/icons/hicolor/*/apps/astreo.png
@@ -16,7 +27,7 @@ if [ "${1:-}" = --remove ]; then
 fi
 
 mkdir -p "$program" "$HOME/.local/bin" "$data/applications" "$data/metainfo"
-cp "$from/LICENSE" "$from/notices.txt" "$from/bwrap.apparmor" "$program/"
+cp "$from/LICENSE" "$from/notices.txt" "$from/bwrap.apparmor" "$from/install.sh" "$program/"
 # Renamed into place: an Astreo that is running can't be written over.
 cp "$from/astreo" "$program/astreo.new"
 mv -f "$program/astreo.new" "$program/astreo"
