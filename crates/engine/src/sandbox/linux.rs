@@ -212,9 +212,13 @@ impl Holder {
 
 	/// All that is inside, which has the network of this one and nothing outside has it.
 	fn crowd(&self) -> Crowd {
+		let space = |name| fs::read_link(self.space(name)).ok();
+		let ours = fs::read_link("/proc/self/ns/net").ok();
 		Crowd {
-			network: fs::read_link(self.space("net")).ok(),
-			entrance: fs::read_link(self.space("pid")).ok(),
+			// If the holder ended by itself another process can have its number, and then that would be the
+			// network of the whole computer.
+			network: space("net").filter(|network| ours.is_some_and(|ours| ours != *network)),
+			entrance: space("pid"),
 		}
 	}
 
