@@ -45,6 +45,6 @@ impl GitHub {
 	) -> Result<(), Error> {
 		let (url, settings) = self.address(repository)?;
 		let reference = format!("{commit}:refs/heads/{branch}");
-		push(folder, &settings, &[], &url, &reference, branch)
+		push(folder, &settings, &url, &reference, branch)
 	}
 }

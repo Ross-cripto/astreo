@@ -475,6 +475,15 @@ impl State {
 		}
 	}
 
+	/// Whether it is not known yet if it opens one without the person.
+	#[cfg(test)]
+	pub(crate) fn may_open_alone(&self, task: TaskId) -> bool {
+		self.places
+			.of
+			.get(&task)
+			.is_some_and(|place| place.finish.opens)
+	}
+
 	fn forget_opening(&mut self, task: TaskId) {
 		if let Some(place) = self.places.of.get_mut(&task) {
 			place.finish.opens = false;

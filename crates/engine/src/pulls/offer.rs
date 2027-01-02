@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
 	PullStep, Record, Trouble,
-	send::{Job, stay_secret},
+	send::{Job, stay_secret, takes_more},
 	words,
 };
 use crate::{
@@ -25,6 +25,8 @@ use crate::{
 
 /// GitHub goes on making a copy of a project after it says that it did.
 const COPIED: Duration = Duration::from_secs(60);
+/// How many branches of the person can have the name of one of ours.
+const NAMES: usize = 20;
 /// More than this nobody reads, and GitHub does not take it.
 const LONGEST: usize = 30_000;
 
@@ -267,17 +269,24 @@ fn look(job: &Job, theirs: &Theirs, id: OfferId) -> Result<Offer, Trouble> {
 
 	let repository = at_git(job.repository())?;
 	let (copy, base) = (&job.copy, &listing.default_branch);
-	let open = job.record.as_ref().filter(|record| record.is_open());
-	let adds_to = open
-		.filter(|record| record.slug().is(&listing.slug))
-		.map(|record| record.number);
+	let known = (job.record.as_ref()).filter(|record| record.slug().is(&listing.slug));
+	let adds_to = match known {
+		Some(record) if takes_more(github, record)? => Some(record.number),
+		_ => None,
+	};
+	let sent = at_git(repository.last_sent(copy))?;
+	let branch = match known {
+		Some(record) => record.branch.clone(),
+		None if makes_copy => copy.branch.clone(),
+		None => branch_in(github, &from, &copy.branch, sent.as_deref())?,
+	};
 	// Others can have added something to what was sent, and so can the person from the page of GitHub.
 	if !makes_copy
-		&& let Some(sent) = at_git(repository.last_sent(copy))?
-		&& let Some(there) = at_forge(github.head_of(&from, &copy.branch))?
+		&& let Some(sent) = sent
+		&& let Some(there) = at_forge(github.head_of(&from, &branch))?
 		&& there != sent
 	{
-		at_git(others::take(&job.project, &from, &copy.branch, &there))?;
+		at_git(others::take(&job.project, &from, &branch, &there))?;
 		if !at_git(repository.take_back(copy, base, &there))? {
 			return Err(Trouble::Git(GitError::Unresolved));
 		}
@@ -298,7 +307,7 @@ fn look(job: &Job, theirs: &Theirs, id: OfferId) -> Result<Offer, Trouble> {
 		base: listing.default_branch,
 		from,
 		makes_copy,
-		branch: copy.branch.clone(),
+		branch,
 		// An address that they do not show there is not told by us.
 		email: email.filter(is_shown).unwrap_or(person.noreply),
 		name: [name, person.name]
@@ -314,6 +323,23 @@ fn look(job: &Job, theirs: &Theirs, id: OfferId) -> Result<Offer, Trouble> {
 		leaving,
 		seen: job.seen,
 	})
+}
+
+/// The name that the branch of a copy has in the copy of the person, which can have one of something else with
+/// it. It is the first that is free, or the one that has what was `sent`.
+fn branch_in(
+	github: &forge::GitHub,
+	from: &Slug,
+	wanted: &str,
+	sent: Option<&str>,
+) -> Result<String, Trouble> {
+	let more = (2..NAMES).map(|number| format!("{wanted}-{number}"));
+	for name in [wanted.to_owned()].into_iter().chain(more) {
+		if at_forge(github.head_of(from, &name))?.as_deref() == sent {
+			return Ok(name);
+		}
+	}
+	Ok(wanted.to_owned())
 }
 
 /// Git takes this away from a name, and a signature that is not as the author's is not taken by many.

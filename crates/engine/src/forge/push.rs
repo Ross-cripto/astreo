@@ -100,8 +100,8 @@ fn ssh_alias_of_github(host: &str) -> bool {
 }
 
 impl GitHub {
-	/// Pushes the branch of a task, and only that. The default branch, `main`, `master`, those in
-	/// `protected` and those GitHub protects are refused, and nothing is ever forced.
+	/// Pushes `commit` to the branch of a task, and only that. The default branch, `main`, `master`, those
+	/// in `protected` and those GitHub protects are refused, and nothing is ever forced.
 	///
 	/// The repository's hooks do not run: an agent can write them, and this runs outside its box.
 	pub fn push(
@@ -109,6 +109,7 @@ impl GitHub {
 		folder: &Path,
 		repository: &Repository,
 		branch: &str,
+		commit: &str,
 		protected: &[&str],
 	) -> Result<(), Error> {
 		check_branch(folder, repository, branch, protected)?;
@@ -125,7 +126,7 @@ impl GitHub {
 				branch: branch.to_owned(),
 			});
 		}
-		push_ref(folder, &repository.remote, branch)
+		push_ref(folder, &repository.remote, commit, branch)
 	}
 }
 
@@ -148,7 +149,7 @@ impl GitHub {
 		}
 		let (url, settings) = self.address(&repository.head)?;
 		let reference = format!("{commit}:refs/heads/{branch}");
-		push(folder, &settings, &[], &url, &reference, branch)
+		push(folder, &settings, &url, &reference, branch)
 	}
 
 	/// Where a repository is, and what git is told to reach it with the account of `gh`, whatever the
@@ -199,30 +200,31 @@ fn check_branch(
 			branch: branch.to_owned(),
 		});
 	}
-	if said(folder, &["rev-parse", "--verify", "--quiet", &reference])?.is_none() {
-		return Err(Error::NotABranch);
-	}
 	Ok(())
 }
 
-fn push_ref(folder: &Path, remote: &str, branch: &str) -> Result<(), Error> {
+fn push_ref(folder: &Path, remote: &str, commit: &str, branch: &str) -> Result<(), Error> {
 	// A mirror would force every ref there is.
 	let no_mirror = format!("remote.{remote}.mirror=false");
-	let reference = format!("refs/heads/{branch}:refs/heads/{branch}");
-	push(
-		folder,
-		&[no_mirror],
-		&["--set-upstream"],
-		remote,
-		&reference,
-		branch,
-	)
+	let there = format!("refs/heads/{branch}");
+	let reference = format!("{commit}:{there}");
+	push(folder, &[no_mirror], remote, &reference, branch)?;
+	// What `--set-upstream` does, which wants a branch. It arrived, with this or without it.
+	let git = Git::new(folder);
+	for (name, value) in [("remote", remote), ("merge", &there)] {
+		_ = git.run([
+			"config",
+			"--local",
+			&format!("branch.{branch}.{name}"),
+			value,
+		]);
+	}
+	Ok(())
 }
 
 pub(super) fn push(
 	folder: &Path,
 	settings: &[String],
-	more: &[&str],
 	to: &str,
 	reference: &str,
 	branch: &str,
@@ -236,7 +238,6 @@ pub(super) fn push(
 		"--no-follow-tags",
 		"--no-recurse-submodules",
 	]);
-	arguments.extend(more);
 	arguments.extend(["--end-of-options", to, reference]);
 	let command = Git::going_out(folder)
 		.command(arguments)
@@ -313,13 +314,17 @@ mod tests {
 			there.path(),
 			&["fetch", "-q", project.path().to_str().unwrap(), "main:kept"],
 		);
-		push_ref(project.path(), "origin", "task").unwrap();
-		git_in(there.path(), &["rev-parse", "--verify", "refs/heads/task"]);
+		// Its agent makes another commit after what goes out was looked at.
+		project.git(&["commit", "-q", "--allow-empty", "-m", "later"]);
+		push_ref(project.path(), "origin", "task~1", "task").unwrap();
+		project.git(&["reset", "-q", "--hard", "HEAD~1"]);
+		let at = |name| said(project.path(), &["rev-parse", name]).unwrap();
+		assert_eq!(at("task@{upstream}"), at("task"));
 		git_in(there.path(), &["rev-parse", "--verify", "refs/heads/kept"]);
 
 		project.git(&["commit", "-q", "--amend", "--allow-empty", "-m", "other"]);
 		assert_eq!(
-			push_ref(project.path(), "origin", "task"),
+			push_ref(project.path(), "origin", "task", "task"),
 			Err(Error::RemoteAhead)
 		);
 	}
