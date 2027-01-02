@@ -67,7 +67,7 @@ const TYPES: &[&str] = &[
 ];
 
 /// The functions and types of a file, in order. None when it is in no language that is known.
-pub(crate) fn names(path: &str, text: &str) -> Vec<Named> {
+pub fn names(path: &str, text: &str) -> Vec<Named> {
 	let mut found = Vec::new();
 	if let Some(syntax) = Syntax::of_file(path, text, None) {
 		add(&syntax, &path.into(), text, 0, 0, &mut found);

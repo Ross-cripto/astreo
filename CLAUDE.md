@@ -6,6 +6,7 @@ Two things decide every doubt: it looks and works **exactly** as designed, and i
 
 ## Layout
 - `crates/engine` (`astreo-engine`): what Astreo knows and does. No GPUI, no colours, no texts of the interface.
+- `crates/syntax` (`astreo-syntax`): what each piece of code is (tree-sitter and its grammars). It knows nothing of the engine, which exports again what the rest uses.
 - `crates/ui` (`astreo-ui`): the design system. It knows nothing about projects, tasks or agents.
 - `crates/app` (`astreo`): the window. It joins the other two.
 - `vendor`: our copies of GPUI, with what the design needs and GPUI lacks. See `vendor/README.md`.

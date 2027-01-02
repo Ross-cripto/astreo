@@ -145,7 +145,7 @@ def notices(target):
     if wrong:
         sys.exit("Not compatible with GPL-3.0:\n  " + "\n  ".join(wrong))
 
-    ours = {"astreo", "astreo-ui", "astreo-engine"}
+    ours = {"astreo", "astreo-ui", "astreo-engine", "astreo-syntax"}
     others = [p for p in packages if p["name"] not in ours]
     texts = {}
     for package in others:

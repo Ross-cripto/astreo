@@ -3,6 +3,7 @@
 //! A file is read whole, with tree-sitter, so a text or a comment of many lines is right from the
 //! first to the last. Only the lines that are asked for are coloured.
 
+mod code;
 mod languages;
 mod names;
 
@@ -18,9 +19,9 @@ use tree_sitter::{
 	StreamingIterator, Tree,
 };
 
-use crate::{CodeText, Span, Token};
+pub use code::{CodeText, Span, Token};
 use languages::{Id, Language};
-pub(crate) use names::names;
+pub use names::names;
 pub use names::{NameKind, Named};
 
 /// Above this, code is shown without colours.
@@ -33,17 +34,17 @@ const PATIENCE: Duration = Duration::from_millis(1500);
 const DEEPEST: usize = 3;
 
 /// A text that was read as code.
-pub(crate) struct Syntax {
+pub struct Syntax {
 	language: &'static Language,
 	tree: Tree,
 }
 
 /// A piece of a text, in bytes, and what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Piece {
-	pub(crate) start: usize,
-	pub(crate) end: usize,
-	pub(crate) token: Token,
+pub struct Piece {
+	pub start: usize,
+	pub end: usize,
+	pub token: Token,
 }
 
 /// Colours code that is not in a file of the project, such as what an agent writes in a
@@ -64,27 +65,27 @@ pub fn color(kind: &str, text: &str) -> Vec<CodeText> {
 }
 
 /// A line without what ends it, which both sides of a change may write in a different way.
-pub(crate) fn line_without_end(line: &str) -> &str {
+pub fn line_without_end(line: &str) -> &str {
 	let line = line.strip_suffix('\n').unwrap_or(line);
 	line.strip_suffix('\r').unwrap_or(line)
 }
 
 /// Gives the pieces of a text line by line. The lines are asked for in order.
-pub(crate) struct Pieces<'a> {
+pub struct Pieces<'a> {
 	rest: &'a [Piece],
 }
 
 impl<'a> Pieces<'a> {
-	pub(crate) fn new(pieces: &'a [Piece]) -> Self {
+	pub fn new(pieces: &'a [Piece]) -> Self {
 		Self { rest: pieces }
 	}
 
 	/// How many pieces no line has gone past.
-	pub(crate) fn left(&self) -> usize {
+	pub fn left(&self) -> usize {
 		self.rest.len()
 	}
 
-	pub(crate) fn line(&mut self, text: &str, line: Range<usize>) -> CodeText {
+	pub fn line(&mut self, text: &str, line: Range<usize>) -> CodeText {
 		let past = self.rest.partition_point(|piece| piece.end <= line.start);
 		self.rest = &self.rest[past..];
 		let spans = self
@@ -107,7 +108,7 @@ impl<'a> Pieces<'a> {
 impl Syntax {
 	/// Reads the text of a file. `before` is a text much like it, already read, which makes it
 	/// faster.
-	pub(crate) fn of_file(path: &str, text: &str, before: Option<(&Self, &str)>) -> Option<Self> {
+	pub fn of_file(path: &str, text: &str, before: Option<(&Self, &str)>) -> Option<Self> {
 		if text.len() > LARGEST || text.split('\n').any(|line| line.len() > LONGEST_LINE) {
 			return None;
 		}
@@ -136,7 +137,7 @@ impl Syntax {
 	}
 
 	/// What the pieces of some bytes of the text are, in order. Plain text has none.
-	pub(crate) fn pieces(&self, text: &str, range: Range<usize>) -> Vec<Piece> {
+	pub fn pieces(&self, text: &str, range: Range<usize>) -> Vec<Piece> {
 		let mut painter = Painter {
 			out: Vec::new(),
 			end: Instant::now() + PATIENCE,
@@ -147,7 +148,7 @@ impl Syntax {
 
 	/// The function, or whatever has a name, that a place of the text is inside of. It has to start
 	/// before the line of that place.
-	pub(crate) fn inside(&self, text: &str, line: Range<usize>) -> Option<String> {
+	pub fn inside(&self, text: &str, line: Range<usize>) -> Option<String> {
 		let blank = text[line.clone()].len() - text[line.clone()].trim_start().len();
 		let at = line.start + blank;
 		let mut node = self.tree.root_node().descendant_for_byte_range(at, at)?;
