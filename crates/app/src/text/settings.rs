@@ -20,7 +20,7 @@ texts! {
 	limits = "Limits" / "Límites";
 	memory = "Memory" / "Memoria";
 	secrets = "Keys" / "Claves";
-	computer = "This computer" / "Este equipo";
+	computer = "This computer" / "Este PC";
 	devices = "Devices" / "Dispositivos";
 	agents_group = "Agents" / "Agentes";
 	two(one: &str, other: &str) = "{one} and {other}" / "{one} y {other}";

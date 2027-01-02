@@ -34,7 +34,7 @@ texts! {
 	long_value = "It is too long for a key" / "Es demasiado larga para una clave";
 	strange_value = "It has line breaks, or letters that don’t go in a key" / "Tiene saltos de línea o letras que no van en una clave";
 
-	no_storage = "This computer has nowhere safe for the keys" / "Este equipo no tiene dónde guardar claves a salvo";
+	no_storage = "This computer has nowhere safe for the keys" / "Este PC no tiene dónde guardar claves a salvo";
 	no_storage_do = "Open GNOME Keyring or KWallet and try again." / "Abre GNOME Keyring o KWallet y prueba otra vez.";
 	storage_closed = "The system’s keychain did not open" / "El llavero del sistema no se ha abierto";
 	storage_lost = "The system’s keychain does not have that key any more" / "El llavero del sistema ya no tiene esa clave";
