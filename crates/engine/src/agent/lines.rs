@@ -34,6 +34,20 @@ impl Lines {
 		}
 	}
 
+	/// Where in `new` the lines are that `old` did not have, from the first to the last of them.
+	pub fn new_part(old: &str, new: &str) -> std::ops::Range<usize> {
+		let old: Vec<&str> = old.lines().collect();
+		let new: Vec<&str> = new.lines().collect();
+		let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+		let end = old[start..]
+			.iter()
+			.rev()
+			.zip(new[start..].iter().rev())
+			.take_while(|(a, b)| a == b)
+			.count();
+		start..new.len() - end
+	}
+
 	pub fn and(self, other: Self) -> Self {
 		Self {
 			added: self.added + other.added,

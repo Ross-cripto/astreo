@@ -770,13 +770,9 @@ fn what_it_does_becomes_the_conversation() {
 	assert!(
 		matches!(&work.steps[2], Step::Edit { path, added: 1, removed: 1, .. } if path == "a.rs")
 	);
-	let passed = Some(Outcome {
-		text: "4 passed".into(),
-		good: true,
-	});
 	assert!(
-		matches!(&work.steps[3], Step::Command { line, outcome, seconds }
-		if line == "cargo test" && *outcome == passed && (1.5..took).contains(seconds))
+		matches!(&work.steps[3], Step::Tests { line, passed: 4, failed: 0, seconds }
+		if line == "cargo test" && (1.5..took).contains(seconds))
 	);
 	assert_eq!(work.steps.len(), 4);
 	assert_eq!(

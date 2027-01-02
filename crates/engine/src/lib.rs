@@ -35,6 +35,7 @@ pub mod others;
 mod permissions;
 mod place;
 pub mod plan;
+mod previews;
 pub mod project;
 mod pulls;
 pub mod reach;

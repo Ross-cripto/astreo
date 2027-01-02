@@ -7,6 +7,7 @@
 //! What holds it is the system, not us: Seatbelt on macOS and namespaces, through bubblewrap, on
 //! Linux. If it can't be put up there is an error and nothing starts.
 
+mod drawing;
 mod environment;
 mod git;
 mod holds;
@@ -53,6 +54,7 @@ use limits::Watch;
 use proxy::{Proxy, Ways};
 use toolchains::{Toolchains, outermost};
 
+pub(crate) use drawing::draw_pdf;
 pub use holds::{Held, holds};
 pub(crate) use hosts::host_name;
 pub use hosts::{HostRule, NotAHost};

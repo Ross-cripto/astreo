@@ -31,6 +31,33 @@ impl CheckKind {
 	pub const ALL: [Self; 4] = [Self::Tests, Self::Types, Self::Lint, Self::Build];
 }
 
+/// How many tests passed and failed in a line that runs them. Nothing when it runs none, or they were
+/// not counted, or it ended badly and no test says why.
+pub(crate) fn test_counts(
+	line: &str,
+	folder: &Path,
+	exit: i32,
+	output: &str,
+) -> Option<(usize, usize)> {
+	let place = Place {
+		project: crate::ProjectId(0),
+		copy: folder.into(),
+		folder: folder.into(),
+		home: folder.into(),
+		writable: Vec::new(),
+		branch: None,
+		protected: Vec::new(),
+	};
+	let now = SystemTime::now();
+	let run = Run::new(line, &place, (now, now), Some(exit), output)?;
+	let check = run.check(CheckKind::Tests)?;
+	let Some(Count::Tests { passed, failed, .. }) = check.count else {
+		return None;
+	};
+	let told = passed + failed > 0 && (check.good || failed > 0);
+	told.then_some((passed as usize, failed as usize))
+}
+
 /// A command line that checked something, with what it said.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {

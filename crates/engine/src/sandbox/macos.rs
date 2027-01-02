@@ -297,7 +297,7 @@ impl Crowd {
 }
 
 /// What the system says that a process costs, with what is compressed and what went to the disk.
-fn memory_of(process: libc::pid_t) -> u64 {
+pub(super) fn memory_of(process: libc::pid_t) -> u64 {
 	// SAFETY: a list of bytes is a valid value for it, and the system writes at most its size.
 	unsafe {
 		let mut about: libc::rusage_info_v2 = std::mem::zeroed();
