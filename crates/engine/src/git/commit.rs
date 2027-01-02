@@ -64,23 +64,35 @@ impl Repository {
 	/// ignores. None when there is nothing to put in it.
 	pub fn commit_all(&self, copy: &WorkCopy, message: &str) -> Result<Option<String>, GitError> {
 		let tree = self.tree(copy)?;
-		if !tree.git.run(["ls-files", "--unmerged"])?.is_empty() {
+		let branch = &tree.origin.branch;
+		if !tree.is_on_its_branch()? {
+			return Err(GitError::OtherBranch);
+		}
+		let before = self.commit(&format!("refs/heads/{branch}"))?;
+		let before = before.ok_or(GitError::Gone)?;
+		let held = tree.hold()?;
+		let git = tree.apart_at(&before)?;
+		if !git.run(["ls-files", "--unmerged"])?.is_empty() {
 			return Err(GitError::Unresolved);
 		}
-		tree.stage(&tree.git, u64::MAX)?;
-		let same = tree.git.ask(["diff", "--cached", "--quiet", "HEAD"])?;
-		if same.is_some() && !tree.own.join("MERGE_HEAD").exists() {
+		tree.stage(&git, u64::MAX)?;
+		let same = git.ask(["diff", "--cached", "--quiet", "HEAD"])?;
+		if same.is_some() && !tree.is_merging() {
 			return Ok(None);
 		}
-		let commit = tree.git.command([
+		let commit = git.command([
 			"commit",
 			"--quiet",
 			"--no-verify",
 			"--cleanup=whitespace",
 			"--file=-",
 		])?;
-		tree.git.finish(commit, message.as_bytes())?;
-		tree.git.line(["rev-parse", "HEAD"]).map(Some)
+		git.finish(commit, message.as_bytes())?;
+		let made = git.line(["rev-parse", "HEAD"])?;
+		self.move_branch(branch, &made, Some(&before))?;
+		held.put(&git)?;
+		tree.end_merge();
+		Ok(Some(made))
 	}
 }
 
@@ -101,22 +113,37 @@ impl Tree {
 
 	/// Puts in an index all that changed in the copy. A repository inside it, which git would take as
 	/// a commit of something it cannot find later, stays out, and so do new files of more than
-	/// `largest` bytes.
-	pub(super) fn stage(&self, git: &Git, largest: u64) -> Result<(), GitError> {
+	/// `largest` bytes. It gives the names of both.
+	pub(super) fn stage(&self, git: &Git, largest: u64) -> Result<Vec<String>, GitError> {
 		git.run(["add", "--update", "--", "."])?;
 		let new = git.run(["ls-files", "--others", "--exclude-standard", "-z"])?;
-		let mut names = Vec::with_capacity(new.len());
-		for name in new.split(|byte| *byte == 0) {
-			let fits = || {
-				fs::symlink_metadata(self.root.join(OsStr::from_bytes(name)))
-					.is_ok_and(|file| !file.is_file() || file.len() <= largest)
-			};
-			if !name.is_empty() && !name.ends_with(b"/") && fits() {
+		let (mut names, mut left) = (Vec::with_capacity(new.len()), Vec::new());
+		for name in new.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
+			let file = fs::symlink_metadata(self.root.join(OsStr::from_bytes(name)));
+			if name.ends_with(b"/") || file.as_ref().is_ok_and(|file| file.len() > largest) {
+				left.push(String::from_utf8_lossy(name).into_owned());
+			} else if file.is_ok() {
 				names.extend(name);
 				names.push(0);
 			}
 		}
-		self.add(git, &names)
+		self.add(git, &names)?;
+		Ok(left)
+	}
+
+	/// How many repositories the project has inside of itself that are here with their own history, which
+	/// git keeps next to the index of the copy.
+	pub(super) fn inner_repositories(&self, git: &Git) -> Result<usize, GitError> {
+		let all = git.run(["ls-files", "--stage", "-z"])?;
+		let inner = all.split(|byte| *byte == 0).filter(|entry| {
+			let name = entry.splitn(2, |byte| *byte == b'\t').nth(1);
+			entry.starts_with(b"160000 ")
+				&& name.is_some_and(|name| {
+					let git = self.root.join(OsStr::from_bytes(name)).join(".git");
+					git.symlink_metadata().is_ok()
+				})
+		});
+		Ok(inner.count())
 	}
 
 	/// Adds files to an index by name, each one ended by a zero, also those the project ignores.

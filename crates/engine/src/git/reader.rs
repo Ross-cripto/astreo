@@ -319,7 +319,7 @@ impl Reader {
 				}
 			}
 			origin.moved = Some((base.clone(), head.clone()));
-			origin.write(&self.tree.own)?;
+			origin.write(&self.tree.notes)?;
 		}
 		self.base = base;
 		self.head = head;

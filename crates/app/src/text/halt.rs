@@ -124,9 +124,10 @@ pub fn say_halt(halt: &Halt, agent: &str, now: SystemTime, cx: &App) -> Said {
 			GitError::Gone => said(no_folder(cx)),
 			GitError::Busy => said(git_busy(cx)),
 			GitError::Failed(detail) => said(no_copy(cx)).detail(detail),
-			GitError::OnlyHere { .. } | GitError::Unresolved | GitError::NoIdentity => {
-				said(no_copy(cx))
-			}
+			GitError::OnlyHere { .. }
+			| GitError::Unresolved
+			| GitError::NoIdentity
+			| GitError::OtherBranch => said(no_copy(cx)),
 		},
 		Halt::Agent(error) => match error {
 			FindError::Missing => said(&missing(agent, cx)),

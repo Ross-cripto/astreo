@@ -1,15 +1,12 @@
 //! The first time that a project goes to a server: what would go, and where it says that it is after.
 
-use super::{
-	GitError, Repository, Start,
-	snapshots::{ONLY_ADDED, added},
-};
+use super::{GitError, Repository, Start};
 
 /// What a project has that no server does.
 pub(crate) struct First {
 	pub branch: String,
 	pub commit: String,
-	/// The lines, by file, of every commit, also those that a later one takes away.
+	/// The lines, by file, of every commit, also those that a later one takes away, and their messages.
 	pub adds: Vec<(String, String)>,
 }
 
@@ -17,16 +14,7 @@ impl Repository {
 	/// The main branch with all its history, and nothing else that there is.
 	pub(crate) fn first(&self) -> Result<First, GitError> {
 		let (commit, branch) = self.start(Start::DefaultBranch)?;
-		let mut log = vec![
-			"-c",
-			"log.showRoot=true",
-			"log",
-			"--format=",
-			"--diff-merges=first-parent",
-		];
-		log.extend(ONLY_ADDED);
-		log.extend([commit.as_str(), "--"]);
-		let adds = added(&self.git.run(log)?);
+		let adds = self.git.adds_of(&[&commit])?;
 		Ok(First {
 			branch: branch.ok_or(GitError::Gone)?,
 			commit,

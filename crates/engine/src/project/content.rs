@@ -1,6 +1,5 @@
 use std::{
-	fs::{self, File},
-	io::Read,
+	fs,
 	path::{Component, Path, PathBuf},
 	sync::Arc,
 };
@@ -11,6 +10,7 @@ use super::{
 	Error,
 	cli::{checked_revision, git},
 };
+use crate::untrusted;
 
 /// A larger file is not read: nobody would, and its lines would fill the memory.
 pub const MOST_BYTES: u64 = 8 * 1024 * 1024;
@@ -77,9 +77,8 @@ fn read_present(folder: &Path, path: &str) -> Result<Content, Error> {
 	let full: PathBuf = root.join(path);
 	let parent = full.parent().ok_or(Error::Outside)?;
 	// A folder on the way can be a link that leads somewhere else.
-	if !parent.canonicalize().map_err(missing)?.starts_with(&root) {
-		return Err(Error::Outside);
-	}
+	let parent = parent.canonicalize().map_err(missing)?;
+	let inside = parent.strip_prefix(&root).map_err(|_| Error::Outside)?;
 	let about = fs::symlink_metadata(&full).map_err(missing)?;
 	if about.is_symlink() {
 		let target = fs::read_link(&full).map_err(missing)?;
@@ -98,9 +97,8 @@ fn read_present(folder: &Path, path: &str) -> Result<Content, Error> {
 	if about.len() > most {
 		return Ok(Content::TooBig { size: about.len() });
 	}
-	let mut bytes = Vec::new();
-	File::open(&full)
-		.and_then(|file| file.take(most + 1).read_to_end(&mut bytes))
+	let name = full.file_name().ok_or(Error::Outside)?;
+	let bytes = untrusted::read(&root, inside.join(name), most)
 		.map_err(|error| Error::Failed(error.to_string()))?;
 	Ok(decode(bytes))
 }

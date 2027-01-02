@@ -329,7 +329,7 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 	}
 	let head = repository.state(&job.copy).map_err(Trouble::Git)?.head;
 
-	stay_secret(job, &repository.leaving(&job.copy).map_err(Trouble::Git)?)?;
+	stay_secret(job, &repository.leaving(&head, "*").map_err(Trouble::Git)?)?;
 
 	job.step(PullStep::Pushing);
 	let github = &job.github;

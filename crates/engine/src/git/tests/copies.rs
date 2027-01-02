@@ -235,7 +235,7 @@ fn what_was_deleted_by_hand_comes_back() {
 
 	// The folder again, when Astreo puts it away.
 	write(&copy.root, "src/a.ts", "the last");
-	repository.put_away(&copy).unwrap();
+	repository.put_away(&copy, || true).unwrap();
 	assert!(!copy.root.exists());
 	assert_eq!(repository.copies().unwrap(), []);
 	assert!(repository.recover(&copy).unwrap());
@@ -249,6 +249,58 @@ fn what_was_deleted_by_hand_comes_back() {
 	git(&project.folder, &["update-ref", "-d", "refs/heads/one"]);
 	assert!(repository.recover(&copy).unwrap());
 	assert_eq!(read(&copy.root, "src/a.ts"), "the last");
+}
+
+#[test]
+fn what_would_not_come_back_is_not_put_away() {
+	let project = Project::new();
+	let repository = project.open();
+	let copy = repository.create("one", Start::CheckedOut).unwrap();
+	let refused = |files| Err(GitError::OnlyHere { files, commits: 0 });
+	let big = fs::File::create(copy.root.join("video.mov")).unwrap();
+	big.set_len(65 * 1024 * 1024).unwrap();
+	let inner = copy.root.join("inner");
+	write(&inner, "a", "");
+	git(&inner, &["init", "-q"]);
+	commit(&inner, "inner");
+	assert_eq!(repository.put_away(&copy, || true), refused(2));
+	fs::remove_file(copy.root.join("video.mov")).unwrap();
+	// As a submodule: the project knows of it, and its history is still only here.
+	git(&copy.root, &["add", "inner"]);
+	git(&copy.root, &["commit", "-q", "-m", "inner"]);
+	assert_eq!(repository.put_away(&copy, || true), refused(1));
+	assert!(inner.join("a").exists());
+}
+
+#[test]
+fn what_was_put_away_comes_back_wherever_it_was() {
+	let project = Project::new();
+	let repository = project.open();
+	let copy = repository.create("one", Start::CheckedOut).unwrap();
+	let root = &copy.root;
+	// On no branch, with a commit that only it has.
+	git(root, &["checkout", "-q", "--detach"]);
+	write(root, "done.txt", "done");
+	let loose = commit(root, "loose");
+	write(root, "half.txt", "half");
+	repository.put_away(&copy, || true).unwrap();
+	assert!(repository.recover(&copy).unwrap());
+	assert_eq!(read(root, "done.txt"), "done");
+	assert_eq!(read(root, "half.txt"), "half");
+	assert_eq!(git(root, &["rev-parse", "HEAD"]), loose);
+
+	// And when its branch went on without it.
+	git(root, &["checkout", "-q", "one"]);
+	write(root, "src/a.ts", "half");
+	repository.put_away(&copy, || true).unwrap();
+	git(&project.folder, &["checkout", "-q", "one"]);
+	write(&project.folder, "src/b.ts", "later");
+	let later = commit(&project.folder, "later");
+	git(&project.folder, &["checkout", "-q", "main"]);
+	assert!(repository.recover(&copy).unwrap());
+	assert_eq!(read(root, "src/a.ts"), "half");
+	assert_eq!(read(root, "src/b.ts"), "later");
+	assert_eq!(git(root, &["rev-parse", "one"]), later);
 }
 
 #[test]

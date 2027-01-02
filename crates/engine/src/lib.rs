@@ -50,6 +50,7 @@ mod store;
 mod syntax;
 pub mod terminal;
 pub mod tools;
+mod untrusted;
 mod usage;
 pub mod web;
 mod welcome;

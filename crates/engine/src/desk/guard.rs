@@ -693,6 +693,10 @@ mod tests {
 		fs::write(&list, with(r#""react": "19.0.0", "zod": "4""#)).unwrap();
 		assert!(stopped(&trial.write("src/a.ts", Mode::Free)));
 		assert!(stopped(&trial.run("npm install", Mode::Free)));
+		// Nor can it be where it is not read.
+		fs::remove_file(&list).unwrap();
+		std::os::unix::fs::symlink("other.json", &list).unwrap();
+		assert!(stopped(&trial.run("npm install", Mode::Free)));
 		assert_eq!(trial.run("git status", Mode::Free), Ruling::Go);
 		// It can take it out again.
 		assert_eq!(trial.write("package.json", Mode::Free), Ruling::Go);
