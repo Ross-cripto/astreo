@@ -15,7 +15,7 @@ use tree_sitter::{Node, Parser};
 use super::talk::PROTOCOL;
 
 /// The number, and a digest of what travels with it.
-const KNOWN: (u32, &str) = (1, "6068776eab7052f1");
+const KNOWN: (u32, &str) = (1, "5e5860c07c9558b6");
 
 #[derive(Default)]
 struct Written {
