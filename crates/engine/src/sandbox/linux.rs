@@ -210,9 +210,12 @@ impl Holder {
 		}
 	}
 
-	/// The network that everything inside has, and nothing outside.
-	fn network(&self) -> Option<PathBuf> {
-		fs::read_link(self.space("net")).ok()
+	/// All that is inside, which has the network of this one and nothing outside has it.
+	fn crowd(&self) -> Crowd {
+		Crowd {
+			network: fs::read_link(self.space("net")).ok(),
+			entrance: fs::read_link(self.space("pid")).ok(),
+		}
 	}
 
 	fn space(&self, name: &str) -> String {
@@ -461,7 +464,6 @@ impl Beginning {
 		enter.push(self.bwrap.into());
 		enter.extend(View::of(places)?.0);
 		Ok(System {
-			inside: self.holder.network(),
 			_holder: self.holder,
 			network: self.network,
 			nsenter: self.nsenter,
@@ -599,16 +601,16 @@ pub(super) struct Errand;
 /// All that is inside, for who only counts it and ends it.
 pub(super) struct Crowd {
 	network: Option<PathBuf>,
-	/// It isn't of the task, and all would end with it.
-	holder: i32,
+	/// The tree where the holder is, and who brings in each program. They are not of the task, and all
+	/// would end with them: each program of it has a tree of its own.
+	entrance: Option<PathBuf>,
 }
 
 impl Crowd {
 	fn all(&self) -> impl Iterator<Item = i32> {
 		let of_the_wall = |process: &i32| {
-			*process != self.holder
-				&& self.network.is_some()
-				&& fs::read_link(format!("/proc/{process}/ns/net")).ok() == self.network
+			let space = |name: &str| fs::read_link(format!("/proc/{process}/ns/{name}")).ok();
+			self.network.is_some() && space("net") == self.network && space("pid") != self.entrance
 		};
 		every_process().filter(of_the_wall)
 	}
@@ -696,8 +698,6 @@ pub(super) fn processes_of_the_person() -> u64 {
 }
 
 pub(super) struct System {
-	/// The network of the task, as the system names it.
-	inside: Option<PathBuf>,
 	// First of all, because what is inside ends with it.
 	_holder: Holder,
 	network: Arc<Network>,
@@ -722,10 +722,7 @@ impl System {
 	}
 
 	pub(super) fn crowd(&self) -> Crowd {
-		Crowd {
-			network: self.inside.clone(),
-			holder: self._holder.first.as_raw_nonzero().get(),
-		}
+		self._holder.crowd()
 	}
 
 	/// Tries to read from inside something that is outside.

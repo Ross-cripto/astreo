@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::{
-	tests::{Scene, all_fail, curl, git, run, said, wait_for, works},
+	tests::{Scene, all_fail, curl, git, said, wait_for, works},
 	*,
 };
 
@@ -226,10 +226,10 @@ fn nothing_of_the_copy_runs_beside_the_agent() {
 fn what_an_errand_leaves_running_ends_with_it() {
 	let scene = Scene::new();
 	let wall = Enclosure::raise(scene.stranger()).unwrap();
-	let beat = |name: &str| {
+	const LEAVES: &str = "exit if fork; POSIX::setsid(); exit if fork;";
+	let beat = |name: &str, first: &str| {
 		format!(
-			r#"perl -e 'use POSIX; exit if fork; POSIX::setsid(); exit if fork; $SIG{{HUP}} = $SIG{{TERM}} = "IGNORE";
-				close STDOUT; close STDERR;
+			r#"exec perl -e 'use POSIX; {first} $SIG{{HUP}} = $SIG{{TERM}} = "IGNORE"; close STDOUT; close STDERR;
 				while (1) {{ open(my $f, ">", "{name}"); print $f time; close $f; select(undef, undef, undef, 0.05) }}'"#
 		)
 	};
@@ -239,9 +239,12 @@ fn what_an_errand_leaves_running_ends_with_it() {
 		wait_for(name, || file.exists().then_some(()));
 	};
 	// A server that the person started in the same wall.
-	works(&scene, &wall, &beat("server"));
+	let server = wall.command("/bin/sh", ["-c", &beat("server", "")]);
+	let mut server = server.unwrap().stdin(Stdio::null()).spawn().unwrap();
 	arrives("server");
-	let (mut command, errand) = wall.errand("/bin/sh", ["-c", &beat("left")]).unwrap();
+	let (mut command, errand) = wall
+		.errand("/bin/sh", ["-c", &beat("left", LEAVES)])
+		.unwrap();
 	assert!(command.stdin(Stdio::null()).status().unwrap().success());
 	if cfg!(target_os = "macos") {
 		arrives("left");
@@ -252,6 +255,8 @@ fn what_an_errand_leaves_running_ends_with_it() {
 	arrives("server");
 	thread::sleep(Duration::from_millis(300));
 	assert!(!copy.join("left").exists(), "something is still alive");
+	drop(wall);
+	server.wait().unwrap();
 }
 
 #[test]
