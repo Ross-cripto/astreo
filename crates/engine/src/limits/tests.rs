@@ -5,7 +5,7 @@ use std::{
 };
 
 use super::*;
-use crate::{Agent, ProjectId};
+use crate::{Agent, ProjectId, audit::CheckKind};
 
 /// A computer in a temporary folder, with a project, its copy and the person's folder.
 pub(crate) struct Computer {
@@ -732,6 +732,16 @@ fn a_proposal_that_does_not_do_what_it_says_is_not_kept() {
 		keep(&computer, wide).unwrap_err(),
 		[Problem::TooWide("git status".into())]
 	);
+}
+
+#[test]
+fn a_proposal_can_hold_the_end_of_a_task() {
+	let computer = Computer::new();
+	let json = r#"{"name": "Nada termina con pruebas en rojo", "area": "tests", "ends": "tests"}"#;
+	let guardrail = keep(&computer, json).unwrap();
+	assert_eq!(guardrail.check, Check::Ends(CheckKind::Tests));
+	let both = RECIPES.replacen('{', r#"{"ends": "tests","#, 1);
+	assert_eq!(keep(&computer, &both).unwrap_err(), [Problem::Both]);
 }
 
 #[test]
