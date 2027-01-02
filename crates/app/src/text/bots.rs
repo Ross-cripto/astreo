@@ -7,7 +7,7 @@ use astreo_engine::{
 use chrono::Timelike;
 use gpui::App;
 
-use super::{Language, language, texts, time};
+use super::{Language, capital, language, texts, time};
 
 texts! {
 	bots = "Bots" / "Bots";
@@ -257,14 +257,6 @@ fn in_language<const N: usize>(
 	cx: &App,
 ) -> &'static str {
 	names[usize::from(language(cx) == Language::Spanish)][index]
-}
-
-fn capital(text: &str) -> String {
-	let mut letters = text.chars();
-	letters
-		.next()
-		.map(|first| first.to_uppercase().chain(letters).collect())
-		.unwrap_or_default()
 }
 
 /// «jueves, 31 de diciembre».

@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use super::{changes, follow, page, sends};
+use crate::text::capital;
 use crate::{
 	AppState,
 	actions::About,
@@ -103,7 +104,7 @@ impl GeneralPage {
 				.small()
 				.text_color(theme.text_3)
 				.truncate()
-				.child(capitalised(plan))
+				.child(capital(plan))
 		});
 		card(service, cx)
 			.group(group.clone())
@@ -497,20 +498,12 @@ pub fn model_name(role: &Work, models: &[ModelChoice]) -> String {
 		.find(|model| model.agent == role.agent && model.id == role.model);
 	match (known, &role.model) {
 		(Some(model), _) => model.name.clone(),
-		(None, Some(id)) => capitalised(id),
+		(None, Some(id)) => capital(id),
 		(None, None) => crate::look::agent_name(role.agent).into(),
 	}
 }
 
 /// «max» as «Max».
-pub(super) fn capitalised(name: &str) -> String {
-	let mut letters = name.chars();
-	letters
-		.next()
-		.map(|first| first.to_uppercase().chain(letters).collect())
-		.unwrap_or_default()
-}
-
 impl Render for GeneralPage {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let settings = self.state.read(cx).settings.clone();

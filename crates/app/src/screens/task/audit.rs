@@ -21,6 +21,7 @@ use super::{
 	empty,
 	result::{for_system, stays_inside},
 };
+use crate::text::capital;
 use crate::{
 	AppState, Changed, look,
 	marks::{self, Mark},
@@ -887,11 +888,4 @@ fn output_of(id: String, run: &Run, cx: &App) -> impl IntoElement + use<> {
 
 fn file_name(path: &str) -> &str {
 	path.rsplit('/').next().unwrap_or(path)
-}
-
-fn capital(words: &str) -> String {
-	let mut letters = words.chars();
-	letters.next().map_or_else(String::new, |first| {
-		first.to_uppercase().chain(letters).collect()
-	})
 }

@@ -14,7 +14,8 @@ use gpui::{
 	div, prelude::*, px, relative,
 };
 
-use super::{general::capitalised, page};
+use super::page;
+use crate::text::capital;
 use crate::{
 	AppState, Changed, ProjectPage, Screen, look,
 	screens::project::summary::{agent_color, groups::groups, heading, quiet, token_chart},
@@ -145,7 +146,7 @@ impl UsagePage {
 				.min_w_0()
 				.truncate()
 				.text_color(theme.text_3)
-				.child(capitalised(plan))
+				.child(capital(plan))
 		});
 		let head = div()
 			.flex()

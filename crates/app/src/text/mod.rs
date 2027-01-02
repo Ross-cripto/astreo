@@ -121,6 +121,15 @@ macro_rules! texts {
 }
 pub(crate) use texts;
 
+/// The text with its first letter as a capital.
+pub fn capital(text: &str) -> String {
+	let mut letters = text.chars();
+	letters
+		.next()
+		.map(|first| first.to_uppercase().chain(letters).collect())
+		.unwrap_or_default()
+}
+
 /// A text as it is searched: without capitals or accents, to find «límite» with «limite».
 pub fn plain(text: &str) -> String {
 	text.chars()
