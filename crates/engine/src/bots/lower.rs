@@ -8,8 +8,7 @@ use std::{sync::Arc, time::SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::{
-	Ability, Deed, Inside, Leave, Piece, Power, Verdict, ability::is_never, may,
-	state::change_pieces,
+	Ability, Deed, Inside, Leave, Piece, Power, Verdict, ability::is_never, state::change_pieces,
 };
 use crate::{BotId, BotState, ProjectId, QuestionId, World, engine::State};
 
@@ -103,7 +102,6 @@ impl Inside {
 				});
 			}
 		}
-		self.once.retain(|once| !power.covers(once));
 		self.taken.retain(|(taken, _)| !power.covers(taken));
 		self.taken.push((power.clone(), now));
 		if let Some(browser) = &mut self.browser
@@ -204,6 +202,7 @@ impl State {
 	) -> bool {
 		let before = self.inside(bot);
 		self.change_inside(bot, |inside| inside.lower(power, hold, now));
+		self.bots.forget_once(bot, power);
 		self.close_asked(bot, power, hold);
 		// From now on, a site that is only named is not enough.
 		let sites = power.deed() == Some(Deed::Browse) && before.taken_at(power).is_none();
@@ -268,17 +267,11 @@ impl State {
 		}
 	}
 
-	/// What the bot that asked for this turn may do of it, if somebody said. What was taken from one is
-	/// not done by asking another.
+	/// What the bot that asked for this turn may do of it. What the person never let one do is not done
+	/// by asking another, and a yes for one time was for what it did itself.
 	pub(crate) fn asker_may(&self, bot: BotId, power: &Power, now: SystemTime) -> Option<Verdict> {
 		let asker = self.inside(self.bots.asker(bot)?);
-		let said = asker.abilities.iter().any(|known| known.covers(power));
-		said.then(
-			|| match may(&asker.abilities, &[], &asker.today(now), power) {
-				Verdict::YesOnce => Verdict::Ask,
-				verdict => verdict,
-			},
-		)
+		Some(asker.may(None, power, now))
 	}
 
 	/// Whether it is not the thing of a bot, or of the one that it does it for.
@@ -290,8 +283,8 @@ impl State {
 	/// Whether the person took something back since it was let do it.
 	pub(crate) fn was_taken(&self, bot: BotId, power: &Power, since: SystemTime) -> bool {
 		if let Power::Run { project } = *power {
-			let read = Power::Read { project };
-			if self.is_denied(bot, &read) && self.was_taken(bot, &read, since) {
+			// What it runs in a project reads all of it.
+			if self.was_taken(bot, &Power::Read { project }, since) {
 				return true;
 			}
 		}
@@ -303,11 +296,15 @@ impl State {
 	/// What the person let it do this for, when it is about to do it by itself and it was for something
 	/// only.
 	pub(crate) fn only_for(&self, bot: BotId, power: &Power, now: SystemTime) -> Option<String> {
-		let inside = self.inside(bot);
-		if inside.once.contains(power) || self.bot_could(bot, power, now) != Verdict::Yes {
+		if self.bots.once(bot) == Some(power) || self.bot_could(bot, power, now) != Verdict::Yes {
 			return None;
 		}
-		let given = inside.abilities.iter().filter(|known| {
+		let asker = self.bots.asker(bot);
+		let both: Vec<_> = (std::iter::once(bot).chain(asker))
+			.map(|bot| self.inside(bot))
+			.collect();
+		let abilities = both.iter().flat_map(|inside| &inside.abilities);
+		let given = abilities.filter(|known| {
 			known.covers(power)
 				&& matches!(known.leave, Leave::Given { .. })
 				&& !known.only.is_empty()

@@ -347,7 +347,7 @@ fn each_inside(inside: &mut Inside, change: &mut impl FnMut(&mut String)) {
 fn each_said(talk: &mut Talk, change: &mut impl FnMut(&mut String)) {
 	for said in &mut talk.said {
 		let pieces = match &mut Arc::make_mut(said).what {
-			bots::What::Person { text } => {
+			bots::What::Person { text, .. } => {
 				change_written(text, change);
 				continue;
 			}

@@ -302,7 +302,10 @@ impl Times {
 pub(super) fn person(at: SystemTime, text: &str) -> Said {
 	Said {
 		at,
-		what: What::Person { text: text.into() },
+		what: What::Person {
+			text: text.into(),
+			chosen: false,
+		},
 	}
 }
 

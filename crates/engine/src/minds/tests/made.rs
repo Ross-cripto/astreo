@@ -100,6 +100,7 @@ fn one_is_made_only_with_a_yes_and_is_as_any_other() {
 
 	app.proposed("Sí que lo quiero");
 	// Written is the same as pressed.
+	app.reads();
 	app.say("sí");
 	app.until("its answer", |app| app.said() == "Ya está.");
 	let told = app.answers().last().unwrap().clone();

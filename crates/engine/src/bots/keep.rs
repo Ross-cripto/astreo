@@ -10,7 +10,11 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{Inside, Memory, Said, Talk, bring::cut_short};
+use super::{
+	Inside, Memory, Said, Talk,
+	bring::cut_short,
+	left::{Left, Marks},
+};
 use crate::{BotId, StoreError, Update, engine::State};
 
 /// What there is of the bots besides their rows in the sidebar.
@@ -33,8 +37,16 @@ pub(super) struct Saved {
 	/// What could not be read, which nothing may write over.
 	unreadable: HashSet<BotId>,
 	memory_unreadable: bool,
+	/// What was being done and what waited.
+	left: Option<Marks>,
 	/// The last save failed and the window was told.
 	failing: bool,
+}
+
+impl Saved {
+	pub fn is_all_read(&self) -> bool {
+		self.unreadable.is_empty()
+	}
 }
 
 pub(super) fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
@@ -56,14 +68,16 @@ fn read_talk(db: &Connection, bot: BotId) -> Result<Vec<Arc<Said>>, StoreError> 
 }
 
 impl State {
-	pub(super) fn load_bots(&mut self) {
+	/// What they were doing when Astreo was closed comes back, and the rest is where it has to be.
+	pub(super) fn load_bots(&mut self) -> Vec<Left> {
 		let Some(store) = &self.store else {
-			return;
+			return Vec::new();
 		};
 		let db = store.db();
 		let saved = &mut self.bots.saved;
 		let kept = &mut self.data.bots;
 		let mut failed = None;
+		let mut left = Vec::new();
 		let read = (|| -> Result<(), StoreError> {
 			let last: Option<i64> = db
 				.query_row(
@@ -101,11 +115,27 @@ impl State {
 				None => {}
 			}
 			saved.memory = Some(kept.memory.clone());
+			let doing: Option<String> = db
+				.query_row("SELECT content FROM bot_left", [], |row| row.get(0))
+				.optional()?;
+			match doing.map(|text| from_json(&text)) {
+				Some(Ok(doing)) => left = doing,
+				Some(Err(error)) => failed = Some(error),
+				None => {}
+			}
 			Ok(())
 		})();
+		if read.is_err() {
+			// Nobody knows what there is, so nothing takes its place.
+			let bots = self.data.world.bots.iter().map(|bot| bot.id);
+			let lost = bots.filter(|bot| !kept.insides.contains_key(bot));
+			saved.unreadable.extend(lost);
+			saved.memory_unreadable |= saved.memory.is_none();
+		}
 		if let Some(error) = read.err().or(failed) {
 			self.tell(Update::Failed(error.into()));
 		}
+		left
 	}
 
 	/// Brings what was said with a bot from the disk, if it is not here yet. False when it can't be
@@ -158,7 +188,9 @@ impl State {
 			.memory
 			.as_ref()
 			.is_some_and(|old| Arc::ptr_eq(old, &kept.memory));
-		if same_insides && same_talks && same_memory {
+		let marks = self.left_marks();
+		let same_left = saved.left.as_ref() == Some(&marks);
+		if same_insides && same_talks && same_memory && same_left {
 			return;
 		}
 		let mut talks = saved.talks.clone();
@@ -223,6 +255,12 @@ impl State {
 					[to_json(&*kept.memory)],
 				)?;
 			}
+			if !same_left {
+				db.execute(
+					"INSERT OR REPLACE INTO bot_left (id, content) VALUES (1, ?1)",
+					[to_json(&self.left())],
+				)?;
+			}
 			db.commit()?;
 			Ok(())
 		})();
@@ -232,6 +270,7 @@ impl State {
 				saved.insides.clone_from(&self.data.bots.insides);
 				saved.talks = talks;
 				saved.memory = Some(self.data.bots.memory.clone());
+				saved.left = Some(marks);
 				saved.failing = false;
 			}
 			// It is tried again after the next message, and told once.

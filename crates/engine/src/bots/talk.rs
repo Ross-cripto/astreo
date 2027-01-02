@@ -29,11 +29,12 @@ pub struct Said {
 pub enum What {
 	Person {
 		text: Written,
+		/// It is one of the answers to choose from, which the bot wrote and not the person.
+		#[serde(default)]
+		chosen: bool,
 	},
 	/// What it said in one go: words, and what it showed between them.
-	Bot {
-		pieces: Vec<Arc<Piece>>,
-	},
+	Bot { pieces: Vec<Arc<Piece>> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -133,6 +134,8 @@ pub enum Snag {
 	NoWall {
 		tool: Option<String>,
 	},
+	/// Astreo was closed before it ended.
+	Cut,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -300,10 +303,27 @@ impl Said {
 	}
 }
 
+impl Talk {
+	/// Where it says why it could not go on, while that can be done again: until something else is said,
+	/// or until the person says something when it was cut, as the tasks of the bot go on by themselves.
+	pub fn stopped_at(&self) -> Option<usize> {
+		let mut said = self.said.iter().enumerate().rev();
+		if let Some((at, last)) = said.next()
+			&& last.trouble().is_some()
+		{
+			return Some(at);
+		}
+		let said = self.said.iter().enumerate().rev();
+		let mut since = said.take_while(|(_, said)| matches!(said.what, What::Bot { .. }));
+		let cut = since.find(|(_, said)| said.trouble() == Some(&Snag::Cut));
+		cut.map(|(at, _)| at)
+	}
+}
+
 impl What {
 	pub(super) fn words(&self) -> String {
 		match self {
-			What::Person { text } => hand(text, |_| Found::Named).text,
+			What::Person { text, .. } => hand(text, |_| Found::Named).text,
 			What::Bot { pieces } => {
 				let texts = pieces.iter().filter_map(|piece| match &**piece {
 					Piece::Text(text) => Some(text.as_str()),

@@ -17,7 +17,7 @@ use std::{
 use serde_json::Value;
 
 use super::{
-	act::Hands,
+	act::{self, Hands},
 	inputs::{
 		AddProject, FindFolder, Guardrails, Lets, MakeBot, NewProject, Overview, RemoveGuardrail,
 		SetGuardrail, read,
@@ -30,7 +30,9 @@ use crate::{
 	Agent, BotId, Entry, Failure, HarnessFailure, Need, ProjectFailure, ProjectId, Task, TaskId,
 	TaskState, TasksAtOnce,
 	agent::{Now, Trouble},
-	bots::{Ability, Heard, Leave, NewBot, Piece, Power, Verdict, Voice, Why, is_never},
+	bots::{
+		Ability, Heard, Leave, NewBot, Piece, Power, Verdict, Voice, Why, begins_with_yes, is_never,
+	},
 	engine::State,
 	forge,
 	git::{self, GitError},
@@ -796,6 +798,10 @@ pub(super) fn make_bot(hands: &Hands, asked: MakeBot) -> Result<(), String> {
 	{
 		return Err("Nothing of it can be empty.".into());
 	}
+	let options = vec![yes, no];
+	if !begins_with_yes(&options) {
+		return Err(act::NO_YES.into());
+	}
 	let wanted = name.to_lowercase();
 	let taken = hands.voice.look(move |state, _| {
 		let mut bots = state.data.world.bots.iter();
@@ -837,7 +843,7 @@ pub(super) fn make_bot(hands: &Hands, asked: MakeBot) -> Result<(), String> {
 	abilities.extend(never);
 	let job = asked.job.map(|job| hands.job(job)).transpose()?;
 	hands.voice.tell(Heard::Question {
-		options: vec![yes, no],
+		options,
 		power: None,
 		job: None,
 		bot: Some(NewBot {

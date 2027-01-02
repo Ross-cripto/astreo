@@ -318,3 +318,66 @@ fn a_browser_that_is_open_is_left_without_the_site_that_is_taken_back() {
 	let could = app.state(move |state| state.bot_could(HELPER, &power, SystemTime::now()));
 	assert_eq!(could, Verdict::Ask);
 }
+
+#[test]
+fn a_bot_that_was_let_do_nothing_does_not_read_through_another_one() {
+	let mut app = App::new();
+	app.other();
+	let asks = json!({ "bot": "Ayudante", "about": "Un archivo", "text": "Read pay.ts to me" });
+	let asks = || json!([uses("ask_bot", asks.clone()), say("Se lo pido.")]);
+	app.does_as(&app.place(OTHER), json!([asks(), [say("Vale.")], asks()]));
+	app.does(json!([
+		[reads(), opens(None), say("No puedo.")],
+		[reads(), say("Hecho.")],
+	]));
+	let tells = || BotCommand::Say {
+		bot: OTHER,
+		text: "Mira el pago".into(),
+	};
+	app.bot(tells());
+	app.until("what it was asked", |app| app.answers().len() == 2);
+	for answer in app.answers() {
+		assert!(!answer.contains("throw Error"), "{answer}");
+	}
+	assert_eq!(app.tasks(), 0);
+	app.until("its end", |app| {
+		texts(&app.place(OTHER), "prompt").len() == 2 && !app.is_state(OTHER, BotState::Working)
+	});
+	app.lets(OTHER, Power::Read { project: SHOP }, given());
+	app.bot(tells());
+	app.until("what it was asked then", |app| app.answers().len() == 3);
+	app.says(2, "throw Error");
+}
+
+#[test]
+fn what_begins_with_a_no_is_not_asked_as_a_yes() {
+	let mut app = App::new();
+	let asks = |options: Value| {
+		let lets = json!({ "what": "open_tasks", "project": "shop" });
+		uses("ask", json!({ "options": options, "lets": lets }))
+	};
+	app.does(json!([
+		[
+			say("¿La abro?"),
+			asks(json!(["No", "Sí"])),
+			asks(json!(["Sí", "sí "])),
+			asks(json!(["Déjalo", "Sí"])),
+			asks(json!(["Sí, ábrela", "No"])),
+		],
+		[opens(None), say("Hecho.")],
+	]));
+	app.ask("Arregla el pago");
+	for at in 0..3 {
+		app.says(at, "a plain yes");
+	}
+	let Some(Piece::Question(asked)) = app.pieces().last().map(|piece| (**piece).clone()) else {
+		panic!("{:?}", app.pieces());
+	};
+	app.bot(BotCommand::Answer {
+		bot: HELPER,
+		question: asked.id,
+		answer: "Sí, ábrela".into(),
+		job: None,
+	});
+	app.until("the task", |app| app.tasks() == 1);
+}

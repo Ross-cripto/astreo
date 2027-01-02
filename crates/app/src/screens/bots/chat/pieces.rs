@@ -113,7 +113,7 @@ impl TalkView {
 			Piece::Wants(request) => self.wants(place, request, cx).into_any_element(),
 			Piece::Trouble { why, .. } => {
 				let bot = self.bot;
-				let again = (last && !self.is_working(cx))
+				let again = (self.talk.stopped_at() == Some(place.0) && !self.is_working(cx))
 					.then_some(move |state: &AppState| state.send_bots(BotCommand::Retry(bot)));
 				trouble(why, again, &self.state, cx).into_any_element()
 			}

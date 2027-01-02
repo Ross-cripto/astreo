@@ -16,10 +16,10 @@ use super::{
 	Point, Power, Ran, Request, Run, Said, Snag, Source, Steps, Talk, Tells, Turn, Verdict, View,
 	Voice, What, Why,
 	about::About,
-	bring::{needs_plain_yes, says_yes},
+	bring::{grants, says_yes},
 	clock::Clock,
 	in_harness::InHarness,
-	is_never, keep, may,
+	is_never, keep,
 	mornings::Morning,
 	projects_of, view,
 };
@@ -204,9 +204,9 @@ pub(crate) struct Bots {
 	/// The bots that are thinking now.
 	pub(super) turns: HashMap<BotId, Now>,
 	/// What each has to do after that, or when another one ends.
-	later: HashMap<BotId, VecDeque<Later>>,
+	pub(super) later: HashMap<BotId, VecDeque<Later>>,
 	/// What could not be done, for when the person tries again, and why.
-	pub(super) failed: HashMap<BotId, (Later, Snag)>,
+	pub(super) failed: HashMap<BotId, (Vec<Later>, Snag)>,
 	/// What goes on in each conversation where a harness is made.
 	pub(super) in_harness: HashMap<ProjectId, InHarness>,
 	pub(super) count: u64,
@@ -214,20 +214,46 @@ pub(crate) struct Bots {
 	open: HashMap<Viewer, BotId>,
 	clock: Option<Clock>,
 	pub(super) saved: keep::Saved,
+	/// Who asks now speaks where a harness is made, which has nothing to do with the turn of the bot.
+	pub(super) aside: bool,
 }
 
 #[derive(Clone)]
 pub(super) struct Later {
 	/// When it was asked for, among all of them.
-	number: u64,
+	pub(super) number: u64,
 	pub(super) why: Why,
-	text: Written,
+	pub(super) text: Written,
+	pub(super) with: With,
+}
+
+/// What comes with the words of a turn.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct With {
+	/// The person chose them among the answers that a bot wrote.
+	pub(super) chosen: bool,
+	/// What the person has just said yes to, for this turn alone. Another day it asks again.
+	#[serde(skip)]
+	pub(super) once: Option<Power>,
+	/// The task of its own that it does, also when it goes on with what another bot answered.
+	pub(super) job: Option<JobId>,
+	/// What that task has measured, and whether it went bad.
+	pub(super) measured: Option<Measure>,
+	pub(super) bad: bool,
+	/// How many times it has asked other bots for this.
+	pub(super) asked: u8,
+	/// It had opened or made something before it failed, and doing it again does that again.
+	pub(super) acted: bool,
+	/// How the bot that asks goes on once it has its answer.
+	pub(super) goes_on: Option<Box<With>>,
 }
 
 pub(super) struct Now {
-	number: u64,
-	why: Why,
-	text: Written,
+	pub(super) number: u64,
+	pub(super) why: Why,
+	pub(super) text: Written,
+	pub(super) with: With,
 	/// Who it thinks with, once it is known.
 	pub(super) agent: Option<Agent>,
 	/// How the bot was before, for a turn the person does not hear about.
@@ -237,13 +263,41 @@ pub(super) struct Now {
 	place: Option<usize>,
 	brings: Option<Brings>,
 	about: About,
-	measured: Option<Measure>,
-	good: bool,
 	/// It waits for the person.
 	pub(super) asks: bool,
 }
 
+impl With {
+	fn chosen(chosen: bool) -> Self {
+		Self {
+			chosen,
+			..Self::default()
+		}
+	}
+}
+
+impl Now {
+	/// The person hears it as it is said. What comes of a task is shown whole at its end.
+	fn is_talk(&self) -> bool {
+		self.why.is_talk() && self.with.job.is_none()
+	}
+
+	/// Whether doing it again could do something twice.
+	fn has_acted(&self) -> bool {
+		let acts = |piece: &Arc<Piece>| {
+			matches!(
+				**piece,
+				Piece::Task(_) | Piece::NewJob(_) | Piece::Project { .. }
+			)
+		};
+		self.with.acted || self.pieces.iter().any(acts)
+	}
+}
+
 impl Bots {
+	/// Two bots could ask each other for ever.
+	const MOST_ASKED: u8 = 3;
+
 	pub(crate) fn mind(&self) -> Option<Arc<dyn Mind>> {
 		self.mind.clone()
 	}
@@ -272,16 +326,80 @@ impl Bots {
 			.is_some_and(|turn| turn.number == number)
 	}
 
+	fn turn_of(&self, bot: BotId) -> Option<&Now> {
+		self.turns.get(&bot).filter(|_| !self.aside)
+	}
+
 	/// The bot that asked for what this one is doing now.
 	pub(super) fn asker(&self, bot: BotId) -> Option<BotId> {
-		match self.turns.get(&bot)?.why {
+		match self.turn_of(bot)?.why {
 			Why::Bot(asker) => Some(asker),
 			_ => None,
 		}
 	}
 
-	pub(super) fn later(&mut self, bot: BotId) -> &mut VecDeque<Later> {
-		self.later.entry(bot).or_default()
+	/// What the person said yes to just before this turn, for one time and nothing else.
+	pub(crate) fn once(&self, bot: BotId) -> Option<&Power> {
+		self.turn_of(bot)?.with.once.as_ref()
+	}
+
+	/// What the person took back is not done with a yes that they gave before.
+	pub(super) fn forget_once(&mut self, bot: BotId, power: &Power) {
+		let now = self.turns.get_mut(&bot).map(|turn| &mut turn.with);
+		let later = self.later.get_mut(&bot).into_iter().flatten();
+		let failed = (self.failed.get_mut(&bot).into_iter()).flat_map(|(failed, _)| failed);
+		let all = now
+			.into_iter()
+			.chain(later.chain(failed).map(|later| &mut later.with));
+		for with in all {
+			with.once.take_if(|once| power.covers(once));
+		}
+	}
+
+	/// Whether it may ask another bot now. One that was asked answers with what it has.
+	pub(crate) fn asks_others(&self, bot: BotId) -> bool {
+		self.turn_of(bot).is_some_and(|turn| {
+			!matches!(turn.why, Why::Bot(_)) && turn.with.asked < Self::MOST_ASKED
+		})
+	}
+
+	pub(super) fn later_of(&mut self, why: Why, text: Written, with: With) -> Later {
+		self.count += 1;
+		Later {
+			number: self.count,
+			why,
+			text,
+			with,
+		}
+	}
+
+	pub(super) fn keep_failed(&mut self, bot: BotId, later: Later, why: Snag) {
+		let (all, last) = (self.failed.entry(bot)).or_insert_with(|| (Vec::new(), why.clone()));
+		all.push(later);
+		*last = why;
+	}
+
+	/// The person goes on with something else, or a task is done again by itself.
+	fn forget_failed(&mut self, bot: BotId, next: &Later) {
+		let Some((failed, _)) = self.failed.get_mut(&bot) else {
+			return;
+		};
+		failed.retain(|it| next.with.job.is_some() && it.with.job != next.with.job);
+		if failed.is_empty() {
+			self.failed.remove(&bot);
+		}
+	}
+
+	/// Whether a bot does one of its tasks, or is going to, or waits for another bot to go on with it.
+	fn is_at_job(&self, bot: BotId, id: JobId) -> bool {
+		let now = (self.turns.iter()).map(|(at, turn)| (at, &turn.why, &turn.with));
+		let later = (self.later.iter())
+			.flat_map(|(at, later)| later.iter().map(move |it| (at, &it.why, &it.with)));
+		now.chain(later)
+			.any(|(at, why, with)| match (why, &with.goes_on) {
+				(Why::Bot(asker), Some(with)) => *asker == bot && with.job == Some(id),
+				_ => *at == bot && with.job == Some(id),
+			})
 	}
 
 	/// What is still being written, which is not worth saving at each word.
@@ -293,7 +411,7 @@ impl Bots {
 impl State {
 	/// Brings back what is kept of the bots and sets their clock.
 	pub(crate) fn start_bots(&mut self) {
-		self.load_bots();
+		let left = self.load_bots();
 		self.load_harness_talks();
 		// What they were doing was lost with the last Astreo.
 		for bot in &mut self.data.world.bots {
@@ -302,6 +420,7 @@ impl State {
 			}
 		}
 		self.keep_paused();
+		self.take_up(left, SystemTime::now());
 		self.bots.clock = Some(Clock::start(self.back()));
 		self.tell_bots();
 		self.run_due(SystemTime::now());
@@ -319,6 +438,7 @@ impl State {
 	pub(crate) fn set_mind(&mut self, mind: Arc<dyn Mind>) {
 		self.bots.mind = Some(mind);
 		self.see_who_makes_agents();
+		self.start_queued();
 		self.run_due(SystemTime::now());
 	}
 
@@ -352,7 +472,8 @@ impl State {
 				purpose,
 				hello,
 			} => {
-				if !self.data.bots.insides.values().any(|inside| inside.helper) {
+				let known = self.data.bots.insides.values().any(|inside| inside.helper);
+				if !known && self.bots.saved.is_all_read() {
 					let face = Face {
 						shape: crate::BotShape::Ball,
 						color: 0x8b78ff,
@@ -401,7 +522,7 @@ impl State {
 					mind.stop(bot);
 				}
 				self.stop_bringing(bot);
-				self.bots.later.remove(&bot);
+				self.leave_later(bot, |_| false);
 				self.change_queued(bot);
 				self.change_browser(bot, |browser| browser.awaited = false);
 				self.end_turn(bot, now);
@@ -420,9 +541,9 @@ impl State {
 			BotCommand::BringAgain { bot, answer } => {
 				if let Some((project, fork)) = self.failed_to_bring(bot) {
 					self.close_questions(bot);
-					self.note_person(bot, answer.as_str().into(), now);
+					self.note_person(bot, answer.as_str().into(), true, now);
 					self.bring_as_said(bot, project, fork, now);
-					self.give_turn(bot, Why::Person, answer.into());
+					self.give_turn_with(bot, Why::Person, answer.into(), With::chosen(true));
 				}
 			}
 			BotCommand::Upload {
@@ -439,9 +560,9 @@ impl State {
 			BotCommand::UploadAgain { bot, answer } => {
 				if let Some(upload) = self.failed_to_upload(bot) {
 					self.close_questions(bot);
-					self.note_person(bot, answer.as_str().into(), now);
+					self.note_person(bot, answer.as_str().into(), true, now);
 					self.upload_as_said(bot, upload, now);
-					self.give_turn(bot, Why::Person, answer.into());
+					self.give_turn_with(bot, Why::Person, answer.into(), With::chosen(true));
 				}
 			}
 			BotCommand::NewProject { bot, hello } => {
@@ -720,7 +841,10 @@ impl State {
 		if let Some(mind) = &self.bots.mind {
 			mind.stop(bot);
 		}
-		self.bots.turns.remove(&bot);
+		if let Some(turn) = self.bots.turns.remove(&bot) {
+			self.go_on_without(bot, turn.why, turn.with);
+		}
+		self.leave_later(bot, |_| false);
 		self.bots.later.remove(&bot);
 		self.bots.failed.remove(&bot);
 		self.data.world.bots.retain(|known| known.id != bot);
@@ -762,8 +886,12 @@ impl State {
 		if text.is_empty() || self.data.world.bot(bot).is_none() {
 			return;
 		}
-		let words = What::Person { text: text.clone() }.words();
-		if let Some(question) = self.answered_in_words(bot, &words) {
+		let said = What::Person {
+			text: text.clone(),
+			chosen: false,
+		};
+		let words = said.words();
+		if let Some(question) = self.answered_in_words(bot, &words, now) {
 			return self.answer_bot(bot, question, words, None, now);
 		}
 		self.close_questions(bot);
@@ -772,20 +900,16 @@ impl State {
 			// Until it has thought of better words, it is for what the person says first.
 			self.change_bot_itself(bot, None, Some(words), None);
 		}
-		self.say_for_person(bot, text, now);
-	}
-
-	fn say_for_person(&mut self, bot: BotId, text: Written, now: SystemTime) {
-		self.note_person(bot, text.clone(), now);
+		self.note_person(bot, text.clone(), false, now);
 		self.give_turn(bot, Why::Person, text);
 	}
 
-	fn note_person(&mut self, bot: BotId, text: Written, now: SystemTime) {
+	fn note_person(&mut self, bot: BotId, text: Written, chosen: bool, now: SystemTime) {
 		self.wake_bot(bot, now);
 		self.change_talk(bot, |said| {
 			said.push(Arc::new(Said {
 				at: now,
-				what: What::Person { text },
+				what: What::Person { text, chosen },
 			}));
 		});
 		self.change_inside(bot, |inside| inside.brings = None);
@@ -839,9 +963,12 @@ impl State {
 		let Some(asked) = asked else {
 			return;
 		};
-		self.note_person(bot, answer.as_str().into(), now);
+		// What the bot wrote is not what the person says, even when they choose it.
+		let chosen = asked.options.contains(&answer);
+		self.note_person(bot, answer.as_str().into(), chosen, now);
+		let mut once = None;
 		if says_yes(&asked, &answer) {
-			let once = match asked.power {
+			once = match asked.power {
 				Some(Power::BringProject { project, fork }) => {
 					self.bring_as_said(bot, project, fork, now);
 					None
@@ -856,10 +983,8 @@ impl State {
 				}
 				power => power,
 			};
-			self.change_inside(bot, |inside| {
-				inside.making = false;
-				inside.once.extend(once);
-			});
+			// What it asked before, to find out what it is for, ends nothing.
+			self.change_inside(bot, |inside| inside.making &= !inside.introduced);
 			if let Some(job) = asked.job.map(|offered| job.unwrap_or(offered)) {
 				self.add_job(bot, job, now);
 			}
@@ -870,7 +995,11 @@ impl State {
 				self.keep_agent(new);
 			}
 		}
-		self.give_turn(bot, Why::Person, answer.into());
+		let with = With {
+			once,
+			..With::chosen(chosen)
+		};
+		self.give_turn_with(bot, Why::Person, answer.into(), with);
 	}
 
 	/// `given` is none when the person says no, and otherwise how many times a day.
@@ -940,7 +1069,8 @@ impl State {
 				}
 			}
 		});
-		self.say_for_person(bot, answer.into(), now);
+		self.note_person(bot, answer.as_str().into(), true, now);
+		self.give_turn_with(bot, Why::Person, answer.into(), With::chosen(true));
 	}
 
 	pub(crate) fn abilities(&self, bot: BotId) -> Vec<Ability> {
@@ -950,7 +1080,7 @@ impl State {
 	pub(crate) fn bot_could(&self, bot: BotId, power: &Power, now: SystemTime) -> Verdict {
 		let inside = self.inside(bot);
 		if let Power::AddProject { .. } = power {
-			return match inside.once.contains(power) {
+			return match self.bots.once(bot) == Some(power) {
 				_ if !inside.helper => Verdict::No,
 				true => Verdict::YesOnce,
 				false => Verdict::Ask,
@@ -963,14 +1093,7 @@ impl State {
 				Verdict::No
 			};
 		}
-		// What it runs in a project reads all of it.
-		if let Power::Run { project } = *power
-			&& self.is_denied(bot, &Power::Read { project })
-		{
-			return Verdict::No;
-		}
-		let abilities = inside.all_abilities();
-		let verdict = may(&abilities, &inside.once, &inside.today(now), power);
+		let verdict = inside.may(self.bots.once(bot), power, now);
 		match self.asker_may(bot, power, now) {
 			Some(asker) => verdict.most_careful(asker),
 			None => verdict,
@@ -981,13 +1104,19 @@ impl State {
 		let day = |at: SystemTime| DateTime::<Local>::from(at).date_naive();
 		let verdict = self.bot_could(bot, power, now);
 		if matches!(verdict, Verdict::Yes | Verdict::YesOnce) {
-			self.change_inside(bot, |inside| {
-				inside.done.retain(|(_, at)| day(*at) == day(now));
-				inside.done.push((power.clone(), now));
-				if let Some(place) = inside.once.iter().position(|once| once == power) {
-					inside.once.remove(place);
-				}
-			});
+			// What it does for another one counts for both.
+			let asker = self.bots.asker(bot);
+			for bot in std::iter::once(bot).chain(asker) {
+				self.change_inside(bot, |inside| {
+					inside.done.retain(|(_, at)| day(*at) == day(now));
+					inside.done.push((power.clone(), now));
+				});
+			}
+			if self.bots.once(bot) == Some(power)
+				&& let Some(turn) = self.bots.turns.get_mut(&bot)
+			{
+				turn.with.once = None;
+			}
 		}
 		verdict
 	}
@@ -1062,7 +1191,7 @@ impl State {
 
 	/// Goes on with what waited for a bot to end. The person goes before what is done by itself.
 	pub(crate) fn start_queued(&mut self) {
-		loop {
+		while self.bots.mind.is_some() {
 			let in_harness = self.bots.in_harness.values();
 			let busy = self.bots.turns.len() + in_harness.filter(|it| it.is_busy()).count();
 			if busy >= usize::from(self.settings.caps.bots_at_once.max(1)) {
@@ -1090,18 +1219,39 @@ impl State {
 	/// Tells a bot to do something, now or when it ends what it is doing. Without a mind nobody
 	/// answers.
 	pub(super) fn give_turn(&mut self, bot: BotId, why: Why, text: Written) {
+		self.give_turn_with(bot, why, text, With::default());
+	}
+
+	pub(super) fn give_turn_with(&mut self, bot: BotId, why: Why, text: Written, with: With) {
 		if self.bots.mind.is_none() || self.data.world.bot(bot).is_none() {
 			return;
 		}
 		if self.inside(bot).paused && !matches!(why, Why::Person | Why::Browser) {
 			return;
 		}
-		self.bots.count += 1;
-		let number = self.bots.count;
-		let later = self.bots.later.entry(bot).or_default();
-		later.push_back(Later { number, why, text });
+		let later = self.bots.later_of(why, text, with);
+		self.bots.later.entry(bot).or_default().push_back(later);
 		self.start_queued();
 		self.change_queued(bot);
+	}
+
+	/// Takes out what a bot had to do, but for what is kept.
+	pub(super) fn leave_later(&mut self, bot: BotId, keeps: impl Fn(&Why) -> bool) {
+		let later = self.bots.later.remove(&bot).unwrap_or_default();
+		let (keep, left): (VecDeque<_>, VecDeque<_>) =
+			(later.into_iter()).partition(|later| keeps(&later.why));
+		self.bots.later.insert(bot, keep);
+		for left in left {
+			self.go_on_without(bot, left.why, left.with);
+		}
+	}
+
+	/// Nobody is left waiting for the answer of a bot that is not going to give it.
+	fn go_on_without(&mut self, bot: BotId, why: Why, with: With) {
+		if let Why::Bot(asker) = why {
+			let with = with.goes_on.map(|with| *with).unwrap_or_default();
+			self.give_turn_with(asker, Why::Answer(bot), "".into(), with);
+		}
 	}
 
 	/// What a bot is told to do, with all it has to know about itself. There is none for a bot that
@@ -1111,6 +1261,7 @@ impl State {
 		bot: BotId,
 		why: Why,
 		text: Written,
+		with: &With,
 		harness: Option<ProjectId>,
 	) -> Option<Turn> {
 		let row = self.data.world.bot(bot).cloned()?;
@@ -1125,7 +1276,9 @@ impl State {
 			name: row.name.clone(),
 			purpose: inside.purpose.clone(),
 			why,
+			job: with.job,
 			text,
+			chosen: with.chosen,
 			source,
 			harness,
 			abilities,
@@ -1152,32 +1305,16 @@ impl State {
 		if matches!(later.why, Why::Person | Why::Browser) {
 			self.wake_bot(bot, SystemTime::now());
 		}
-		let Later { number, why, text } = later;
-		let (Some(mind), Some(row)) = (self.bots.mind(), self.data.world.bot(bot).cloned()) else {
+		let Some(mind) = self.bots.mind() else {
 			return;
 		};
-		let Some(turn) = self.turn(bot, why.clone(), text.clone(), None) else {
+		let (why, text) = (later.why.clone(), later.text.clone());
+		let Some(turn) = self.turn(bot, why, text, &later.with, None) else {
 			return;
 		};
-		self.bots.failed.remove(&bot);
-		let (place, pieces) = self.goes_on_at(bot, &why).unzip();
-		self.bots.turns.insert(
-			bot,
-			Now {
-				number,
-				why,
-				text,
-				agent: None,
-				before: (row.state, row.last.clone()),
-				pieces: pieces.unwrap_or_default(),
-				place,
-				brings: None,
-				about: About::default(),
-				measured: None,
-				good: true,
-				asks: false,
-			},
-		);
+		let number = later.number;
+		self.bots.forget_failed(bot, &later);
+		self.set_turn(bot, later);
 		self.change_bot(bot, |bot| {
 			bot.state = BotState::Working;
 			bot.last = String::new();
@@ -1194,32 +1331,72 @@ impl State {
 		);
 	}
 
+	pub(super) fn set_turn(&mut self, bot: BotId, later: Later) {
+		let Some(row) = self.data.world.bot(bot).cloned() else {
+			return;
+		};
+		let Later {
+			number,
+			why,
+			text,
+			with,
+		} = later;
+		let (place, pieces) = self.goes_on_at(bot, &why).unzip();
+		self.bots.turns.insert(
+			bot,
+			Now {
+				number,
+				why,
+				text,
+				with,
+				agent: None,
+				before: (row.state, row.last.clone()),
+				pieces: pieces.unwrap_or_default(),
+				place,
+				brings: None,
+				about: About::default(),
+				asks: false,
+			},
+		);
+	}
+
 	pub(super) fn retry_bot(&mut self, bot: BotId) {
 		self.load_talk(bot);
 		let talk = self.data.bots.talks.get(&bot).cloned().unwrap_or_default();
-		let asked = talk.said.iter().rev().find_map(|said| match &said.what {
-			What::Person { text } => Some((Why::Person, text.clone())),
-			What::Bot { .. } => None,
-		});
-		let failed = self.bots.failed.remove(&bot);
-		let Some((why, text)) = failed.map(|(it, _)| (it.why, it.text)).or(asked) else {
-			return;
+		let at = talk.stopped_at();
+		let failed = match self.bots.failed.remove(&bot) {
+			Some((failed, _)) => failed,
+			None if at.is_none_or(|at| at + 1 == talk.said.len()) => {
+				self.last_asked(bot).into_iter().collect()
+			}
+			// It was done by itself since then.
+			None => Vec::new(),
 		};
 		// What went wrong is over, and what it had said before stays.
-		if talk
-			.said
-			.last()
-			.is_some_and(|said| said.trouble().is_some())
-		{
+		if let Some(at) = at {
 			self.change_talk(bot, |said| {
-				if let Some(What::Bot { pieces }) =
-					said.last_mut().map(|said| &mut Arc::make_mut(said).what)
-				{
+				if let What::Bot { pieces } = &mut Arc::make_mut(&mut said[at]).what {
 					pieces.retain(|piece| !matches!(&**piece, Piece::Trouble { .. }));
 				}
 			});
 		}
-		self.give_turn(bot, why, text);
+		for Later {
+			why, text, with, ..
+		} in failed
+		{
+			self.give_turn_with(bot, why, text, with);
+		}
+	}
+
+	/// The last that the person said to a bot, to do it again.
+	pub(super) fn last_asked(&mut self, bot: BotId) -> Option<Later> {
+		self.load_talk(bot);
+		let mut said = self.data.bots.talks.get(&bot)?.said.iter().rev();
+		let (text, chosen) = said.find_map(|said| match &said.what {
+			What::Person { text, chosen } => Some((text.clone(), *chosen)),
+			What::Bot { .. } => None,
+		})?;
+		Some(self.bots.later_of(Why::Person, text, With::chosen(chosen)))
 	}
 
 	/// Goes on with the bots that were waiting for the person to sign in.
@@ -1227,10 +1404,15 @@ impl State {
 		self.retry_failed(|why| *why == Snag::SignedOut { agent });
 	}
 
-	/// Goes on with what could not be done for one of these reasons, also of a harness.
+	/// Goes on with what could not be done for one of these reasons, also of a harness. What had already
+	/// opened or made something waits for the person, who sees it.
 	pub(super) fn retry_failed(&mut self, is_over: impl Fn(&Snag) -> bool) {
 		let failed = self.bots.failed.iter();
-		let bots = failed.filter(|(bot, (_, why))| is_over(why) && !self.inside(**bot).paused);
+		let bots = failed.filter(|(bot, (failed, why))| {
+			is_over(why)
+				&& !self.inside(**bot).paused
+				&& !failed.iter().any(|failed| failed.with.acted)
+		});
 		for bot in bots.map(|(bot, _)| *bot).collect::<Vec<_>>() {
 			self.retry_bot(bot);
 		}
@@ -1363,11 +1545,11 @@ impl State {
 			}
 			Heard::Measured(measure) => {
 				let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
-				turn.measured = Some(measure);
+				turn.with.measured = Some(measure);
 			}
 			Heard::WentBad => {
 				let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
-				turn.good = false;
+				turn.with.bad = true;
 			}
 			Heard::Remember {
 				text,
@@ -1409,7 +1591,10 @@ impl State {
 			} => {
 				// Once it is made, only the person changes what it is.
 				if self.inside(bot).making {
-					self.change_inside(bot, |inside| inside.leave_out(never, now));
+					self.change_inside(bot, |inside| {
+						inside.introduced = true;
+						inside.leave_out(never, now);
+					});
 					self.change_bot_itself(bot, Some(name), Some(sentence), None);
 					self.change_bot(bot, |bot| bot.purpose = one_line(&purpose));
 				}
@@ -1452,7 +1637,7 @@ impl State {
 			}
 			Heard::Done => {
 				let turn = &self.bots.turns[&bot];
-				if turn.why.is_talk() && turn.pieces.is_empty() {
+				if turn.is_talk() && turn.pieces.is_empty() {
 					// The person would wait for an answer that does not come.
 					self.fail_turn(bot, Snag::Other, String::new(), now);
 				} else {
@@ -1483,15 +1668,23 @@ impl State {
 		// A task that is done every hour would say every hour that nobody is signed in.
 		let known = why != Snag::Other && last == Some(&why);
 		let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
-		turn.good = false;
+		turn.with.bad = true;
 		let failed = Later {
 			number: turn.number,
 			why: turn.why.clone(),
 			text: turn.text.clone(),
+			with: With {
+				bad: false,
+				acted: turn.has_acted(),
+				..turn.with.clone()
+			},
 		};
-		let by_itself = matches!(turn.why, Why::Job(_));
-		self.bots.failed.insert(bot, (failed, why.clone()));
-		if !(known && by_itself) {
+		let is_known = known && (turn.with.job.is_some() || why == Snag::Cut);
+		// Who asked for it goes on without it, and would not expect an answer later.
+		if !matches!(turn.why, Why::Bot(_)) {
+			self.bots.keep_failed(bot, failed, why.clone());
+		}
+		if !is_known {
 			self.add_piece(bot, Piece::Trouble { why, detail }, now);
 		}
 		self.end_turn(bot, now);
@@ -1524,12 +1717,7 @@ impl State {
 	/// Shows what a bot has said so far, when the person is who it talks to. What comes of a task is
 	/// shown whole at its end, and what it tells another bot is in the conversation of that one.
 	pub(super) fn write_turn(&mut self, bot: BotId, now: SystemTime) {
-		if self
-			.bots
-			.turns
-			.get(&bot)
-			.is_some_and(|turn| turn.why.is_talk())
-		{
+		if self.bots.turns.get(&bot).is_some_and(Now::is_talk) {
 			self.put_turn(bot, now);
 		}
 	}
@@ -1563,6 +1751,7 @@ impl State {
 		match turn.why.clone() {
 			Why::Bot(asker) => {
 				let turn = self.bots.turns.remove(&bot).expect("it is there");
+				let acted = turn.has_acted();
 				// What it did for another is its own doing, and the person sees it where it speaks.
 				let did = turn.pieces.iter();
 				let did = did.filter(|it| matches!(***it, Piece::Task(_) | Piece::Because(_)));
@@ -1588,16 +1777,20 @@ impl State {
 					bot.last = last;
 				});
 				self.add_answer(asker, bot, &answer);
-				self.give_turn(asker, Why::Answer(bot), answer.into());
+				let mut with = turn.with.goes_on.map(|with| *with).unwrap_or_default();
+				with.acted |= acted;
+				self.give_turn_with(asker, Why::Answer(bot), answer.into(), with);
 			}
-			Why::Job(job) => {
-				let news = self.end_job(bot, job, now);
-				if !self.bots.turns[&bot].pieces.is_empty() {
-					self.put_turn(bot, now);
+			_ => match turn.with.job {
+				Some(job) => {
+					let news = self.end_job(bot, job, now);
+					if !self.bots.turns[&bot].pieces.is_empty() {
+						self.put_turn(bot, now);
+					}
+					self.settle(bot, news, now);
 				}
-				self.settle(bot, news, now);
-			}
-			Why::Person | Why::Answer(_) | Why::Browser => self.settle(bot, true, now),
+				None => self.settle(bot, true, now),
+			},
 		}
 		self.keep_paused();
 		self.start_queued();
@@ -1608,8 +1801,8 @@ impl State {
 		let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
 		let run = Run {
 			at: now,
-			good: turn.good,
-			value: turn.measured.take(),
+			good: !turn.with.bad,
+			value: turn.with.measured.take(),
 		};
 		let asks = turn.asks;
 		let mut news = asks;
@@ -1666,16 +1859,9 @@ impl State {
 		};
 		// Why it could not go on has no words, and neither has what it only shows.
 		if last.is_empty() {
-			last = match turn.why {
-				Why::Job(id) => {
-					let jobs = &self.inside(bot).jobs;
-					jobs.iter()
-						.find(|job| job.id == id)
-						.map(|job| job.name.clone())
-				}
-				_ => None,
-			}
-			.unwrap_or(turn.before.1);
+			let inside = self.inside(bot);
+			let job = (inside.jobs.iter()).find(|job| Some(job.id) == turn.with.job);
+			last = job.map_or(turn.before.1, |job| job.name.clone());
 		}
 		let open = self.bots.open.values().any(|open| *open == bot);
 		if turn.asks || news && !open {
@@ -1716,9 +1902,7 @@ impl State {
 		text: String,
 		now: SystemTime,
 	) {
-		let turn = &self.bots.turns[&bot];
-		// One that was asked answers by itself, or two could ask each other for ever.
-		let may = !matches!(turn.why, Why::Bot(_)) && bot != other && !self.inside(other).paused;
+		let may = self.bots.asks_others(bot) && bot != other && !self.inside(other).paused;
 		if !may || self.data.world.bot(other).is_none() {
 			return;
 		}
@@ -1741,13 +1925,25 @@ impl State {
 			});
 		}
 		// What it has said so far stays, and it goes on when the other answers.
-		if let Why::Job(job) = self.bots.turns[&bot].why {
+		if let Some(job) = self.bots.turns[&bot].with.job {
 			self.cut_to_view(bot, job);
 			self.put_turn(bot, now);
 		}
 		let turn = self.bots.turns.remove(&bot).expect("it is this turn");
 		self.change_bot(bot, |bot| bot.state = turn.before.0);
-		self.give_turn(other, Why::Bot(bot), text.into());
+		let goes_on = With {
+			job: turn.with.job,
+			acted: turn.has_acted(),
+			measured: turn.with.measured,
+			bad: turn.with.bad,
+			asked: turn.with.asked + 1,
+			..With::default()
+		};
+		let with = With {
+			goes_on: Some(Box::new(goes_on)),
+			..With::default()
+		};
+		self.give_turn_with(other, Why::Bot(bot), text.into(), with);
 	}
 
 	fn add_answer(&mut self, asker: BotId, other: BotId, answer: &str) {
@@ -1812,10 +2008,23 @@ impl State {
 			let now = SystemTime::now();
 			return self.tell_waiting(bot, id, &tally, now);
 		}
-		let inside = self.inside(bot);
-		if let Some(job) = inside.jobs.iter().find(|job| job.id == id) {
-			self.give_turn(bot, Why::Job(id), job.what.as_str().into());
+		// One that takes longer than what is between its times is not done twice at once.
+		if self.bots.is_at_job(bot, id) {
+			return;
 		}
+		if let Some((why, text, with)) = self.job_turn(bot, id) {
+			self.give_turn_with(bot, why, text, with);
+		}
+	}
+
+	pub(super) fn job_turn(&self, bot: BotId, id: JobId) -> Option<(Why, Written, With)> {
+		let inside = self.inside(bot);
+		let job = inside.jobs.iter().find(|job| job.id == id)?;
+		let with = With {
+			job: Some(id),
+			..With::default()
+		};
+		Some((Why::Job(id), job.what.as_str().into(), with))
 	}
 
 	/// Does what is due, once each however many times it was missed.
@@ -1911,14 +2120,14 @@ pub(super) fn change_pieces(said: &mut Arc<Said>, mut change: impl FnMut(&mut Pi
 	}
 }
 
-/// The answers that can be given without seeing the conversation. What a yes makes may only be said
-/// there.
+/// The answers that can be given without seeing the conversation. What a yes lets it do or makes is only
+/// seen there.
 fn options(said: &Said) -> Vec<String> {
 	let What::Bot { pieces } = &said.what else {
 		return Vec::new();
 	};
 	let options = pieces.iter().find_map(|piece| match &**piece {
-		Piece::Question(question) => (!needs_plain_yes(question)).then(|| question.options.clone()),
+		Piece::Question(question) => (!grants(question)).then(|| question.options.clone()),
 		_ => None,
 	});
 	options.unwrap_or_default()
@@ -1929,7 +2138,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// Up to the first full stop, without it.
-fn first_sentence(text: &str) -> String {
+pub(super) fn first_sentence(text: &str) -> String {
 	let text = one_line(text);
 	let end = text
 		.char_indices()

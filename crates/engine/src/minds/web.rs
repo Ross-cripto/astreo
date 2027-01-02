@@ -404,7 +404,7 @@ fn may_be(hands: &Hands, web: &Web, address: &str) -> Result<(), String> {
 /// open. `says_why` is whether it gave the reason that some need.
 fn may_go(hands: &Hands, web: &Web, host: &str, says_why: bool) -> Result<(), String> {
 	let power = Power::Browse { host: host.into() };
-	let (wanted, talks) = (power.clone(), hands.why.is_talk());
+	let (wanted, talks) = (power.clone(), hands.why.is_talk() && hands.job.is_none());
 	let now = SystemTime::now();
 	let lets = lock(&web.lets).clone();
 	let known = hands.voice.look(move |state, bot| {
@@ -412,7 +412,8 @@ fn may_go(hands: &Hands, web: &Web, host: &str, says_why: bool) -> Result<(), St
 		if state.is_denied(bot, &wanted) {
 			return Err(());
 		}
-		if matches!(state.asker_may(bot, &wanted, now), Some(Verdict::Ask)) {
+		let asker = state.asker_may(bot, &wanted, now);
+		if asker.is_some_and(|asker| asker != Verdict::Yes) {
 			return Ok(false);
 		}
 		let Power::Browse { host } = &wanted else {
@@ -425,7 +426,7 @@ fn may_go(hands: &Hands, web: &Web, host: &str, says_why: bool) -> Result<(), St
 		// Once it was taken back, its name is not enough.
 		let said = said.filter(|_| inside.taken_at(&wanted).is_none());
 		let named = said.take(LAST_SAID).any(|said| match &said.what {
-			What::Person { text } => names(&own_words(text), host),
+			What::Person { text, chosen } => !chosen && names(&own_words(text), host),
 			What::Bot { .. } => false,
 		});
 		let given = lets.into_iter().any(|(host, since)| {

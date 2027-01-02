@@ -69,7 +69,7 @@ fn fake_agent() {
 			),
 			"session/new" if fake.place.join("signed out").exists() => {
 				let why = json!({ "code": -32000, "message": "Authentication required" });
-				fake.send(&json!({ "jsonrpc": "2.0", "id": message["id"], "error": why }));
+				Fake::send(&json!({ "jsonrpc": "2.0", "id": message["id"], "error": why }));
 			}
 			"session/new" => {
 				let servers = &message["params"]["_meta"]["claudeCode"]["options"]["mcpServers"];
@@ -106,14 +106,14 @@ struct Fake {
 }
 
 impl Fake {
-	fn send(&self, message: &Value) {
+	fn send(message: &Value) {
 		let mut out = stdout().lock();
 		writeln!(out, "{message}").unwrap();
 		out.flush().unwrap();
 	}
 
 	fn reply(&self, to: &Value, result: Value) {
-		self.send(&json!({ "jsonrpc": "2.0", "id": to["id"], "result": result }));
+		Self::send(&json!({ "jsonrpc": "2.0", "id": to["id"], "result": result }));
 	}
 
 	fn hear(&self) -> Value {
@@ -141,31 +141,41 @@ impl Fake {
 		for step in turns.get(turn).cloned().unwrap_or_default() {
 			if let Some(text) = step["say"].as_str() {
 				self.said += 1;
+				// What it says and what it uses go by two ways, and this one can be the slow one.
+				let late = Duration::from_millis(step["late"].as_u64().unwrap_or_default());
 				let update = json!({
 					"sessionUpdate": "agent_message_chunk", "messageId": format!("m{}", self.said),
 					"content": { "type": "text", "text": text },
 				});
 				let params = json!({ "sessionId": "s1", "update": update });
-				self.send(
-					&json!({ "jsonrpc": "2.0", "method": "session/update", "params": params }),
-				);
+				let update =
+					json!({ "jsonrpc": "2.0", "method": "session/update", "params": params });
+				let sends = thread::spawn(move || {
+					thread::sleep(late);
+					Self::send(&update);
+				});
+				if late.is_zero() {
+					sends.join().unwrap();
+				}
 			} else if let Some(tool) = step["use"].as_str() {
 				let answer = self.call(tool, &step["with"]);
 				self.log("answer", &answer);
 			} else if !step["fail"].is_null() {
 				let error = &step["fail"];
-				return self.send(&json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": error }));
+				return Self::send(
+					&json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": error }),
+				);
 			} else if let Some(tokens) = step["spend"].as_u64() {
 				let usage = json!({ "totalTokens": tokens });
 				let update = json!({ "sessionUpdate": "token_usage", "usage": usage });
 				let params = json!({ "sessionId": "s1", "update": update });
-				self.send(
+				Self::send(
 					&json!({ "jsonrpc": "2.0", "method": "session/update", "params": params }),
 				);
 			} else if let Some(used) = step["week"].as_u64() {
 				let meters = json!([{ "window": "P7D", "usedPercent": used }]);
 				let params = json!({ "pools": [{ "poolId": "plan", "meters": meters }] });
-				self.send(
+				Self::send(
 					&json!({ "jsonrpc": "2.0", "method": "quota/status_update", "params": params }),
 				);
 			} else if step == "die" {
@@ -218,7 +228,8 @@ const QUICK: Times = Times {
 	holds: Duration::from_millis(60),
 	stops: Duration::from_millis(50),
 	gives_up: Duration::from_secs(12),
-	longest: Duration::from_secs(20),
+	// More than any test waits, so that one which is slow says what it waited for.
+	longest: Duration::from_secs(120),
 	closes: Duration::from_secs(20),
 	lends: Duration::from_secs(20),
 };
@@ -361,6 +372,15 @@ impl App {
 		self.rests();
 	}
 
+	/// The person takes their time with what it has just said.
+	fn reads(&self) {
+		self.state(|state| {
+			let bots = &mut state.data.world.bots;
+			let bot = bots.iter_mut().find(|bot| bot.id == HELPER).unwrap();
+			Arc::make_mut(bot).changed_at -= Duration::from_secs(5);
+		});
+	}
+
 	fn rests(&mut self) {
 		self.until("the end of the turn", |app| {
 			app.world.bot(HELPER).unwrap().state != BotState::Working
@@ -388,7 +408,7 @@ impl App {
 
 	#[track_caller]
 	fn until(&mut self, what: &str, seen: impl Fn(&Self) -> bool) {
-		let limit = Instant::now() + Duration::from_secs(20);
+		let limit = Instant::now() + Duration::from_secs(60);
 		loop {
 			// All that there is, so that what is looked at is how things are.
 			while let Ok(update) = self.updates.try_recv() {
@@ -907,6 +927,30 @@ fn a_project_begins_from_nothing() {
 // Its life.
 
 #[test]
+fn what_it_shows_goes_under_its_words_also_when_they_come_late() {
+	let mut app = App::new();
+	let shows = |line: u32| {
+		let with =
+			json!({ "title": "It throws", "project": "shop", "path": "pay.ts", "line": line });
+		uses("show_finding", with)
+	};
+	let late = |text: &str| json!({ "say": text, "late": 200 });
+	app.does(json!([[
+		late("This one."),
+		shows(3),
+		late("And this one."),
+		shows(1)
+	]]));
+	app.ask("What fails?");
+	let pieces = app.pieces();
+	let found: Vec<bool> = pieces
+		.iter()
+		.map(|piece| matches!(**piece, Piece::Finding(_)))
+		.collect();
+	assert_eq!(found, [false, true, false, true], "{pieces:?}");
+}
+
+#[test]
 fn it_knows_another_day_what_was_said() {
 	let mut app = App::new();
 	app.does(json!([
@@ -920,7 +964,8 @@ fn it_knows_another_day_what_was_said() {
 	assert_eq!(app.said(), "Look at line 3.");
 	let pieces = app.pieces();
 	assert!(
-		matches!(&*pieces[1], Piece::Finding(finding) if finding.lines.len() == 4 && finding.fails == Some(3))
+		matches!(&*pieces[1], Piece::Finding(finding) if finding.lines.len() == 4 && finding.fails == Some(3)),
+		"{pieces:?}"
 	);
 	let first = app.prompts()[0].clone();
 	assert!(

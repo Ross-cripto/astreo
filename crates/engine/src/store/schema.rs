@@ -275,6 +275,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		PRIMARY KEY (agent, task, what)
 	) WITHOUT ROWID;
 	CREATE TABLE declined (listing TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;",
+	// What the bots were doing and what waited, for when Astreo is closed before it ends.
+	"CREATE TABLE bot_left (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		content TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
