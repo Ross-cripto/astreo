@@ -555,8 +555,10 @@ fn who_plans_and_who_reviews_is_not_who_writes() {
 		task,
 		ReviewCommand::ApprovePlan { version },
 	));
+	trial.until("who writes it", |_| {
+		who().ends_with("opus xhigh\nsonnet high\n")
+	});
 	trial.until_state(&REVIEW);
-	assert!(who().ends_with("opus xhigh\nsonnet high\n"));
 
 	trial.send(Command::Agents(AgentRequest::Add("reviewer".into())));
 	trial.say(Written::new([
