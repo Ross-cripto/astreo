@@ -1324,6 +1324,20 @@ fn a_task_stopped_while_its_agent_starts_gives_its_place_and_keeps_what_was_said
 	assert_eq!(trial.said(), ["> uno", "closed"]);
 }
 
+#[test]
+fn one_that_is_closed_before_its_copy_comes_goes_on_with_it_later() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.say(task, "uno".into());
+		state.leave_place(task);
+		state.start(task);
+	});
+	trial.until_state(&REVIEW);
+	let copies = fs::read_dir(trial.data().join("copies/recetario")).unwrap();
+	assert_eq!(copies.count(), 1);
+}
+
 /// It is the work of the agent too, which did it before it came to rest.
 #[test]
 fn what_is_deleted_is_noted_as_of_when_it_was() {

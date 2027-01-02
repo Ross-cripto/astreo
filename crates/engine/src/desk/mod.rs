@@ -29,10 +29,11 @@ mod visit;
 
 use std::{
 	collections::HashMap,
+	convert::Infallible,
 	fs, io, mem,
 	path::{Path, PathBuf},
 	process::Command,
-	sync::Arc,
+	sync::{Arc, mpsc},
 	thread::{self, JoinHandle},
 	time::SystemTime,
 };
@@ -261,6 +262,10 @@ pub(crate) struct Place {
 	/// none.
 	rise: u64,
 	wall: Barrier,
+	/// Its copy is coming, also for a rise that is over: another would make a second one.
+	copying: bool,
+	/// Says when the last that goes [`in_turn`](Self::in_turn) has ended.
+	last: Option<mpsc::Receiver<Infallible>>,
 	/// The same for the start of the agent.
 	turn: u64,
 	stage: Stage,
@@ -323,6 +328,24 @@ impl Place {
 		self.spent.saturating_sub(self.kept.tokens_from)
 	}
 
+	/// What puts up a wall or ends one, so that it waits for the ones before: what ends takes away
+	/// folders that the next one uses.
+	fn in_turn<T>(
+		&mut self,
+		job: impl FnOnce() -> T + Send + 'static,
+	) -> impl FnOnce() -> T + Send + 'static {
+		let (ends, ended) = mpsc::channel();
+		let before = self.last.replace(ended);
+		move || {
+			// It tells by going away, also if the job fails.
+			let _ends = ends;
+			if let Some(before) = before {
+				_ = before.recv();
+			}
+			job()
+		}
+	}
+
 	/// Leaves the place with nothing running. What is given ends it, and waits until it has ended: the
 	/// agent and the terminals are asked to, and then the wall ends all that is left.
 	fn leave(&mut self) -> impl FnOnce() + Send + use<> {
@@ -381,6 +404,8 @@ impl State {
 			let place = Place {
 				rise: 0,
 				wall: Barrier::Down,
+				copying: false,
+				last: None,
 				turn: 0,
 				stage: Stage::Off,
 				tools: None,
@@ -594,6 +619,10 @@ impl State {
 
 	/// Goes on after something that was in the way.
 	pub(crate) fn retry_agent(&mut self, task: TaskId) {
+		// It is not left as it is any more.
+		if (self.places.of.get(&task)).is_some_and(|place| place.finish.is_quiet()) {
+			self.expect_hand_ins(task);
+		}
 		match self
 			.places
 			.of
@@ -619,10 +648,6 @@ impl State {
 				Now::Idle {
 					trouble: Some(Trouble::SignedOut)
 				} | Now::Gone {
-		// It is not left as it is any more.
-		if (self.places.of.get(&task)).is_some_and(|place| place.finish.is_quiet()) {
-			self.expect_hand_ins(task);
-		}
 					trouble: Some(Trouble::SignedOut)
 				}
 			)
@@ -688,21 +713,22 @@ impl State {
 	/// Ends what runs in a task and stops looking at its copy, which stays where it is.
 	pub(crate) fn leave_place(&mut self, task: TaskId) {
 		self.leave_trial_of(task);
+		// What the code of others left in its box lives only as long as the task is open.
+		let apart = (self.places.tools.as_ref())
+			.map(|tools| Folders::new(tools.data.clone(), task).apart)
+			.filter(|_| self.is_of_others(task));
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
 		let had_terminals = !place.terminals.is_empty();
 		let ending = place.leave();
-		// What the code of others left in its box lives only as long as the task is open.
-		let apart = (self.places.tools.as_ref())
-			.map(|tools| Folders::new(tools.data.clone(), task).apart)
-			.filter(|_| self.is_of_others(task));
-		self.places.end(move || {
+		let ending = place.in_turn(move || {
 			ending();
 			if let Some(apart) = apart {
 				_ = fs::remove_dir_all(apart);
 			}
 		});
+		self.places.end(ending);
 		self.forget_asked_keys(task);
 		if had_terminals {
 			self.tell_terminals(task);
@@ -871,9 +897,12 @@ impl State {
 		}
 		place.wall = Barrier::Rising;
 		place.rise = rise;
+		self.places.turns = rise;
+		if mem::replace(&mut place.copying, true) {
+			return;
+		}
 		let known = place.kept.copy.clone();
 		let base = (place.kept.base.clone()).unwrap_or(crate::Start::CheckedOut);
-		self.places.turns = rise;
 		// In one of others only its main branch is here, as it was the last time it was brought.
 		let theirs = self.theirs_of(task).map(|it| it.default_branch.clone());
 		let theirs = theirs.filter(|_| known.is_none());
@@ -890,17 +919,11 @@ impl State {
 				}
 				bring::copy(&project, &copies, &title, base, known)
 			},
-			move |state, copy| state.copied(task, rise, folders, copy),
+			move |state, copy| state.copied(task, folders, copy),
 		);
 	}
 
-	fn copied(
-		&mut self,
-		task: TaskId,
-		rise: u64,
-		folders: Folders,
-		copy: Result<WorkCopy, GitError>,
-	) {
+	fn copied(&mut self, task: TaskId, folders: Folders, copy: Result<WorkCopy, GitError>) {
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
@@ -908,9 +931,11 @@ impl State {
 			// Closed or not, the next start goes on with it.
 			place.kept.copy = Some(copy.clone());
 		}
-		if place.rise != rise {
+		place.copying = false;
+		if !matches!(place.wall, Barrier::Rising) {
 			return;
 		}
+		let rise = place.rise;
 		let copy = match copy {
 			Ok(copy) => copy,
 			Err(error) => return self.no_wall(task, Halt::Copy(error)),
@@ -943,14 +968,14 @@ impl State {
 			packages,
 			objects: None,
 		};
-		let Some(raise) = self.places.tools.as_ref().map(|tools| tools.raise) else {
+		let (Some(tools), Some(place)) = (&self.places.tools, self.places.of.get_mut(&task)) else {
 			return;
 		};
-		self.work(
-			"wall",
-			move || raise(&job),
-			move |state, raised| state.raised(task, rise, raised),
-		);
+		let raise = tools.raise;
+		let raise = place.in_turn(move || raise(&job));
+		self.work("wall", raise, move |state, raised| {
+			state.raised(task, rise, raised)
+		});
 	}
 
 	/// The code of the task is of people that the person does not answer for.
@@ -1446,6 +1471,7 @@ impl State {
 				{
 					place.watch = watching.map_or(Watch::Off, Watch::On);
 					state.tell_review(task);
+					state.carry_on(task);
 				}
 			},
 		);
@@ -1475,9 +1501,9 @@ impl State {
 			}
 			// There is nothing to look at. The next start brings the copy back.
 			Err(GitError::Gone) => {
-					state.carry_on(task);
 				place.watch = Watch::Off;
 				self.tell_review(task);
+				self.copy_read(task, None, false);
 			}
 			// It is tried again with the next change.
 			Err(_) => {}
@@ -1509,7 +1535,6 @@ impl State {
 			}
 		});
 		let ready = self
-				self.copy_read(task, None, false);
 			.data
 			.changes
 			.get(&task)
