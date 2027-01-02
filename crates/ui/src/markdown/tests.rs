@@ -132,6 +132,17 @@ fn hostile_texts_are_painted(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_screen_reader_reads_a_message(cx: &mut TestAppContext) {
+	let (_, cx) = open("# Title\n\nSome **words**.\n\n1. one\n\n---\n", cx);
+	cx.simulate_accessibility_activation();
+	let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+	let tree = tree.expect("there is a tree");
+	for told in ["Document", "Heading", "Title", "Some words.", "1. one"] {
+		assert!(tree.contains(told), "{told} isn't in {tree}");
+	}
+}
+
+#[gpui::test]
 fn colours_stay_while_a_block_grows(cx: &mut TestAppContext) {
 	let (markdown, cx) = open("```rust\nlet a", cx);
 	markdown.update(cx, |markdown, cx| {

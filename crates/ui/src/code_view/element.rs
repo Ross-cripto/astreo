@@ -100,12 +100,12 @@ impl CodeView {
 			.shape_line(piece.text.clone(), self.shape.size(), &runs, None)
 	}
 
-	/// Where each piece of a line ends, at least up to a distance or to a piece.
+	/// Where each piece of a line ends, at least up to a distance.
 	fn ends_to(
 		&self,
 		row: usize,
 		shown: &Shown,
-		enough: impl Fn(usize, f64) -> bool,
+		enough: impl Fn(f64) -> bool,
 		theme: &Theme,
 		window: &Window,
 	) -> Vec<f64> {
@@ -113,14 +113,11 @@ impl CodeView {
 		let mut all = self.ends.borrow_mut();
 		let ends = all.entry(row).or_default();
 		while ends.len() < shown.pieces.len() {
-			let end = ends.last().copied().unwrap_or(0.);
-			if ends
-				.len()
-				.checked_sub(1)
-				.is_some_and(|last| enough(last, end))
-			{
+			let end = ends.last().copied();
+			if end.is_some_and(&enough) {
 				break;
 			}
+			let end = end.unwrap_or(0.);
 			let piece = &shown.pieces[ends.len()];
 			ends.push(end + self.piece_width(piece, letter, theme, window));
 		}
@@ -135,30 +132,10 @@ impl CodeView {
 		}
 	}
 
-	/// How far a place of a line is from its start.
-	fn x_of(&self, row: usize, shown: &Shown, at: usize, theme: &Theme, window: &Window) -> f64 {
-		let of = shown.pieces.partition_point(|piece| piece.start <= at) - 1;
-		let piece = &shown.pieces[of];
-		let before = match of.checked_sub(1) {
-			Some(last) => {
-				let ends = self.ends_to(row, shown, |piece, _| piece >= last, theme, window);
-				ends[last]
-			}
-			None => 0.,
-		};
-		let inside = at - piece.start;
-		before
-			+ if piece.plain {
-				self.letter(window) * inside as f64
-			} else {
-				f64::from(self.shape_piece(piece, theme, window).x_for_index(inside))
-			}
-	}
-
 	/// The closest place to a distance from the start of a line.
 	fn place_at(&self, row: usize, x: f64, theme: &Theme, window: &Window) -> usize {
 		let shown = self.shown(row);
-		let ends = self.ends_to(row, &shown, |_, end| end >= x, theme, window);
+		let ends = self.ends_to(row, &shown, |end| end >= x, theme, window);
 		let of = ends
 			.partition_point(|end| *end < x)
 			.min(shown.pieces.len() - 1);
@@ -171,7 +148,7 @@ impl CodeView {
 			self.shape_piece(piece, theme, window)
 				.closest_index_for_x(px(inside as f32))
 		};
-		shown.to_given(piece.start + at)
+		shown.places.to_given(piece.start + at)
 	}
 
 	/// The place of the text closest to a point of the window.
@@ -349,25 +326,42 @@ impl CodeView {
 	fn lay_out(&self, index: usize, width: f64, theme: &Theme, window: &Window) -> Row {
 		let shown = self.shown(index);
 		let x = self.scroll_x;
-		let ends = self.ends_to(index, &shown, |_, end| end > x + width, theme, window);
+		let ends = self.ends_to(index, &shown, |end| end > x + width, theme, window);
 		let first = ends.partition_point(|end| *end < x);
-		let bits = (first..ends.len())
+		let bits: Vec<_> = (first..ends.len())
 			.map(|at| Bit {
 				x: at.checked_sub(1).map_or(0., |last| ends[last]),
 				line: self.shape_faded(&shown.pieces[at], opacity(shown.change), theme, window),
 			})
 			.take_while(|bit| bit.x < x + width)
 			.collect();
-		let at = |place| self.x_of(index, &shown, place, theme, window);
+		// No further than the pieces in sight: a line can be endless, and all of it changed.
+		let last = (first + bits.len()).clamp(1, ends.len()) - 1;
+		let (from, to) = (&shown.pieces[first.min(last)], &shown.pieces[last]);
+		let seen = from.start..to.start + to.text.len();
+		let letter = self.letter(window);
+		let at = |place: usize| {
+			let place = place.clamp(seen.start, seen.end);
+			let of = shown.pieces.partition_point(|piece| piece.start <= place) - 1;
+			let of = of.min(last);
+			let (piece, inside) = (&shown.pieces[of], place - shown.pieces[of].start);
+			match bits.get(of - first.min(last)) {
+				Some(bit) if piece.plain => bit.x + letter * inside as f64,
+				Some(bit) => bit.x + f64::from(bit.line.x_for_index(inside)),
+				// The whole line is before what is in sight.
+				None => ends[last],
+			}
+		};
+		let at = |range: &Range<usize>| at(range.start)..at(range.end);
 		let words = shown.words.iter();
-		let words = words.map(|word| at(word.start)..at(word.end)).collect();
-		let text = (self.row)(index).text;
-		let selected = self.selection.in_row(index, &text).map(|range| {
+		let words = words.filter(|word| word.start < seen.end && word.end > seen.start);
+		let words = words.map(at).collect();
+		let text = &shown.text;
+		let selected = self.selection.in_row(index, text).map(|range| {
 			let (_, end) = self.selection.ends();
 			let whole = range == (0..text.len()) && (index < end.row || !text.is_empty());
 			let goes_on = index < end.row || whole;
-			let range = shown.to_shown(range.start)..shown.to_shown(range.end);
-			(at(range.start)..at(range.end), goes_on)
+			(at(&shown.places.range_to_shown(&range)), goes_on)
 		});
 		let is_lit = selected.is_some();
 		let small = CodeShape::number_size();
@@ -464,7 +458,10 @@ impl CodeView {
 			}
 			if row.shown.indent > 1 {
 				let end = letter * row.shown.indent as f64 - 3.;
-				let steps = (0..).map(|step| letter * (row.shown.step * step) as f64);
+				let end = end.min(self.scroll_x + f64::from(right - code_left));
+				let steps = (0..)
+					.map(|step| letter * (row.shown.step * step) as f64)
+					.skip_while(|x| *x < self.scroll_x - 1.);
 				for x in steps.take_while(|x| *x < end) {
 					let x = now(x);
 					window.paint_quad(fill(block(x, x + px(1.)), theme.line_1));

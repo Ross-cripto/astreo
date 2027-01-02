@@ -7,7 +7,7 @@
 
 mod element;
 mod layout;
-mod links;
+pub(crate) mod links;
 mod parse;
 pub(crate) mod select;
 
@@ -15,7 +15,7 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
 	App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Point,
-	Render, SharedString, Task, Window, anchored, deferred, div, point, prelude::*, px,
+	Render, SharedString, Task, Window, div, point, prelude::*, px,
 };
 
 use self::{
@@ -26,7 +26,7 @@ use self::{
 	select::{Place, Selection},
 };
 use crate::field::actions as field_actions;
-use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, Token, float, icon_button};
+use crate::{ActiveTheme, HintAlign, HintSide, IconName, Token, icon_button};
 
 /// The actions of a message. The app ties them to its keys, inside [`MARKDOWN`].
 pub mod markdown_keys {
@@ -432,31 +432,7 @@ impl Markdown {
 			Some((target, self.origin + point(px(0.), top)))
 		};
 		let (target, at) = hovered.or_else(chosen)?;
-		let theme = cx.theme();
-		let mut shown = target.shown().to_string();
-		// The start is what says where it goes.
-		if let Some((end, _)) = shown.char_indices().nth(90) {
-			shown.truncate(end);
-			shown.push('…');
-		}
-		let label = float(cx)
-			.sans()
-			.type_size(12., 24.)
-			.h(px(24.))
-			.px(px(8.))
-			.rounded(px(6.))
-			.whitespace_nowrap()
-			.text_color(theme.text_1)
-			.child(shown);
-		Some(
-			deferred(
-				anchored()
-					.position(point(at.x, at.y - px(32.)))
-					.snap_to_window()
-					.child(label),
-			)
-			.with_priority(1),
-		)
+		Some(target.hint(at, cx))
 	}
 }
 

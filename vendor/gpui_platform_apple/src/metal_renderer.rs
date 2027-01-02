@@ -988,8 +988,12 @@ impl MetalRenderer {
 
         let mut source = self.blur_textures.get(&self.device, plan.sizes[0], 0)?;
         self.blur_pass(command_buffer, target, &source, region)?;
-        for size in &plan.sizes[1..] {
-            let smaller = self.blur_textures.get(&self.device, *size, 0)?;
+        for sizes in plan.sizes.windows(2) {
+            // Nothing is left to halve, and a pass cannot read the texture it draws in.
+            if sizes[0] == sizes[1] {
+                continue;
+            }
+            let smaller = self.blur_textures.get(&self.device, sizes[1], 0)?;
             self.blur_pass(command_buffer, &source, &smaller, BlurParams::COPY)?;
             source = smaller;
         }

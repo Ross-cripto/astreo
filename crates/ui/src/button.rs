@@ -170,6 +170,7 @@ impl RenderOnce for Button {
 			.role(Role::Button)
 			.aria_label(self.name.unwrap_or_else(|| self.label.clone()))
 			.when(!self.disabled, |button| button.tab_index(0))
+			.when(self.disabled, |button| button.aria_disabled(true))
 			.when_some(self.focus, |button, focus| button.track_focus(&focus))
 			.flex_none()
 			.flex()

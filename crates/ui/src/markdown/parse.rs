@@ -13,6 +13,7 @@ use gpui::SharedString;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use super::links::{self, Target};
+use crate::spell::is_odd;
 
 /// A longer piece of text is painted as several rows.
 const ROW_BYTES: usize = 2000;
@@ -287,10 +288,12 @@ fn too_deep(line: &str) -> Option<usize> {
 }
 
 /// The text as it is safe to paint: what would reorder it or hide is written out.
-fn visible(text: &str) -> Cow<'_, str> {
+/// Code has no use for the marks that some languages and emoji are written with.
+fn visible(text: &str, code: bool) -> Cow<'_, str> {
 	let odd = |c: char| {
 		(c.is_control() && c != '\n' && c != '\t')
 			|| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+			|| code && is_odd(c)
 	};
 	if !text.chars().any(odd) {
 		return Cow::Borrowed(text);
@@ -614,7 +617,8 @@ impl<'a> Builder<'a> {
 						line.links.push(target);
 						(line.links.len() - 1) as u16
 					});
-				self.links.push(index);
+				// Inside one that opens nothing, the one around it still does.
+				self.links.push(index.or(self.link()));
 			}
 			_ => {}
 		}
@@ -665,16 +669,20 @@ impl<'a> Builder<'a> {
 		}
 	}
 
+	fn link(&self) -> Option<u16> {
+		self.links.last().copied().flatten()
+	}
+
 	fn push(&mut self, text: &str, code: bool) {
 		let style = Style {
 			bold: self.bold > 0,
 			italic: self.italic > 0,
 			strike: self.strike > 0,
 			code,
-			link: self.links.iter().rev().find_map(|link| *link),
+			link: self.link(),
 		};
 		let line = self.line.get_or_insert_default();
-		line.push(&visible(text), style);
+		line.push(&visible(text, code), style);
 	}
 
 	fn plain(&mut self, text: &str) {
@@ -775,10 +783,12 @@ impl<'a> Builder<'a> {
 			line.runs = runs;
 			line.text.truncate(end);
 			line.push("…", Style::default());
-			for cell in &mut cells {
-				cell.start = cell.start.min(line.text.len());
-				cell.end = cell.end.min(line.text.len());
+			let length = line.text.len();
+			let mut cut = cells.iter_mut().filter(|cell| cell.end > end);
+			if let Some(cell) = cut.next() {
+				*cell = cell.start.min(end)..length;
 			}
+			cut.for_each(|cell| *cell = length..length);
 		}
 		line.link_bare();
 		let join = match self.rows.last() {
@@ -797,7 +807,7 @@ impl<'a> Builder<'a> {
 		let Some((language, text)) = self.code.take() else {
 			return;
 		};
-		let text = visible(text.strip_suffix('\n').unwrap_or(&text));
+		let text = visible(text.strip_suffix('\n').unwrap_or(&text), true);
 		let code = self.codes.len();
 		let first_row = self.rows.len();
 		let mut start = 0;
@@ -805,12 +815,9 @@ impl<'a> Builder<'a> {
 		loop {
 			let rest = &text[start..];
 			// Some whole lines, or a piece of one too long for a row.
-			let lines = rest
-				.match_indices('\n')
-				.take_while(|(at, _)| *at <= ROW_BYTES)
-				.take(CODE_ROW_LINES)
-				.last()
-				.map(|(at, _)| at);
+			let near = &rest.as_bytes()[..rest.len().min(ROW_BYTES + 1)];
+			let breaks = near.iter().enumerate().filter(|(_, byte)| **byte == b'\n');
+			let lines = breaks.take(CODE_ROW_LINES).last().map(|(at, _)| at);
 			let (end, skip, next) = match lines {
 				Some(at) if rest.len() > ROW_BYTES || rest[at + 1..].contains('\n') => {
 					(at, 1, Join::Line)

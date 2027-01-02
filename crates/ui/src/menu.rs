@@ -1,4 +1,4 @@
-use std::{rc::Rc, time::Duration};
+use std::{ops::Range, rc::Rc, time::Duration};
 
 use gpui::{
 	Animation, AnimationExt, AnyElement, App, Context, ElementId, Entity, FocusHandle, IntoElement,
@@ -7,7 +7,8 @@ use gpui::{
 };
 
 use crate::{
-	ActiveTheme, HintAlign, HintSide, IconName, TextExt, button::focus as focus_ring, float, icon,
+	ActiveTheme, Cursor, HintAlign, HintSide, IconName, TextExt, button::focus as focus_ring,
+	float, form::toggled, icon,
 };
 
 const OPENS: Duration = Duration::from_millis(120);
@@ -190,13 +191,13 @@ impl MenuHandle {
 	}
 
 	pub fn is_open(&self, cx: &App) -> bool {
-		self.0.read(cx).at.is_some()
+		self.0.read(cx).cursor.at().is_some()
 	}
 }
 
 struct Open {
-	/// The row the keyboard is on, while the list is open.
-	at: Option<usize>,
+	/// It is on a row while the list is open.
+	cursor: Cursor,
 	focus: FocusHandle,
 	before: Option<FocusHandle>,
 	scroll: ScrollHandle,
@@ -209,7 +210,7 @@ struct Open {
 impl Open {
 	fn new(cx: &mut App) -> Self {
 		Self {
-			at: None,
+			cursor: Cursor::around(),
 			focus: cx.focus_handle(),
 			before: None,
 			scroll: ScrollHandle::new(),
@@ -221,7 +222,8 @@ impl Open {
 	fn open(this: &Entity<Self>, at: usize, window: &mut Window, cx: &mut App) {
 		let before = window.focused(cx);
 		let focus = this.update(cx, |this, cx| {
-			(this.at, this.before) = (Some(at), before);
+			this.cursor.go(at);
+			this.before = before;
 			this.scroll.scroll_to_item(at);
 			cx.notify();
 			this.focus.clone()
@@ -231,7 +233,7 @@ impl Open {
 
 	fn close(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
 		let before = this.update(cx, |this, cx| {
-			this.at = None;
+			this.cursor.go(None);
 			cx.notify();
 			this.before.take()
 		});
@@ -249,10 +251,17 @@ impl RenderOnce for Menu {
 			Some(handle) => handle.0,
 			None => window.use_keyed_state(self.id.clone(), cx, |_, cx| Open::new(cx)),
 		};
-		let (at, focus, scroll) = {
-			let open = open.read(cx);
-			(open.at, open.focus.clone(), open.scroll.clone())
-		};
+		let count = self.items.len();
+		let was_open = open.read(cx).cursor.at().is_some();
+		let (at, focus, scroll) = open.update(cx, |open, _| {
+			open.cursor.keep_in(0..count);
+			(open.cursor.at(), open.focus.clone(), open.scroll.clone())
+		});
+		if was_open && at.is_none() {
+			// Nothing is left to choose: the keyboard goes back to where it was.
+			let open = open.clone();
+			window.defer(cx, move |window, cx| Open::close(&open, window, cx));
+		}
 		let chosen = self.items.iter().position(|item| item.chosen).unwrap_or(0);
 		let list = at.map(|at| {
 			let actions: Vec<OnClick> = self
@@ -261,7 +270,6 @@ impl RenderOnce for Menu {
 				.map(|item| item.on_click.clone())
 				.collect();
 			let marked = self.items.iter().any(|item| item.chosen);
-			let count = self.items.len();
 			let lines = self.items.iter().filter(|item| item.apart).count();
 			let rows = self.items.into_iter().enumerate().map(|(ix, item)| {
 				let (open, over, act) = (open.clone(), open.clone(), item.on_click);
@@ -275,8 +283,14 @@ impl RenderOnce for Menu {
 					.then(|| div().h(px(1.)).mx(px(4.)).my(px(5.)).bg(theme.line_1));
 				let row = div()
 					.id(ix)
-					.role(Role::MenuItem)
+					.role(if marked {
+						Role::MenuItemRadio
+					} else {
+						Role::MenuItem
+					})
 					.aria_label(item.label.clone())
+					.when(marked, |row| row.aria_toggled(toggled(item.chosen)))
+					.when(ix == at, |row| row.aria_active_descendant())
 					.flex()
 					.items_center()
 					.gap(px(9.))
@@ -291,8 +305,8 @@ impl RenderOnce for Menu {
 					.when(ix == at, |row| row.bg(theme.fill_2))
 					.on_mouse_move(move |_, _, cx| {
 						over.update(cx, |open, cx| {
-							if open.at.is_some_and(|at| at != ix) {
-								open.at = Some(ix);
+							if open.cursor.at().is_some_and(|at| at != ix) {
+								open.cursor.go(ix);
 								cx.notify();
 							}
 						});
@@ -360,11 +374,11 @@ impl RenderOnce for Menu {
 					move |_: &CloseMenu, window, cx| Open::close(&open, window, cx)
 				})
 				.on_key_down(move |event: &KeyDownEvent, window, cx| {
-					let to = match event.keystroke.key.as_str() {
-						"down" => (at + 1) % count,
-						"up" => (at + count - 1) % count,
-						"home" => 0,
-						"end" => count - 1,
+					let walk: fn(&mut Cursor, Range<usize>) = match event.keystroke.key.as_str() {
+						"down" => Cursor::next,
+						"up" => Cursor::previous,
+						"home" => Cursor::first,
+						"end" => Cursor::last,
 						"enter" | "space" => {
 							cx.stop_propagation();
 							Open::close(&keys, window, cx);
@@ -380,8 +394,8 @@ impl RenderOnce for Menu {
 					};
 					cx.stop_propagation();
 					keys.update(cx, |open, cx| {
-						open.at = Some(to);
-						open.scroll.scroll_to_item(to);
+						walk(&mut open.cursor, 0..count);
+						open.scroll.scroll_to_item(open.cursor.at().unwrap_or(0));
 						cx.notify();
 					});
 				});
@@ -485,7 +499,7 @@ impl RenderOnce for Menu {
 			.on_click(move |_, window, cx| {
 				cx.stop_propagation();
 				let closed = open.update(cx, |open, _| std::mem::take(&mut open.pressed_out));
-				if !closed && open.read(cx).at.is_none() {
+				if !closed && open.read(cx).cursor.at().is_none() {
 					Open::open(&open, chosen, window, cx);
 				}
 			})
@@ -494,7 +508,9 @@ impl RenderOnce for Menu {
 
 #[cfg(test)]
 mod tests {
-	use gpui::{Context, Modifiers, Render, TestAppContext, point};
+	use std::cell::RefCell;
+
+	use gpui::{Context, Modifiers, Render, TestAppContext, VisualTestContext, point};
 
 	use super::*;
 
@@ -503,35 +519,110 @@ mod tests {
 	struct Behind {
 		focus: FocusHandle,
 		left: usize,
+		rows: Vec<&'static str>,
+		chosen: Option<usize>,
+		taken: Rc<RefCell<Vec<&'static str>>>,
+		handle: MenuHandle,
 	}
 
 	impl Render for Behind {
 		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-			let list = menu("menu", "Menu", div().size(px(40.)));
+			let list = menu("menu", "Menu", div().size(px(40.))).handle(&self.handle);
+			let rows = self.rows.iter().enumerate().map(|(ix, name)| {
+				let (name, taken) = (*name, self.taken.clone());
+				menu_item(name, move |_, _| taken.borrow_mut().push(name))
+					.chosen(self.chosen == Some(ix))
+			});
 			div()
 				.size_full()
 				.key_context("Behind")
 				.track_focus(&self.focus)
 				.on_action(cx.listener(|this, _: &Leave, _, _| this.left += 1))
-				.child(list.item(menu_item("One", |_, _| {})))
+				.child(list.items(rows))
 		}
 	}
 
-	#[gpui::test]
-	fn escape_closes_the_list_before_what_is_behind(cx: &mut TestAppContext) {
-		cx.update(|cx| {
-			bind_keys(cx);
-			cx.bind_keys([KeyBinding::new("escape", Leave, Some("Behind"))]);
-		});
-		let (view, cx) = cx.add_window_view(|window, cx| {
+	fn open<'a>(
+		rows: &[&'static str],
+		cx: &'a mut TestAppContext,
+	) -> (Entity<Behind>, &'a mut VisualTestContext) {
+		cx.update(bind_keys);
+		cx.add_window_view(|window, cx| {
 			let focus = cx.focus_handle();
 			focus.focus(window, cx);
-			Behind { focus, left: 0 }
-		});
-		cx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+			Behind {
+				focus,
+				left: 0,
+				rows: rows.to_vec(),
+				chosen: None,
+				taken: Default::default(),
+				handle: MenuHandle::new(cx),
+			}
+		})
+	}
+
+	const TRIGGER: gpui::Point<Pixels> = point(px(10.), px(10.));
+
+	#[gpui::test]
+	fn escape_closes_the_list_before_what_is_behind(cx: &mut TestAppContext) {
+		cx.update(|cx| cx.bind_keys([KeyBinding::new("escape", Leave, Some("Behind"))]));
+		let (view, cx) = open(&["One"], cx);
+		cx.simulate_click(TRIGGER, Modifiers::default());
 		cx.simulate_keystrokes("escape");
 		assert_eq!(view.read_with(cx, |view, _| view.left), 0);
 		cx.simulate_keystrokes("escape");
 		assert_eq!(view.read_with(cx, |view, _| view.left), 1);
+	}
+
+	#[gpui::test]
+	fn a_list_without_rows_gives_the_keyboard_back(cx: &mut TestAppContext) {
+		let (view, cx) = open(&[], cx);
+		let is_behind = |cx: &mut VisualTestContext| {
+			cx.run_until_parked();
+			view.update_in(cx, |view, window, cx| {
+				view.focus.is_focused(window) && !view.handle.is_open(cx)
+			})
+		};
+		cx.simulate_click(TRIGGER, Modifiers::default());
+		assert!(is_behind(cx));
+		view.update_in(cx, |view, window, cx| view.handle.clone().open(window, cx));
+		assert!(is_behind(cx));
+
+		let show = |rows: &[&'static str], cx: &mut VisualTestContext| {
+			view.update(cx, |view, cx| {
+				view.rows = rows.to_vec();
+				cx.notify();
+			});
+			cx.run_until_parked();
+		};
+		show(&["One", "Two", "Three"], cx);
+		cx.simulate_click(TRIGGER, Modifiers::default());
+		cx.simulate_keystrokes("end");
+		show(&["One", "Two"], cx);
+		cx.simulate_keystrokes("enter");
+		let taken = view.read_with(cx, |view, _| view.taken.clone());
+		assert_eq!(*taken.borrow(), ["Two"]);
+		cx.simulate_click(TRIGGER, Modifiers::default());
+		show(&[], cx);
+		assert!(is_behind(cx));
+	}
+
+	#[gpui::test]
+	fn a_screen_reader_follows_the_row_and_knows_the_chosen_one(cx: &mut TestAppContext) {
+		let (view, cx) = open(&["One", "Two"], cx);
+		view.update(cx, |view, _| view.chosen = Some(1));
+		cx.simulate_accessibility_activation();
+		cx.simulate_click(TRIGGER, Modifiers::default());
+		cx.simulate_keystrokes("up");
+		let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+		let tree = tree.expect("there is a tree");
+		assert!(tree.contains(r#""active_descendant_focus": ""#), "{tree}");
+		for told in [
+			"MenuItemRadio",
+			r#""toggled": "True""#,
+			r#""toggled": "False""#,
+		] {
+			assert!(tree.contains(told), "{told} isn't in {tree}");
+		}
 	}
 }

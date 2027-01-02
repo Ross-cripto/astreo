@@ -1,6 +1,6 @@
 //! A terminal on your login shell, in a temporary folder.
 //!
-//! `cargo run -p astreo-ui --example terminal` opens it. With `--shot <folder>` it types a fixed
+//! `cargo run -p astreo --example terminal` opens it. With `--shot <folder>` it types a fixed
 //! set of programs by itself, saves a picture of each and prints what it costs.
 
 use std::{
