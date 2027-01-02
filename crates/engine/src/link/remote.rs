@@ -10,11 +10,7 @@ use std::{
 	io,
 	path::{Path, PathBuf},
 	rc::Rc,
-	sync::{
-		Arc, Mutex, MutexGuard, PoisonError,
-		atomic::{AtomicU64, Ordering},
-		mpsc,
-	},
+	sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
 	thread,
 	time::{Duration, Instant, SystemTime},
 };
@@ -23,7 +19,7 @@ use async_channel::{Receiver, Sender};
 use tokio::{
 	io::{AsyncRead, AsyncWrite},
 	net::UnixStream,
-	sync::{Notify, mpsc as queue},
+	sync::Notify,
 	task::{AbortHandle, LocalSet, spawn_blocking, spawn_local},
 	time::{sleep, timeout},
 };
@@ -32,13 +28,13 @@ use super::{
 	Connection, LinkCommand, There,
 	asked::{Asked, NotArrived},
 	call::{self, Home, Missing},
+	far::{Line, PageHere, TerminalHere},
 	folders::Folders,
 	identity::Identity,
 	pair,
-	screens::ScreenChange,
 	talk::{
-		Ask, Got, Hello, Live, News, PROTOCOL, PageThere, SessionThere, StageThere, Talking, Tell,
-		Want, WebThere, Whose, read, write, write_short,
+		Ask, Got, Hello, News, PROTOCOL, PageThere, SessionThere, StageThere, Talking, Tell, Want,
+		WebThere, Whose, read, write, write_short,
 	},
 	wire::{self, Lane, Out, Parcel},
 };
@@ -47,19 +43,17 @@ use crate::{
 	board::BoardCommand,
 	bots::{self, BotCommand, Said, Talk, What},
 	browse::{CodeCommand, CodeOf},
-	browser::{Act as PageAct, Answer, Far as FarPage, Page, Pointed, Spot, Viewport},
+	browser::Page,
 	conversation::Entry,
 	engine::Message,
 	notices::NoticeCommand,
 	reach::{BIGGEST, CopyFailure, Dropped, Reach, Reached, read_whole},
 	release::Order,
-	terminal::{
-		Act as TerminalAct, Far as FarTerminal, Opened, Screen, Session, Size, Stage, Terminal,
-	},
+	terminal::{Opened, Session, Stage},
 	web::{Web, WebCommand},
 };
 
-const SOON: Duration = Duration::from_secs(8);
+pub(super) const SOON: Duration = Duration::from_secs(8);
 /// How long to wait before each try, and then the last one each time.
 const WAITS: [Duration; 4] = [
 	Duration::from_millis(300),
@@ -75,9 +69,7 @@ const GOODBYE: Duration = Duration::from_secs(1);
 /// Any other is asked for when the person opens it.
 const TASKS_KEPT: usize = 8;
 const ADDRESSES_KEPT: usize = 12;
-/// How long the window waits for a text it needs at once.
-const TEXT: Duration = Duration::from_secs(2);
-const FILE: Duration = Duration::from_secs(600);
+pub(super) const FILE: Duration = Duration::from_secs(600);
 
 impl Engine {
 	/// The one of the computer that has the projects, of which this one is a device. `folder` is the
@@ -155,7 +147,7 @@ impl Engine {
 	}
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 	mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -186,169 +178,6 @@ impl Parcel for Ask {
 			_ => write(&self),
 		}
 		.ok()
-	}
-}
-
-/// What goes to the computer, from any thread, while there is a way to it.
-#[derive(Default)]
-struct Line {
-	out: Mutex<Option<Arc<Out<Ask>>>>,
-	waiting: Mutex<HashMap<u64, mpsc::Sender<Got>>>,
-	last: AtomicU64,
-}
-
-impl Line {
-	/// False when it was not said, because there is no connection.
-	fn say(&self, ask: Ask) -> bool {
-		let out = lock(&self.out);
-		if let Some(out) = &*out {
-			out.put(ask);
-		}
-		out.is_some()
-	}
-
-	/// Waits for the answer.
-	fn want(&self, want: Want, wait: Duration) -> Option<Got> {
-		let number = self.last.fetch_add(1, Ordering::Relaxed);
-		let (answer, answered) = mpsc::channel();
-		lock(&self.waiting).insert(number, answer);
-		let got = self
-			.say(Ask::Want(number, want))
-			.then(|| answered.recv_timeout(wait).ok())
-			.flatten();
-		lock(&self.waiting).remove(&number);
-		got
-	}
-
-	fn got(&self, number: u64, got: Option<Got>) {
-		// Without an answer, who waits is told by what closes.
-		if let (Some(waiting), Some(got)) = (lock(&self.waiting).remove(&number), got) {
-			waiting.send(got).ok();
-		}
-	}
-
-	fn cut(&self) {
-		lock(&self.out).take();
-		lock(&self.waiting).clear();
-	}
-}
-
-/// A terminal of the other computer, as the window here has it.
-struct TerminalThere {
-	id: u64,
-	line: Arc<Line>,
-	stays: Mutex<TerminalStays>,
-}
-
-/// What a terminal has to know again when the connection comes back.
-#[derive(Clone, Copy, Default)]
-struct TerminalStays {
-	size: Option<Size>,
-	colors: Option<([u8; 3], [u8; 3])>,
-	focus: bool,
-}
-
-impl FarTerminal for Arc<TerminalThere> {
-	fn act(&self, act: TerminalAct) {
-		let mut stays = lock(&self.stays);
-		match &act {
-			TerminalAct::Resize(size) => stays.size = Some(*size),
-			TerminalAct::Colors(ink, ground) => stays.colors = Some((*ink, *ground)),
-			TerminalAct::Focus(focused) => stays.focus = *focused,
-			_ => {}
-		}
-		drop(stays);
-		// What is typed while there is no connection is for what was on the screen then, and it isn't
-		// known any more what there is.
-		self.line.say(Ask::Terminal(self.id, act));
-	}
-
-	fn selected_text(&self) -> Option<String> {
-		match self.line.want(Want::SelectedText(self.id), TEXT)? {
-			Got::Text(text) => Some(text),
-			_ => None,
-		}
-	}
-}
-
-impl TerminalThere {
-	fn say_again(&self) {
-		let stays = *lock(&self.stays);
-		let size = stays.size.map(TerminalAct::Resize);
-		let colors = (stays.colors).map(|(ink, ground)| TerminalAct::Colors(ink, ground));
-		let focus = stays.focus.then_some(TerminalAct::Focus(true));
-		for act in [size, colors, focus].into_iter().flatten() {
-			self.line.say(Ask::Terminal(self.id, act));
-		}
-	}
-}
-
-/// A page of the other computer, as the window here has it.
-struct WayToPage {
-	id: u64,
-	line: Arc<Line>,
-	updates: Sender<Update>,
-	stays: Mutex<PageStays>,
-}
-
-#[derive(Clone, Copy, Default)]
-struct PageStays {
-	view: Option<Viewport>,
-	shown: bool,
-	point: Option<Spot>,
-}
-
-impl FarPage for Arc<WayToPage> {
-	fn act(&self, act: PageAct) {
-		let mut stays = lock(&self.stays);
-		match &act {
-			PageAct::Resize(view) => stays.view = Some(*view),
-			PageAct::Show(shown) => stays.shown = *shown,
-			PageAct::Point(at) => stays.point = *at,
-			_ => {}
-		}
-		drop(stays);
-		let PageAct::Answer(Answer::Files(paths)) = act else {
-			self.line.say(Ask::Page(self.id, act));
-			return;
-		};
-		// They are of this computer, and the page is in the other.
-		let there = self.clone();
-		thread::spawn(move || {
-			there.line.say(match read_all(paths) {
-				Ok(files) => Ask::Files(there.id, files),
-				Err(failure) => {
-					(there.updates.try_send(Update::Failed(failure.into()))).ok();
-					Ask::Page(there.id, PageAct::Answer(Answer::No))
-				}
-			});
-		});
-	}
-
-	fn pick(&self, at: Spot) -> Option<Pointed> {
-		match self.line.want(Want::Pick(self.id, at), SOON)? {
-			Got::Pointed(pointed) => Some(*pointed),
-			_ => None,
-		}
-	}
-
-	fn download(&self, id: &str, from: u64) -> io::Result<Vec<u8>> {
-		match (self.line).want(Want::Download(self.id, id.into(), from), FILE) {
-			Some(Got::File(file)) => Ok(file),
-			_ => Err(io::ErrorKind::NotFound.into()),
-		}
-	}
-}
-
-impl WayToPage {
-	fn say_again(&self) {
-		let stays = *lock(&self.stays);
-		let view = stays.view.map(PageAct::Resize);
-		let shown = stays.shown.then_some(PageAct::Show(true));
-		let point = stays.point.map(|at| PageAct::Point(Some(at)));
-		for act in [view, shown, point].into_iter().flatten() {
-			self.line.say(Ask::Page(self.id, act));
-		}
 	}
 }
 
@@ -530,34 +359,6 @@ struct Remote {
 	pages: RefCell<HashMap<u64, PageHere>>,
 	/// The person did something, and it is worth trying again at once.
 	hurry: Notify,
-}
-
-struct Follows(AbortHandle);
-
-impl Drop for Follows {
-	fn drop(&mut self) {
-		self.0.abort();
-	}
-}
-
-struct TerminalHere {
-	task: TaskId,
-	terminal: Arc<Terminal>,
-	there: Arc<TerminalThere>,
-	screens: Receiver<Arc<Screen>>,
-	changes: queue::UnboundedSender<ScreenChange>,
-	/// It was told what stays, in this connection.
-	greeted: bool,
-	_follows: Follows,
-}
-
-struct PageHere {
-	of: Whose,
-	page: Arc<Page>,
-	way: Arc<WayToPage>,
-	pictures: queue::UnboundedSender<Vec<u8>>,
-	greeted: bool,
-	_follows: Follows,
 }
 
 impl Remote {
@@ -1146,93 +947,12 @@ impl Remote {
 	}
 }
 
-impl TerminalHere {
-	fn new(task: TaskId, id: u64, line: Arc<Line>) -> Self {
-		let there = Arc::new(TerminalThere {
-			id,
-			line: line.clone(),
-			stays: Mutex::default(),
-		});
-		let (show, screens) = async_channel::bounded(1);
-		let (changes, mut coming) = queue::unbounded_channel::<ScreenChange>();
-		let following = async move {
-			let mut last: Option<Arc<Screen>> = None;
-			while let Some(change) = coming.recv().await {
-				// One that doesn't fit is of a connection that was cut, and a whole one comes after.
-				if let Ok(screen) = change.after(last.as_deref()) {
-					let screen = Arc::new(screen);
-					last = Some(screen.clone());
-					// The next one is asked for when somebody has looked at the one of before.
-					if show.send(screen).await.is_err() {
-						return;
-					}
-				}
-				line.say(Ask::Seen(Live::Screen(id)));
-			}
-		};
-		Self {
-			task,
-			terminal: Arc::new(Terminal::there(id, Box::new(there.clone()))),
-			there,
-			screens,
-			changes,
-			greeted: false,
-			_follows: Follows(spawn_local(following).abort_handle()),
-		}
-	}
-}
-
-impl PageHere {
-	fn new(of: Whose, there: PageThere, line: Arc<Line>, updates: Sender<Update>) -> Self {
-		let id = there.id;
-		let way = Arc::new(WayToPage {
-			id,
-			line: line.clone(),
-			updates,
-			stays: Mutex::default(),
-		});
-		let page = Page::there(id, there.scale, Box::new(way.clone()));
-		let (pictures, mut coming) = queue::unbounded_channel::<Vec<u8>>();
-		let following = {
-			let page = page.clone();
-			async move {
-				while let Some(picture) = coming.recv().await {
-					let page = page.clone();
-					spawn_blocking(move || page.drawn(&picture)).await.ok();
-					line.say(Ask::Seen(Live::Picture(id)));
-				}
-			}
-		};
-		Self {
-			of,
-			page,
-			way,
-			pictures,
-			greeted: false,
-			_follows: Follows(spawn_local(following).abort_handle()),
-		}
-	}
-}
-
 fn doing(asked: &Asked, number: u64, command: Arc<Command>) -> Ask {
 	Ask::Do {
 		number,
 		settled: asked.settled(),
 		command,
 	}
-}
-
-/// What a page asked for, with their names. All of them go in one piece.
-fn read_all(paths: Vec<PathBuf>) -> Result<Vec<(String, Vec<u8>)>, CopyFailure> {
-	let mut room = BIGGEST;
-	let files = paths.into_iter().map(|path| {
-		let Dropped::Picture { name, bytes } = read_whole(&path, room)? else {
-			return Err(CopyFailure::NotAFile { path });
-		};
-		room -= bytes.len() as u64;
-		Ok((name, bytes.to_vec()))
-	});
-	files.collect()
 }
 
 /// Reads in this computer what the person brings from it. What goes wrong is told as the engine does.
@@ -1279,23 +999,5 @@ async fn slept() {
 		if gone > steady.elapsed() + Duration::from_secs(5) {
 			return;
 		}
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn what_a_page_asks_for_goes_only_if_all_of_it_fits() {
-		let folder = tempfile::tempdir().unwrap();
-		let [small, big] = ["small", "big"].map(|name| folder.path().join(name));
-		std::fs::write(&small, "a").unwrap();
-		let file = std::fs::File::create(&big).unwrap();
-		file.set_len(BIGGEST).unwrap();
-		let read = read_all(vec![small.clone()]).unwrap();
-		assert_eq!(read, [("small".into(), b"a".to_vec())]);
-		let failure = read_all(vec![small, big.clone()]).unwrap_err();
-		assert_eq!(failure, CopyFailure::TooBig { path: big });
 	}
 }

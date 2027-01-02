@@ -9,6 +9,7 @@ mod addresses;
 mod asked;
 mod call;
 mod door;
+mod far;
 mod folders;
 mod identity;
 pub(crate) mod kind;
