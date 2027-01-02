@@ -796,6 +796,8 @@ fn helper(clock: &Times) -> Inside {
 		made_at: clock.at(-40, 10, 0),
 		purpose: "Lo que le pidas, en cualquier proyecto".into(),
 		helper: true,
+		// Its two jobs are below.
+		mornings: Some(Vec::new()),
 		jobs: vec![
 			job(
 				clock,

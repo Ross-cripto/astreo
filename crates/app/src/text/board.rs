@@ -9,6 +9,10 @@ texts! {
 	working = "Working" / "Trabajando";
 	done = "Done" / "Terminadas";
 	bot_tasks = "Tasks of the bots" / "Tareas de los bots";
+	last_went_well = "The last one went well." / "La última fue bien.";
+	last_went_badly = "The last one went wrong." / "La última fue mal.";
+	not_done_yet = "Not done yet." / "Todavía no la ha hecho.";
+	only_if_bad = "It only tells you if something goes wrong." / "Solo avisa si algo va mal.";
 	paused = "Paused" / "En pausa";
 	sent = "Sent" / "Enviadas";
 	closed = "Closed" / "Cerradas";

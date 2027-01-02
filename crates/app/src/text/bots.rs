@@ -2,7 +2,7 @@ use std::time::SystemTime;
 
 use astreo_engine::{
 	BotShape, ProjectId, World,
-	bots::{Day, Days, Hour, Measure, Power, Schedule},
+	bots::{Day, Days, Hour, Measure, Morning, Power, Schedule},
 };
 use gpui::App;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -55,6 +55,14 @@ texts! {
 	helper_name = "Helper" / "Ayudante";
 	helper_purpose = "Whatever you ask, in any project" / "Lo que le pidas, en cualquier proyecto";
 	helper_hello = "Where do we start?" / "¿Por dónde empezamos?";
+	morning_name = "Tell you what waits for you" / "Contarte lo que te espera";
+	morning_what = "I tell you what waits for you: questions, plans and pull requests." / "Te cuento lo que te espera: preguntas, planes y pull requests.";
+	morning_one = "1 thing waits for you today" / "Hoy te espera 1 cosa";
+	morning_many(count: &str) = "{count} things wait for you today" / "Hoy te esperan {count} cosas";
+	evening_name = "Tell you what is left" / "Contarte lo que ha quedado";
+	evening_what = "I tell you what is still waiting for you at the end of the day." / "Te cuento lo que sigue esperándote al acabar el día.";
+	evening_one = "1 thing is left for you" / "Te ha quedado 1 cosa";
+	evening_many(count: &str) = "{count} things are left for you" / "Te han quedado {count} cosas";
 	new_bot_hello = "Hello. What do I take care of?" / "Hola. ¿De qué me encargo?";
 }
 
@@ -504,4 +512,31 @@ fn number(measure: &Measure, decimal: bool, cx: &App) -> String {
 pub fn point(at: SystemTime, value: &Measure, cx: &App) -> String {
 	let day = local(at).map_or_else(String::new, |at| day_and_month(&at, cx));
 	format!("{day}: {}", exact(value, cx))
+}
+
+/// The jobs that Ayudante comes with, which the engine does without thinking.
+pub fn mornings(cx: &App) -> Vec<Morning> {
+	let job = |name: &str, what: &str, at, one: &str, many: String| Morning {
+		name: name.into(),
+		what: what.into(),
+		at: Hour::new(at, 0),
+		one: one.into(),
+		many,
+	};
+	vec![
+		job(
+			morning_name(cx),
+			morning_what(cx),
+			9,
+			morning_one(cx),
+			morning_many("{n}", cx),
+		),
+		job(
+			evening_name(cx),
+			evening_what(cx),
+			20,
+			evening_one(cx),
+			evening_many("{n}", cx),
+		),
+	]
 }

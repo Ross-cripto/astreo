@@ -5,19 +5,23 @@
 //! any, and [`Engine::set_mind`](crate::Engine::set_mind) is the only place where one comes in.
 
 mod ability;
+mod about;
 mod bring;
 mod caps;
+mod cards;
 mod clock;
 mod in_harness;
 mod job;
 mod keep;
 mod memory;
 mod mind;
+mod mornings;
 mod schedule;
 mod state;
 mod talk;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use std::{sync::Arc, time::SystemTime};
 
@@ -34,6 +38,7 @@ pub use memory::{
 #[cfg(any(test, feature = "sample"))]
 pub use mind::Scripted;
 pub use mind::{Heard, Mind, NewBot, NewJob, Turn, Voice, Why};
+pub use mornings::{Morning, Tally};
 pub use schedule::{Day, Days, Hour, Schedule};
 pub(crate) use state::Bots;
 pub use state::{BotCommand, JobChange};
@@ -86,6 +91,8 @@ pub struct Inside {
 	pub(crate) done: Vec<(Power, SystemTime)>,
 	/// The last id given to a task or a question of this bot.
 	pub(crate) last: i64,
+	/// The jobs of Ayudante that tell what waits, once they were given.
+	pub mornings: Option<Vec<Tally>>,
 }
 
 impl Inside {
@@ -132,6 +139,7 @@ impl Default for Inside {
 			browser: None,
 			once: Vec::new(),
 			done: Vec::new(),
+			mornings: None,
 			last: 0,
 		}
 	}

@@ -19,7 +19,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{
-	helper,
+	card, helper,
 	inputs::{
 		AboutMe, Amount, Ask, AskBot, AskLeave, ChangeJob, DayIn, Every, Files, History, JobIn,
 		Kind, Lets, OpenTask, Outcome, Read, Remember, Run, Search, ShowChart, ShowFinding,
@@ -201,6 +201,9 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 		"remember" => read(input).and_then(|asked| hands.remember(asked)).into(),
 		"new_job" => read(input).and_then(|asked| hands.new_job(asked)).into(),
 		"change_job" => read(input).and_then(|asked| hands.change_job(asked)).into(),
+		"card" => read(input)
+			.and_then(|asked| card::about(hands, asked))
+			.into(),
 		"result" => read(input).and_then(|asked| hands.result(asked)).into(),
 		"about_me" => read(input).and_then(|asked| hands.about_me(asked)).into(),
 		"web_hand_over" => {
@@ -418,12 +421,19 @@ impl Hands {
 		}
 		let mut figures = Vec::new();
 		for picture in &asked.pictures {
-			let ground = self.ground(&picture.project)?;
-			let bytes = ground.picture(&picture.path)?;
+			let (bytes, project) = if picture.page {
+				(card::of_page(self)?.into(), None)
+			} else {
+				let (Some(project), Some(path)) = (&picture.project, &picture.path) else {
+					return Err("Say the `project` and the `path`, or `page`.".into());
+				};
+				let ground = self.ground(project)?;
+				(ground.picture(path)?, Some(ground.project))
+			};
 			figures.push(Figure {
 				picture: Picture::File(self.keep(&bytes)?),
 				text: short(&picture.text, 80),
-				project: Some(ground.project),
+				project,
 			});
 		}
 		self.show(Piece::Pictures {

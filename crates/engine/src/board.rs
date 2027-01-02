@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
 	BotId, Changes, Conversation, Entry, Need, ProjectId, QuestionId, Step, Task, TaskId,
 	TaskState, Update, World,
+	bots::{Schedule, Tells},
 	engine::State,
 	plan::{PlanState, Reason},
 };
@@ -101,7 +102,20 @@ pub struct BotTask {
 	pub title: String,
 	/// When it is next done.
 	pub at: SystemTime,
+	/// Only the sample writes it.
 	pub note: String,
+	/// What the card of a real job says.
+	#[serde(default)]
+	pub job: Option<LastRun>,
+}
+
+/// When a job is done and how it went.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LastRun {
+	pub when: Schedule,
+	pub tells: Tells,
+	/// Nothing before the first time.
+	pub good: Option<bool>,
 }
 
 /// The tasks open side by side, in their order.
@@ -364,6 +378,10 @@ impl State {
 				.collect(),
 			side,
 		};
+		// The sample's are given as they are.
+		if data.board.bot_tasks.is_empty() {
+			board.bot_tasks = self.jobs_of_bots();
+		}
 		for closed in &mut board.closed {
 			self.mark_pull(closed.task.id, &mut closed.card);
 		}

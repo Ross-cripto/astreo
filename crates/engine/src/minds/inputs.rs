@@ -185,9 +185,14 @@ pub(super) struct ShowPictures {
 #[serde(deny_unknown_fields)]
 pub(super) struct PictureIn {
 	/// The name or the number of the project it is in.
-	pub project: String,
+	#[serde(default)]
+	pub project: Option<String>,
 	/// A PNG or a JPEG.
-	pub path: String,
+	#[serde(default)]
+	pub path: Option<String>,
+	/// Instead of a file, the page of your browser as it is now.
+	#[serde(default)]
+	pub page: bool,
 	/// What it is, in a few words.
 	pub text: String,
 }
@@ -391,6 +396,18 @@ pub(super) struct ChangeJob {
 	/// To stop doing it for good.
 	#[serde(default)]
 	pub remove: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CardAbout {
+	/// The numbers of the tasks it is about, if it is about some.
+	#[serde(default)]
+	pub tasks: Vec<i64>,
+	/// If you showed rows, a chart or pictures here: two or three words for the button that
+	/// opens them, in the language of the person, such as «See the flights».
+	#[serde(default)]
+	pub see: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -683,7 +700,7 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 		tool::<ShowChart>("show_chart", "Show how an amount changes with time."),
 		tool::<ShowPictures>(
 			"show_pictures",
-			"Show pictures that are in a project, side by side.",
+			"Show pictures that are in a project, or of the page of your browser, side by side.",
 		),
 		tool::<Ask>(
 			"ask",
@@ -714,6 +731,11 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 		tool::<ChangeJob>(
 			"change_job",
 			"Change one of your own tasks, because the person asked for it now.",
+		),
+		tool::<CardAbout>(
+			"card",
+			"When the person has to hear of something and may not be looking, say which tasks it is about \
+			 and what there is to see here. It goes on the card that they get.",
 		),
 		tool::<Outcome>(
 			"result",

@@ -38,6 +38,7 @@ use crate::{
 };
 
 mod others;
+mod today;
 
 const PLACE: &str = "ASTREO_FAKE_MIND";
 
