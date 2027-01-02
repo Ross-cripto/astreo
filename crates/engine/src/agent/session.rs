@@ -79,8 +79,8 @@ impl Session {
 	}
 
 	/// Shows what the last turn left to see. `before` is how many entries there were then.
-	pub fn shows(&self, name: String, previews: Vec<Preview>, before: usize) {
-		self.order(Event::Shows(name, previews, before));
+	pub fn shows(&self, name: String, previews: Vec<Preview>, paths: Vec<String>, before: usize) {
+		self.order(Event::Shows(name, previews, paths, before));
 	}
 
 	/// With the texts of the options that were chosen, or something else. With nothing, the
@@ -147,7 +147,7 @@ impl Drop for Session {
 enum Event {
 	Say(Told),
 	Note(String),
-	Shows(String, Vec<Preview>, usize),
+	Shows(String, Vec<Preview>, Vec<String>, usize),
 	Remembers(LineId, String),
 	Answer(QuestionId, Vec<String>),
 	Stop,
@@ -373,7 +373,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				is_note: true,
 			}),
 			Event::Remembers(line, text) => self.story.remembers(line, text),
-			Event::Shows(name, previews, before) => self.story.shows(name, previews, before),
+			Event::Shows(name, previews, paths, before) => {
+				self.story.shows(name, previews, paths, before);
+			}
 			Event::Answer(question, answers) => self.answer(question, answers),
 			Event::Stop => self.stop(),
 			Event::Model(model) => self.change_model(model),

@@ -89,3 +89,19 @@ fn words_are_found_in_any_case() {
 	assert_eq!(places_of("ñ", "aÑo").first(), Some(&(1..3)));
 	assert!(places_of("", "abc").is_empty());
 }
+
+#[test]
+fn writing_back_takes_what_was_said() {
+	let changes = changes();
+	let mut note = sample::note(&changes.files[steps(&changes)]).unwrap();
+	(note.id, note.sent) = (NoteId(3), true);
+	note.answer = Some("Done".into());
+	let reply = note.reply();
+	assert_eq!(
+		(reply.id, reply.sent, &reply.answer),
+		(NoteId(0), false, &None)
+	);
+	assert_eq!(reply.earlier[0].said, note.text);
+	assert_eq!(reply.earlier[0].answered, "Done");
+	assert_eq!(reply.span(), note.span());
+}

@@ -126,15 +126,23 @@ impl State {
 					1 => file.to_owned(),
 					count => format!("{file} +{}", count - 1),
 				};
+				let first = first.clone();
 				// A file alone shows its two pages, and several show the first of each.
 				let pages = if found.len() == 1 { 2 } else { 1 };
-				let previews = found
-					.into_iter()
-					.flat_map(|(_, previews)| previews.into_iter().take(pages));
+				let (mut previews, mut paths) = (Vec::new(), Vec::new());
+				for (path, drawn) in found {
+					let drawn: Vec<_> = drawn.into_iter().take(pages).collect();
+					paths.extend(drawn.iter().map(|_| path.clone()));
+					previews.extend(drawn);
+				}
+				// Nothing here could draw them, and the name still leads to the first.
+				if paths.is_empty() {
+					paths.push(first);
+				}
 				if let Some(place) = state.places.of.get(&task)
 					&& let Stage::On(session) = &place.stage
 				{
-					session.shows(name, previews.collect(), due.before);
+					session.shows(name, previews, paths, due.before);
 				}
 			},
 		);

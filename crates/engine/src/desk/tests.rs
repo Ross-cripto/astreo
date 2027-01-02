@@ -100,6 +100,10 @@ while IFS= read -r line; do
 		*'"method":"session/prompt"'*'LIBRARY'*)
 			printf '{"dependencies":{"zod":"4"}}' > package.json
 			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'answers.json'*)
+			printf '{"answers":[{"note":1,"text":"Por la tarde dice lo mismo"}]}' > "$PRIVATE/answers.json"
+			update '{"sessionUpdate":"agent_message_chunk","messageId":"m3","content":{"type":"text","text":"answered"}}'
+			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'LEARN'*)
 			cp "$ACCOUNT/lessons" "$PRIVATE/memory.json"
 			reply "$line" '{"stopReason":"end_turn"}' ;;
@@ -886,7 +890,7 @@ fn what_a_turn_made_is_under_its_answer_and_what_was_opened_proves_it() {
 	let shown = |seen: &Seen| {
 		let entries = &seen.conversations.get(&task)?.entries;
 		entries.iter().find_map(|entry| match &**entry {
-			Entry::Result { name, previews } => Some((name.clone(), previews.clone())),
+			Entry::Result { name, previews, .. } => Some((name.clone(), previews.clone())),
 			_ => None,
 		})
 	};
@@ -1401,6 +1405,11 @@ fn what_it_changed_is_read_and_commented_on_while_it_goes_on() {
 			_ => false,
 		});
 		said && matches!(&**conversation.entries.last().unwrap(), Entry::Agent { .. })
+	});
+	trial.until("its answer on the lines", |seen| {
+		let notes = &seen.reviews[&task].notes;
+		let answer = notes.first().and_then(|note| note.answer.as_deref());
+		answer == Some("Por la tarde dice lo mismo")
 	});
 }
 

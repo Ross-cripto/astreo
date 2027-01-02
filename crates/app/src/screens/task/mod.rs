@@ -7,13 +7,17 @@ mod empty;
 mod files;
 mod halt;
 mod live;
+mod model;
 mod offer;
 pub(crate) mod panel;
 mod plan;
 mod preview;
 mod pull_request;
 mod remembered;
+mod result;
 mod terminal;
+#[cfg(all(test, feature = "sample"))]
+mod tests;
 mod write;
 
 use astreo_engine::{Command, TaskId};
@@ -97,6 +101,12 @@ impl TaskScreen {
 						panel.read(path.as_deref(), cx);
 					}),
 					ChatEvent::ReadAudit => this.show(PanelView::Audit, window, cx),
+					ChatEvent::OpenLine(path, number) => this.panel.update(cx, |panel, cx| {
+						panel.open_line(path, *number, window, cx);
+					}),
+					ChatEvent::OpenFile(path) => this.panel.update(cx, |panel, cx| {
+						panel.open_file(path, window, cx);
+					}),
 				}
 			}),
 		];

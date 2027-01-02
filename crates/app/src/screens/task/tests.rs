@@ -1,0 +1,217 @@
+//! What is pressed on the screen of a task, pressed.
+
+use std::{
+	sync::Arc,
+	time::{Duration, Instant, SystemTime},
+};
+
+use astreo_engine::{
+	Data, Desk, Engine, Entry, NoteId, Update,
+	agent::{Mode, Model},
+	sample,
+};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+
+use super::*;
+use crate::{Screen, Workspace};
+
+const ASKED: &str = "src/receta/Receta.tsx";
+const NOTED: &str = "src/receta/Pasos.tsx";
+
+/// Opens the task with a question of the sample, in a window.
+fn open(
+	cx: &mut TestAppContext,
+	change: impl FnOnce(&mut Data),
+) -> (Entity<AppState>, Entity<TaskScreen>, &mut VisualTestContext) {
+	// The engine answers from its own thread.
+	cx.executor().allow_parking();
+	let mut data = sample::data(SystemTime::now());
+	change(&mut data);
+	let state = cx.update(|cx| {
+		crate::prepare(cx);
+		crate::start(Engine::start(data), cx)
+	});
+	let (workspace, cx) =
+		cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
+	cx.simulate_resize(size(px(1440.), px(900.)));
+	until(cx, |cx| {
+		state.read_with(cx, |state, _| !state.world.projects.is_empty())
+	});
+	let here = Screen::Task(sample::PDF);
+	state.update(cx, |state, cx| state.open(here, cx));
+	cx.run_until_parked();
+	let screen: Entity<TaskScreen> =
+		workspace.read_with(cx, |workspace, _| workspace.screen(here).unwrap());
+	until(cx, |cx| {
+		state.read_with(cx, |state, _| {
+			!state.changes(sample::PDF).files.is_empty()
+				&& !state.conversation(sample::PDF).entries.is_empty()
+		})
+	});
+	(state, screen, cx)
+}
+
+fn until(cx: &mut VisualTestContext, mut is_so: impl FnMut(&mut VisualTestContext) -> bool) {
+	let start = Instant::now();
+	loop {
+		cx.run_until_parked();
+		if is_so(cx) {
+			return;
+		}
+		assert!(
+			start.elapsed() < Duration::from_secs(5),
+			"it never happened"
+		);
+		std::thread::sleep(Duration::from_millis(2));
+	}
+}
+
+fn press(id: &'static str, cx: &mut VisualTestContext) {
+	until(cx, |cx| cx.debug_bounds(id).is_some());
+	let bounds = cx.debug_bounds(id).expect("it is drawn");
+	cx.simulate_mouse_move(bounds.center(), None, Modifiers::none());
+	cx.simulate_click(bounds.center(), Modifiers::none());
+	cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_model_and_how_much_it_asks_are_chosen_under_the_conversation(cx: &mut TestAppContext) {
+	let (state, _, cx) = open(cx, |_| {});
+	let model = |id: &str| Model {
+		id: id.into(),
+		name: id.into(),
+		description: String::new(),
+	};
+	let desk = Desk {
+		model: Some("sonnet".into()),
+		models: [model("sonnet"), model("opus")].into(),
+		..Desk::default()
+	};
+	state.update(cx, |state, cx| {
+		state.apply(Update::Desk(sample::PDF, Arc::new(desk)), cx);
+	});
+	press("task-model", cx);
+	cx.simulate_keystrokes("home down enter");
+	until(cx, |cx| {
+		state.read_with(cx, |state, _| {
+			state.desk(sample::PDF).model.as_deref() == Some("opus")
+		})
+	});
+	press("task-model", cx);
+	cx.simulate_keystrokes("end enter");
+	until(cx, |cx| {
+		state.read_with(cx, |state, _| state.desk(sample::PDF).mode == Mode::Plan)
+	});
+}
+
+#[gpui::test]
+fn the_arrow_of_a_question_goes_to_its_line_in_the_changes(cx: &mut TestAppContext) {
+	let (state, screen, cx) = open(cx, |_| {});
+	let panel = screen.read_with(cx, |screen, _| screen.panel().clone());
+	let changes = panel.read_with(cx, |panel, _| panel.changes().clone());
+	// Somewhere else, so that it has to come.
+	cx.update(|window, cx| {
+		changes.update(cx, |changes, cx| {
+			changes.show("pruebas/Receta.test.tsx", cx)
+		});
+		panel.update(cx, |panel, cx| panel.show(PanelView::Audit, window, cx));
+	});
+	cx.run_until_parked();
+	press("open-about", cx);
+	assert_eq!(
+		panel.read_with(cx, |panel, _| panel.in_sight().0),
+		PanelView::Changes
+	);
+	let asked = state.read_with(cx, |state, _| {
+		let files = &state.changes(sample::PDF).files;
+		files.iter().position(|file| file.path == ASKED).unwrap()
+	});
+	let (file, numbers) = changes.read_with(cx, |changes, _| changes.on_top());
+	assert_eq!(file, asked);
+	assert!(numbers.contains(&40), "{numbers:?}");
+}
+
+#[gpui::test]
+fn the_arrow_goes_to_the_file_when_it_did_not_change(cx: &mut TestAppContext) {
+	// The one file the sample can read whole.
+	let path = sample::OPEN[0];
+	let (_, screen, cx) = open(cx, |data| {
+		let changes = data.changes.get_mut(&sample::PDF).unwrap();
+		Arc::make_mut(changes)
+			.files
+			.retain(|file| file.path != path);
+		let conversation = data.conversations.get_mut(&sample::PDF).unwrap();
+		for entry in &mut Arc::make_mut(conversation).entries {
+			if let Entry::Question(question) = Arc::make_mut(entry)
+				&& let Some(about) = &mut question.about
+			{
+				(about.path, about.number) = (path.into(), 30);
+			}
+		}
+	});
+	// Short, so the line is not in sight by itself.
+	cx.simulate_resize(size(px(1440.), px(500.)));
+	cx.run_until_parked();
+	press("open-about", cx);
+	let panel = screen.read_with(cx, |screen, _| screen.panel().clone());
+	let (view, files) = panel.read_with(cx, |panel, _| panel.in_sight());
+	assert_eq!(view, PanelView::Files);
+	let file = files
+		.unwrap()
+		.read_with(cx, |files, _| files.file().unwrap());
+	assert_eq!(file.read_with(cx, |file, _| file.path().to_owned()), path);
+	until(cx, |cx| file.read_with(cx, |file, _| file.has_lines()));
+	let code = file.read_with(cx, |file, _| file.code().clone());
+	until(cx, |cx| {
+		code.read_with(cx, |code, _| code.scroll_offset() > 0.)
+	});
+}
+
+#[gpui::test]
+fn what_is_written_back_goes_with_what_was_said(cx: &mut TestAppContext) {
+	let (state, screen, cx) = open(cx, |data| {
+		let files = &data.changes[&sample::PDF].files;
+		let file = files.iter().find(|file| file.path == NOTED).unwrap();
+		let mut note = sample::note(file).unwrap();
+		(note.id, note.sent) = (NoteId(1), true);
+		note.answer = Some("Cortan por altura".into());
+		let review = data.reviews.entry(sample::PDF).or_default();
+		review.notes = vec![Arc::new(note)];
+	});
+	let panel = screen.read_with(cx, |screen, _| screen.panel().clone());
+	let changes = panel.read_with(cx, |panel, _| panel.changes().clone());
+	let line = state.read_with(cx, |state, _| state.review(sample::PDF).notes[0].span().1);
+	changes.update(cx, |changes, cx| changes.show_line(NOTED, line, cx));
+	press("reply-note", cx);
+	cx.simulate_input("¿Y en la segunda hoja?");
+	cx.simulate_keystrokes("enter");
+	until(cx, |cx| {
+		state.read_with(cx, |state, _| state.review(sample::PDF).notes.len() == 2)
+	});
+	let notes = state.read_with(cx, |state, _| state.review(sample::PDF).notes.clone());
+	assert_eq!(notes[1].text, "¿Y en la segunda hoja?");
+	assert!(!notes[1].sent);
+	assert_eq!(notes[1].earlier[0].said, notes[0].text);
+	assert_eq!(notes[1].earlier[0].answered, "Cortan por altura");
+}
+
+#[gpui::test]
+fn a_sheet_of_a_result_opens_its_file(cx: &mut TestAppContext) {
+	let (_, screen, cx) = open(cx, |data| {
+		let conversation = data.conversations.get_mut(&sample::PDF).unwrap();
+		for entry in &mut Arc::make_mut(conversation).entries {
+			if let Entry::Result { paths, .. } = Arc::make_mut(entry) {
+				*paths = vec!["public/cocido.png".into()];
+			}
+		}
+	});
+	press("open-result-0", cx);
+	let panel = screen.read_with(cx, |screen, _| screen.panel().clone());
+	let (view, files) = panel.read_with(cx, |panel, _| panel.in_sight());
+	assert_eq!(view, PanelView::Files);
+	let file = files
+		.unwrap()
+		.read_with(cx, |files, _| files.file().unwrap());
+	let path = file.read_with(cx, |file, _| file.path().to_owned());
+	assert_eq!(path, "public/cocido.png");
+}

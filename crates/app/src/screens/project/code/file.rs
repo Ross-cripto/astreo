@@ -59,6 +59,8 @@ pub struct FileView {
 	diff: Option<Entity<DiffView>>,
 	blame: Option<Result<Arc<FileBlame>, Error>>,
 	ask: Option<Ask>,
+	/// The line to bring to sight once the file is read.
+	wanted: Option<u32>,
 	_subscriptions: [Subscription; 2],
 }
 
@@ -106,10 +108,28 @@ impl FileView {
 			diff: None,
 			blame: None,
 			ask: None,
+			wanted: None,
 			_subscriptions: subscriptions,
 		};
 		this.refresh(cx);
 		this
+	}
+
+	/// Brings a line to sight, now or when the file comes.
+	pub fn go_to(&mut self, line: u32, cx: &mut Context<Self>) {
+		self.wanted = Some(line);
+		self.reveal_wanted(cx);
+	}
+
+	fn reveal_wanted(&mut self, cx: &mut Context<Self>) {
+		if !matches!(self.shown, Shown::Lines) {
+			return;
+		}
+		if let Some(line) = self.wanted.take() {
+			// With some lines over it.
+			let row = line.saturating_sub(4) as usize;
+			self.code.update(cx, |code, cx| code.reveal(row, cx));
+		}
 	}
 
 	pub fn path(&self) -> &str {
@@ -195,6 +215,7 @@ impl FileView {
 		if !self.modes(cx).contains(&self.mode) {
 			self.set_mode(FileMode::Whole, cx);
 		}
+		self.reveal_wanted(cx);
 		cx.notify();
 	}
 }

@@ -1,8 +1,8 @@
 //! What the agent gets when the person sends their notes.
 
-use std::{fmt::Write, sync::Arc};
+use std::{fmt::Write, path::Path, sync::Arc};
 
-use super::{Note, NoteSent, Standing};
+use super::{Note, NoteSent, Standing, answers};
 use crate::Changes;
 
 /// The notes as they are read: file by file as the changes show them, from the first line to the last.
@@ -17,7 +17,8 @@ pub(super) fn in_order(notes: &mut [Arc<Note>], changes: Option<&Changes>) {
 	notes.sort_by_cached_key(|note| (place(&note.path), note.path.clone(), note.span(), note.id));
 }
 
-pub(super) fn message(notes: &[Arc<Note>]) -> String {
+/// `answered_in` is the file for the answers, when there is an agent that can write it.
+pub(super) fn message(notes: &[Arc<Note>], answered_in: Option<&Path>) -> String {
 	let mut message = match notes.len() {
 		1 => "The person read your changes and left a note. It says the file and the lines, with the \
 		      code it is about. Attend to it, and answer if it asks something."
@@ -59,11 +60,25 @@ pub(super) fn message(notes: &[Arc<Note>]) -> String {
 		};
 		let path = note.path.replace(char::is_control, "\u{fffd}");
 		let text = note.text.trim();
+		let number = note.id.0;
 		write!(
 			message,
-			"\n\n## {path}, {what}{gone}\n\n{fence}{language}\n{code}\n{fence}\n\n{text}"
+			"\n\n## Note {number}: {path}, {what}{gone}\n\n{fence}{language}\n{code}\n{fence}\n\n"
 		)
 		.expect("a string takes all that is written");
+		for before in &note.earlier {
+			let (said, answered) = (before.said.trim(), before.answered.trim());
+			write!(
+				message,
+				"Before, about these lines, the person said: {said:?} and you answered: {answered:?}\n\n"
+			)
+			.expect("a string takes all that is written");
+		}
+		message.push_str(text);
+	}
+	if let Some(file) = answered_in {
+		write!(message, "\n\n{}", answers::instructions(file))
+			.expect("a string takes all that is written");
 	}
 	message
 }

@@ -22,9 +22,25 @@ pub struct Note {
 	pub standing: Standing,
 	/// The agent has it.
 	pub sent: bool,
+	/// What the agent said of it, in markdown, once it has answered.
+	#[serde(default)]
+	pub answer: Option<String>,
+	/// What was said about these lines before this note, from the first.
+	#[serde(default)]
+	pub earlier: Vec<Exchange>,
 	above: Option<Mark>,
 	below: Option<Mark>,
 }
+
+/// A note that the agent answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Exchange {
+	pub said: String,
+	pub answered: String,
+}
+
+/// The exchanges that go with a note that is written under others.
+const MOST_EARLIER: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteLine {
@@ -87,11 +103,38 @@ impl Note {
 			lines,
 			standing: Standing::Here,
 			sent: false,
+			answer: None,
+			earlier: Vec::new(),
 			above: None,
 			below: None,
 		};
 		note.look_around(file);
 		Some(note)
+	}
+
+	/// A new one on the same lines, still without words, that takes along what was said in this one.
+	pub fn reply(&self) -> Self {
+		let mut earlier = self.earlier.clone();
+		if let Some(answered) = self.answer.clone() {
+			earlier.push(Exchange {
+				said: self.text.clone(),
+				answered,
+			});
+		}
+		earlier.drain(..earlier.len().saturating_sub(MOST_EARLIER));
+		Self {
+			id: NoteId(0),
+			text: String::new(),
+			sent: false,
+			answer: None,
+			earlier,
+			..self.clone()
+		}
+	}
+
+	/// The agent has it and did not answer, and there are no lines to show it under.
+	pub(super) fn is_over(&self) -> bool {
+		self.sent && self.standing == Standing::Gone && self.answer.is_none()
 	}
 
 	/// The first line and the last that are there. When they are all gone, those that it had.

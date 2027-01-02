@@ -366,7 +366,7 @@ fn notes_wait_together_and_are_sent_once() {
 	};
 	let lines: Vec<_> = sent.iter().map(|note| note.lines).collect();
 	assert_eq!(lines, [(2, 2), (3, 5)]);
-	assert!(text.contains("## a.ts, lines 3-5\n\n```ts\nfor (const paso of pasos) {\n"));
+	assert!(text.contains("## Note 1: a.ts, lines 3-5\n\n```ts\nfor (const paso of pasos) {\n"));
 	open.again();
 	let (sent, _, review) = open.sent();
 	assert!(matches!(sent, Sent::Notes(_)));
@@ -483,4 +483,52 @@ fn a_changed_line_goes_beside_what_it_is_now() {
 		(Some(7), None),
 	];
 	assert_eq!(changed.columns(), columns);
+}
+
+#[test]
+fn the_agent_answers_a_note_on_its_lines_and_it_is_written_under_again() {
+	let mut open = Open::new();
+	open.run(|state, task| {
+		state.set_changes(task, Arc::new(changes(file("a.ts", STEPS))));
+	});
+	open.review(ReviewCommand::AddNote(note(1..2)));
+	let first = open.told(|review| review.notes.len() == 1).notes[0].id;
+	open.review(ReviewCommand::SendNotes);
+	let (_, text, _) = open.sent();
+	assert!(text.contains(&format!("## Note {}: a.ts", first.0)));
+
+	// The agent changes the lines first and answers after, about a note that is not one too.
+	open.run(|state, task| {
+		let rows = STEPS.replace("+const POR_HOJA = 12;\n", "");
+		state.set_changes(task, Arc::new(changes(file("a.ts", &rows))));
+	});
+	open.told(|review| review.notes.is_empty());
+	let handed = tempfile::tempdir().unwrap();
+	let file = handed.path().join("answers.json");
+	let json = format!(
+		r#"{{"answers": [{{"note": {}, "text": "It was not used"}}, {{"note": 99, "text": "?"}}]}}"#,
+		first.0
+	);
+	std::fs::write(&file, json).unwrap();
+	let folder = handed.path().to_owned();
+	open.run(move |state, task| state.take_answers(task, &folder).unwrap());
+	let review = open.told(|review| !review.notes.is_empty());
+	assert_eq!(review.notes.len(), 1);
+	assert_eq!(review.notes[0].answer.as_deref(), Some("It was not used"));
+	assert!(!file.exists());
+
+	// It is kept, and what is written under it takes along what was said.
+	open.again();
+	let review = open.told(|review| !review.notes.is_empty());
+	let mut reply = review.notes[0].reply();
+	reply.text = "¿Seguro?".into();
+	open.review(ReviewCommand::AddNote(reply));
+	open.review(ReviewCommand::SendNotes);
+	let (_, text, _) = loop {
+		let sent = open.sent();
+		if sent.1.contains("¿Seguro?") {
+			break sent;
+		}
+	};
+	assert!(text.contains(r#"you answered: "It was not used""#));
 }

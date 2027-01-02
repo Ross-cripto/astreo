@@ -96,7 +96,7 @@ pub use place::Place;
 pub use pulls::{Offer, Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use reach::{Brought, Part, Reach, Reached, Written};
 pub use review::{
-	Columns, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
+	Columns, Exchange, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };
 pub use roles::{Duty, Effort, Role, Roles};
 pub use start::{Available, Bases};
