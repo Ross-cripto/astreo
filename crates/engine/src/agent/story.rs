@@ -22,8 +22,13 @@ use super::{
 	outcome::{failure, outcome, without_colours, without_times},
 };
 use crate::{
-	CodeLine, CodeText, Context, Conversation, Entry, LineId, Outcome, PlanStep, Question,
-	QuestionId, Step, Work, Written, others::words, tools,
+	CodeLine, CodeText, Context, Conversation, Entry, LineId, Outcome, PlanStep, Preview, Question,
+	QuestionId, Step, Work, Written,
+	audit::test_counts,
+	others::words,
+	previews,
+	syntax::{Pieces, Syntax, line_without_end},
+	tools,
 };
 
 /// Turns what the agent tells into the conversation.
@@ -57,6 +62,10 @@ pub(super) struct Story {
 	remembering: bool,
 	/// The commands that ended and that nobody has been told of.
 	ran: Vec<Ran>,
+	/// The same for the files and the pages that it looked at.
+	opened: Vec<(SystemTime, String)>,
+	/// When this turn started, by the clock of the files.
+	turn: Option<SystemTime>,
 	/// How many times each failure came: what failed, and with what.
 	failures: HashMap<(String, u64), Failing>,
 }
@@ -91,6 +100,8 @@ struct Call {
 	erases: Vec<PathBuf>,
 	output: String,
 	said: String,
+	/// The last lines of an edit that has not ended.
+	written: Vec<(u32, CodeText)>,
 	exit: Option<i64>,
 	end: Option<End>,
 	compacts: bool,
@@ -133,6 +144,8 @@ impl Story {
 			focus: Focus::Thinking,
 			remembering: false,
 			ran: Vec::new(),
+			opened: Vec::new(),
+			turn: None,
 			failures: HashMap::new(),
 		}
 	}
@@ -170,6 +183,7 @@ impl Story {
 		self.think();
 		if !self.remembering {
 			self.clock.run();
+			self.turn = Some(SystemTime::now());
 		}
 		self.counted = self.clock.now();
 		self.began = self.conversation.entries.len();
@@ -211,6 +225,16 @@ impl Story {
 
 	pub fn end_turn(&mut self) {
 		self.count();
+		// An edit that never said how it ended is not being written any more.
+		for id in self.open.clone() {
+			if let Some(call) = self.calls.get_mut(&id)
+				&& call.kind == ToolKind::Edit
+			{
+				call.end = Some(End::Interrupted);
+				call.until = Some(self.clock.now());
+				self.draw(&id);
+			}
+		}
 		// What is left goes on without the turn, such as a server it started.
 		self.open.clear();
 		self.close_work();
@@ -272,6 +296,24 @@ impl Story {
 		self.count();
 		self.close_work();
 		self.push(Entry::Remembered { line, text });
+	}
+
+	/// What the turn left to see, unless the person has said something after `before` entries.
+	pub fn shows(&mut self, name: String, previews: Vec<Preview>, before: usize) {
+		let after = self.conversation.entries.get(before..).unwrap_or_default();
+		if after.iter().any(|it| matches!(**it, Entry::Person { .. })) {
+			return;
+		}
+		self.close_work();
+		self.push(Entry::Result { name, previews });
+	}
+
+	pub fn turn_began(&self) -> Option<SystemTime> {
+		self.turn
+	}
+
+	pub fn take_opened(&mut self) -> Vec<(SystemTime, String)> {
+		mem::take(&mut self.opened)
 	}
 
 	pub fn ask(&mut self, shown: Shown, about: Option<CodeLine>) -> QuestionId {
@@ -611,6 +653,7 @@ impl Story {
 		if ends && !self.remembering {
 			self.note_failure(&id);
 			self.note_run(&id);
+			self.note_opened(&id);
 		}
 	}
 
@@ -639,6 +682,29 @@ impl Story {
 			exit: (end != End::Interrupted).then_some(exit as i32),
 			output: output.clone(),
 		});
+	}
+
+	/// A file that it read, or a page of what the task serves, by a tool whose end we see.
+	fn note_opened(&mut self, id: &str) {
+		let Some(call) = self.calls.get(id) else {
+			return;
+		};
+		if !call.went_well() {
+			return;
+		}
+		let now = SystemTime::now();
+		match call.kind {
+			ToolKind::Read => {
+				let files = call.paths.iter().map(|path| self.folder.show(path));
+				let results = files.filter(|path| previews::is_result(path));
+				self.opened.extend(results.map(|path| (now, path)));
+			}
+			ToolKind::Fetch => {
+				let page = call.what.as_deref().filter(|it| is_of_the_task(it));
+				self.opened.extend(page.map(|page| (now, page.to_owned())));
+			}
+			_ => {}
+		}
 	}
 
 	pub fn take_ran(&mut self) -> Vec<Ran> {
@@ -993,6 +1059,10 @@ impl Call {
 					}
 					let old = diff.old_text.as_deref().unwrap_or_default();
 					let lines = Lines::between(old, &diff.new_text);
+					// Only the first file is shown while it is written.
+					if self.end.is_none() && changes.is_empty() {
+						self.written = folder.written(&diff.path, old, &diff.new_text);
+					}
 					// An edit in several places of a file comes in pieces.
 					match changes.iter_mut().find(|(changed, _)| *changed == path) {
 						Some((_, all)) => *all = all.and(lines),
@@ -1037,7 +1107,20 @@ impl Call {
 					line: self.subject(folder),
 				}]
 			}
-			(ToolKind::Edit | ToolKind::Delete | ToolKind::Move, None) => return Drawn::Nothing,
+			(ToolKind::Edit, None) => {
+				let path = match (self.changes.first(), self.paths.first()) {
+					(Some((path, _)), _) => path.clone(),
+					(None, Some(path)) => folder.show(path),
+					(None, None) => return Drawn::Nothing,
+				};
+				let added = self.changes.first().map_or(0, |(_, lines)| lines.added);
+				vec![Step::Writing {
+					path,
+					added,
+					lines: self.written.clone(),
+				}]
+			}
+			(ToolKind::Delete | ToolKind::Move, None) => return Drawn::Nothing,
 			(ToolKind::Edit | ToolKind::Delete | ToolKind::Move, Some(End::Well)) => {
 				let mut changes = self.changes.clone();
 				if changes.is_empty() {
@@ -1063,10 +1146,18 @@ impl Call {
 				outcome: self.outcome(),
 				seconds,
 			}],
-			_ if self.runs() => vec![Step::Command {
-				line: self.line(),
-				outcome: self.outcome(),
-				seconds,
+			_ if self.runs() => vec![match self.tests(folder) {
+				Some((passed, failed)) => Step::Tests {
+					line: self.line(),
+					passed,
+					failed,
+					seconds,
+				},
+				None => Step::Command {
+					line: self.line(),
+					outcome: self.outcome(),
+					seconds,
+				},
 			}],
 			(ToolKind::Execute, None) => return Drawn::Nothing,
 			(ToolKind::Read | ToolKind::Search, None) => return Drawn::Nothing,
@@ -1088,6 +1179,21 @@ impl Call {
 				ToolKind::Read => self.paths.is_empty(),
 				_ => false,
 			}
+	}
+
+	/// The counts of a run of tests that came to its end.
+	fn tests(&self, folder: &Folder) -> Option<(usize, usize)> {
+		let end = self.end?;
+		if self.behind || end == End::Interrupted {
+			return None;
+		}
+		let line = self.command.as_deref()?;
+		let output = match self.output.trim() {
+			"" => &self.said,
+			_ => &self.output,
+		};
+		let exit = self.exit.unwrap_or(i64::from(end != End::Well));
+		test_counts(line, &folder.given, exit as i32, output)
 	}
 
 	fn outcome(&self) -> Option<Outcome> {
@@ -1123,6 +1229,19 @@ impl Call {
 			_ => one_line(&self.title),
 		}
 	}
+}
+
+/// A page that the task itself serves.
+fn is_of_the_task(address: &str) -> bool {
+	let rest = address
+		.strip_prefix("http://")
+		.or_else(|| address.strip_prefix("https://"));
+	rest.is_some_and(|rest| {
+		["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
+			rest.strip_prefix(host)
+				.is_some_and(|after| after.is_empty() || after.starts_with([':', '/']))
+		})
+	})
 }
 
 /// What the agent does for itself, which is shown in another way or not worth a line.
@@ -1266,6 +1385,46 @@ impl Folder {
 		Some((self.show(&real), fs::read_to_string(&real).ok()?))
 	}
 
+	/// The last lines that an edit writes, numbered as they are in the file. None when it is not known
+	/// where in the file they go.
+	fn written(&self, path: &Path, old: &str, new: &str) -> Vec<(u32, CodeText)> {
+		const SHOWN: usize = 5;
+		let (whole, before) = if old.is_empty() {
+			(new.to_owned(), 0)
+		} else {
+			let Some((_, text)) = self.read(path) else {
+				return Vec::new();
+			};
+			// Before it is written the file has the old words, and after it the new ones, which can
+			// have the old ones inside.
+			let written = text.find(new).filter(|_| new.contains(old));
+			let (at, whole) = match (written, text.find(old), text.find(new)) {
+				(Some(at), _, _) | (None, None, Some(at)) => (at, None),
+				(None, Some(at), _) => (at, Some(text.replacen(old, new, 1))),
+				(None, None, None) => return Vec::new(),
+			};
+			let before = text[..at].matches('\n').count();
+			(whole.unwrap_or(text), before)
+		};
+		let part = Lines::new_part(old, new);
+		let first = before + part.end.saturating_sub(SHOWN).max(part.start);
+		let last = before + part.end;
+		let name = self.show(path);
+		let syntax = Syntax::of_file(&name, &whole, None);
+		let pieces = syntax.map_or_else(Vec::new, |it| it.pieces(&whole, 0..whole.len()));
+		let mut pieces = Pieces::new(&pieces);
+		let mut start = 0;
+		let mut lines = Vec::new();
+		for (at, line) in whole.split_inclusive('\n').enumerate().take(last) {
+			let code = pieces.line(&whole, start..start + line_without_end(line).len());
+			start += line.len();
+			if at >= first {
+				lines.push((at as u32 + 1, code));
+			}
+		}
+		lines
+	}
+
 	fn line(&self, path: &Path, number: u32) -> Option<CodeLine> {
 		let (path, text) = self.read(path)?;
 		let code = text.lines().nth(number.checked_sub(1)? as usize)?;
@@ -1294,4 +1453,147 @@ fn code_line(path: String, number: u32, code: &str) -> CodeLine {
 		spans: Vec::new(),
 	};
 	CodeLine { path, number, code }
+}
+
+#[cfg(test)]
+mod tests {
+	use std::fs;
+
+	use agent_client_protocol_schema::v1::SessionUpdate;
+	use serde_json::{Value, json};
+
+	use super::*;
+
+	fn hear(story: &mut Story, update: Value) {
+		story.hear(serde_json::from_value::<SessionUpdate>(update).unwrap());
+	}
+
+	fn steps(story: &Story) -> Vec<Step> {
+		let entries = story.conversation.entries.iter();
+		entries
+			.filter_map(|entry| match &**entry {
+				Entry::Work(work) => Some(work.steps.clone()),
+				_ => None,
+			})
+			.flatten()
+			.collect()
+	}
+
+	#[test]
+	fn an_edit_is_seen_while_it_is_written() {
+		let folder = tempfile::tempdir().unwrap();
+		let file = folder.path().join("a.ts");
+		fs::write(&file, "one\ntwo\nthree\n").unwrap();
+		let mut story = Story::new(folder.path(), Arc::default());
+		story.begin_turn();
+		let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Edit",
+			"kind": "edit", "status": "pending", "locations": [{ "path": file }] });
+		hear(&mut story, call);
+		assert!(
+			matches!(&steps(&story)[..], [Step::Writing { added: 0, lines, .. }] if lines.is_empty())
+		);
+		let diff = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "e1",
+			"content": [{ "type": "diff", "path": file, "oldText": "two", "newText": "two\nmore\nless" }] });
+		hear(&mut story, diff);
+		let [
+			Step::Writing {
+				path,
+				added: 2,
+				lines,
+			},
+		] = &steps(&story)[..]
+		else {
+			panic!("{:?}", steps(&story));
+		};
+		assert_eq!(path, "a.ts");
+		let written: Vec<_> = lines.iter().map(|(at, code)| (*at, &*code.text)).collect();
+		assert_eq!(written, [(3, "more"), (4, "less")]);
+		// The same once the file already has it.
+		fs::write(&file, "one\ntwo\nmore\nless\nthree\n").unwrap();
+		let again = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "e1",
+			"content": [{ "type": "diff", "path": file, "oldText": "two", "newText": "two\nmore\nless" }] });
+		hear(&mut story, again);
+		assert!(matches!(&steps(&story)[..], [Step::Writing { lines, .. }] if lines[0].0 == 3));
+		let done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed" });
+		hear(&mut story, done);
+		assert!(matches!(&steps(&story)[..], [Step::Edit { added: 2, .. }]));
+	}
+
+	#[test]
+	fn an_edit_that_the_turn_left_is_not_being_written() {
+		let folder = tempfile::tempdir().unwrap();
+		let mut story = Story::new(folder.path(), Arc::default());
+		story.begin_turn();
+		let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Edit a.ts",
+			"kind": "edit", "locations": [{ "path": folder.path().join("a.ts") }] });
+		hear(&mut story, call);
+		story.end_turn();
+		assert!(matches!(&steps(&story)[..], [Step::Other { .. }]));
+	}
+
+	#[test]
+	fn tests_are_counted_and_what_does_not_count_them_stays_a_command() {
+		let folder = tempfile::tempdir().unwrap();
+		let mut story = Story::new(folder.path(), Arc::default());
+		story.begin_turn();
+		let mut run = |id: &str, line: &str, code: i32, said: &str| {
+			let call = json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": line,
+				"kind": "execute", "rawInput": { "command": line } });
+			hear(&mut story, call);
+			let status = if code == 0 { "completed" } else { "failed" };
+			let done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status,
+				"_meta": { "terminal_output": { "data": said }, "terminal_exit": { "exit_code": code } } });
+			hear(&mut story, done);
+		};
+		run(
+			"1",
+			"npm test",
+			1,
+			"Tests:       1 failed, 11 passed, 12 total",
+		);
+		run("2", "npm test", 1, "error: Cannot find module");
+		run(
+			"3",
+			"cat results.txt",
+			0,
+			"Tests:       12 passed, 12 total",
+		);
+		let steps = steps(&story);
+		assert!(matches!(
+			steps[0],
+			Step::Tests {
+				passed: 11,
+				failed: 1,
+				..
+			}
+		));
+		assert!(matches!(steps[1], Step::Command { .. }));
+		assert!(matches!(steps[2], Step::Command { .. }));
+	}
+
+	#[test]
+	fn what_it_looked_at_is_told_once_it_has() {
+		let folder = tempfile::tempdir().unwrap();
+		let mut story = Story::new(folder.path(), Arc::default());
+		story.begin_turn();
+		let read = |id: &str, path: &str, status: &str| {
+			json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "Read", "kind": "read",
+				"status": status, "locations": [{ "path": folder.path().join(path) }] })
+		};
+		let page = |id: &str, url: &str| {
+			json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "Fetch", "kind": "fetch",
+				"status": "completed", "rawInput": { "url": url } })
+		};
+		hear(&mut story, read("1", "out/a.pdf", "completed"));
+		hear(&mut story, read("2", "src/a.rs", "completed"));
+		hear(&mut story, read("3", "b.png", "failed"));
+		hear(&mut story, page("4", "http://localhost:5173/receta"));
+		hear(&mut story, page("5", "https://localhost.example.com/a.png"));
+		let opened: Vec<_> = story
+			.take_opened()
+			.into_iter()
+			.map(|(_, name)| name)
+			.collect();
+		assert_eq!(opened, ["out/a.pdf", "http://localhost:5173/receta"]);
+	}
 }

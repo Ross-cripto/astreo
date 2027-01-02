@@ -14,6 +14,7 @@ mod facts;
 mod finish;
 mod guard;
 mod remember;
+mod results;
 mod script;
 mod shell;
 mod terminals;
@@ -212,6 +213,7 @@ pub(crate) struct Place {
 	duty: Duty,
 	handed: HandedIn,
 	finish: Finish,
+	results: results::Results,
 	/// What its wall gives it while it is up.
 	keys: Option<Arc<TaskKeys>>,
 	desk: Arc<Desk>,
@@ -307,6 +309,7 @@ impl State {
 				turn: 0,
 				stage: Stage::Off,
 				tools: None,
+				results: results::Results::default(),
 				noted: Spent::default(),
 				spent,
 				quota: None,
@@ -1169,7 +1172,8 @@ impl State {
 			}
 		}
 		place.kept.session = live.session;
-		let ran = live.ran;
+		let (ran, opened, began) = (live.ran, live.opened, live.began);
+		place.results.began(began);
 		place.handed.rested = live.rested;
 		let has_models = !live.models.is_empty() && place.desk.models != live.models;
 		place.kept.unfinished = live.unfinished;
@@ -1205,12 +1209,16 @@ impl State {
 			desk.unsent = live.unsent;
 		});
 		self.note_runs(task, ran);
+		self.note_opened(task, opened);
 		// It goes on with what it planned in the same turn.
 		if has_planned {
 			let duty = self.duty_for(task, &[]);
 			self.serve(task, duty);
 		}
 		let goes_on = self.read_hand_ins(task) || self.finish(task);
+		if !goes_on {
+			self.end_results(task);
+		}
 		self.show_cap(task);
 		if self.set_ready(task) || is_new {
 			self.tell_conversation(task);
@@ -1311,6 +1319,7 @@ impl State {
 					self.tell_conversation(task);
 				}
 				self.look_for_unsent(task);
+				self.show_results(task);
 				if !goes_on
 					&& let Some(Stage::On(_)) = self.places.of.get(&task).map(|place| &place.stage)
 				{

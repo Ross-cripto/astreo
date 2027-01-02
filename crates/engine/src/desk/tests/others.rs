@@ -467,6 +467,8 @@ fn no_other_place_starts_programs() {
 		("git/run.rs", 5),
 		("git/snapshots.rs", 3),
 		("others/clone.rs", 4),
+		// What draws the first page of a PDF: a program of the system, on a copy of the file.
+		("previews.rs", 2),
 		("project/cli.rs", 1),
 		("pulls/send.rs", 1),
 	];

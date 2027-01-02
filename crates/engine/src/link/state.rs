@@ -258,7 +258,7 @@ impl State {
 
 	fn hosting(&mut self) -> io::Result<Arc<Hosting>> {
 		let folder = self.data_folder().ok_or(io::ErrorKind::NotFound)?;
-		let pictures = vec![self.copies()];
+		let pictures = vec![self.copies(), folder.join(crate::previews::FOLDER)];
 		let back = self.back_for_all();
 		let hosting = (self.links.hosting)
 			.get_or_insert_with(|| Arc::new(Hosting::new(back.engine(), folder, pictures)));

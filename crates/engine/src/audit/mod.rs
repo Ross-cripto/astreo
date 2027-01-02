@@ -15,6 +15,7 @@ mod tests;
 
 pub use build::{Acted, Audit, Changed, ChangedFile, Checked, Doubt, Proof, Unchecked};
 pub(crate) use check::TAIL;
+pub(crate) use check::test_counts;
 pub use check::{Check, CheckKind, Count, Run};
 pub(crate) use facts::Role;
 pub use facts::{Fact, Facts, Looked, Opened, What};
