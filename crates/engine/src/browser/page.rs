@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::{
 	control::{Refusal, Touch},
 	frame::{self, Frame},
-	input::{Input, Key, MouseButton, Spot},
+	input::{Input, Key, Modifiers, MouseButton, Spot},
 	pipe::{CallError, Heard, Line, lock},
 	point::{self, Pointed},
 };
@@ -220,6 +220,11 @@ struct Tab {
 	address: String,
 	loading: bool,
 	crashed: bool,
+	/// It doesn't answer until its process has started, and one that is sent somewhere before that
+	/// breaks.
+	started: bool,
+	/// Where to go once it has started.
+	next: Option<String>,
 }
 
 /// Who waits for the answer of the person.
@@ -335,7 +340,7 @@ impl Page {
 	}
 
 	pub(super) fn is_there(&self) -> bool {
-		!lock(&self.state).tabs.is_empty()
+		lock(&self.state).tabs.last().is_some_and(|tab| tab.started)
 	}
 
 	#[cfg(test)]
@@ -467,11 +472,30 @@ impl Page {
 	/// Loads the page at that address, which has to be of the web.
 	pub fn go(&self, address: &str) -> Result<(), NotAPage> {
 		let address = web_address(address).ok_or(NotAPage)?;
-		if let Some(session) = lock(&self.state).top() {
-			self.line
-				.send(&session, "Page.navigate", json!({"url": address}));
+		if let Some(tab) = lock(&self.state).tabs.last_mut() {
+			if tab.started {
+				self.take_to(&tab.session, &address);
+			} else {
+				tab.next = Some(address);
+			}
 		}
 		Ok(())
+	}
+
+	fn take_to(&self, session: &str, address: &str) {
+		self.line
+			.send(session, "Page.navigate", json!({"url": address}));
+	}
+
+	fn started(&self, session: &str) {
+		let mut state = lock(&self.state);
+		let tab = state.tabs.iter_mut().find(|tab| tab.session == session);
+		if let Some(tab) = tab {
+			tab.started = true;
+			if let Some(address) = tab.next.take() {
+				self.take_to(session, &address);
+			}
+		}
 	}
 
 	pub fn reload(&self) {
@@ -578,10 +602,7 @@ impl Page {
 				button,
 				clicks,
 				modifiers,
-			} => {
-				let event = click("mouseReleased", at, button, clicks, modifiers.bits());
-				self.on_top("Input.dispatchMouseEvent", event);
-			}
+			} => self.release(at, button, clicks, modifiers, |_| {}),
 			Input::Wheel {
 				at,
 				x,
@@ -609,6 +630,22 @@ impl Page {
 				self.on_top("Input.imeSetComposition", composing);
 			}
 			Input::Paste(text) => self.paste(text),
+		}
+	}
+
+	/// `done` runs once the page has heard it, and all that was pressed before.
+	pub(super) fn release(
+		&self,
+		at: Spot,
+		button: MouseButton,
+		clicks: usize,
+		modifiers: Modifiers,
+		done: impl FnOnce(Result<Value, CallError>) + Send + 'static,
+	) {
+		let event = click("mouseReleased", at, button, clicks, modifiers.bits());
+		if let Some(session) = lock(&self.state).top() {
+			self.line
+				.ask(&session, "Input.dispatchMouseEvent", event, done);
 		}
 	}
 
@@ -1088,12 +1125,22 @@ impl Page {
 				address: text(&target["url"]),
 				loading: false,
 				crashed: false,
+				started: false,
+				next: None,
 			});
 			self.top_changed(&mut state);
 			drop(state);
 			self.changed();
 		}
-		send("Runtime.runIfWaitingForDebugger", json!({}));
+		let page = self.clone();
+		let of = session.clone();
+		let started = move |_| page.started(&of);
+		self.line.ask(
+			&session,
+			"Runtime.runIfWaitingForDebugger",
+			json!({}),
+			started,
+		);
 	}
 
 	/// How the page is told that it is in a phone, and in the dark.
