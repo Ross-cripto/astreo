@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -85,12 +85,19 @@ impl BadHandIn {
 /// Reads a file that an agent left in the private folder of its task. It could have put a link to
 /// something else there, or a file with no end.
 pub fn handed_in(folder: &Path, name: &str) -> Result<String, BadHandIn> {
-	let path = folder.join(name);
-	let kind = path.symlink_metadata().map_err(|_| BadHandIn::Missing)?;
-	if !kind.is_file() {
+	let file = OpenOptions::new()
+		.read(true)
+		.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+		.open(folder.join(name))
+		.map_err(|error| match error.raw_os_error() {
+			Some(libc::ENOENT) => BadHandIn::Missing,
+			Some(libc::ELOOP) => BadHandIn::NotAFile,
+			_ => BadHandIn::Unreadable,
+		})?;
+	// It is asked of what was opened: the name may be of something else by now.
+	if !file.metadata().is_ok_and(|about| about.is_file()) {
 		return Err(BadHandIn::NotAFile);
 	}
-	let file = File::open(path).map_err(|_| BadHandIn::Unreadable)?;
 	let mut text = Vec::new();
 	file.take(LONGEST + 1)
 		.read_to_end(&mut text)
