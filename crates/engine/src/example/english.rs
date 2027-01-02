@@ -377,7 +377,7 @@ fn each_said(talk: &mut Talk, change: &mut impl FnMut(&mut String)) {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sample"))]
 mod tests {
 	use std::time::SystemTime;
 
@@ -385,7 +385,7 @@ mod tests {
 
 	#[test]
 	fn all_of_the_example_is_in_english_too() {
-		let mut data = super::super::data(SystemTime::now());
+		let mut data = crate::sample::data(SystemTime::now());
 		each_text(&mut data, |text| {
 			assert!(
 				text.is_empty() || WORDS.iter().any(|(spanish, _)| spanish == text),

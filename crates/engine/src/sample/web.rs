@@ -80,15 +80,6 @@ pub fn payment() -> Arc<Page> {
 	page
 }
 
-/// The page where a bot tries what was just changed.
-pub fn shop() -> Arc<Page> {
-	let sight = Sight {
-		address: "https://tienda.example/carrito".into(),
-		..Sight::default()
-	};
-	Page::still(include_bytes!("bots/tienda.png"), 2., Hands::Bot, sight)
-}
-
 /// What the person points at in its page.
 pub fn pointed() -> Arc<Pointed> {
 	Arc::new(Pointed {

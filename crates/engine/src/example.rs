@@ -1,0 +1,343 @@
+//! The example of the design that the tour walks through: a few projects and bots, and what there
+//! is to see of one of each. The sample is the same with everything else that was drawn.
+
+mod audit;
+pub(crate) mod bots;
+mod english;
+pub(crate) mod harness;
+
+use std::{
+	collections::HashMap,
+	sync::Arc,
+	time::{Duration, SystemTime},
+};
+
+pub(crate) use audit::facts_at;
+pub use english::in_english;
+
+use crate::{
+	Agent, Bot, BotId, BotShape, BotState, Changes, CodeLine, Context, Conversation, Data, Entry,
+	Look, Need, Origin, Outcome, PlanStep, Preview, Project, ProjectId, Question, QuestionId,
+	Ready, Review, ReviewData, Row, Step, Task, TaskId, TaskState, Work, World,
+};
+
+/// The task open in most screens.
+pub const PDF: TaskId = TaskId(1);
+pub const AYUDANTE: BotId = BotId(1);
+pub const VIGIA: BotId = BotId(3);
+
+/// Its project.
+pub const RECETARIO: ProjectId = ProjectId(1);
+
+pub(crate) const MINUTE: u64 = 60;
+pub(crate) const HOUR: u64 = 60 * MINUTE;
+pub(crate) const DAY: u64 = 24 * HOUR;
+
+pub fn data(now: SystemTime) -> Data {
+	let changes = changes();
+	let conversation = conversation(&changes);
+	let pdf = ReviewData {
+		facts: facts_at(now),
+		..ReviewData::default()
+	};
+	Data {
+		world: world(now),
+		conversations: HashMap::from([(PDF, Arc::new(conversation))]),
+		changes: HashMap::from([(PDF, Arc::new(changes))]),
+		bots: bots::kept(now),
+		reviews: HashMap::from([(PDF, pdf)]),
+		harnesses: harness::harnesses(now),
+		harness_talks: HashMap::from([(RECETARIO, Arc::new(harness::harness_talk()))]),
+		..Data::default()
+	}
+}
+
+/// What is shown of a review beside the changes of the example.
+pub fn review_of(data: ReviewData) -> Review {
+	let changes = changes();
+	Review {
+		audit: (!data.facts.log.is_empty()).then(|| data.facts.audit(&changes).into()),
+		plan: data.plan,
+		..Review::default()
+	}
+}
+
+pub(crate) fn changes() -> Changes {
+	serde_json::from_str(include_str!("example/exportar-pdf.json")).expect("the sample is valid")
+}
+
+pub(crate) fn world(now: SystemTime) -> World {
+	let ago = |seconds| now - Duration::from_secs(seconds);
+	let working = |doing: &str| TaskState::Working {
+		doing: doing.into(),
+	};
+	let mut id = 0;
+	let mut project =
+		|number: i64, name: &str, look, origin, tasks: Vec<(&str, Agent, TaskState, u64, &str)>| {
+			let tasks = tasks
+				.into_iter()
+				.map(|(title, agent, state, seconds, branch)| {
+					id += 1;
+					Arc::new(Task {
+						id: TaskId(id),
+						project: ProjectId(number),
+						title: title.into(),
+						agent,
+						state,
+						changed_at: ago(seconds),
+						branch: Some(branch.into()),
+					})
+				});
+			let tasks = tasks.collect();
+			Arc::new(Project {
+				id: ProjectId(number),
+				name: name.into(),
+				path: format!("/home/ana/{name}").into(),
+				look,
+				origin,
+				missing: false,
+				git: true,
+				tasks,
+			})
+		};
+	use Agent::{Claude, Codex};
+	use TaskState::{Done, Sent, Waiting};
+	let projects = vec![
+		project(
+			1,
+			"recetario",
+			Look::ALL[0],
+			Origin::Own,
+			vec![
+				(
+					"Exportar recetas a PDF",
+					Claude,
+					Waiting(Need::Review { question: true }),
+					2 * MINUTE,
+					"exportar-pdf",
+				),
+				(
+					"Buscar por ingrediente",
+					Claude,
+					working("Escribiendo las pruebas"),
+					12 * MINUTE,
+					"buscar-ingrediente",
+				),
+				("Fotos que no cargaban", Codex, Done, DAY, "fotos"),
+			],
+		),
+		project(
+			2,
+			"tienda",
+			Look::ALL[1],
+			Origin::Own,
+			vec![
+				(
+					"Pago con Bizum",
+					Claude,
+					Waiting(Need::Plan),
+					9 * MINUTE,
+					"bizum",
+				),
+				(
+					"Quitar el carrito viejo",
+					Codex,
+					working("Buscando quién lo usa"),
+					4 * MINUTE,
+					"carrito-viejo",
+				),
+			],
+		),
+		project(
+			3,
+			"agenda",
+			Look::ALL[2],
+			Origin::Own,
+			vec![(
+				"Importar citas repetidas",
+				Claude,
+				Waiting(Need::Answer),
+				24 * MINUTE,
+				"citas-repetidas",
+			)],
+		),
+		project(4, "portfolio", Look::ALL[3], Origin::Own, Vec::new()),
+		project(
+			5,
+			"fechas-js",
+			Look::ALL[7],
+			Origin::Others,
+			vec![(
+				"Arreglar el cambio de hora",
+				Claude,
+				Sent,
+				2 * DAY,
+				"cambio-de-hora",
+			)],
+		),
+	];
+	let bot = |id, name: &str, purpose: &str, shape, color, state, last: &str, seconds, pinned| {
+		Arc::new(Bot {
+			id: BotId(id),
+			name: name.into(),
+			purpose: purpose.into(),
+			shape,
+			color,
+			state,
+			last: last.into(),
+			changed_at: ago(seconds),
+			pinned,
+		})
+	};
+	let bots = vec![
+		bot(
+			1,
+			"Ayudante",
+			"Lo que le pidas, en cualquier proyecto",
+			BotShape::Ball,
+			0x8b78ff,
+			BotState::News,
+			"Hoy te esperan 3 cosas",
+			2 * HOUR,
+			true,
+		),
+		bot(
+			2,
+			"Brújula",
+			"Viajes y precios",
+			BotShape::Peak,
+			0xe3ab2f,
+			BotState::News,
+			"Lisboa ha bajado a 62 €",
+			3 * HOUR,
+			false,
+		),
+		bot(
+			3,
+			"Vigía",
+			"Errores de la tienda",
+			BotShape::Hexagon,
+			0xee5f9f,
+			BotState::Calm,
+			"Te aviso si falla el pago",
+			3 * MINUTE,
+			true,
+		),
+		bot(
+			4,
+			"Ojeador",
+			"Tareas en proyectos de otros",
+			BotShape::Drop,
+			0x38a3ea,
+			BotState::Working,
+			"Leyendo 6 proyectos",
+			MINUTE,
+			false,
+		),
+	];
+	World { projects, bots }
+}
+
+fn conversation(changes: &Changes) -> Conversation {
+	let person = |text: &str| Entry::Person { text: text.into() };
+	let agent = |text: &str| Entry::Agent { text: text.into() };
+	let edit = |path: &str, added, removed, seconds| Step::Edit {
+		path: path.into(),
+		added,
+		removed,
+		seconds,
+	};
+	let tests = |text: &str, seconds| Step::Command {
+		line: "npm test".into(),
+		outcome: Some(Outcome {
+			text: text.into(),
+			good: true,
+		}),
+		seconds,
+	};
+	let done = |text: &str| PlanStep {
+		text: text.into(),
+		done: true,
+	};
+	let about = changes.files[0].rows.iter().find_map(|row| match row {
+		Row::Line(line) if line.number == 40 => Some(CodeLine {
+			path: changes.files[0].path.clone(),
+			number: line.number,
+			code: line.code.clone(),
+		}),
+		_ => None,
+	});
+	let entries = vec![
+		person("Quiero descargar cada receta en PDF, con la foto y los pasos numerados"),
+		Entry::Work(Work {
+			seconds: 31 * MINUTE,
+			files: 4,
+			steps: vec![
+				Step::Plan {
+					steps: vec![
+						done("Botón en la página de la receta"),
+						done("Hoja de impresión con foto y pasos"),
+					],
+				},
+				edit("src/receta/BotonPdf.tsx", 64, 0, 2.1),
+				edit("src/receta/imprimir.css", 66, 12, 3.8),
+				tests("139 bien", 39.),
+				Step::Stopped {
+					line: "git push origin main".into(),
+				},
+			],
+		}),
+		agent(
+			"Cada receta tiene ya su botón «Descargar PDF». Uso tu hoja de impresión, con la foto y los pasos numerados, sin librerías nuevas.",
+		),
+		person("¿Y si la receta es larga?"),
+		Entry::Work(Work {
+			seconds: 7 * MINUTE,
+			files: 2,
+			steps: vec![
+				edit("src/receta/Pasos.tsx", 17, 5, 2.6),
+				edit("src/receta/Receta.tsx", 21, 9, 1.9),
+				tests("148 bien", 41.),
+			],
+		}),
+		agent(
+			"Sigue en otra hoja, con el título arriba y los pasos numerados desde donde iban. El cocido ocupa dos:",
+		),
+		Entry::Result {
+			name: "cocido.pdf".into(),
+			paths: vec!["cocido.pdf".into()],
+			previews: vec![
+				Preview::Page {
+					photo: true,
+					lines: vec![92, 84, 90, 70, 88, 60, 90, 74],
+				},
+				Preview::Page {
+					photo: false,
+					lines: vec![90, 84, 92, 76, 88, 90, 52],
+				},
+			],
+		},
+		Entry::Question(Question {
+			id: QuestionId(1),
+			text: "Si la receta no tiene foto, aquí queda un hueco en blanco. ¿Lo quito?".into(),
+			options: vec!["Quítalo".into(), "Déjalo así".into()],
+			details: Vec::new(),
+			about,
+			answer: None,
+		}),
+	];
+	Conversation {
+		entries: entries.into_iter().map(Arc::new).collect(),
+		model: "Opus 5.6".into(),
+		context: Context {
+			used: 76_000,
+			total: 200_000,
+		},
+		ready: Some(Ready {
+			files: 6,
+			added: 214,
+			removed: 31,
+			unchecked: 2,
+		}),
+	}
+}

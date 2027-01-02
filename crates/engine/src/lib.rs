@@ -21,6 +21,7 @@ mod computer;
 mod conversation;
 mod desk;
 mod engine;
+pub mod example;
 mod failure;
 pub mod forge;
 mod git;

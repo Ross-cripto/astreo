@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use astreo_engine::{BotId, Data, Engine, Update, sample};
+use astreo_engine::{BotId, Data, Engine, Update, example};
 use astreo_ui::{
 	ActiveTheme, BotMotion, BotPlace, ButtonKind, FULL, HALF, IconName, LiveBot, TextExt, button,
 	float, icon_button,
@@ -255,7 +255,7 @@ impl Tour {
 			self.show(stop.view(), cx);
 		}
 		// There is only one Ayudante: the one that arrives takes the place of the one there was.
-		marks::send_away((stop == Stop::Ayudante).then_some(sample::AYUDANTE), cx);
+		marks::send_away((stop == Stop::Ayudante).then_some(example::AYUDANTE), cx);
 		let sidebar = self.behind.read(cx).sidebar().clone();
 		sidebar.update(cx, |_, cx| cx.notify());
 		cx.notify();
@@ -263,11 +263,11 @@ impl Tour {
 
 	fn show(&self, view: View, cx: &mut Context<Self>) {
 		let behind = self.behind.read(cx);
-		let (state, task) = (behind.state().clone(), behind.task(sample::PDF));
+		let (state, task) = (behind.state().clone(), behind.task(example::PDF));
 		let screen = match view {
-			View::Task | View::Audit => Screen::Task(sample::PDF),
-			View::Bot => Screen::Bot(sample::VIGIA),
-			View::Harness => Screen::Project(sample::RECETARIO, ProjectPage::Harness),
+			View::Task | View::Audit => Screen::Task(example::PDF),
+			View::Bot => Screen::Bot(example::VIGIA),
+			View::Harness => Screen::Project(example::RECETARIO, ProjectPage::Harness),
 		};
 		state.update(cx, |state, cx| state.open(screen, cx));
 		if let Some(task) = task {
@@ -288,7 +288,7 @@ impl Tour {
 	fn point(&mut self, card: f32, window: Size<Pixels>, now: f32, cx: &App) {
 		let stop = self.stop();
 		let counts = |number| match stop {
-			Stop::Ayudante => BotId(number) == sample::AYUDANTE,
+			Stop::Ayudante => BotId(number) == example::AYUDANTE,
 			_ => true,
 		};
 		let place = marks::place(stop.mark(), counts, cx)
@@ -494,7 +494,7 @@ fn example(
 	cx: &mut Context<Tour>,
 ) -> Entity<Workspace> {
 	let now = state.read(cx).now;
-	let data = sample::data(now);
+	let data = example::data(now);
 	let Data {
 		world,
 		conversations,
@@ -505,7 +505,7 @@ fn example(
 		bots,
 		..
 	} = match language(cx) {
-		Language::English => sample::in_english(data),
+		Language::English => example::in_english(data),
 		Language::Spanish => data,
 	};
 	let (engine, _) = Engine::start(Data::default());
@@ -520,7 +520,7 @@ fn example(
 			state.apply(Update::Changes(task, changes), cx);
 		}
 		for (task, review) in reviews {
-			let review = sample::review_of(review);
+			let review = example::review_of(review);
 			state.apply(Update::Review(task, Arc::new(review)), cx);
 		}
 		for (bot, inside) in bots.insides {
@@ -533,7 +533,7 @@ fn example(
 		for (project, talk) in harness_talks {
 			state.apply(Update::HarnessTalk(project, talk), cx);
 		}
-		state.screen = Screen::Task(sample::PDF);
+		state.screen = Screen::Task(example::PDF);
 		state
 	});
 	cx.new(|cx| Workspace::new(state, window, cx).only_seen())

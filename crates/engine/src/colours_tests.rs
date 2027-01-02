@@ -31,7 +31,7 @@ fn joined(code: &CodeText) -> CodeText {
 /// The lines of the drawing, in a file where what it does not show is made up.
 #[test]
 fn colours_are_those_of_the_drawing() {
-	let changes: Changes = serde_json::from_str(include_str!("sample/exportar-pdf.json")).unwrap();
+	let changes: Changes = serde_json::from_str(include_str!("example/exportar-pdf.json")).unwrap();
 	for (file, filler) in [(0, "function Receta({ receta }: Props) {"), (1, "}")] {
 		let file = &changes.files[file];
 		let shown: Vec<_> = file
