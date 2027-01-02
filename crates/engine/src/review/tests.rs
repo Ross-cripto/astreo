@@ -538,6 +538,19 @@ fn the_agent_answers_a_note_on_its_lines_and_it_is_written_under_again() {
 }
 
 #[test]
+fn a_note_does_not_jump_to_another_line_that_says_the_same() {
+	let rows = |first: &str| {
+		format!(
+			"+fn one() {{\n+  prepare();\n+  {first};\n+  finish();\n+}}\n+fn two() {{\n+  other();\n+  return null;\n+  last();\n+}}"
+		)
+	};
+	let note = Note::new(&file("a.ts", &rows("return null")), 2..3, "why?".into()).unwrap();
+	assert_eq!(after(note.clone(), &rows("return null")).span(), (3, 3));
+	let changed = after(note, &rows("return list"));
+	assert_eq!(changed.standing, Standing::Gone);
+}
+
+#[test]
 fn the_number_of_a_note_is_not_given_again_nor_one_that_cannot_be_read_lost() {
 	let mut open = Open::new();
 	open.run(|state, task| {
