@@ -39,6 +39,10 @@ pub struct Live {
 	pub failing: Option<Failing>,
 	/// The commands that came to their end since the last picture.
 	pub ran: Vec<Ran>,
+	/// The results and the pages of the task that it looked at since the last picture, with when.
+	pub opened: Vec<(SystemTime, String)>,
+	/// When its last turn started.
+	pub began: Option<SystemTime>,
 	/// A turn was cut before its end, and goes on with [`Session::go_on`](super::Session::go_on).
 	pub unfinished: bool,
 }

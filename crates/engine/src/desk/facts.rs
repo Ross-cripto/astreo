@@ -287,6 +287,7 @@ impl State {
 		self.handed(task, |handed| (handed.rested, handed.told) = (None, false));
 		if let Some(place) = self.places.of.get_mut(&task) {
 			place.finish.expect();
+			place.results.expect();
 		}
 	}
 

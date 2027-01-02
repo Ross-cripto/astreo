@@ -14,7 +14,8 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::{Ids, Settings, StoreError, spending::forget_spending};
 use crate::{
-	Bot, BotId, Conversation, Project, ProjectId, Task, TaskId, World, desk::Kept, usage::Spender,
+	Bot, BotId, Conversation, Entry, Project, ProjectId, Step, Task, TaskId, World, desk::Kept,
+	usage::Spender,
 };
 
 pub(super) fn to_json(value: &impl Serialize) -> String {
@@ -268,9 +269,27 @@ pub(super) fn conversation(db: &Connection, task: TaskId) -> Result<Conversation
 		.unwrap_or_default();
 	conversation.entries = db
 		.prepare_cached("SELECT content FROM entries WHERE task = ?1 ORDER BY position")?
-		.query_map([task.0], |row| from_json(row, 0).map(Arc::new))?
+		.query_map([task.0], |row| {
+			from_json(row, 0).map(|entry| Arc::new(as_left(entry)))
+		})?
 		.collect::<Result<_, _>>()?;
 	Ok(conversation)
+}
+
+/// Nothing is being written in what was left another day.
+fn as_left(mut entry: Entry) -> Entry {
+	if let Entry::Work(work) = &mut entry {
+		for step in &mut work.steps {
+			if let Step::Writing { path, .. } = step {
+				*step = Step::Other {
+					title: std::mem::take(path),
+					outcome: None,
+					seconds: 0.,
+				};
+			}
+		}
+	}
+	entry
 }
 
 /// Writes the entries that are not the same as in `old`, so one more message is one more row.

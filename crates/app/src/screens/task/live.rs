@@ -35,7 +35,9 @@ pub fn writing(added: usize, cx: &App) -> Div {
 		.flex()
 		.items_center()
 		.gap(px(8.))
-		.child(div().text_color(theme.ok_ink).child(format!("+{added}")))
+		.when(added > 0, |it| {
+			it.child(div().text_color(theme.ok_ink).child(format!("+{added}")))
+		})
 		.child(sheen(
 			div().text_color(theme.text_3).child(words::writing(cx)),
 		))

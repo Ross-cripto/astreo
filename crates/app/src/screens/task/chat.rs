@@ -1261,7 +1261,7 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 				.flex_col()
 				.gap(px(13.))
 				.child(head)
-				.child(live::written(lines, cx))
+				.when(!lines.is_empty(), |it| it.child(live::written(lines, cx)))
 				.into_any_element()
 		}
 		Step::Stopped { line } => row(IconName::Shield, theme.bad_ink, text::limit(cx))

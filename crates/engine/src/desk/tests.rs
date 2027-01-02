@@ -25,9 +25,9 @@ use super::{
 };
 use crate::{
 	Agent, AgentRequest, BotShape, Changes, Command, Conversation, Engine, Entry, Harnesses,
-	KeyCommand, Keys, Mark, Need, Note, ProjectId, Question, QuestionId, Review, ReviewCommand,
-	Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId, TaskState, TasksAtOnce, Update,
-	World, Written,
+	KeyCommand, Keys, Mark, Need, Note, Preview, ProjectId, Question, QuestionId, Review,
+	ReviewCommand, Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId, TaskState,
+	TasksAtOnce, Update, World, Written,
 	agent::{Live, Mode, Now, Spent, Trouble},
 	audit::{Audit, Checked, Doubt},
 	board::BoardCommand,
@@ -90,6 +90,12 @@ while IFS= read -r line; do
 		*'"method":"session/prompt"'*'does not take your work'*)
 			if [ -e "$ACCOUNT/mends" ]; then printf 'done\n' > mended.txt; fi
 			printf '{"asked":"print","changed":[{"what":"Mend","file":"mended.txt"}]}' > "$PRIVATE/audit.json"
+			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'DRAW'*)
+			cp "$ACCOUNT/drawing.png" plate.png
+			update '{"sessionUpdate":"tool_call","toolCallId":"r1","title":"Read","kind":"read","status":"completed","locations":[{"path":"'"$PWD"'/plate.png"}]}'
+			update '{"sessionUpdate":"agent_message_chunk","messageId":"m3","content":{"type":"text","text":"drawn"}}'
+			printf '{"asked":"DRAW","changed":[{"what":"Plate","file":"plate.png"}],"checked":[{"what":"Plate","proof":["plate.png"]}]}' > "$PRIVATE/audit.json"
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'LIBRARY'*)
 			printf '{"dependencies":{"zod":"4"}}' > package.json
@@ -824,6 +830,8 @@ fn a_turn_too_short_to_be_seen_owes_its_audit_too() {
 			quota: None,
 			failing: None,
 			ran: Vec::new(),
+			opened: Vec::new(),
+			began: None,
 			unfinished: false,
 		};
 		state.expect_hand_ins(task);
@@ -867,6 +875,58 @@ fn the_audit_has_what_was_checked_and_what_the_person_let_do() {
 		let limits = audit(seen, task).map(|audit| &audit.limits);
 		limits.is_some_and(|limits| limits.iter().any(|acted| acted.allowed == Some(true)))
 	});
+}
+
+#[test]
+fn what_a_turn_made_is_under_its_answer_and_what_was_opened_proves_it() {
+	let mut trial = Trial::new(raise_fake);
+	let account = trial.data().join("account");
+	fs::create_dir_all(&account).unwrap();
+	image::RgbImage::new(900, 300)
+		.save(account.join("drawing.png"))
+		.unwrap();
+	trial.say("DRAW the plate");
+	let task = trial.task();
+	let shown = |seen: &Seen| {
+		let entries = &seen.conversations.get(&task)?.entries;
+		entries.iter().find_map(|entry| match &**entry {
+			Entry::Result { name, previews } => Some((name.clone(), previews.clone())),
+			_ => None,
+		})
+	};
+	let proven = |seen: &Seen| {
+		audit(seen, task).is_some_and(|audit| {
+			audit.checked.iter().any(
+				|it| matches!(it, Checked::Claim { opened, .. } if !opened.is_empty() && !opened[0].previews.is_empty()),
+			)
+		})
+	};
+	trial.until("the result and the proof", |seen| {
+		shown(seen).is_some() && proven(seen)
+	});
+	let (name, previews) = shown(&trial.seen).unwrap();
+	assert_eq!(name, "plate.png");
+	let [Preview::Image(kept)] = &previews[..] else {
+		panic!("{previews:?}");
+	};
+	assert!(kept.starts_with(trial.data().join("previews")));
+	assert_eq!(image::image_dimensions(kept).unwrap(), (600, 200));
+	assert!(audit(&trial.seen, task).unwrap().unchecked.is_empty());
+
+	// Closed, its card says the same another day.
+	trial.until_it_rests();
+	trial.send(Command::CloseTask(task));
+	trial.until("it is gone", |seen| seen.world.tasks().next().is_none());
+	wait_for(trial.engine.take().unwrap().close());
+	let (engine, updates) = open(trial.folder.path(), raise_fake);
+	engine.send(Command::Board(BoardCommand::Watch));
+	let board = loop {
+		if let Ok(Update::Board(board)) = updates.recv_blocking() {
+			break board;
+		}
+	};
+	let changed = board.closed[0].card.changed.unwrap();
+	assert_eq!(changed.files, Some(1));
 }
 
 #[test]
