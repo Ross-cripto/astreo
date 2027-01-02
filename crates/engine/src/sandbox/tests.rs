@@ -924,6 +924,32 @@ mod on_linux {
 			all_fail(&scene, &wall, &[&format!("ls {}", quoted(folder))]);
 		}
 	}
+
+	/// The system gives to who starts those of its session, whatever it has around.
+	#[test]
+	fn it_has_no_key_that_the_session_keeps_in_the_system() {
+		const SESSION: libc::c_long = -3;
+		let (kind, name) = (c"user", c"astreo-test");
+		// SAFETY: calls to the system with fixed texts. The session is a new one, only of this thread.
+		let key = unsafe {
+			libc::syscall(libc::SYS_keyctl, libc::KEYCTL_JOIN_SESSION_KEYRING, 0);
+			let (kind, name) = (kind.as_ptr(), name.as_ptr());
+			libc::syscall(libc::SYS_add_key, kind, name, name, 1, SESSION)
+		};
+		assert_ne!(key, -1, "{}", io::Error::last_os_error());
+		// Perl gives the system only texts that it could change.
+		let ask = format!(
+			"perl -e '($kind, $name) = qw(user astreo-test); \
+			 exit(syscall({}, {}, {SESSION}, $kind, $name, 0) == -1)'",
+			libc::SYS_keyctl,
+			libc::KEYCTL_SEARCH,
+		);
+		let outside = Command::new("sh").args(["-c", &ask]).status();
+		assert!(outside.unwrap().success());
+		let scene = Scene::new();
+		let wall = scene.raise();
+		all_fail(&scene, &wall, &[&ask]);
+	}
 }
 
 #[cfg(target_os = "macos")]

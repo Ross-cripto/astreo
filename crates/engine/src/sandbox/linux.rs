@@ -820,7 +820,8 @@ impl System {
 	}
 }
 
-/// Cuts the last ties with the app: its open files and its terminal, where keys could be written.
+/// Cuts the last ties with the app: its open files, its terminal, where keys could be written, and the
+/// secrets that the session of the person keeps in the system, which no name space closes.
 ///
 /// It doesn't start a session, because who gives the task a terminal of its own has to do it.
 fn leave_the_app() -> io::Result<()> {
@@ -832,6 +833,13 @@ fn leave_the_app() -> io::Result<()> {
 		);
 		if terminal != -1 && libc::ioctl(terminal, libc::TIOCNOTTY, 0) == -1 {
 			return Err(io::Error::last_os_error());
+		}
+		if libc::syscall(libc::SYS_keyctl, libc::KEYCTL_JOIN_SESSION_KEYRING, 0) == -1 {
+			let error = io::Error::last_os_error();
+			// A system made without them has none to give.
+			if error.raw_os_error() != Some(libc::ENOSYS) {
+				return Err(error);
+			}
 		}
 	}
 	leave_open_files();
