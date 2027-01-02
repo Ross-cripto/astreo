@@ -155,6 +155,7 @@ impl ChooseFolder {
 				.id(("folder", row))
 				.role(Role::ListItem)
 				.aria_label(folder.name.clone())
+				.w_full()
 				.h(px(ROW))
 				.px(px(10.))
 				.rounded(px(8.))
@@ -245,7 +246,9 @@ impl Render for ChooseFolder {
 						div()
 							.flex_1()
 							.min_w_0()
-							.truncate()
+							.overflow_hidden()
+							.whitespace_nowrap()
+							.text_ellipsis_start()
 							.mono()
 							.text_color(theme.text_2)
 							.child(path),

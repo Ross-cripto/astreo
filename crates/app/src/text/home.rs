@@ -11,7 +11,7 @@ texts! {
 	base = "Where it starts from" / "De dónde parte";
 	new_copy_of(branch: &str) = "new copy of {branch}" / "copia nueva de {branch}";
 	checked_out = "the one in the folder" / "la que hay en la carpeta";
-	no_agents = "No agent on this computer" / "No hay agentes en este ordenador";
+	no_agents = "No agents installed" / "No hay agentes instalados";
 
 	bring_project = "Bring a project I already have" / "Traer un proyecto que ya tengo";
 	from_scratch = "Start one from scratch" / "Empezar uno desde cero";

@@ -142,7 +142,10 @@ impl Sidebar {
 				(what, since, act)
 			}
 		};
-		let passed = common::ago(since, state.read(cx).now, cx);
+		let now = state.read(cx).now;
+		let lasts = now.duration_since(since).unwrap_or_default().as_secs();
+		// The first minute there is nothing to count.
+		let lasts = (lasts >= 60).then(|| text::for_a_while(&common::lasted(lasts, cx), cx));
 		let act = match act {
 			Act::Try => Some((text::try_computer(cx), act)),
 			Act::UseOwn => Some((devices::use_own(cx), act)),
@@ -154,13 +157,17 @@ impl Sidebar {
 				.bg(theme.warn_soft)
 				.child(icon(IconName::Warning).color(theme.warn))
 				.child(
-					div().flex_1().min_w_0().child(what).child(
-						div()
-							.mt(px(1.))
-							.small()
-							.text_color(theme.text_2)
-							.child(text::for_a_while(&passed, cx)),
-					),
+					div()
+						.flex_1()
+						.min_w_0()
+						.child(what)
+						.children(lasts.map(|lasts| {
+							div()
+								.mt(px(1.))
+								.small()
+								.text_color(theme.text_2)
+								.child(lasts)
+						})),
 				)
 				.children(act.map(|(label, act)| {
 					let state = state.clone();

@@ -25,6 +25,14 @@ use crate::{
 
 const MEASURE: Duration = Duration::from_secs(2);
 
+/// How the page of the computer that has the projects is called.
+pub(super) fn name(state: &AppState, cx: &App) -> SharedString {
+	match &state.there {
+		Some(there) if !there.here => there.name.clone().into(),
+		_ => words::computer(cx).into(),
+	}
+}
+
 pub(super) struct ComputerPage {
 	state: Entity<AppState>,
 	_subscription: Subscription,
@@ -278,7 +286,7 @@ impl Render for ComputerPage {
 		let theme = cx.theme();
 		let state = self.state.read(cx);
 		let (computer, settings) = (state.computer.clone(), state.settings.clone());
-		page(words::computer(cx))
+		page(name(state, cx))
 			.mark(dot(theme.ok, 8.))
 			.action(div().mr(px(2.)).child(self.restart(cx)))
 			.children(

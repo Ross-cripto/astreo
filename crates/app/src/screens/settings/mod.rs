@@ -312,6 +312,7 @@ fn groups(state: &Entity<AppState>, cx: &App) -> Vec<(Option<SharedString>, Vec<
 	use SettingsPage::*;
 	let drawing = chrome::is_drawing(cx);
 	let computer = &state.read(cx).computer;
+	let used = computer::name(state.read(cx), cx);
 	let entry = |page, icon, name: &'static str, built: bool| {
 		(built || drawing).then(|| Entry {
 			page,
@@ -368,7 +369,11 @@ fn groups(state: &Entity<AppState>, cx: &App) -> Vec<(Option<SharedString>, Vec<
 			Some(words::computer_and_devices(cx).into()),
 			vec![
 				entry(Secrets, IconName::Key, words::secrets(cx), secrets::BUILT),
-				entry(Computer, IconName::Terminal, words::computer(cx), true),
+				Some(Entry {
+					page: Computer,
+					icon: IconName::Terminal,
+					name: used,
+				}),
 				entry(Devices, IconName::Devices, words::devices(cx), true),
 			],
 		),

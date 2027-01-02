@@ -35,7 +35,7 @@ texts! {
 	done = "Done" / "Listo";
 
 	use_another = "Use another computer" / "Usar otro ordenador";
-	use_this_one = "Work with the projects of another computer?" / "¿Trabajar con los proyectos de otro ordenador?";
+	use_this_one = "Use the projects of another computer?" / "¿Usar los proyectos de otro ordenador?";
 	same_code = "The code has to be the one you see on that computer." / "El código tiene que ser el que ves en ese ordenador.";
 	address_and_code = "Its address and its code" / "Su dirección y su código";
 	use_it = "Use it" / "Usarlo";
