@@ -22,6 +22,8 @@ mod talk;
 mod tests;
 mod tls;
 #[cfg(test)]
+mod travels;
+#[cfg(test)]
 mod trip;
 mod visit;
 mod windows;

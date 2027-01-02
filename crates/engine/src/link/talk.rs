@@ -20,7 +20,8 @@ use crate::{
 };
 
 /// Goes up with any change in what is said here, in [`Command`] or in [`Update`]: two computers with
-/// different ones don't understand each other, and one of them has to be updated.
+/// different ones don't understand each other, and one of them has to be updated. The test in
+/// `travels.rs` fails until it is looked at.
 pub(super) const PROTOCOL: u32 = 1;
 
 /// The first thing each says, in a form that never changes.
