@@ -1,5 +1,6 @@
 //! The thread of one terminal: it alone touches the grid and the pseudo-terminal.
 
+use crate::unseen::hides;
 use std::{
 	collections::HashMap,
 	fs::File,
@@ -574,14 +575,11 @@ impl Worker {
 	}
 }
 
-/// A title is a program's text shown as the app's own: one line, no invisible direction marks.
+/// A title is a program's text shown as the app's own: one line, nothing unseen.
 fn clean_title(title: &str) -> Arc<str> {
 	title
 		.chars()
-		.filter(|c| {
-			!c.is_control()
-				&& !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-		})
+		.filter(|&c| !c.is_control() && !hides(c))
 		.take(TITLE)
 		.collect::<String>()
 		.into()

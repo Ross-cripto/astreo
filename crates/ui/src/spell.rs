@@ -30,12 +30,13 @@ struct Swap {
 pub(crate) fn is_odd(c: char) -> bool {
 	matches!(
 		c,
-		'\u{61c}'
-			| '\u{200b}' | '\u{200e}' | '\u{200f}'
-			| '\u{2028}'..='\u{202e}'
-			| '\u{2060}'
-			| '\u{2066}'..='\u{2069}'
-			| '\u{feff}'
+		'\u{ad}'
+			| '\u{61c}' | '\u{180e}'
+			| '\u{200b}' | '\u{200e}'
+			| '\u{200f}' | '\u{2028}'..='\u{202e}'
+			| '\u{2060}'..='\u{206f}'
+			| '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+			| '\u{e0000}'..='\u{e0fff}'
 	)
 }
 
@@ -165,5 +166,7 @@ mod tests {
 		assert_eq!(&shown[places.range_to_shown(&(b..b + 1))], "b");
 		let (text, _) = spell_text("rm \u{202e}a\n\tb\u{7}".into());
 		assert_eq!(text, "rm ‹U+202E›a\n\tb‹U+0007›");
+		// What is written with tags, which nothing draws.
+		assert_eq!(spell_line("ok\u{e0041}".into()).0, "ok‹U+E0041›");
 	}
 }

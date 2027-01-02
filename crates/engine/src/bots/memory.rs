@@ -3,6 +3,7 @@
 //! What is about the person is apart from what is about a project or learnt by one bot, and each
 //! has room for so much, because all of it is read at the start of every conversation.
 
+use crate::unseen::hides;
 use std::{sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -624,14 +625,11 @@ fn letters(text: &str) -> usize {
 /// The text in one line and with nothing in it that the person would not see: it is read by every
 /// agent, so what it says has to be what it seems to say.
 fn in_sight(text: &str) -> String {
-	let hides = |c: char| {
-		(c.is_control() && !c.is_whitespace())
-			|| matches!(c,
-				'\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
-				| '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-				| '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
-	};
-	let text: String = text.chars().filter(|c| !hides(*c)).collect();
+	// What is white space stays, to keep the words apart.
+	let text: String = text
+		.chars()
+		.filter(|&c| c.is_whitespace() || !(c.is_control() || hides(c)))
+		.collect();
 	text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

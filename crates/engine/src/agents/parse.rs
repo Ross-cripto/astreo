@@ -1,6 +1,7 @@
 //! The formats of agent files: Markdown with a YAML header (Claude Code and Cursor) and TOML
 //! (Codex). Only what Astreo uses is read, and text is kept as text.
 
+use crate::unseen::hides;
 use std::collections::HashMap;
 
 use super::Manual;
@@ -182,19 +183,9 @@ fn scalar(text: &str) -> Result<String, Broken> {
 	}
 }
 
-/// Characters that could hide or reorder what the person reads.
-fn hides(c: char) -> bool {
-	(c.is_control() && c != '\n' && c != '\t')
-		|| matches!(
-			c,
-			'\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
-		)
-		|| matches!(c, '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
-}
-
 pub(super) fn clean_text(text: &str) -> String {
 	text.chars()
-		.filter(|&c| !hides(c))
+		.filter(|&c| c == '\n' || c == '\t' || !(c.is_control() || hides(c)))
 		.collect::<String>()
 		.trim()
 		.to_owned()
