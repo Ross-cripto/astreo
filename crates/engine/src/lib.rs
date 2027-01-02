@@ -30,6 +30,8 @@ mod keys;
 pub mod limits;
 pub mod link;
 mod minds;
+#[cfg(test)]
+mod needs;
 mod notices;
 pub mod others;
 mod permissions;

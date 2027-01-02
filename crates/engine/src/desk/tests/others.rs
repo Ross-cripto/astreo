@@ -15,6 +15,7 @@ use super::{REVIEW, Trial, change, is_running, raise_fake, text, until_shown};
 use crate::{
 	Agent, Command, Halt, Origin, Update,
 	desk::{Barrier, apart::Walls},
+	needs,
 	sandbox::HostRule,
 	terminal::TerminalCommand,
 };
@@ -282,8 +283,7 @@ fn wait(is_it: impl Fn() -> bool) {
 /// The oldest trick: what is installed runs, before anybody has read it.
 #[test]
 fn what_runs_when_it_is_installed_takes_nothing() {
-	let path = std::env::var_os("PATH").unwrap_or_default();
-	if !std::env::split_paths(&path).any(|folder| folder.join("npm").is_file()) {
+	if !needs::program("npm") {
 		return;
 	}
 	let mut trial = others();
