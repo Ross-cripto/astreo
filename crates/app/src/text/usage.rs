@@ -6,9 +6,10 @@ use astreo_engine::{
 	AccountUse,
 	project::{Datelike, Period, day_of},
 };
+use chrono::Timelike;
 use gpui::App;
 
-use super::{Language, common::local, language, project, texts};
+use super::{Language, language, project, texts, time};
 
 texts! {
 	five_hours = "5 hours" / "5 horas";
@@ -106,11 +107,11 @@ pub fn moment(at: SystemTime, now: SystemTime, cx: &App) -> Moment {
 				when: tomorrow,
 			};
 		}
-		2..=6 => project::weekday(day, cx).to_owned(),
+		2..=6 => time::weekday(&day, cx).to_owned(),
 		_ if day.year() != today.year() && far > 60 => {
-			format!("{} {}", project::short_day(day, cx), day.year())
+			format!("{} {}", time::short_day(&day, cx), day.year())
 		}
-		_ => project::short_day(day, cx),
+		_ => time::short_day(&day, cx),
 	};
 	match language(cx) {
 		Language::English => Moment {
@@ -129,8 +130,8 @@ pub fn moment(at: SystemTime, now: SystemTime, cx: &App) -> Moment {
 
 /// The same for what comes in a few hours, where the day says less than the hour.
 pub fn hour(at: SystemTime, cx: &App) -> Moment {
-	let (hour, text) = local(at)
-		.map(|at| (at.hour(), format!("{}:{:02}", at.hour(), at.minute())))
+	let (hour, text) = time::local(at)
+		.map(|at| (at.hour(), time::hour_and_minute(&at)))
 		.unwrap_or_default();
 	match language(cx) {
 		Language::English => Moment {

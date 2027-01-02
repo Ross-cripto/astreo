@@ -31,7 +31,7 @@ use crate::{
 	AppState, Changed, Screen,
 	actions::UndoClose,
 	look,
-	text::{bots as bot_words, common, project::grouped, settings as words},
+	text::{project::grouped, settings as words, time},
 };
 
 /// The menu has the page once it is built.
@@ -416,9 +416,9 @@ impl MemoryPage {
 	/// «ahora» and «9:00» today, and then the day.
 	fn when(&self, at: SystemTime, cx: &App) -> String {
 		let now = self.state.read(cx).now;
-		let day = bot_words::short_date(at, cx);
-		if at > now || day == bot_words::short_date(now, cx) {
-			common::ago(at, now, cx)
+		let day = time::on(at, cx);
+		if at > now || day == time::on(now, cx) {
+			time::ago(at, now, cx)
 		} else {
 			day
 		}

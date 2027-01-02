@@ -21,7 +21,7 @@ use crate::{
 	bring::mention,
 	far, look,
 	screens::project::harness::pieces::made,
-	text::{agents, board as words, common, review, task as text},
+	text::{agents, board as words, review, task as text, time},
 };
 
 impl Chat {
@@ -254,7 +254,7 @@ impl Chat {
 		// What an agent remembers of another day comes without its time.
 		let worked = match work.seconds {
 			0 => text::worked_untimed(cx).to_owned(),
-			seconds => text::worked(&common::lasted(seconds, cx), cx),
+			seconds => text::worked(&time::lasted(seconds, cx), cx),
 		};
 		let line = div()
 			.id(("work", index))
@@ -591,7 +591,7 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 				.child(
 					tail()
 						.child(counts(*added, *removed, cx))
-						.child(common::seconds(*seconds, cx)),
+						.child(time::seconds(*seconds, cx)),
 				)
 				.into_any_element()
 		}
@@ -612,7 +612,7 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 								chip(outcome.text.clone(), tone, cx)
 							}),
 					)
-					.child(common::seconds(*seconds, cx)),
+					.child(time::seconds(*seconds, cx)),
 			)
 			.into_any_element(),
 		Step::Look {
@@ -631,12 +631,12 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 			};
 			row(glyph, theme.text_3, name)
 				.child(quiet(what, cx))
-				.child(tail().child(common::seconds(*seconds, cx)))
+				.child(tail().child(time::seconds(*seconds, cx)))
 				.into_any_element()
 		}
 		Step::Web { what, seconds } => row(IconName::Globe, theme.text_3, text::web(cx))
 			.child(quiet(what.clone(), cx))
-			.child(tail().child(common::seconds(*seconds, cx)))
+			.child(tail().child(time::seconds(*seconds, cx)))
 			.into_any_element(),
 		Step::Other {
 			title,
@@ -655,7 +655,7 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 								chip(outcome.text.clone(), tone, cx)
 							}),
 					)
-					.child(common::seconds(*seconds, cx)),
+					.child(time::seconds(*seconds, cx)),
 			)
 			.into_any_element(),
 		Step::Search {
@@ -672,7 +672,7 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 					.text_color(theme.text_3)
 					.child(words::places(*places, *files, cx)),
 			)
-			.child(tail().child(common::seconds(*seconds, cx)))
+			.child(tail().child(time::seconds(*seconds, cx)))
 			.into_any_element(),
 		Step::Tests {
 			line,
@@ -689,9 +689,9 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 					.child(chip(words::passed(*passed, cx), Tone::Good, cx))
 					// A test run takes whole seconds more often than not.
 					.child(if seconds.fract() == 0. {
-						common::lasted(*seconds as u64, cx)
+						time::lasted(*seconds as u64, cx)
 					} else {
-						common::seconds(*seconds, cx)
+						time::seconds(*seconds, cx)
 					}),
 			)
 			.into_any_element(),

@@ -7,7 +7,7 @@ use gpui::{AnyElement, App, Context, Div, Role, SharedString, Window, div, prelu
 use super::{HEADER, MarketScreen, column, instructions, scroll};
 use crate::{
 	look,
-	text::{agents as words, common},
+	text::{agents as words, time},
 };
 
 impl MarketScreen {
@@ -279,8 +279,8 @@ pub(super) fn shot(title: &str, note: &str, whole: bool, cx: &App) -> Div {
 pub(super) fn took(seconds: u64, cx: &App) -> String {
 	let rest = seconds % 60;
 	if (60..3600).contains(&seconds) && rest > 0 {
-		format!("{} {rest} s", common::lasted(seconds, cx))
+		format!("{} {rest} s", time::lasted(seconds, cx))
 	} else {
-		common::lasted(seconds, cx)
+		time::lasted(seconds, cx)
 	}
 }

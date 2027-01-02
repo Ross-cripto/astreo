@@ -4,10 +4,10 @@ use astreo_engine::{
 	BotShape, ProjectId, World,
 	bots::{Day, Days, Deed, Hour, Measure, Morning, Power, Schedule},
 };
+use chrono::Timelike;
 use gpui::App;
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
-use super::{Language, language, texts};
+use super::{Language, language, texts, time};
 
 texts! {
 	bots = "Bots" / "Bots";
@@ -251,68 +251,12 @@ pub fn color_name(index: usize, cx: &App) -> &'static str {
 	}
 }
 
-const DAYS: [[&str; 7]; 2] = [
-	[
-		"Monday",
-		"Tuesday",
-		"Wednesday",
-		"Thursday",
-		"Friday",
-		"Saturday",
-		"Sunday",
-	],
-	[
-		"lunes",
-		"martes",
-		"miércoles",
-		"jueves",
-		"viernes",
-		"sábado",
-		"domingo",
-	],
-];
-const MONTHS: [[&str; 12]; 2] = [
-	[
-		"January",
-		"February",
-		"March",
-		"April",
-		"May",
-		"June",
-		"July",
-		"August",
-		"September",
-		"October",
-		"November",
-		"December",
-	],
-	[
-		"enero",
-		"febrero",
-		"marzo",
-		"abril",
-		"mayo",
-		"junio",
-		"julio",
-		"agosto",
-		"septiembre",
-		"octubre",
-		"noviembre",
-		"diciembre",
-	],
-];
-
 fn in_language<const N: usize>(
 	names: &[[&'static str; N]; 2],
 	index: usize,
 	cx: &App,
 ) -> &'static str {
 	names[usize::from(language(cx) == Language::Spanish)][index]
-}
-
-fn local(time: SystemTime) -> Option<ZonedDateTime> {
-	let time = Timestamp::try_from(time).ok()?;
-	Some(time.to_zoned_datetime(TimeZone::system()))
 }
 
 fn capital(text: &str) -> String {
@@ -323,83 +267,42 @@ fn capital(text: &str) -> String {
 		.unwrap_or_default()
 }
 
-fn weekday(at: &ZonedDateTime, cx: &App) -> &'static str {
-	in_language(&DAYS, at.weekday().to_monday_zero_offset() as usize, cx)
-}
-
-fn day_and_month(at: &ZonedDateTime, cx: &App) -> String {
-	let month = in_language(&MONTHS, at.month() as usize - 1, cx);
-	match language(cx) {
-		Language::English => format!("{month} {}", at.day()),
-		Language::Spanish => format!("{} de {month}", at.day()),
-	}
-}
-
 /// «jueves, 31 de diciembre».
 pub fn date(at: SystemTime, cx: &App) -> String {
-	local(at).map_or_else(String::new, |at| {
-		format!("{}, {}", weekday(&at, cx), day_and_month(&at, cx))
+	time::local(at).map_or_else(String::new, |at| {
+		format!(
+			"{}, {}",
+			time::weekday(&at, cx),
+			time::day_and_month(&at, cx)
+		)
 	})
-}
-
-/// «18 dic».
-pub fn short_date(at: SystemTime, cx: &App) -> String {
-	local(at).map_or_else(String::new, |at| short_day(&at, cx))
-}
-
-fn short_day(at: &ZonedDateTime, cx: &App) -> String {
-	let month: String = in_language(&MONTHS, at.month() as usize - 1, cx)
-		.chars()
-		.take(3)
-		.collect();
-	match language(cx) {
-		Language::English => format!("{month} {}", at.day()),
-		Language::Spanish => format!("{} {month}", at.day()),
-	}
-}
-
-/// «9:47».
-pub fn clock(at: SystemTime) -> String {
-	local(at).map_or_else(String::new, |at| {
-		format!("{}:{:02}", at.hour(), at.minute())
-	})
-}
-
-/// How many days from the one of `now` to the one of `at`.
-pub fn days_between(now: SystemTime, at: SystemTime) -> i32 {
-	let (Some(now), Some(at)) = (local(now), local(at)) else {
-		return 0;
-	};
-	now.date()
-		.until(at.date())
-		.map_or(0, |passed| passed.get_days())
 }
 
 /// When a bot said something: «ahora», «3 min», «9:00», «ayer».
 pub fn said_at(at: SystemTime, now: SystemTime, cx: &App) -> String {
 	let minutes = now.duration_since(at).unwrap_or_default().as_secs() / 60;
-	if (30..60).contains(&minutes) && days_between(now, at) == 0 {
-		return clock(at);
+	if (30..60).contains(&minutes) && time::days_between(now, at) == 0 {
+		return time::clock(at);
 	}
-	super::common::ago(at, now, cx)
+	time::ago(at, now, cx)
 }
 
 /// When two bots talked: «9:21» today, and the day before that.
 pub fn talked_at(at: SystemTime, now: SystemTime, cx: &App) -> String {
-	match days_between(now, at) {
-		0 => clock(at),
-		-1 => super::common::yesterday(cx).to_owned(),
-		_ => short_date(at, cx),
+	match time::days_between(now, at) {
+		0 => time::clock(at),
+		-1 => time::yesterday(cx).to_owned(),
+		_ => time::on(at, cx),
 	}
 }
 
 /// The day something is, as a heading: «Hoy», «Mañana», «Viernes», «18 dic».
 pub fn coming_day(at: SystemTime, now: SystemTime, cx: &App) -> String {
-	match (days_between(now, at), local(at)) {
+	match (time::days_between(now, at), time::local(at)) {
 		(0, _) => today(cx).to_owned(),
 		(1, _) => tomorrow(cx).to_owned(),
-		(2..=6, Some(at)) => capital(weekday(&at, cx)),
-		(_, Some(at)) => short_day(&at, cx),
+		(2..=6, Some(at)) => capital(time::weekday(&at, cx)),
+		(_, Some(at)) => time::short_day(&at, cx),
 		(_, None) => String::new(),
 	}
 }
@@ -407,16 +310,16 @@ pub fn coming_day(at: SystemTime, now: SystemTime, cx: &App) -> String {
 /// When something was said, or done: «Hoy, 8:02», «Ayer, 8:05», «Lunes, 21:40», «29 dic, 3:00».
 /// `names` says whether the days of the week have their name.
 pub fn day_and_time(at: SystemTime, now: SystemTime, names: bool, cx: &App) -> String {
-	let Some(then) = local(at) else {
+	let Some(then) = time::local(at) else {
 		return String::new();
 	};
-	let day = match days_between(now, at) {
+	let day = match time::days_between(now, at) {
 		0 => today(cx).to_owned(),
-		-1 => capital(super::common::yesterday(cx)),
-		-6..=-2 if names => capital(weekday(&then, cx)),
-		_ => short_day(&then, cx),
+		-1 => capital(time::yesterday(cx)),
+		-6..=-2 if names => capital(time::weekday(&then, cx)),
+		_ => time::short_day(&then, cx),
 	};
-	format!("{day}, {}:{:02}", then.hour(), then.minute())
+	format!("{day}, {}", time::hour_and_minute(&then))
 }
 
 fn hour(at: Hour) -> String {
@@ -425,7 +328,7 @@ fn hour(at: Hour) -> String {
 
 /// Whether something happened in the night that ends today.
 pub fn was_tonight(at: SystemTime, now: SystemTime) -> bool {
-	days_between(now, at) == 0 && local(at).is_some_and(|at| at.hour() < 6)
+	time::days_between(now, at) == 0 && time::local(at).is_some_and(|at| at.hour() < 6)
 }
 
 /// «Cada noche a las 3:00».
@@ -456,7 +359,7 @@ pub fn schedule(schedule: Schedule, cx: &App) -> String {
 /// Some days of each week, as people say them.
 pub fn which_days(days: Days, cx: &App) -> String {
 	let days: Vec<_> = days.iter().collect();
-	let name = |day: &Day| in_language(&DAYS, *day as usize, cx);
+	let name = |day: &Day| time::weekday_name(*day as usize, cx);
 	match &days[..] {
 		[] => on_demand(cx).to_owned(),
 		[day] => every(name(day), cx),
@@ -481,7 +384,7 @@ pub fn day_letter(day: Day, cx: &App) -> &'static str {
 }
 
 pub fn day_name(day: Day, cx: &App) -> String {
-	capital(in_language(&DAYS, day as usize, cx))
+	capital(time::weekday_name(day as usize, cx))
 }
 
 /// How long is left: «en 4 h 20 min».
@@ -500,11 +403,7 @@ pub fn time_left(at: SystemTime, now: SystemTime, cx: &App) -> String {
 
 /// How long some steps took: «14 s», «1 min 12 s».
 pub fn took(seconds: f32, cx: &App) -> String {
-	let seconds = seconds.round().max(1.) as u64;
-	match (seconds / 60, seconds % 60) {
-		(minutes @ 1..60, seconds @ 1..) => format!("{minutes} min {seconds} s"),
-		_ => super::common::lasted(seconds, cx),
-	}
+	time::took(seconds.round().max(1.) as u64, cx)
 }
 
 /// «1,8 s», «62 €», «3 s».
@@ -532,7 +431,7 @@ fn number(measure: &Measure, decimal: bool, cx: &App) -> String {
 
 /// A bar of a chart, for who can't see it: «18 de diciembre: 2,1 s».
 pub fn point(at: SystemTime, value: &Measure, cx: &App) -> String {
-	let day = local(at).map_or_else(String::new, |at| day_and_month(&at, cx));
+	let day = time::local(at).map_or_else(String::new, |at| time::day_and_month(&at, cx));
 	format!("{day}: {}", exact(value, cx))
 }
 

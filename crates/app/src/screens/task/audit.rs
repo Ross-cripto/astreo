@@ -24,7 +24,7 @@ use super::{
 use crate::{
 	AppState, Changed, look,
 	marks::{self, Mark},
-	text::{common, harness::name_of, review as text},
+	text::{harness::name_of, review as text, time},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -91,10 +91,10 @@ impl AuditView {
 
 	fn header(&self, audit: &Audit, cx: &App) -> Div {
 		let theme = cx.theme();
-		let time = capital(&common::since(audit.at, self.state.read(cx).now, cx));
+		let time = capital(&time::since(audit.at, self.state.read(cx).now, cx));
 		let worked = audit.worked.as_secs();
 		let mut when = if worked > 0 {
-			text::after_work(&time, &common::lasted(worked, cx), cx)
+			text::after_work(&time, &time::lasted(worked, cx), cx)
 		} else {
 			time
 		};
@@ -610,7 +610,7 @@ impl AuditView {
 							text::you_said_no(cx)
 						}
 					});
-					let mut when = common::since(acted.at, now, cx);
+					let mut when = time::since(acted.at, now, cx);
 					if acted.times > 1 {
 						when = format!("{}, {when}", text::times(acted.times, cx));
 					}

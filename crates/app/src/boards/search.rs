@@ -11,6 +11,7 @@ use astreo_engine::{
 	TaskId, TaskState, Written, sample,
 };
 use astreo_ui::{ActiveTheme, TextExt};
+use chrono::{DateTime, Datelike, Local, Weekday};
 use gpui::{
 	AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, Render, Window, div,
 	prelude::*, px,
@@ -145,11 +146,7 @@ fn alone<V: Render>(
 /// A Saturday, as what closed on Thursday did not close yesterday.
 pub(super) fn saturday(now: SystemTime) -> SystemTime {
 	let days = std::iter::successors(Some(now), |day| Some(*day - DAY));
-	let is_saturday = |day: &SystemTime| {
-		let day = jiff::Timestamp::try_from(*day).expect("it is a day of this year");
-		let day = day.to_zoned_datetime(jiff::tz::TimeZone::system());
-		day.weekday() == jiff::civil::Weekday::Saturday
-	};
+	let is_saturday = |day: &SystemTime| DateTime::<Local>::from(*day).weekday() == Weekday::Sat;
 	let found = days.take(7).find(is_saturday);
 	found.expect("a week has one")
 }

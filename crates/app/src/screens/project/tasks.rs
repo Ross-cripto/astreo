@@ -26,7 +26,7 @@ use crate::{
 	screens::home::empty_project::EmptyProject,
 	sidebar::task_note,
 	state::{Layer, ProjectPage, SettingsPage},
-	text::{common, project as text, task as task_text},
+	text::{project as text, task as task_text, time},
 };
 
 /// How many closed tasks are in sight until the person asks for all.
@@ -472,7 +472,7 @@ impl ProjectTasksScreen {
 				)
 				.children(act)
 				.child(lines_box(lines, cx))
-				.child(time_box(common::ago(task.changed_at, now, cx), cx)),
+				.child(time_box(time::ago(task.changed_at, now, cx), cx)),
 		)
 	}
 

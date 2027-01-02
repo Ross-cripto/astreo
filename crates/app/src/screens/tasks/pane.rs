@@ -15,7 +15,7 @@ use gpui::{
 use crate::{
 	AppState, Changed, Screen, look,
 	screens::task::chat::Chat,
-	text::{board as words, common},
+	text::{board as words, time},
 };
 
 /// A pane while it is dragged to another place.
@@ -113,7 +113,7 @@ impl Render for TaskPane {
 		};
 		let project = state.world.project(task.project);
 		let waiting = matches!(task.state, TaskState::Waiting(_));
-		let when = common::ago(task.changed_at, state.now, cx);
+		let when = time::ago(task.changed_at, state.now, cx);
 		let mark = agent_mark(look::mark(task.agent), 15., false, cx).into_any_element();
 		let small = |id: &'static str, glyph, name: &'static str| {
 			icon_button(id, glyph, name)

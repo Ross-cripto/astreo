@@ -1,8 +1,7 @@
 use astreo_engine::Device;
 use gpui::App;
-use jiff::{Timestamp, tz::TimeZone};
 
-use super::{Language, common, language, texts};
+use super::{Language, language, texts, time};
 
 texts! {
 	settings = "Settings" / "Ajustes";
@@ -285,17 +284,14 @@ pub fn last_seen(device: &Device, now: std::time::SystemTime, cx: &App) -> Optio
 	let at = device.last_seen?;
 	let seconds = now.duration_since(at).unwrap_or_default().as_secs();
 	Some(match seconds {
-		0..60 => common::now(cx).into(),
+		0..60 => time::now(cx).into(),
 		60..3600 => minutes_ago(seconds / 60, cx),
 		3600..86400 => hours_ago(seconds / 3600, cx),
-		_ => common::ago(at, now, cx),
+		_ => time::ago(at, now, cx),
 	})
 }
 
 /// «Desde el 30 dic».
 pub fn since_day(at: std::time::SystemTime, cx: &App) -> String {
-	let day = Timestamp::try_from(at)
-		.map(|at| common::day(&at.to_zoned_datetime(TimeZone::system()), cx))
-		.unwrap_or_default();
-	since(&day, cx)
+	since(&time::on(at, cx), cx)
 }

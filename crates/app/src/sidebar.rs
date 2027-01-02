@@ -34,7 +34,7 @@ use crate::{
 	screens::bots::make_new_bot,
 	state::{ProjectPage, Side},
 	text::project::closes_on,
-	text::{common, sidebar as text},
+	text::{sidebar as text, time},
 };
 
 /// Which tasks and bots show.
@@ -627,7 +627,7 @@ impl Sidebar {
 									.when(paused, |name| name.text_color(theme.text_3))
 									.child(bot.name.clone()),
 							)
-							.child(time(common::ago(bot.changed_at, now, cx), cx)),
+							.child(time(time::ago(bot.changed_at, now, cx), cx)),
 					)
 					.child(
 						div()
@@ -757,7 +757,7 @@ impl Sidebar {
 											.text_color(title_color)
 											.child(task.title.clone()),
 									)
-									.child(time(common::ago(task.changed_at, now, cx), cx).when(
+									.child(time(time::ago(task.changed_at, now, cx), cx).when(
 										!working,
 										|time| {
 											time.when(over, |time| time.opacity(0.))

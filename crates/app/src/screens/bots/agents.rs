@@ -20,7 +20,7 @@ use crate::{
 	chrome::{panes, top_bar},
 	look,
 	state::{Changed, MarketPage, Screen},
-	text::{self, agents as words, common},
+	text::{self, agents as words, time},
 };
 
 /// The sidebar and the edges of the window, which the main area does not have.
@@ -105,7 +105,7 @@ impl AgentsScreen {
 			None => self.when(agent, cx),
 		};
 		let count = match &agent.doing {
-			Some((_, since)) => Some(common::ago(*since, now, cx)),
+			Some((_, since)) => Some(time::ago(*since, now, cx)),
 			None => agent.uses.map(|uses| words::times(uses as usize, cx)),
 		};
 		let foot = div()
@@ -349,7 +349,7 @@ impl AgentsScreen {
 						.text_px(12.)
 						.text_color(theme.text_3)
 						.tabular()
-						.child(common::ago(finding.at, now, cx)),
+						.child(time::ago(finding.at, now, cx)),
 				)
 		});
 		div()

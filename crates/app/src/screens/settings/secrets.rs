@@ -23,7 +23,7 @@ use super::page;
 use crate::{
 	AppState, Changed, Screen,
 	look::{self, mark},
-	text::{common, failure, secrets as text, settings as words},
+	text::{failure, secrets as text, settings as words, time},
 };
 
 /// The menu has the page once it is built.
@@ -450,7 +450,7 @@ impl SecretsPage {
 		let (id, project) = (key.id, key.project);
 		let group = SharedString::from(format!("key-{id}"));
 		let now = self.state.read(cx).now;
-		let used = key.used.map(|used| common::ago(used, now, cx));
+		let used = key.used.map(|used| time::ago(used, now, cx));
 		let hosts = key.hosts.join("\n");
 		let act = |act: &'static str, glyph, name: String| {
 			icon_button(SharedString::from(format!("{act}-{id}")), glyph, name)

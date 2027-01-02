@@ -26,7 +26,7 @@ use super::{
 use crate::{
 	AppState, Screen, far, look,
 	screens::bots::snag::trouble,
-	text::{adding, bots as text, sidebar},
+	text::{adding, bots as text, sidebar, time},
 };
 
 /// The shape of the page in the conversation.
@@ -330,7 +330,7 @@ impl TalkView {
 			let name = format!(
 				"{}, {}",
 				text::exact(&point.value, cx),
-				text::short_date(point.at, cx)
+				time::on(point.at, cx)
 			);
 			hint(("bar", index), name).column(height).child(
 				div()
@@ -352,9 +352,9 @@ impl TalkView {
 			)
 		});
 		let ends = chart.points.first().zip(last).map(|(first, last)| {
-			let day = |at| match text::days_between(now, at) {
+			let day = |at| match time::days_between(now, at) {
 				0 => text::today(cx).to_lowercase(),
-				_ => text::short_date(at, cx),
+				_ => time::on(at, cx),
 			};
 			div()
 				.flex()
