@@ -5,8 +5,8 @@ use std::{
 };
 
 use astreo_engine::{
-	Bot, BotId, BotShape, BotState, Data, Engine, Look, Origin, Permissions, Project, ProjectId,
-	Update, World, plan::Delicate,
+	Bot, BotId, BotShape, BotState, Data, Engine, Failure, Look, Origin, Permissions, Project,
+	ProjectId, Update, World, plan::Delicate,
 };
 use async_channel::Receiver;
 use gpui::{
@@ -22,6 +22,7 @@ use crate::{
 
 struct Desk<'a> {
 	state: Entity<AppState>,
+	engine: Engine,
 	updates: Receiver<Update>,
 	cx: &'a mut VisualTestContext,
 }
@@ -60,13 +61,18 @@ fn open(page: SettingsPage, cx: &mut TestAppContext) -> Desk<'_> {
 		..Data::default()
 	};
 	let (engine, updates) = Engine::start(data);
-	let state = cx.new(|cx| AppState::new(engine, cx));
+	let state = cx.new(|cx| AppState::new(engine.clone(), cx));
 	let (_, cx) = {
 		let state = state.clone();
 		cx.add_window_view(|window, cx| Workspace::new(state, window, cx))
 	};
 	cx.update(|window, _| window.activate_window());
-	let mut desk = Desk { state, updates, cx };
+	let mut desk = Desk {
+		state,
+		engine,
+		updates,
+		cx,
+	};
 	desk.hear();
 	desk.state.update(desk.cx, |state, cx| {
 		state.show_layer(Some(Layer::Settings(page)), cx);
@@ -76,19 +82,20 @@ fn open(page: SettingsPage, cx: &mut TestAppContext) -> Desk<'_> {
 }
 
 impl Desk<'_> {
-	/// What the engine tells until it has nothing more to say.
+	/// What the engine tells of all that it was asked until now: it does one thing after another, and
+	/// what it is given at the end comes back after the rest.
 	fn hear(&mut self) {
-		let end = Instant::now() + PATIENCE;
-		let mut quiet = 0;
-		while quiet < 4 && Instant::now() < end {
-			let Ok(update) = self.updates.try_recv() else {
-				quiet += 1;
-				std::thread::sleep(Duration::from_millis(5));
-				continue;
-			};
-			quiet = 0;
-			self.state
-				.update(self.cx, |state, cx| state.apply(update, cx));
+		self.engine.tell_failure(Failure::OnlyThere);
+		let start = Instant::now();
+		loop {
+			match self.updates.try_recv() {
+				Ok(Update::Failed(Failure::OnlyThere)) => break,
+				Ok(update) => (self.state).update(self.cx, |state, cx| state.apply(update, cx)),
+				Err(_) => {
+					assert!(start.elapsed() < PATIENCE, "the engine does not answer");
+					std::thread::sleep(Duration::from_millis(1));
+				}
+			}
 		}
 		self.cx.run_until_parked();
 	}
