@@ -316,10 +316,7 @@ impl Seat {
 				{
 					task.calls.push_back((Instant::now(), call));
 				} else {
-					reply(
-						call,
-						Reply::failed("Your turn is over: do not write anything else."),
-					);
+					reply(call, Reply::failed(act::TOO_LATE));
 				}
 			}
 			Note::Answered(generation) => {
@@ -727,10 +724,7 @@ impl Seat {
 		};
 		task.hands.over.store(true, Ordering::Relaxed);
 		for (_, call) in task.calls {
-			reply(
-				call,
-				Reply::failed("Your turn is over: do not write anything else."),
-			);
+			reply(call, Reply::failed(act::TOO_LATE));
 		}
 		if let Stage::Awake(up) = &mut self.stage
 			&& task.given

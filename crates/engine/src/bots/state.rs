@@ -1178,7 +1178,16 @@ impl State {
 				turn.agent = Some(agent);
 				self.name_model(bot, agent, name);
 			}
-			Heard::Done => self.end_turn(bot, now),
+			Heard::Done => {
+				let turn = &self.bots.turns[&bot];
+				let is_answer = matches!(turn.why, Why::Person | Why::Answer(_));
+				if is_answer && turn.pieces.is_empty() {
+					// The person would wait for an answer that does not come.
+					self.fail_turn(bot, Snag::Other, String::new(), now);
+				} else {
+					self.end_turn(bot, now);
+				}
+			}
 			Heard::Failed(detail) => self.fail_turn(bot, Snag::Other, detail, now),
 			Heard::Stuck { why, detail } => self.fail_turn(bot, why, detail, now),
 		}

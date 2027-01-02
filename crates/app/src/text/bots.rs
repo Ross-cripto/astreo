@@ -436,7 +436,7 @@ pub fn time_left(at: SystemTime, now: SystemTime, cx: &App) -> String {
 
 /// How long some steps took: «14 s», «1 min 12 s».
 pub fn took(seconds: f32, cx: &App) -> String {
-	let seconds = seconds.round().max(0.) as u64;
+	let seconds = seconds.round().max(1.) as u64;
 	match (seconds / 60, seconds % 60) {
 		(minutes @ 1..60, seconds @ 1..) => format!("{minutes} min {seconds} s"),
 		_ => super::common::lasted(seconds, cx),

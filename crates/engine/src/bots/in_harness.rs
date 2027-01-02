@@ -249,7 +249,18 @@ impl State {
 				}
 			}
 			Heard::Doing(doing) => self.tell_helping(project, Helping::Thinking { doing }),
-			Heard::Done => self.end_in_harness(project, Helping::Idle),
+			Heard::Done => {
+				let talk = self.data.harness_talks.get(&project);
+				let last = talk.and_then(|talk| talk.entries.last());
+				let now = match last.is_some_and(|last| matches!(**last, Entry::Person { .. })) {
+					true => Helping::Stuck {
+						why: Snag::Other,
+						detail: String::new(),
+					},
+					false => Helping::Idle,
+				};
+				self.end_in_harness(project, now);
+			}
 			Heard::Failed(detail) => {
 				let why = Snag::Other;
 				self.end_in_harness(project, Helping::Stuck { why, detail });

@@ -932,6 +932,27 @@ fn one_that_dies_begins_again_once() {
 }
 
 #[test]
+fn one_that_answers_nothing_does_not_leave_the_person_waiting() {
+	let mut app = App::new();
+	app.does(json!([[], [say("Here")]]));
+	app.ask("Hi");
+	let pieces = app.pieces();
+	assert!(
+		matches!(&**pieces.last().unwrap(), Piece::Trouble { .. }),
+		"{pieces:?}"
+	);
+	app.bot(BotCommand::Retry(HELPER));
+	app.until("its answer", |app| app.said() == "Here");
+
+	app.does_as(&app.nest(HELPER, Some(SHOP)).folder, json!([[]]));
+	app.engine.send(Command::SayOfHarness {
+		project: SHOP,
+		text: "Hi".into(),
+	});
+	app.until("the reason", |app| matches!(app.helping, Helping::Stuck { .. }));
+}
+
+#[test]
 fn what_stops_it_is_told_for_what_it_is() {
 	let mut app = App::new();
 	app.does(json!([

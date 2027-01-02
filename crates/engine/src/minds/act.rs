@@ -107,7 +107,9 @@ const MOST_JOBS: usize = 12;
 const SHORTEST_PAUSE: u32 = 5;
 const MOST_POWERS: usize = 6;
 
-const OVER: &str = "Done. Your turn is over: do not write anything else.";
+/// An agent that answers nothing is asked again by its own program.
+const OVER: &str = "Done. Your turn is over: end it with \"ok\", which nobody sees.";
+pub(super) const TOO_LATE: &str = "Your turn is over: end it with \"ok\", which nobody sees.";
 const NO_PERSON: &str = "Only when the person asks for it in this conversation, and now nobody did. Propose it with `ask`.";
 
 pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
