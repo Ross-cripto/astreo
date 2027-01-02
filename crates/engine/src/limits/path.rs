@@ -42,6 +42,30 @@ pub(crate) fn join(folder: Option<&Path>, path: &str) -> Option<PathBuf> {
 	}
 }
 
+/// The same as a program finds it: `..` after a link is the folder of what the link leads to. A shell
+/// only goes the other way for `cd`.
+pub(crate) fn through(folder: Option<&Path>, path: &str) -> Option<PathBuf> {
+	let path = Path::new(path);
+	let mut reached = if path.is_absolute() {
+		PathBuf::new()
+	} else {
+		folder?.to_path_buf()
+	};
+	for part in path.components() {
+		if part != Component::ParentDir {
+			reached.push(part);
+			continue;
+		}
+		if reached.is_symlink()
+			&& let Ok(real) = reached.canonicalize()
+		{
+			reached = real;
+		}
+		reached.pop();
+	}
+	Some(plain(&reached))
+}
+
 /// Where it is once its links are followed. What does not exist yet hangs from what does.
 pub(crate) fn real(path: &Path) -> PathBuf {
 	let path = plain(path);
@@ -67,7 +91,7 @@ pub(crate) fn real_folder(path: &Path) -> PathBuf {
 
 /// The name of a file from the task's copy, if it is in it.
 pub(crate) fn from_copy(file: &str, place: &Place) -> Option<String> {
-	let file = real(&join(Some(&place.folder), file)?);
+	let file = real(&through(Some(&place.folder), file)?);
 	let inside = file.strip_prefix(real(&place.copy)).ok()?;
 	let inside = inside.to_string_lossy();
 	(!inside.is_empty()).then(|| inside.into_owned())

@@ -8,7 +8,7 @@ use super::{
 	Watch, host, path,
 	programs::{self, Trace, Traces},
 	secret,
-	shell::{self, Word},
+	shell::{self, Word, name},
 };
 
 /// What the limits say of an attempt. Empty when none has anything to say.
@@ -142,18 +142,26 @@ impl Seen {
 		let only = |trace| Traces {
 			all: vec![trace],
 			clear: true,
-			commits: false,
+			..Traces::default()
 		};
 		let path = |does, path: &str| {
 			let path = match path.strip_prefix("~/") {
 				Some(rest) => place.home.join(rest),
 				None => path.into(),
 			};
-			only(Trace::Path {
-				does,
-				path: path::join(Some(&place.folder), &path.to_string_lossy()),
-				below: false,
-			})
+			let (folder, path) = (Some(place.folder.as_path()), path.to_string_lossy());
+			let ways = [path::through(folder, &path), path::join(folder, &path)];
+			Traces {
+				all: ways
+					.map(|path| Trace::Path {
+						does,
+						path,
+						below: false,
+					})
+					.into(),
+				clear: true,
+				..Traces::default()
+			}
 		};
 		let nothing = || Traces {
 			clear: true,
@@ -231,6 +239,7 @@ impl Real {
 				.traces
 				.all
 				.iter()
+				.chain(&seen.traces.maybe)
 				.filter_map(|trace| self.deed(watch, trace))
 				.collect(),
 		}
@@ -241,6 +250,13 @@ impl Real {
 			(Watch::Command { like }, Trace::Command(words)) => like
 				.iter()
 				.find(|like| is_like(like, words))
+				.map(|like| Deed::Command(like.clone())),
+			// One that comes alone at the end is more often the name of something.
+			(Watch::Command { like }, Trace::Given(words)) => like
+				.iter()
+				.find(|like| {
+					(1..words.len().saturating_sub(1)).any(|at| is_like(like, &words[at..]))
+				})
 				.map(|like| Deed::Command(like.clone())),
 			(
 				Watch::Path { does, like, except },
@@ -399,7 +415,7 @@ fn is_like(like: &str, words: &[Word]) -> bool {
 	let Some((first, args)) = words.split_first() else {
 		return false;
 	};
-	if first.text.rsplit('/').next() != Some(program) {
+	if !name(&first.text).eq_ignore_ascii_case(name(program)) {
 		return false;
 	}
 	let (options, mut wanted): (Vec<&str>, Vec<&str>) =
@@ -420,6 +436,8 @@ fn is_like(like: &str, words: &[Word]) -> bool {
 	if more {
 		wanted.pop();
 	}
+	// For npm the first letters of what it does are enough.
+	let mut in_short = name(program) == "npm";
 	let mut wanted = wanted.into_iter().peekable();
 	let mut maybe_value = false;
 	let mut args = args.iter();
@@ -429,7 +447,10 @@ fn is_like(like: &str, words: &[Word]) -> bool {
 		};
 		if arg.is_option() {
 			maybe_value = !arg.text.contains('=');
-		} else if arg.text == *next || !arg.whole && next.starts_with(arg.text.as_str()) {
+		} else if arg.text == *next
+			|| (!arg.whole || in_short && !arg.text.is_empty()) && next.starts_with(&arg.text)
+		{
+			in_short = false;
 			wanted.next();
 			maybe_value = false;
 		} else if maybe_value {

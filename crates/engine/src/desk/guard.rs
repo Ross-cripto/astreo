@@ -138,7 +138,7 @@ impl Scene {
 			Attempt::Run(_) => Some(NO_SHELL),
 			Attempt::Reach { .. } => Some(NO_WAY_OUT),
 			Attempt::Read(file) | Attempt::Write(file) | Attempt::Delete(file) => {
-				let file = path::join(Some(&self.place.folder), file)
+				let file = path::through(Some(&self.place.folder), file)
 					.filter(|_| !file.starts_with('~'))
 					.map(|file| path::real(&file));
 				let is_inside = file.is_some_and(|file| {
