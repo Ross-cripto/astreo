@@ -227,6 +227,11 @@ pub fn comes_when(when: When, cx: &App) -> &'static str {
 	pick(english, spanish, cx)
 }
 
+/// What one that looks at a task does, until it says something.
+pub fn looks(cx: &App) -> &'static str {
+	pick("Looking at it", "Mirándolo", cx)
+}
+
 /// Why one that was called said nothing.
 pub fn not_looked_because(why: NotLooked, cx: &App) -> &'static str {
 	match why {

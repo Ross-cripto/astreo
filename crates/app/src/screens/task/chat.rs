@@ -10,7 +10,7 @@ use std::{
 
 use astreo_engine::{
 	Called, Command, Conversation, Entry, Origin, Preview, Question, Said, Sent, Step, Task,
-	TaskId, TaskState, Work, Written, plan::PlanState, reach::Beside,
+	TaskId, TaskState, Work, Written, agent::Doing, plan::PlanState, reach::Beside,
 };
 use astreo_ui::{
 	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
@@ -18,10 +18,10 @@ use astreo_ui::{
 	icon_button, inline_code, mention_text, pane, pill, tile,
 };
 use gpui::{
-	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
-	Focusable, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-	Render, Role, Stateful, Subscription, Window, canvas, div, fill, img, linear_color_stop,
-	linear_gradient, list, point, prelude::*, px, relative, rgb, size,
+	AnyElement, App, Background, Bounds, Context, Div, ElementId, Entity, EventEmitter,
+	FocusHandle, Focusable, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+	Pixels, Render, Role, Stateful, Subscription, Window, canvas, div, fill, img,
+	linear_color_stop, linear_gradient, list, point, prelude::*, px, relative, rgb, size,
 };
 
 use super::{
@@ -486,7 +486,6 @@ impl Chat {
 
 	/// What an agent or a bot that was called answered, with its face at the left.
 	fn called(&mut self, index: usize, called: &Called, cx: &mut Context<Self>) -> Div {
-		let (shape, color) = (look::bot_shape(called.shape), BotColor(called.color));
 		let said: Vec<_> = called
 			.said
 			.iter()
@@ -501,23 +500,41 @@ impl Chat {
 					.into_any_element(),
 			})
 			.collect();
-		div()
-			.relative()
-			.flex()
-			.flex_col()
-			.items_start()
-			.gap(px(12.))
-			.child(
-				div()
-					.id(("called", index))
-					.absolute()
-					.left(px(-38.))
-					.top(px(-2.))
-					.role(Role::Image)
-					.aria_label(agents::named(&called.name, called.included, cx))
-					.child(bot("face", shape, color, 25.)),
-			)
-			.children(said)
+		with_face(("called", index), called, cx).children(said)
+	}
+
+	/// The agent that looks at the task now, where what it says will be.
+	fn visiting(&self, cx: &App) -> Option<Div> {
+		let desk = self.state.read(cx).desk(self.task);
+		let visiting = desk.visit.as_ref()?;
+		let doing = match &visiting.doing {
+			Doing::Editing { path: what }
+			| Doing::Running { line: what }
+			| Doing::Looking { at: what }
+			| Doing::Browsing { what }
+			| Doing::Using { what } => what.as_str(),
+			Doing::Thinking { .. } | Doing::Writing | Doing::Compacting => "",
+		};
+		let doing = match doing.lines().next().unwrap_or_default() {
+			"" => agents::looks(cx).to_owned(),
+			doing => doing.to_owned(),
+		};
+		let doing = div()
+			.w_full()
+			.truncate()
+			.type_size(14., 21.)
+			.text_color(cx.theme().text_3)
+			.child(doing);
+		let row = with_face("visiting", &visiting.who, cx).child(doing);
+		let row = div().flex_none().pt(px(12.)).child(row);
+		Some(if self.alone {
+			div()
+				.flex()
+				.justify_center()
+				.child(row.w_full().max_w(px(700.)))
+		} else {
+			row.pl(px(54.)).pr(px(26.))
+		})
 	}
 
 	/// What the agent did in one go, in a line that opens.
@@ -963,12 +980,34 @@ impl Render for Chat {
 			.when(!self.beside && !self.is_framed, |chat| {
 				chat.child(self.ruler(cx))
 			})
+			.children(self.visiting(cx))
 			.children(self.halted(cx))
 			.when(!self.beside && !self.is_framed, |chat| {
 				chat.children(self.pull_request(cx))
 			})
 			.when(writes, |chat| chat.child(menu).child(self.writer(cx)))
 	}
+}
+
+/// Room for what an agent or a bot says, with its face at the left.
+fn with_face(id: impl Into<ElementId>, who: &Called, cx: &App) -> Div {
+	let (shape, color) = (look::bot_shape(who.shape), BotColor(who.color));
+	div()
+		.relative()
+		.flex()
+		.flex_col()
+		.items_start()
+		.gap(px(12.))
+		.child(
+			div()
+				.id(id)
+				.absolute()
+				.left(px(-38.))
+				.top(px(-2.))
+				.role(Role::Image)
+				.aria_label(agents::named(&who.name, who.included, cx))
+				.child(bot("face", shape, color, 25.)),
+		)
 }
 
 /// What the person said. `is_airy` when it has the whole width of a column.

@@ -23,6 +23,7 @@ texts! {
 	stop_waiting = "Stop waiting" / "Dejar de esperar";
 	not_signed_in = "It didn't work" / "No ha salido bien";
 	go_on = "Go on" / "Seguir";
+	half_seen = "The review was left halfway" / "La revisión se quedó a medias";
 
 	no_git = "Git is not installed" / "Falta instalar Git";
 	no_repository = "This project doesn't use Git yet" / "Este proyecto aún no usa Git";
@@ -104,6 +105,11 @@ impl Said {
 /// What was said to it stayed here, and the reason went away when Astreo closed.
 pub fn say_unsent(agent: &str, cx: &App) -> Said {
 	Said::new(not_sent(agent, cx), again(cx))
+}
+
+/// Other agents were looking at the task when Astreo closed.
+pub fn say_half_seen(cx: &App) -> Said {
+	Said::new(half_seen(cx), go_on(cx))
 }
 
 pub fn say_halt(halt: &Halt, agent: &str, now: SystemTime, cx: &App) -> Said {
