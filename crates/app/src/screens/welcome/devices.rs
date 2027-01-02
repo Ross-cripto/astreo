@@ -6,9 +6,9 @@ use astreo_engine::{
 	Agent, Command, DeviceId,
 	link::{LinkCommand, Linking, Waiting, Way},
 };
-use astreo_ui::{
-	ActiveTheme, ButtonKind, IconName, TextExt, button, edge, icon, icon_button, piece,
-};
+#[cfg(feature = "sample")]
+use astreo_ui::ButtonKind;
+use astreo_ui::{ActiveTheme, IconName, TextExt, button, edge, icon, icon_button, piece};
 use gpui::{
 	Animation, AnimationExt, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity,
 	EventEmitter, PathBuilder, Pixels, Render, Role, SharedString, Subscription, Task, Window,

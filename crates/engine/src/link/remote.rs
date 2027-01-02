@@ -926,7 +926,7 @@ impl Remote {
 				(Command::SayOfHarness { project, text }, Talking::Harness(it))
 					if *project == it =>
 				{
-					text.clone().into()
+					text.clone()
 				}
 				_ => continue,
 			};

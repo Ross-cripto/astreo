@@ -21,7 +21,6 @@ texts! {
 	code_late = "That code has expired" / "Ese código ha caducado";
 	code_tried = "That code was tried too many times" / "Ese código se ha probado demasiadas veces";
 
-	bring_its_agents = "Shall I bring its agents too?" / "¿Traigo también sus agentes?";
 	brought(count: usize) = "All {count} are here" / "Ya están aquí los {count}";
 	brought_one = "Its agent is here" / "Ya está aquí su agente";
 	take_agents = "Shall I take your agents too?" / "¿Llevo también tus agentes?";
@@ -58,6 +57,12 @@ texts! {
 	choose = "Choose" / "Elegir";
 	no_folders = "There are no folders here" / "Aquí no hay carpetas";
 	not_read = "That folder can’t be read" / "Esa carpeta no se puede leer";
+}
+
+// Only the drawing asks it here: for real it is asked where the agents are.
+#[cfg(feature = "sample")]
+texts! {
+	bring_its_agents = "Shall I bring its agents too?" / "¿Traigo también sus agentes?";
 }
 
 pub fn why_not(failure: PairFailure, cx: &App) -> &'static str {
