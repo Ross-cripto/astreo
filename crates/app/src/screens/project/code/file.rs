@@ -3,7 +3,7 @@
 use std::{ops::Range, sync::Arc};
 
 use astreo_engine::{
-	Brought, Command, Part, TaskId, Written,
+	Brought, CodeText, Command, Part, TaskId, Written,
 	browse::{Author, CodeCommand, CodeFile, CodeOf, FileBlame, FileContent, Mark},
 	project::Error,
 };
@@ -39,6 +39,8 @@ pub enum FileViewEvent {
 struct Ask {
 	/// None when no task is open: asking begins one.
 	task: Option<TaskId>,
+	/// The file as it was when they were chosen, and which ones they are in it.
+	about: (Arc<CodeFile>, Range<usize>),
 	field: Entity<Field>,
 	_subscription: Subscription,
 }
@@ -92,6 +94,8 @@ impl FileView {
 			cx.subscribe(&state, move |this, _, event, cx| {
 				if *event == Changed::Code(of) {
 					this.load(cx);
+				} else if *event == Changed::World {
+					this.follow_tasks(cx);
 				}
 			}),
 			cx.subscribe_in(&code, window, |this, _, event, window, cx| {
@@ -210,6 +214,7 @@ impl FileView {
 		self.code.update(cx, |code, cx| {
 			code.set_rows(count, move |row| line(&lines, row), cx);
 		});
+		self.keep_asking(cx);
 		match &self.diff {
 			_ if file.rows.is_empty() => self.diff = None,
 			Some(diff) => diff.update(cx, |diff, cx| diff.set_file(file, cx)),
@@ -421,10 +426,18 @@ impl FileView {
 	/// Whole lines are chosen to talk about them, and a few letters to copy them.
 	fn follow_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let rows = self.chosen_lines(cx);
-		let Some(rows) = rows else {
-			return self.close_ask(cx);
+		let (Some(rows), Some(file)) = (rows, self.file.clone()) else {
+			// Without lines it may be half written, and what is asked waits for them.
+			let waits = !matches!(self.shown, Shown::Lines) && self.is_asking(cx);
+			if !waits {
+				self.close_ask(cx);
+			}
+			return;
 		};
-		if self.ask.is_none() {
+		let about = (file, rows.clone());
+		if let Some(ask) = &mut self.ask {
+			ask.about = about;
+		} else {
 			let tasks = self.can_ask(cx);
 			// With who wrote them in sight, that task is asked if it can be.
 			let wrote = self.wrote(rows.start);
@@ -454,6 +467,7 @@ impl FileView {
 			});
 			self.ask = Some(Ask {
 				task,
+				about,
 				field,
 				_subscription: heard,
 			});
@@ -477,6 +491,34 @@ impl FileView {
 		}
 		let line = &self.file.as_ref()?.lines().get(rows.start)?.text;
 		(!line.is_empty() && code.selected_text().len() >= line.len()).then_some(rows)
+	}
+
+	fn is_asking(&self, cx: &App) -> bool {
+		let ask = self.ask.as_ref();
+		ask.is_some_and(|ask| !ask.field.read(cx).is_empty())
+	}
+
+	/// What the person is asking goes with its lines when the file changes under it.
+	fn keep_asking(&mut self, cx: &mut Context<Self>) {
+		let (Some(ask), Some(file)) = (&self.ask, &self.file) else {
+			return;
+		};
+		if self.is_asking(cx) && matches!(self.shown, Shown::Lines) {
+			let (before, rows) = &ask.about;
+			let rows = same_lines(before.lines(), rows, file.lines());
+			self.code.update(cx, |code, cx| code.select_rows(rows, cx));
+		}
+	}
+
+	/// One that was closed can't be asked.
+	fn follow_tasks(&mut self, cx: &mut Context<Self>) {
+		let tasks = self.can_ask(cx);
+		if let Some(ask) = &mut self.ask
+			&& !tasks.iter().any(|(id, _)| Some(*id) == ask.task)
+		{
+			ask.task = tasks.first().map(|(id, _)| *id);
+			cx.notify();
+		}
 	}
 
 	fn close_ask(&mut self, cx: &mut Context<Self>) {
@@ -616,6 +658,27 @@ impl FileView {
 	}
 }
 
+/// Where some lines are in the file as it is now: the nearest that say the same, or else what is in
+/// their place.
+fn same_lines(before: &[CodeText], rows: &Range<usize>, now: &[CodeText]) -> Range<usize> {
+	let before = &before[rows.clone()];
+	let says_the_same = |lines: &[CodeText]| {
+		let mut both = lines.iter().zip(before);
+		both.all(|(line, before)| line.text == before.text)
+	};
+	let places = now.windows(rows.len()).enumerate();
+	let same = places.filter(|(_, lines)| says_the_same(lines));
+	if let Some((at, _)) = same.min_by_key(|(at, _)| at.abs_diff(rows.start)) {
+		return at..at + rows.len();
+	}
+	let end = rows.end.min(now.len());
+	let start = end.saturating_sub(rows.len());
+	// An empty line can't be chosen alone.
+	let mut over = (0..=start).rev();
+	let start = over.find(|row| !now[*row].text.is_empty()).unwrap_or(start);
+	start..end
+}
+
 fn line(file: &CodeFile, row: usize) -> CodeRow {
 	let Some(code) = file.lines().get(row) else {
 		return CodeRow::default();
@@ -648,5 +711,85 @@ impl Render for FileView {
 			.size_full()
 			.on_key_down(cx.listener(Self::typed))
 			.child(shown)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::SystemTime;
+
+	use astreo_engine::{Engine, ProjectId, Update, sample};
+	use gpui::{TestAppContext, VisualTestContext};
+
+	use super::*;
+
+	fn lines(text: &str) -> Vec<CodeText> {
+		let line = |text: &str| CodeText {
+			text: text.into(),
+			..CodeText::default()
+		};
+		text.split(' ').map(line).collect()
+	}
+
+	#[test]
+	fn some_lines_are_found_again_when_the_file_changes() {
+		let before = lines("a b c d b c");
+		let now = |rows: Range<usize>, text: &str| same_lines(&before, &rows, &lines(text));
+		assert_eq!(now(1..3, "new a b c d b c"), 2..4);
+		assert_eq!(now(4..6, "new a b c d b c"), 5..7);
+		// Somebody wrote over them.
+		assert_eq!(now(1..3, "a x y d e f"), 1..3);
+		assert_eq!(now(4..6, "a x y"), 1..3);
+		assert_eq!(now(3..4, "a x  "), 1..4);
+		assert_eq!(now(0..6, "a"), 0..1);
+	}
+
+	#[gpui::test]
+	fn what_is_being_asked_stays_when_the_file_changes(cx: &mut TestAppContext) {
+		cx.update(crate::prepare);
+		let data = sample::data(SystemTime::now());
+		let world = Arc::new(data.world.clone());
+		// What the engine says of a file that is not there is not heard.
+		let (engine, _updates) = Engine::start(data);
+		let state = cx.new(|cx| AppState::new(engine, cx));
+		state.update(cx, |state, cx| state.apply(Update::World(world), cx));
+		let of_window = state.clone();
+		let (view, cx) = cx.add_window_view(|window, cx| {
+			let of = CodeOf::Project(ProjectId(1));
+			FileView::new(of, "a.txt".into(), of_window, window, cx)
+		});
+		let change = |text: &str, cx: &mut VisualTestContext| {
+			let file = CodeFile {
+				path: "a.txt".into(),
+				content: Ok(FileContent::Text {
+					lines: match text {
+						"" => Arc::default(),
+						_ => lines(text).into(),
+					},
+					encoding: Default::default(),
+				}),
+				rows: Vec::new(),
+				bars: Vec::new(),
+			};
+			view.update(cx, |view, cx| view.set_file(Arc::new(file), cx));
+			cx.run_until_parked();
+			view.read_with(cx, |view, cx| {
+				let ask = view.ask.as_ref().map(|ask| ask.field.read(cx).text());
+				(ask, view.chosen_lines(cx))
+			})
+		};
+		change("one two three four", cx);
+		view.update(cx, |view, cx| {
+			view.code.update(cx, |code, cx| code.select_rows(1..3, cx));
+		});
+		cx.run_until_parked();
+		view.update_in(cx, |view, window, cx| {
+			let field = view.ask.as_ref().expect("it asks").field.clone();
+			field.update(cx, |field, cx| field.set_text("why?", window, cx));
+		});
+		let asked = Some(String::from("why?"));
+		// While it is written there may be nothing in it.
+		assert_eq!(change("", cx), (asked.clone(), None));
+		assert_eq!(change("zero one two three four", cx), (asked, Some(2..4)));
 	}
 }
