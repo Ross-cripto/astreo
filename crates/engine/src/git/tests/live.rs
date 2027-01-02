@@ -1,9 +1,10 @@
+use crate::testing::PATIENCE;
 use std::{
 	sync::{
 		Arc,
 		mpsc::{self, Receiver},
 	},
-	time::{Duration, Instant},
+	time::Instant,
 };
 
 use super::{
@@ -22,7 +23,6 @@ struct Watch {
 }
 
 /// Much longer than it takes, for a computer that is doing other things.
-const PATIENCE: Duration = Duration::from_secs(20);
 
 impl Watch {
 	fn new(one_by_one: bool, prepare: impl FnOnce(&Path)) -> Self {
@@ -44,6 +44,7 @@ impl Watch {
 	}
 
 	/// Waits until what is told is this.
+	#[track_caller]
 	fn until(&self, is_it: impl Fn(&Changes) -> bool) -> Arc<Changes> {
 		let end = Instant::now() + PATIENCE;
 		let mut last = None;
@@ -57,6 +58,7 @@ impl Watch {
 		}
 	}
 
+	#[track_caller]
 	fn until_told(&self, expected: &[&str]) -> Arc<Changes> {
 		self.until(|changes| told(changes) == expected)
 	}

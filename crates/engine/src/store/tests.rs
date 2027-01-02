@@ -1,3 +1,4 @@
+use crate::testing::heard;
 use std::{
 	fs,
 	path::{Path, PathBuf},
@@ -75,13 +76,9 @@ impl Open {
 			.unwrap();
 	}
 
-	pub(super) fn until<T>(&self, mut wanted: impl FnMut(Update) -> Option<T>) -> T {
-		loop {
-			let update = self.updates.recv_blocking().expect("the engine is there");
-			if let Some(found) = wanted(update) {
-				return found;
-			}
-		}
+	#[track_caller]
+	pub(super) fn until<T>(&self, wanted: impl FnMut(Update) -> Option<T>) -> T {
+		heard(&self.updates, wanted)
 	}
 
 	pub(super) fn world(&self, ready: impl Fn(&World) -> bool) -> Arc<World> {

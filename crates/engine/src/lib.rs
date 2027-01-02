@@ -51,6 +51,8 @@ pub mod sample;
 pub mod sandbox;
 mod start;
 mod store;
+#[cfg(test)]
+mod testing;
 use astreo_syntax as syntax;
 pub mod terminal;
 pub mod tools;

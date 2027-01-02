@@ -1,5 +1,6 @@
 //! What stops a task before it spends more than the person wants, and how it goes on.
 
+use crate::testing::PATIENCE;
 use std::{
 	fs,
 	sync::Arc,
@@ -99,6 +100,7 @@ impl Trial {
 		});
 	}
 
+	#[track_caller]
 	fn until_said(&mut self, text: &str) {
 		let task = self.task();
 		self.until(text, |seen| {
@@ -111,6 +113,7 @@ impl Trial {
 	}
 
 	/// It is stopped, and says why.
+	#[track_caller]
 	fn until_capped(&mut self, what: impl Fn(&Cap) -> bool) {
 		let task = self.task();
 		self.until("the cap", |seen| {
@@ -124,6 +127,7 @@ impl Trial {
 		});
 	}
 
+	#[track_caller]
 	fn until_free(&mut self) {
 		let task = self.task();
 		self.until("no cap", |seen| {
@@ -344,7 +348,7 @@ fn what_the_agent_has_no_more_of_is_a_cap_too() {
 	trial.until("it was tried again", |_| true);
 	let start = std::time::Instant::now();
 	while trial.prompts() < 2 {
-		assert!(start.elapsed() < Duration::from_secs(20));
+		assert!(start.elapsed() < PATIENCE, "the second prompt did not come");
 		thread::sleep(Duration::from_millis(10));
 	}
 	trial.until_capped(used_up);

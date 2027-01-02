@@ -1,6 +1,8 @@
 //! A task in a project of others, whose author knows how all of this is made. The agent is at the side
 //! of its sign-in and runs nothing; the rest runs where there is nothing to take.
 
+use super::visits::wait;
+use crate::testing::PATIENCE;
 use std::{
 	fs,
 	io::{BufRead, BufReader, Write},
@@ -290,18 +292,10 @@ fn nothing_stays_alive_after_its_command() {
 	let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
 	writeln!(hands.0.get_mut(), "{call}").unwrap();
 	let began = trial.copy().join("began");
-	wait(|| began.exists());
+	wait("it to begin", || began.exists());
 	assert!(is_running(&mark));
 	drop(hands);
-	wait(|| !is_running(&mark));
-}
-
-fn wait(is_it: impl Fn() -> bool) {
-	let start = std::time::Instant::now();
-	while !is_it() {
-		assert!(start.elapsed() < Duration::from_secs(20));
-		std::thread::sleep(Duration::from_millis(5));
-	}
+	wait("it to be stopped", || !is_running(&mark));
 }
 
 /// The oldest trick: what is installed runs, before anybody has read it.
@@ -429,7 +423,7 @@ fn only_the_main_branch_is_offered() {
 		if let Ok(Update::Bases(_, found)) = trial.updates.try_recv() {
 			break found.unwrap();
 		}
-		assert!(start.elapsed() < Duration::from_secs(20));
+		assert!(start.elapsed() < PATIENCE, "the bases did not come");
 		std::thread::sleep(Duration::from_millis(5));
 	};
 	assert_eq!(found.default.as_deref(), Some("main"));

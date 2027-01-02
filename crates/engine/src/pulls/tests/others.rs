@@ -1,11 +1,7 @@
 //! What goes to a project of others, and that nothing does before its yes.
 
-use std::{
-	fs,
-	path::PathBuf,
-	sync::Arc,
-	time::{Duration, Instant},
-};
+use crate::testing::Patience;
+use std::{fs, path::PathBuf, sync::Arc};
 
 use super::{REVIEW, STATUS, may_open_alone};
 use crate::{
@@ -74,8 +70,9 @@ impl Sending {
 		self.trial.engine.send(Command::Pull(command));
 	}
 
+	#[track_caller]
 	fn until(&mut self, what: &str, is_it: impl Fn(&Self) -> bool) {
-		let start = Instant::now();
+		let patience = Patience::new();
 		while !is_it(self) {
 			match self.trial.updates.try_recv() {
 				Ok(Update::World(world)) => self.trial.world = world,
@@ -83,9 +80,7 @@ impl Sending {
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {
-					let late = start.elapsed() > Duration::from_secs(30);
-					assert!(!late, "{what} did not come: {:?}", self.pull);
-					std::thread::sleep(Duration::from_millis(5));
+					patience.rest(format_args!("{what}: {:?}", self.pull));
 				}
 			}
 		}

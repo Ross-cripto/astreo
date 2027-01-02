@@ -1,3 +1,4 @@
+use crate::testing::{PATIENCE, Patience};
 use std::{
 	process::Command,
 	sync::Arc,
@@ -36,8 +37,9 @@ fn sh(script: &str) -> Running {
 }
 
 impl Running {
+	#[track_caller]
 	fn until(&mut self, what: &str, is: impl Fn(&Screen) -> bool) -> Arc<Screen> {
-		let deadline = Instant::now() + Duration::from_secs(20);
+		let patience = Patience::new();
 		loop {
 			if let Ok(screen) = self.screens.try_recv() {
 				self.seen = Some(screen);
@@ -45,8 +47,7 @@ impl Running {
 			if let Some(screen) = self.seen.as_ref().filter(|screen| is(screen)) {
 				return screen.clone();
 			}
-			assert!(Instant::now() < deadline, "no {what}: {:?}", self.seen);
-			thread::sleep(Duration::from_millis(5));
+			patience.rest(format_args!("{what}: {:?}", self.seen));
 		}
 	}
 
@@ -88,9 +89,12 @@ fn a_shell_that_waits_is_not_at_it_and_what_it_started_is() {
 	running.shows("ready");
 	assert!(!running.terminal.is_at_it());
 	running.terminal.key(enter());
-	let deadline = Instant::now() + Duration::from_secs(20);
+	let deadline = Instant::now() + PATIENCE;
 	while !running.terminal.is_at_it() {
-		assert!(Instant::now() < deadline);
+		assert!(
+			Instant::now() < deadline,
+			"the program to be at it did not come"
+		);
 		thread::sleep(Duration::from_millis(5));
 	}
 	running.terminal.key(enter());
@@ -273,7 +277,7 @@ fn dropping_kills_every_job() {
 	assert_eq!(jobs.len(), 2);
 	assert!(jobs.iter().all(|&job| alive(job)));
 	drop(running);
-	let deadline = Instant::now() + Duration::from_secs(5);
+	let deadline = Instant::now() + PATIENCE;
 	while jobs.iter().any(|&job| alive(job)) {
 		assert!(Instant::now() < deadline, "a job survived");
 		thread::sleep(Duration::from_millis(20));

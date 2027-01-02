@@ -1,3 +1,4 @@
+use crate::testing::heard;
 use std::{
 	fs,
 	path::{Path, PathBuf},
@@ -55,13 +56,9 @@ impl Open {
 		self.engine.as_ref().unwrap().send(command);
 	}
 
-	fn until<T>(&self, mut wanted: impl FnMut(Update) -> Option<T>) -> T {
-		loop {
-			let update = self.updates.recv_blocking().expect("the engine is there");
-			if let Some(found) = wanted(update) {
-				return found;
-			}
-		}
+	#[track_caller]
+	fn until<T>(&self, wanted: impl FnMut(Update) -> Option<T>) -> T {
+		heard(&self.updates, wanted)
 	}
 
 	fn told(&self) -> Arc<Harnesses> {

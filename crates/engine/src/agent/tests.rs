@@ -1,5 +1,6 @@
 //! The whole part against an agent that is not one: this same program, which plays a script.
 
+use crate::testing::PATIENCE;
 use std::{
 	env, fs,
 	io::{BufRead, Write, stdin, stdout},
@@ -671,7 +672,7 @@ impl Trial {
 
 	#[track_caller]
 	fn until(&self, mut done: impl FnMut(&Live) -> bool) -> Live {
-		let end = Instant::now() + Duration::from_secs(20);
+		let end = Instant::now() + PATIENCE;
 		let mut last = None;
 		loop {
 			match self
@@ -846,7 +847,7 @@ fn a_judge_answers_before_the_person() {
 	trial.say("Clean it");
 	// The reason goes to the agent by itself, and the person is not shown it.
 	let live = trial.until(|live| live.now == WELL && steps(live).len() == 2);
-	let end = Instant::now() + Duration::from_secs(20);
+	let end = Instant::now() + PATIENCE;
 	let steered = loop {
 		let steered = trial.received("_session/steering");
 		if !steered.is_empty() || Instant::now() > end {
@@ -1178,7 +1179,7 @@ fn one_that_does_not_stop_is_ended_with_all_it_started() {
 	});
 	assert!(matches!(&steps(&live)[0], Step::Command { outcome, .. } if *outcome == interrupted));
 	let child = rustix::process::Pid::from_raw(child).unwrap();
-	let end = Instant::now() + Duration::from_secs(5);
+	let end = Instant::now() + PATIENCE;
 	while rustix::process::test_kill_process(child).is_ok() {
 		assert!(Instant::now() < end, "what it started is still there");
 		thread::sleep(Duration::from_millis(10));
@@ -1393,7 +1394,7 @@ fn says_why_it_cannot_work() {
 	let _session = Session::open(missing, start(folder.path(), None), move |live| {
 		tell.send(live).is_ok()
 	});
-	let live = pictures.recv_timeout(Duration::from_secs(10)).unwrap();
+	let live = pictures.recv_timeout(PATIENCE).unwrap();
 	assert!(matches!(
 		live.now,
 		Now::Gone {

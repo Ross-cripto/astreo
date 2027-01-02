@@ -1,6 +1,7 @@
 //! What someone would try who knows how all of this is made and writes a project for it. Against real
 //! walls: in each one there is the program of the attacker, and something that it wants.
 
+use crate::testing::eventually;
 use std::{
 	fs,
 	io::{Read, Write},
@@ -12,7 +13,7 @@ use std::{
 };
 
 use super::{
-	tests::{Scene, all_fail, curl, git, said, wait_for, works},
+	tests::{Scene, all_fail, curl, git, said, works},
 	*,
 };
 
@@ -236,7 +237,7 @@ fn what_an_errand_leaves_running_ends_with_it() {
 	let copy = scene.root.join("copy");
 	let arrives = |name: &str| {
 		let file = copy.join(name);
-		wait_for(name, || file.exists().then_some(()));
+		eventually(name, || file.exists().then_some(()));
 	};
 	// A server that the person started in the same wall.
 	let server = wall.command("/bin/sh", ["-c", &beat("server", "")]);
