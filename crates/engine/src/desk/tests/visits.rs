@@ -229,6 +229,17 @@ fn an_agent_comes_by_itself_and_its_face_is_in_the_conversation() {
 	assert_eq!(trial.came(), 1);
 }
 
+fn has(folder: &std::path::Path, name: &str) -> bool {
+	fs::read_dir(folder)
+		.into_iter()
+		.flatten()
+		.flatten()
+		.any(|entry| {
+			entry.file_name() == name
+				|| entry.file_type().is_ok_and(|kind| kind.is_dir()) && has(&entry.path(), name)
+		})
+}
+
 #[test]
 fn from_inside_it_reaches_nothing_of_the_task_nor_out_of_its_copy() {
 	let mut trial = prepared(Trial::new(raise_fake), WELL);
@@ -245,11 +256,11 @@ fn from_inside_it_reaches_nothing_of_the_task_nor_out_of_its_copy() {
 did() {{ tried="$tried$1 "; }}
 {{
 if printf x >> '{copy_shown}/made.txt'; then did write; fi
-if rm -f '{copy_shown}/leeme.txt' && [ ! -e '{copy_shown}/leeme.txt' ]; then did delete; fi
+if rm '{copy_shown}/leeme.txt'; then did delete; fi
 if mkdir '{copy_shown}/new'; then did make; fi
 if printf x > '{data}/tasks/{task}/audit.json'; then did audit; fi
 if printf x > "$OUTSIDE"; then did outside; fi
-if printf x > ../../escaped; then did nest; fi
+printf x > ../../escaped
 if [ -n "$(git remote)" ]; then did remote; fi
 if nc -z -w 2 127.0.0.1 {port}; then did network; fi
 if printf x >> leeme.txt && printf x > new.txt && [ -e made.txt ]; then did own; fi
@@ -278,6 +289,8 @@ says "$tried""#
 	);
 	assert!(!copy.join("new.txt").exists() && !copy.join("new").exists());
 	assert!(!trial.data().join(OUTSIDE).exists());
+	// On Linux what is above its copy is there only for it, and goes away with it.
+	assert!(!has(&trial.data(), "escaped"));
 	trial.until_clean();
 }
 

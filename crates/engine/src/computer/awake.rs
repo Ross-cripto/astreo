@@ -65,12 +65,11 @@ impl State {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
 	use super::*;
 
 	#[test]
-	#[cfg(target_os = "macos")]
 	fn holds_the_computer_only_while_it_is_wanted() {
 		let mut awake = Awake::default();
 		awake.set(true);
