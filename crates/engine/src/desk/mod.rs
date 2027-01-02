@@ -24,7 +24,8 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use bring::{Brought, Folders, Job, bring, raise};
+pub(crate) use bring::{Brought, libraries, own_hosts, private_folder};
+use bring::{Folders, Job, bring, raise};
 use facts::HandedIn;
 use guard::{Guard, Scene};
 use serde::{Deserialize, Serialize};
@@ -908,6 +909,8 @@ impl State {
 				boxed: true,
 				judge: Some(judge),
 				instructions,
+				tools: None,
+				bare: false,
 				mode: place.kept.mode,
 				model: (place.kept.model.clone())
 					.or_else(|| writes.as_ref()?.model.as_deref().map(Into::into)),

@@ -21,11 +21,11 @@ use super::{
 	judge::{Action, Ruling, Wanted},
 	link::{Failure, Heard, Link},
 	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start, Told},
-	settings::{Change, Settings, claude_meta},
+	settings::{self, Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
 };
-use crate::{Agent, Entry, Question, QuestionId};
+use crate::{Agent, Entry, Question, QuestionId, tools};
 
 /// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
 /// else is told.
@@ -377,7 +377,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		{
 			let search = Action::Search(String::new());
 			let searches = judge.about(&search, self.start.mode) == Ruling::Go;
-			codex::guard(&mut self.command, &self.start.folder, searches);
+			codex::guard(&mut self.command, &self.start, searches);
 		}
 		let (events, life) = (self.events.clone(), self.life);
 		let hear = move |heard| events.send(Event::Heard(life, heard)).is_ok();
@@ -463,6 +463,15 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				"mode": "append",
 				"content": [{ "type": "text", "text": text }],
 			});
+		}
+		if let Some(door) = &self.start.tools {
+			match self.start.agent {
+				Agent::Codex => codex::give_tools(&mut params, door),
+				_ => settings::give_tools(&mut params, door),
+			}
+		}
+		if self.start.bare && self.start.agent != Agent::Codex {
+			settings::strip(&mut params);
 		}
 		params
 	}
@@ -911,7 +920,13 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				.judge
 				.as_ref()
 				.filter(|_| !asked.is_plan())
-				.map(|judge| judge.rule(&wanted, self.start.mode));
+				.map(
+					|judge| match self.start.tools.is_some() && tools::is_own(wanted.tool) {
+						// What they do is looked at where it is done, and no other server can have the name.
+						true => Ruling::Go,
+						false => judge.rule(&wanted, self.start.mode),
+					},
+				);
 			let yes = matches!(ruling, Some(Ruling::Go));
 			let reply = permission.reply(yes);
 			match (ruling, reply) {

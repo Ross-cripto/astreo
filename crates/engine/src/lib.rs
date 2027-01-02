@@ -42,6 +42,7 @@ mod start;
 mod store;
 mod syntax;
 pub mod terminal;
+pub mod tools;
 mod usage;
 pub mod web;
 mod welcome;
