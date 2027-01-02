@@ -13,9 +13,9 @@ use astreo_engine::{
 	TaskId, TaskState, Work, Written, agent::Doing, plan::PlanState, reach::Beside,
 };
 use astreo_ui::{
-	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
-	Tone, agent_mark, bot, card, chip, code_text, composer, counts, done_ring, file_path, icon,
-	icon_button, inline_code, mention_text, pane, tile,
+	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown,
+	MarkdownEvent, TextExt, Tone, agent_mark, bot, card, chip, code_text, composer, counts,
+	done_ring, file_path, icon, icon_button, inline_code, mention_text, pane, tile,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, ElementId, Entity, EventEmitter,
@@ -483,11 +483,22 @@ impl Chat {
 
 	fn said(&mut self, place: (usize, usize), text: &str, cx: &mut Context<Self>) -> Div {
 		let view = self.said.entry(place).or_insert_with(|| {
-			cx.new(|cx| {
-				let mut view = Markdown::new(text::copy_code(cx), cx).colors(look::answer_colors);
+			let view = cx.new(|cx| {
+				let view = Markdown::new(text::copy_code(cx), cx).colors(look::answer_colors);
+				let mut view = view.open_files();
 				view.set_text(text, cx);
 				view
+			});
+			cx.subscribe(&view, |_, _, event, cx| {
+				let MarkdownEvent::OpenFile { path, line } = event;
+				let path = path.to_string();
+				cx.emit(match line {
+					Some(line) => ChatEvent::OpenLine(path, *line),
+					None => ChatEvent::OpenFile(path),
+				});
 			})
+			.detach();
+			view
 		});
 		div()
 			.max_w(px(620.))

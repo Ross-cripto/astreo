@@ -8,10 +8,10 @@ use std::{
 };
 
 use astreo_engine::{
-	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
-	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Permissions,
-	Place, Project, ProjectId, Pull, Review, Settings, Specialist, Task, TaskId, TaskState, Update,
-	Usage, Welcome, World, Writer, Written,
+	AccountUse, Agent, AgentRequest, Agents, Available, Bases, Board, BotId, Changes, Command,
+	Computer, Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys,
+	Permissions, Place, Project, ProjectId, Pull, Review, Settings, Specialist, Task, TaskId,
+	TaskState, Update, Usage, Welcome, World, Writer, Written,
 	bots::{BotCommand, Face, Helping, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	link::{Connection, Folders, Invitation, Linking, There},
@@ -1144,8 +1144,11 @@ impl AppState {
 	/// Brings back what was just closed or taken out.
 	pub fn undo_close(&mut self, cx: &mut Context<Self>) {
 		let in_keys = self.layer == Some(Layer::Settings(SettingsPage::Secrets));
+		let in_agents = matches!(self.screen, Screen::Agents | Screen::Market(_));
 		if in_keys && self.keys.removed.is_some() {
 			self.send(Command::Key(KeyCommand::UndoRemove));
+		} else if in_agents && self.agents.removed.is_some() {
+			self.send(Command::Agents(AgentRequest::UndoRemove));
 		} else if self.closed.take().is_some() {
 			self.send(Command::UndoClose);
 			cx.emit(Changed::World);

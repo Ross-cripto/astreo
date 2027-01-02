@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+	path::PathBuf,
+	sync::Arc,
+	time::{Instant, SystemTime},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -396,6 +400,11 @@ pub struct Agents {
 	/// False until the engine has read what there is.
 	pub ready: bool,
 	pub mine: Vec<Arc<Specialist>>,
+	/// The last one that was taken out, while it can come back.
+	#[serde(default)]
+	pub removed: Option<Arc<Specialist>>,
+	#[serde(skip)]
+	pub(crate) removed_at: Option<Instant>,
 	pub market: Vec<Arc<Listing>>,
 	pub found: Vec<Arc<Found>>,
 	pub installed: Vec<Installed>,

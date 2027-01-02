@@ -27,7 +27,7 @@ use super::{
 	talk::{Place, TalkEvent, TalkView},
 };
 use crate::{
-	AppState, Screen, far, look,
+	AppState, Screen, chrome, far, look,
 	screens::bots::snag::trouble,
 	text::{adding, bots as text, sidebar},
 };
@@ -669,6 +669,12 @@ impl TalkView {
 				.child(div().min_w_0().child(self.says(power, cx)))
 		});
 		let bot = question.bot.as_ref().map(|bot| self.new_bot(bot, cx));
+		// The drawings have it only in the words of the bot, which may say something else.
+		let job = question.job.as_ref().filter(|_| !chrome::is_drawing(cx));
+		let job = job.map(|job| {
+			let said = named(job.name.clone(), job.what.clone(), cx);
+			card(cx).rounded(px(10.)).child(said)
+		});
 		let waits = question.answer.is_none();
 		let agent = question.agent.as_ref();
 		let agent = agent.map(|agent| self.new_agent(agent, waits, cx));
@@ -679,6 +685,7 @@ impl TalkView {
 			.gap(px(12.))
 			.children(lets)
 			.children(bot)
+			.children(job)
 			.children(agent)
 			.when(waits, |question| question.child(answers))
 	}
@@ -717,33 +724,26 @@ impl TalkView {
 			)
 		});
 		let job = bot.job.as_ref().map(|job| {
-			row(IconName::Clock, job.name.clone(), cx).child(
+			let when = row(IconName::Clock, job.name.clone(), cx).child(
 				div()
 					.flex_none()
 					.type_size(12., 16.)
 					.text_color(theme.text_3)
 					.child(text::schedule(job.when, cx)),
+			);
+			div().child(when).child(
+				div()
+					.pl(px(40.))
+					.pr(px(14.))
+					.pb(px(11.))
+					.type_size(13., 18.)
+					.text_color(theme.text_2)
+					.child(job.what.clone()),
 			)
 		});
 		card(cx)
 			.rounded(px(10.))
-			.child(
-				div()
-					.px(px(14.))
-					.py(px(11.))
-					.child(
-						div()
-							.type_size(14., 20.)
-							.weight(600.)
-							.child(bot.name.clone()),
-					)
-					.child(
-						div()
-							.type_size(13., 18.)
-							.text_color(theme.text_2)
-							.child(bot.sentence.clone()),
-					),
-			)
+			.child(named(bot.name.clone(), bot.sentence.clone(), cx))
 			.children(abilities)
 			.children(never)
 			.children(job)
@@ -889,6 +889,20 @@ impl TalkView {
 			words.contains(&project.name.to_lowercase())
 		})
 	}
+}
+
+/// What a yes makes: what it is called and, under it, what it does.
+fn named(name: String, does: String, cx: &App) -> Div {
+	div()
+		.px(px(14.))
+		.py(px(11.))
+		.child(div().type_size(14., 20.).weight(600.).child(name))
+		.child(
+			div()
+				.type_size(13., 18.)
+				.text_color(cx.theme().text_2)
+				.child(does),
+		)
 }
 
 pub(super) fn row(glyph: IconName, label: String, cx: &App) -> Div {
@@ -1192,7 +1206,15 @@ fn to_choose(place: Place, rows: &[Row], cx: &App) -> Stateful<Div> {
 						.child(row.value.clone()),
 				)
 				.children(link.map(|link| {
-					button("open", text::open_link(cx)).on_click(move |_, _, cx| cx.open_url(&link))
+					// The start is what says where it goes.
+					let goes: String = link.chars().take(90).collect();
+					hint("goes", goes)
+						.side(HintSide::Above)
+						.align(HintAlign::Right)
+						.child(
+							button("open", text::open_link(cx))
+								.on_click(move |_, _, cx| cx.open_url(&link)),
+						)
 				}))
 		});
 	card(cx)

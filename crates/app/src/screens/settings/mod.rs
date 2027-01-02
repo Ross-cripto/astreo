@@ -40,7 +40,7 @@ use crate::{
 	chrome,
 	look::agent_name,
 	state::SettingsPage,
-	text::settings as words,
+	text::{plain, settings as words},
 };
 
 const WIDTH: f32 = 1040.;
@@ -84,7 +84,10 @@ impl SettingsView {
 		});
 		let subscriptions = [
 			cx.subscribe(&state, |this, _, event, cx| {
-				if matches!(event, Changed::Computer | Changed::Settings) {
+				if matches!(
+					event,
+					Changed::Computer | Changed::Settings | Changed::There
+				) {
 					// In the language there is now.
 					let find = words::find(cx);
 					this.find
@@ -480,22 +483,6 @@ fn open(
 	}
 }
 
-/// Without capitals or accents, to find «límite» with «limite».
-fn plain(text: &str) -> String {
-	text.chars()
-		.flat_map(char::to_lowercase)
-		.map(|letter| match letter {
-			'á' | 'à' => 'a',
-			'é' | 'è' => 'e',
-			'í' => 'i',
-			'ó' | 'ò' => 'o',
-			'ú' | 'ü' => 'u',
-			'ñ' => 'n',
-			other => other,
-		})
-		.collect()
-}
-
 impl Focusable for SettingsView {
 	fn focus_handle(&self, _: &App) -> FocusHandle {
 		self.focus.clone()
@@ -682,7 +669,7 @@ fn follow<V: 'static>(state: &Entity<AppState>, cx: &mut Context<V>) -> Subscrip
 	cx.subscribe(state, |_, _, event, cx| {
 		if matches!(
 			event,
-			Changed::Settings | Changed::Computer | Changed::World | Changed::Time
+			Changed::Settings | Changed::Computer | Changed::World | Changed::Time | Changed::There
 		) {
 			cx.notify();
 		}

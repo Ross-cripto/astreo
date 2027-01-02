@@ -85,14 +85,6 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Result<String, Str
 	}
 }
 
-fn agent_name(agent: Agent) -> &'static str {
-	match agent {
-		Agent::Claude => "Claude Code",
-		Agent::Codex => "Codex",
-		Agent::Cursor => "Cursor",
-	}
-}
-
 /// How a task is, and what it waits for.
 fn how(state: &State, task: &Task) -> String {
 	let desk = state.places.desk(task.id);
@@ -184,7 +176,7 @@ fn line(state: &State, task: &Task) -> String {
 		"- task {}: {} ({}), {}",
 		task.id.0,
 		short(&task.title, 120),
-		agent_name(task.agent),
+		task.agent.program(),
 		how(state, task)
 	);
 	if let Some(pull) = state.pulls.pull(task.id).and_then(of_pull) {
@@ -289,7 +281,7 @@ fn overview(state: &State, bot: BotId) -> String {
 			Some(WriterState::SigningIn) => "the person is signing in",
 			Some(WriterState::Ready { .. }) => "ready",
 		};
-		_ = writeln!(text, "- {}: {how}", agent_name(agent));
+		_ = writeln!(text, "- {}: {how}", agent.program());
 	}
 	text.push_str("## Limits\n");
 	let (caps, TasksAtOnce(tasks)) = (&state.settings.caps, state.settings.tasks_at_once);
@@ -305,7 +297,7 @@ fn overview(state: &State, bot: BotId) -> String {
 		_ = write!(
 			text,
 			"- {} stops at {} % of what the person's plan gives in a week",
-			agent_name(agent),
+			agent.program(),
 			caps.week(agent).stop
 		);
 		let spent = state.accounts.week(agent);

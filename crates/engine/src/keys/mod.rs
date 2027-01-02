@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 pub use secret::Secret;
-pub(crate) use state::KeyState;
+pub(crate) use state::{KeyState, UNDO};
 pub(crate) use task::{INSTRUCTIONS, TaskKeys};
 pub(crate) use vault::{Memory, Vault};
 use zeroize::Zeroizing;

@@ -1,7 +1,7 @@
 //! What the sidebar says over its foot.
 
 use astreo_engine::{
-	Command,
+	AgentRequest, Command,
 	link::{Connection, LinkCommand, There},
 };
 use astreo_ui::{
@@ -13,48 +13,43 @@ use gpui::{App, Context, Div, Entity, Role, Stateful, Window, div, prelude::*, p
 use super::Sidebar;
 use crate::{
 	AppState, change_engine,
-	text::{common, devices, failure, sidebar as text},
+	text::{agents, common, devices, failure, sidebar as text},
 	updates,
 };
 
 impl Sidebar {
 	/// The last thing taken out of the list, while it can come back.
 	pub(super) fn undo_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-		let theme = cx.theme();
 		let state = self.state.read(cx);
 		let (name, what) = match (&state.closed, &state.removed) {
 			(Some(task), _) => (task.title.clone(), text::closed(cx)),
 			(_, Some(project)) => (project.name.clone(), text::removed(cx)),
 			_ => return None,
 		};
-		Some(
-			notice("closed", Role::Status)
-				.bg(theme.fill_2)
-				.child(icon(IconName::Check).color(theme.ok_ink))
-				.child(
-					div()
-						.flex_1()
-						.min_w_0()
-						.child(div().truncate().child(name))
-						.child(
-							div()
-								.mt(px(1.))
-								.small()
-								.text_color(theme.text_3)
-								.child(what),
-						),
-				)
-				.child(
-					button("undo-close", text::undo(cx))
-						.kind(ButtonKind::Bare)
-						.height(24.)
-						.on_click(cx.listener(|this, _, window, cx| {
-							this.state.update(cx, |state, cx| state.undo_close(cx));
-							// The button goes away with the notice.
-							this.focus.focus(window, cx);
-						})),
-				),
-		)
+		let undo = button("undo-close", text::undo(cx))
+			.kind(ButtonKind::Bare)
+			.height(24.)
+			.on_click(cx.listener(|this, _, window, cx| {
+				this.state.update(cx, |state, cx| state.undo_close(cx));
+				// The button goes away with the notice.
+				this.focus.focus(window, cx);
+			}));
+		Some(gone(name, what, cx).child(undo))
+	}
+
+	/// The last agent that the person stopped using, while it can come back.
+	pub fn agent_notice(state: &Entity<AppState>, cx: &App) -> Option<impl IntoElement + use<>> {
+		let agent = state.read(cx).agents.removed.as_ref()?;
+		let name = agents::name_of(agent, cx);
+		let state = state.clone();
+		let undo = button("undo-agent", text::undo(cx))
+			.kind(ButtonKind::Bare)
+			.height(24.)
+			.on_click(move |_, _, cx| {
+				let undo = Command::Agents(AgentRequest::UndoRemove);
+				state.read(cx).send(undo);
+			});
+		Some(gone(name, text::out_of_use(cx), cx).child(undo))
 	}
 
 	/// A newer version. Once it is in place, it is there until Astreo starts again.
@@ -215,6 +210,27 @@ fn why_silent(there: &There, cx: &App) -> (String, Act) {
 pub fn use_own(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
 	state.read(cx).send(Command::Link(LinkCommand::Leave));
 	change_engine(state, None, window, cx);
+}
+
+/// What was just taken out of a list. Who calls it adds how it comes back.
+fn gone(name: String, what: &'static str, cx: &App) -> Stateful<Div> {
+	let theme = cx.theme();
+	notice("closed", Role::Status)
+		.bg(theme.fill_2)
+		.child(icon(IconName::Check).color(theme.ok_ink))
+		.child(
+			div()
+				.flex_1()
+				.min_w_0()
+				.child(div().truncate().child(name))
+				.child(
+					div()
+						.mt(px(1.))
+						.small()
+						.text_color(theme.text_3)
+						.child(what),
+				),
+		)
 }
 
 fn notice(id: &'static str, role: Role) -> Stateful<Div> {
