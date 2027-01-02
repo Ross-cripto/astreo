@@ -1,6 +1,7 @@
 //! The thread of one terminal: it alone touches the grid and the pseudo-terminal.
 
 use std::{
+	collections::HashMap,
 	fs::File,
 	io::{ErrorKind, Read, Write},
 	process::{Child, Command},
@@ -21,8 +22,8 @@ use alacritty_terminal::{
 use polling::{Events, PollMode, Poller};
 
 use super::{
-	Exit, Key, Mouse, MouseAction, Place, Screen, Select, SelectBy, Size, StartError, Terminal,
-	Wheel, input, pty, screen,
+	Act, Exit, Key, Mouse, MouseAction, Place, Screen, Select, SelectBy, Size, StartError,
+	Terminal, Viewer, Wheel, input, pty, screen,
 };
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -35,17 +36,10 @@ const REPLIES: usize = 64 * 1024;
 const PTY: usize = 0;
 
 pub(super) enum Message {
-	Key(Key),
-	Text(String),
-	Paste(String),
-	Mouse(Mouse),
-	Wheel(Wheel),
-	Select(Select),
+	Act(Viewer, Act),
+	Watch(async_channel::Sender<Arc<Screen>>),
 	SelectedText(mpsc::Sender<Option<String>>),
 	LastText(usize, mpsc::Sender<Option<(Instant, String)>>),
-	Resize(Size),
-	Focus(bool),
-	Colors([u8; 3], [u8; 3]),
 	Exited(Option<Exit>),
 	Close,
 }
@@ -108,8 +102,9 @@ pub(super) fn start(
 		poller: poller.clone(),
 		inbox,
 		asked,
-		screens,
+		screens: vec![screens],
 		size,
+		sizes: HashMap::new(),
 		pending: Vec::new(),
 		title: None,
 		exit: None,
@@ -135,11 +130,7 @@ pub(super) fn start(
 					}
 				})
 		});
-	let terminal = Terminal {
-		messages,
-		poller,
-		process,
-	};
+	let terminal = Terminal::here(messages, poller, process);
 	match spawned {
 		Ok(_) => Ok((terminal, receiver)),
 		// Dropping the terminal ends what did start.
@@ -155,8 +146,11 @@ struct Worker {
 	poller: Arc<Poller>,
 	inbox: mpsc::Receiver<Message>,
 	asked: mpsc::Receiver<Event>,
-	screens: async_channel::Sender<Arc<Screen>>,
+	/// One for each who looks.
+	screens: Vec<async_channel::Sender<Arc<Screen>>>,
 	size: Size,
+	/// What each who looks has room for.
+	sizes: HashMap<Viewer, Size>,
 	/// Bytes on their way to the program.
 	pending: Vec<u8>,
 	title: Option<Arc<str>>,
@@ -238,38 +232,19 @@ impl Worker {
 				Err(mpsc::TryRecvError::Empty) => return true,
 				Err(mpsc::TryRecvError::Disconnected) => return false,
 			};
-			let mode = *self.term.mode();
 			match message {
-				Message::Key(key) => self.key(key),
-				Message::Text(text) => self.typed(text.into_bytes()),
-				Message::Paste(text) => self.typed(input::paste(&text, mode)),
-				Message::Mouse(mouse) => self.mouse(mouse),
-				Message::Wheel(wheel) => self.wheel(wheel),
-				Message::Select(select) => self.select(select),
+				Message::Act(viewer, act) => self.act(viewer, act),
+				Message::Watch(screens) => {
+					if let Some(last) = &self.last {
+						screens.force_send(last.clone()).ok();
+					}
+					self.screens.push(screens);
+				}
 				Message::SelectedText(reply) => {
 					reply.send(self.term.selection_to_string()).ok();
 				}
 				Message::LastText(lines, reply) => {
 					reply.send(self.last_text(lines)).ok();
-				}
-				Message::Resize(size) => {
-					let size = sane(size);
-					if size != self.size {
-						self.size = size;
-						pty::resize(&self.master, size);
-						self.term.resize(Grid(size));
-						self.dirty = true;
-					}
-				}
-				Message::Focus(focused) => {
-					self.term.is_focused = focused;
-					if mode.contains(TermMode::FOCUS_IN_OUT) {
-						let report: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
-						self.pending.extend_from_slice(report);
-					}
-				}
-				Message::Colors(foreground, background) => {
-					self.colors = Some((foreground, background));
 				}
 				Message::Exited(exit) => {
 					// What it printed last is still on its way; a program it left behind may keep
@@ -285,6 +260,47 @@ impl Worker {
 				}
 				Message::Close => return false,
 			}
+		}
+	}
+
+	fn act(&mut self, viewer: Viewer, act: Act) {
+		let mode = *self.term.mode();
+		if matches!(act, Act::Key(_) | Act::Text(_) | Act::Paste(_))
+			&& let Some(size) = self.sizes.get(&viewer)
+		{
+			self.resize(*size);
+		}
+		match act {
+			Act::Key(key) => self.key(key),
+			Act::Text(text) => self.typed(text.into_bytes()),
+			Act::Paste(text) => self.typed(input::paste(&text, mode)),
+			Act::Mouse(mouse) => self.mouse(mouse),
+			Act::Wheel(wheel) => self.wheel(wheel),
+			Act::Select(select) => self.select(select),
+			Act::Resize(size) => {
+				let size = sane(size);
+				self.sizes.insert(viewer, size);
+				self.resize(size);
+			}
+			Act::Focus(focused) => {
+				self.term.is_focused = focused;
+				if mode.contains(TermMode::FOCUS_IN_OUT) {
+					let report: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
+					self.pending.extend_from_slice(report);
+				}
+			}
+			Act::Colors(foreground, background) => {
+				self.colors = Some((foreground, background));
+			}
+		}
+	}
+
+	fn resize(&mut self, size: Size) {
+		if size != self.size {
+			self.size = size;
+			pty::resize(&self.master, size);
+			self.term.resize(Grid(size));
+			self.dirty = true;
 		}
 	}
 
@@ -517,7 +533,8 @@ impl Worker {
 			let screen = Arc::new(screen);
 			self.last = Some(screen.clone());
 			// Only the latest matters: one not taken yet is replaced.
-			self.screens.force_send(screen).ok();
+			self.screens
+				.retain(|screens| screens.force_send(screen.clone()).is_ok());
 		}
 	}
 

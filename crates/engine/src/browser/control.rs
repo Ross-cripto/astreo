@@ -7,6 +7,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
@@ -47,7 +48,7 @@ pub struct Look {
 }
 
 /// What the bot touched last, to show it over the page.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Touch {
 	pub at: Spot,
 	pub place: Area,

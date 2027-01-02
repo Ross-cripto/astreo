@@ -14,6 +14,7 @@ mod pair;
 #[cfg(test)]
 mod tests;
 mod tls;
+mod wire;
 
 pub use addresses::Listen;
 pub use call::{Home, PairFailure};

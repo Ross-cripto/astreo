@@ -1,7 +1,7 @@
 //! What a page leaves to be kept: the person says where, or lets it go.
 
 use std::{
-	env, fs,
+	env,
 	path::{Path, PathBuf},
 	sync::Arc,
 };
@@ -47,10 +47,10 @@ fn row(page: &Arc<Page>, download: &Download, cx: &App) -> Div {
 		let (page, id) = (page.clone(), download.id.clone());
 		move || page.forget_download(&id)
 	};
-	let keep = download.file.clone().map(|file| {
-		let (name, forget) = (download.name.clone(), forget.clone());
+	let keep = download.file.is_some().then(|| {
+		let (page, download) = (page.clone(), download.clone());
 		button(("keep-download", hash(&id)), text::keep(cx))
-			.on_click(move |_, _, cx| keep(&file, &name, forget.clone(), cx))
+			.on_click(move |_, _, cx| keep(&page, &download, cx))
 	});
 	let state = match (&download.file, download.failed) {
 		(_, true) => Some((text::not_downloaded(cx), theme.bad_ink)),
@@ -93,26 +93,26 @@ fn hash(id: &str) -> usize {
 	hasher.finish() as usize
 }
 
-fn keep(file: &Path, name: &str, kept: impl FnOnce() + 'static, cx: &mut App) {
+fn keep(page: &Arc<Page>, download: &Download, cx: &mut App) {
 	let home = env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
 	let downloads = home.join("Downloads");
 	let folder = if downloads.is_dir() { downloads } else { home };
 	// The page chose the name, and it isn't a path.
-	let name = Path::new(name).file_name().and_then(|name| name.to_str());
-	let chosen = cx.prompt_for_new_path(&folder, name);
-	let file = file.to_owned();
+	let name = Path::new(&download.name).file_name();
+	let chosen = cx.prompt_for_new_path(&folder, name.and_then(|name| name.to_str()));
+	let (page, id) = (page.clone(), download.id.clone());
 	cx.spawn(async move |cx| {
 		let Ok(Ok(Some(to))) = chosen.await else {
 			return;
 		};
-		let copied = cx
-			.background_executor()
-			.spawn(async move { fs::copy(file, to) })
-			.await;
 		// What could not be written stays in the list, to choose another place.
-		if copied.is_ok() {
-			kept();
-		}
+		cx.background_executor()
+			.spawn(async move {
+				if page.keep_download(&id, &to).is_ok() {
+					page.forget_download(&id);
+				}
+			})
+			.await;
 	})
 	.detach();
 }

@@ -25,11 +25,14 @@ impl std::fmt::Debug for Frame {
 
 /// `None` if it isn't a whole picture: the next one will be.
 pub(super) fn decode(picture: &str) -> Option<Frame> {
-	let bytes = BASE64_STANDARD.decode(picture).ok()?;
+	read(&BASE64_STANDARD.decode(picture).ok()?)
+}
+
+pub(super) fn read(bytes: &[u8]) -> Option<Frame> {
 	if bytes.starts_with(b"\x89PNG") {
-		png(&bytes)
+		png(bytes)
 	} else {
-		jpeg(&bytes)
+		jpeg(bytes)
 	}
 }
 

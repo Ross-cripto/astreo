@@ -1,9 +1,10 @@
 //! What the person does, as the bytes a program expects (xterm's).
 
 use alacritty_terminal::term::TermMode;
+use serde::{Deserialize, Serialize};
 
 /// A key by its name: `a`, `enter`, `up`, `f5`, `pageup`…
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {
 	pub name: String,
 	/// What it would type, which differs from the name with shift or another layout.
@@ -13,14 +14,14 @@ pub struct Key {
 	pub shift: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MouseButton {
 	Left,
 	Middle,
 	Right,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MouseAction {
 	Press,
 	Release,
@@ -28,7 +29,7 @@ pub enum MouseAction {
 	Move,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mouse {
 	pub action: MouseAction,
 	pub button: Option<MouseButton>,
@@ -39,7 +40,7 @@ pub struct Mouse {
 	pub shift: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wheel {
 	/// Positive towards the history.
 	pub lines: i32,

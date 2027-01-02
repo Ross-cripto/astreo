@@ -1,16 +1,19 @@
 //! The page on screen: what the browser says of it, and what is asked of it.
 
 use std::{
-	fmt, mem,
+	collections::HashMap,
+	fmt, fs, io, mem,
 	path::{Path, PathBuf},
 	sync::{
 		Arc, Mutex,
+		atomic::{AtomicU64, Ordering},
 		mpsc::{self, RecvTimeoutError},
 	},
 	time::{Duration, Instant},
 };
 
 use async_channel::{Receiver, Sender};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
@@ -20,6 +23,7 @@ use super::{
 	pipe::{CallError, Heard, Line, lock},
 	point::{self, Pointed},
 };
+use crate::terminal::Viewer;
 
 /// What each page starts with.
 pub(super) const BLANK: &str = "about:blank";
@@ -39,7 +43,7 @@ const LONGEST: usize = 4000;
 const MOST_OPTIONS: usize = 5000;
 
 /// Something in the page, in its own pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Area {
 	pub x: f64,
 	pub y: f64,
@@ -48,7 +52,7 @@ pub struct Area {
 }
 
 /// How big the page is, in its own pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Viewport {
 	pub width: u32,
 	pub height: u32,
@@ -59,7 +63,7 @@ pub struct Viewport {
 }
 
 /// What there is to know of a page besides its picture.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sight {
 	pub address: String,
 	pub loading: bool,
@@ -79,7 +83,7 @@ pub struct Sight {
 }
 
 /// What the page waits for. In a browser with a window, it would be a window of its own.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Asks {
 	Alert {
 		text: String,
@@ -103,7 +107,7 @@ pub enum Asks {
 }
 
 /// The options of a field where one is chosen.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct List {
 	/// The field.
 	pub place: Area,
@@ -111,14 +115,14 @@ pub struct List {
 	pub chosen: Option<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Choice {
 	pub text: String,
 	pub group: Option<String>,
 	pub disabled: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
 	/// What was written, if it was asked for, or the colour.
 	Yes(Option<String>),
@@ -128,7 +132,7 @@ pub enum Answer {
 	Files(Vec<PathBuf>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Download {
 	pub id: String,
 	/// What the page calls it. Only for reading: it isn't a path.
@@ -138,7 +142,7 @@ pub struct Download {
 	pub failed: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Trouble {
 	/// The page broke. Loading it again brings it back.
 	Crashed,
@@ -151,18 +155,55 @@ pub enum Trouble {
 pub struct NotAPage;
 
 /// Who can touch the page, and see it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Hands {
 	#[default]
 	Person,
 	Bot,
 }
 
+/// What is done to a page by who looks at it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum Act {
+	Resize(Viewport),
+	Show(bool),
+	Go(String),
+	Reload,
+	StopLoading,
+	Back,
+	Forward,
+	Input(Input),
+	Answer(Answer),
+	Point(Option<Spot>),
+	ForgetDownload(String),
+}
+
+/// The way to a page that is open in another computer.
+pub(crate) trait Far: Send + Sync {
+	fn act(&self, act: Act);
+	/// It waits for the answer, as the one below.
+	fn pick(&self, at: Spot) -> Option<Pointed>;
+	fn download(&self, id: &str) -> io::Result<Vec<u8>>;
+}
+
+/// A picture as the browser sends it: in base64, a PNG or a JPEG.
+#[derive(Clone)]
+pub(crate) struct Raw {
+	/// Greater than that of the one before.
+	pub number: u64,
+	pub picture: Arc<str>,
+}
+
 /// A page of a browser that someone else keeps open: once it ends, asking does nothing.
 pub struct Page {
+	/// Different from any other of this run of Astreo.
+	id: u64,
+	far: Option<Box<dyn Far>>,
 	pub(super) line: Line,
 	state: Mutex<State>,
 	frame: Mutex<Option<Frame>>,
+	/// The last one, for those who look from another computer.
+	raw: Mutex<Option<Raw>>,
 	watchers: Mutex<Vec<Sender<()>>>,
 	/// `None` once the browser ended.
 	pictures: Mutex<Option<mpsc::Sender<Picture>>>,
@@ -198,7 +239,10 @@ struct State {
 	/// What is open, the last one on screen: a page can open another that closes by itself.
 	tabs: Vec<Tab>,
 	view: Viewport,
-	shown: bool,
+	/// Those who look, and what each has room for.
+	viewers: HashMap<Viewer, Looking>,
+	/// Who pressed something last.
+	presses: Viewer,
 	cast: Cast,
 	/// The last time that the person pressed something.
 	pressed_at: Option<Instant>,
@@ -210,7 +254,20 @@ struct State {
 	pointing: Option<Spot>,
 	/// The browser is saying what is at some place.
 	looking: bool,
-	copied: Option<String>,
+	/// It is for who pressed.
+	copied: Option<(Viewer, String)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Looking {
+	shown: bool,
+	view: Option<Viewport>,
+}
+
+impl State {
+	fn is_shown(&self) -> bool {
+		self.viewers.values().any(|viewer| viewer.shown)
+	}
 }
 
 struct Tab {
@@ -276,8 +333,12 @@ impl Page {
 		view: Viewport,
 		hands: Hands,
 	) -> (Arc<Self>, mpsc::Receiver<Picture>) {
+		static LAST: AtomicU64 = AtomicU64::new(0);
+
 		let (pictures, taken) = mpsc::channel();
 		let page = Arc::new(Self {
+			id: LAST.fetch_add(1, Ordering::Relaxed),
+			far: None,
 			line,
 			state: Mutex::new(State {
 				sight: Sight::default(),
@@ -286,7 +347,8 @@ impl Page {
 				stopped: false,
 				tabs: Vec::new(),
 				view,
-				shown: false,
+				viewers: HashMap::new(),
+				presses: Viewer::default(),
 				cast: Cast::Off,
 				pressed_at: None,
 				pressed: Spot::default(),
@@ -297,6 +359,7 @@ impl Page {
 				copied: None,
 			}),
 			frame: Mutex::default(),
+			raw: Mutex::default(),
 			watchers: Mutex::default(),
 			pictures: Mutex::new(Some(pictures)),
 			scripts,
@@ -308,9 +371,8 @@ impl Page {
 		(page, taken)
 	}
 
-	/// One that no browser moves, with its picture in PNG.
-	#[cfg(feature = "sample")]
-	pub(crate) fn still(picture: &[u8], scale: f32, hands: Hands, sight: Sight) -> Arc<Self> {
+	/// One that no browser of this computer moves.
+	fn unmoved(scale: f32, hands: Hands, far: Option<Box<dyn Far>>) -> Self {
 		let scripts = Scripts {
 			page: String::new(),
 			world: String::new(),
@@ -321,17 +383,119 @@ impl Page {
 			phone: false,
 			dark: true,
 		};
-		let (page, _) = Self::new(
-			Line::to_nobody(),
-			scripts,
-			PathBuf::new(),
-			scale,
-			view,
-			hands,
-		);
+		let line = Line::to_nobody();
+		let (page, _) = Self::new(line, scripts, PathBuf::new(), scale, view, hands);
+		let page = Arc::into_inner(page).expect("nobody else has it yet");
+		Self { far, ..page }
+	}
+
+	/// One that no browser moves, with its picture in PNG.
+	#[cfg(feature = "sample")]
+	pub(crate) fn still(picture: &[u8], scale: f32, hands: Hands, sight: Sight) -> Arc<Self> {
+		let page = Self::unmoved(scale, hands, None);
 		lock(&page.state).sight = sight;
 		*lock(&page.frame) = super::frame::png(picture);
-		page
+		Arc::new(page)
+	}
+
+	/// One that is open in another computer, with the number it has there.
+	pub(crate) fn there(id: u64, scale: f32, far: Box<dyn Far>) -> Arc<Self> {
+		let page = Self::unmoved(scale, Hands::default(), Some(far));
+		Arc::new(Self { id, ..page })
+	}
+
+	/// What the other computer says of it. What was copied is for the clipboard of this one.
+	pub(crate) fn told(&self, sight: Sight, hands: Hands, copied: Option<String>) {
+		let mut state = lock(&self.state);
+		state.sight = sight;
+		state.hands = hands;
+		if let Some(copied) = copied {
+			state.copied = Some((Viewer::default(), copied));
+		}
+		drop(state);
+		self.changed();
+	}
+
+	/// A picture that came from the other computer, as it left the browser.
+	pub(crate) fn drawn(&self, picture: &[u8]) {
+		if let Some(frame) = frame::read(picture) {
+			*lock(&self.frame) = Some(frame);
+			self.changed();
+		}
+	}
+
+	pub(crate) fn id(&self) -> u64 {
+		self.id
+	}
+
+	/// The last picture, unless it is the one of that number.
+	pub(crate) fn raw_after(&self, number: u64) -> Option<Raw> {
+		lock(&self.raw).clone().filter(|raw| raw.number > number)
+	}
+
+	pub(crate) fn take_copied_as(&self, viewer: Viewer) -> Option<String> {
+		let mut state = lock(&self.state);
+		let copied = state.copied.take_if(|(of, _)| *of == viewer);
+		copied.map(|(_, text)| text)
+	}
+
+	/// Does it for who looks from somewhere else.
+	pub(crate) fn act_as(self: &Arc<Self>, viewer: Viewer, act: Act) {
+		match act {
+			Act::Resize(view) => self.resize_as(viewer, view),
+			Act::Show(shown) => self.show_as(viewer, shown),
+			Act::Go(address) => _ = self.go(&address),
+			Act::Reload => self.reload(),
+			Act::StopLoading => self.stop_loading(),
+			Act::Back => self.back(),
+			Act::Forward => self.forward(),
+			Act::Input(input) => self.input_as(viewer, input),
+			Act::Answer(answer) => self.answer(answer),
+			Act::Point(at) => self.point(at),
+			Act::ForgetDownload(id) => self.forget_download(&id),
+		}
+	}
+
+	/// Who looked from somewhere else doesn't any more.
+	pub(crate) fn left_by(&self, viewer: Viewer) {
+		self.show_as(viewer, false);
+		lock(&self.state).viewers.remove(&viewer);
+	}
+
+	/// Files that came from another computer, for the page that asks for some. They go with the
+	/// browser.
+	pub(crate) fn given(&self, files: Vec<(String, Vec<u8>)>) -> io::Result<()> {
+		static LAST: AtomicU64 = AtomicU64::new(0);
+
+		let mut paths = Vec::new();
+		for (name, bytes) in files {
+			let folder = format!("given-{}", LAST.fetch_add(1, Ordering::Relaxed));
+			let folder = self.downloads.join(folder);
+			fs::create_dir_all(&folder)?;
+			// Only the name of a file, whatever else it brings.
+			let name = Path::new(&name).file_name().unwrap_or("file".as_ref());
+			let path = folder.join(name);
+			fs::write(&path, bytes)?;
+			paths.push(path);
+		}
+		self.answer(Answer::Files(paths));
+		Ok(())
+	}
+
+	/// Leaves it where the person wants it. It waits for the disk, or for the other computer.
+	pub fn keep_download(&self, id: &str, to: &Path) -> io::Result<()> {
+		if let Some(far) = &self.far {
+			return fs::write(to, far.download(id)?);
+		}
+		fs::copy(self.downloaded_file(id)?, to).map(|_| ())
+	}
+
+	pub(crate) fn downloaded_file(&self, id: &str) -> io::Result<PathBuf> {
+		let state = lock(&self.state);
+		let mut downloads = state.sight.downloads.iter();
+		let known = downloads.find(|known| known.id == id);
+		let file = known.and_then(|known| known.file.clone());
+		file.ok_or_else(|| io::ErrorKind::NotFound.into())
 	}
 
 	pub(super) fn is_there(&self) -> bool {
@@ -370,7 +534,7 @@ impl Page {
 
 	/// What the person just copied in the page, for their clipboard.
 	pub fn take_copied(&self) -> Option<String> {
-		lock(&self.state).copied.take()
+		self.take_copied_as(Viewer::default())
 	}
 
 	/// How many pixels of the screen there are in one of the page.
@@ -435,7 +599,15 @@ impl Page {
 	}
 
 	pub fn resize(self: &Arc<Self>, view: Viewport) {
+		if let Some(far) = &self.far {
+			return far.act(Act::Resize(view));
+		}
+		self.resize_as(Viewer::default(), view);
+	}
+
+	fn resize_as(self: &Arc<Self>, viewer: Viewer, view: Viewport) {
 		let mut state = lock(&self.state);
+		state.viewers.entry(viewer).or_default().view = Some(view);
 		let old = mem::replace(&mut state.view, view);
 		if old == view {
 			return;
@@ -454,12 +626,19 @@ impl Page {
 
 	/// Pictures are only made while someone looks.
 	pub fn show(&self, shown: bool) {
+		if let Some(far) = &self.far {
+			return far.act(Act::Show(shown));
+		}
+		self.show_as(Viewer::default(), shown);
+	}
+
+	fn show_as(&self, viewer: Viewer, shown: bool) {
 		let mut state = lock(&self.state);
-		state.shown = shown;
+		state.viewers.entry(viewer).or_default().shown = shown;
 		if shown {
 			// Who looks now may have missed the last one.
 			self.cast(&mut state, Cast::Sharp);
-		} else {
+		} else if !state.is_shown() {
 			self.cast(&mut state, Cast::Off);
 		}
 	}
@@ -467,6 +646,10 @@ impl Page {
 	/// Loads the page at that address, which has to be of the web.
 	pub fn go(&self, address: &str) -> Result<(), NotAPage> {
 		let address = web_address(address).ok_or(NotAPage)?;
+		if let Some(far) = &self.far {
+			far.act(Act::Go(address));
+			return Ok(());
+		}
 		if let Some(session) = lock(&self.state).top() {
 			self.line
 				.send(&session, "Page.navigate", json!({"url": address}));
@@ -475,18 +658,30 @@ impl Page {
 	}
 
 	pub fn reload(&self) {
+		if let Some(far) = &self.far {
+			return far.act(Act::Reload);
+		}
 		self.on_top("Page.reload", json!({}));
 	}
 
 	pub fn stop_loading(&self) {
+		if let Some(far) = &self.far {
+			return far.act(Act::StopLoading);
+		}
 		self.on_top("Page.stopLoading", json!({}));
 	}
 
 	pub fn back(self: &Arc<Self>) {
+		if let Some(far) = &self.far {
+			return far.act(Act::Back);
+		}
 		self.travel(-1);
 	}
 
 	pub fn forward(self: &Arc<Self>) {
+		if let Some(far) = &self.far {
+			return far.act(Act::Forward);
+		}
 		self.travel(1);
 	}
 
@@ -532,9 +727,24 @@ impl Page {
 
 	/// What the person does. The page of a bot doesn't hear it until they take it.
 	pub fn input(self: &Arc<Self>, input: Input) {
+		if let Some(far) = &self.far {
+			return far.act(Act::Input(input));
+		}
+		self.input_as(Viewer::default(), input);
+	}
+
+	fn input_as(self: &Arc<Self>, viewer: Viewer, input: Input) {
 		if self.hands() == Hands::Person {
 			if matches!(input, Input::Press { .. } | Input::KeyDown { .. }) {
-				lock(&self.state).pressed_at = Some(Instant::now());
+				let mut state = lock(&self.state);
+				state.pressed_at = Some(Instant::now());
+				state.presses = viewer;
+				let view = state.viewers.get(&viewer).and_then(|looking| looking.view);
+				drop(state);
+				// It is as big as where somebody does something with it.
+				if let Some(view) = view {
+					self.resize_as(viewer, view);
+				}
 			}
 			self.act(input);
 		}
@@ -633,6 +843,9 @@ impl Page {
 	}
 
 	pub fn answer(&self, answer: Answer) {
+		if let Some(far) = &self.far {
+			return far.act(Act::Answer(answer));
+		}
 		let mut state = lock(&self.state);
 		let (Some(asks), Some(by)) = (state.sight.asks.take(), state.asked_by.take()) else {
 			return;
@@ -675,6 +888,9 @@ impl Page {
 
 	/// Starts or stops following the pointer to tell what is under it.
 	pub fn point(self: &Arc<Self>, at: Option<Spot>) {
+		if let Some(far) = &self.far {
+			return far.act(Act::Point(at));
+		}
 		let mut state = lock(&self.state);
 		state.pointing = at;
 		match at {
@@ -719,6 +935,9 @@ impl Page {
 	/// Everything that can be told of what is at that place, with a picture of it. It waits for the
 	/// browser: never in the thread of the window or of the engine.
 	pub fn pick(self: &Arc<Self>, at: Spot, project: &Path) -> Option<Pointed> {
+		if let Some(far) = &self.far {
+			return far.pick(at);
+		}
 		let wait = Duration::from_secs(5);
 		let (tell, told) = mpsc::sync_channel(1);
 		self.in_page(point::under(at), move |found| {
@@ -790,6 +1009,9 @@ impl Page {
 
 	/// Takes it out of the list. Its file goes with the browser.
 	pub fn forget_download(&self, id: &str) {
+		if let Some(far) = &self.far {
+			return far.act(Act::ForgetDownload(id.to_owned()));
+		}
 		lock(&self.state)
 			.sight
 			.downloads
@@ -1140,7 +1362,7 @@ impl Page {
 		state.flows = Default::default();
 		state.refresh();
 		state.cast = Cast::Off;
-		if state.shown {
+		if state.is_shown() {
 			self.cast(state, Cast::Sharp);
 		}
 		if let Some(session) = state.top() {
@@ -1323,8 +1545,10 @@ impl Page {
 					.pressed_at
 					.is_some_and(|when| when.elapsed() < JUST_NOW);
 				if asked && state.hands == Hands::Person {
+					let of = state.presses;
 					drop(state);
-					lock(&self.state).copied = told["text"].as_str().map(str::to_owned);
+					let text = told["text"].as_str();
+					lock(&self.state).copied = text.map(|text| (of, text.to_owned()));
 					self.changed();
 				}
 			}
@@ -1445,7 +1669,7 @@ impl Page {
 				_ => 0,
 			};
 			last = Some(now);
-			{
+			let (here, away) = {
 				let mut state = lock(&self.state);
 				if state.top().as_ref() != Some(&picture.session) {
 					continue;
@@ -1453,9 +1677,22 @@ impl Page {
 				if close >= 2 && state.cast == Cast::Sharp {
 					self.cast(&mut state, Cast::Quick);
 				}
+				let looks = |here| {
+					let mut viewers = state.viewers.iter();
+					viewers.any(|(of, it)| it.shown && (*of == Viewer::default()) == here)
+				};
+				(looks(true), looks(false))
+			};
+			if away {
+				let mut raw = lock(&self.raw);
+				let number = raw.as_ref().map_or(0, |raw| raw.number) + 1;
+				let picture = picture.picture.as_str().into();
+				*raw = Some(Raw { number, picture });
 			}
-			if let Some(frame) = frame::decode(&picture.picture) {
+			if here && let Some(frame) = frame::decode(&picture.picture) {
 				*lock(&self.frame) = Some(frame);
+			}
+			if here || away {
 				self.changed();
 			}
 		}

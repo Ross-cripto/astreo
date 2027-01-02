@@ -1,15 +1,16 @@
 //! What the person does on the page, as the browser expects it.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// A place of the page that is on screen, in its own pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Spot {
 	pub x: f64,
 	pub y: f64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Modifiers {
 	pub alt: bool,
 	pub control: bool,
@@ -18,14 +19,14 @@ pub struct Modifiers {
 	pub shift: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MouseButton {
 	Left,
 	Middle,
 	Right,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Input {
 	Move {
 		at: Spot,
@@ -66,7 +67,7 @@ pub enum Input {
 }
 
 /// A key with the name that GPUI gives it: `a`, `enter`, `left`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {
 	pub name: String,
 	/// What it writes, if it does.

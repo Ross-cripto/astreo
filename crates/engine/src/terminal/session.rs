@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use async_channel::Receiver;
+use serde::{Deserialize, Serialize};
 
 use super::{Screen, Terminal};
 use crate::Halt;
 
 /// A terminal of a task, for as long as Astreo is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SessionId(pub u64);
 
 /// A terminal in the list of its task.
@@ -39,7 +40,7 @@ pub struct Opened {
 }
 
 /// What the person asks for about the terminals of a task.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TerminalCommand {
 	/// Another one, with the person's shell.
 	Open,

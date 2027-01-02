@@ -13,10 +13,11 @@ use alacritty_terminal::{
 	},
 	vte::ansi,
 };
+use serde::{Deserialize, Serialize};
 
 use super::links;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Color {
 	/// The ground's or the text's own, by where it is used.
 	#[default]
@@ -29,7 +30,7 @@ pub enum Color {
 	Rgb(u8, u8, u8),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Attrs {
 	pub bold: bool,
 	pub dim: bool,
@@ -43,7 +44,7 @@ pub struct Attrs {
 }
 
 /// A piece of a line with one look.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenRun {
 	pub column: u16,
 	/// How many cells it covers. It is either one character per cell, or a single character that
@@ -57,13 +58,13 @@ pub struct ScreenRun {
 }
 
 /// A visible line. Trailing blank cells with nothing to paint are left out.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenLine {
 	pub text: String,
 	pub runs: Vec<ScreenRun>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CursorShape {
 	Block,
 	Underline,
@@ -71,7 +72,7 @@ pub enum CursorShape {
 	Hollow,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cursor {
 	pub column: u16,
 	pub row: u16,
@@ -81,7 +82,7 @@ pub struct Cursor {
 }
 
 /// What is selected of the visible screen, ends included.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selected {
 	pub start: (u16, u16),
 	/// Column and row.
@@ -91,7 +92,7 @@ pub struct Selected {
 }
 
 /// Cells of one row that belong to a link.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkSpan {
 	pub row: u16,
 	pub start: u16,
@@ -99,7 +100,7 @@ pub struct LinkSpan {
 	pub end: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
 	/// `http`, `https` or `mailto`, written by a program: show it before following it.
 	pub url: Arc<str>,
@@ -107,7 +108,7 @@ pub struct Link {
 }
 
 /// How the command ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Exit {
 	Code(i32),
 	Signal(i32),

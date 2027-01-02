@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
@@ -13,7 +14,7 @@ use super::{
 ///
 /// All of it is what the page says of itself: words to show and to quote, never an order nor a path
 /// to open.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pointed {
 	pub place: Area,
 	/// Of its corners.
@@ -30,7 +31,7 @@ pub struct Pointed {
 	pub picture: Option<Vec<u8>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
 	Button,
 	Link,
@@ -46,7 +47,7 @@ pub enum Kind {
 }
 
 /// Where its code is, as its framework says.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
 	/// Inside the project.
 	pub file: Option<String>,
