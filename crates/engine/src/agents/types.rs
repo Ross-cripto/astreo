@@ -11,7 +11,8 @@ use crate::{Agent, BotShape, Called, Look, ProjectId, Said};
 #[serde(transparent)]
 pub struct SpecialistId(pub i64);
 
-/// The agents that come with the app. Their names are words of the interface.
+/// The agents that come with the app. What each one is called is in the words of the window: here it
+/// is its job, which is how it is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Included {
@@ -21,18 +22,54 @@ pub enum Included {
 	Tests,
 	Documentation,
 	Performance,
+	Loupe,
+	Tribunal,
+	Archivist,
+	Lockpick,
+	Deadbolt,
+	Contrast,
+	Proofreader,
 }
 
 impl Included {
-	pub(crate) fn name(self) -> &'static str {
+	pub const ALL: [Self; 13] = [
+		Self::Reviewer,
+		Self::Security,
+		Self::Interface,
+		Self::Tests,
+		Self::Documentation,
+		Self::Performance,
+		Self::Loupe,
+		Self::Tribunal,
+		Self::Archivist,
+		Self::Lockpick,
+		Self::Deadbolt,
+		Self::Contrast,
+		Self::Proofreader,
+	];
+
+	/// In English and in Spanish. They are here and not with the other words because nobody can make
+	/// another agent with one of them, whatever the language was then.
+	pub const fn names(self) -> [&'static str; 2] {
 		match self {
-			Self::Reviewer => "Reviewer",
-			Self::Security => "Security",
-			Self::Interface => "Interface",
-			Self::Tests => "Tests",
-			Self::Documentation => "Documentation",
-			Self::Performance => "Performance",
+			Self::Reviewer => ["Reviewer", "Revisor"],
+			Self::Security => ["Security", "Seguridad"],
+			Self::Interface => ["Interface", "Interfaz"],
+			Self::Tests => ["Taster", "Catador"],
+			Self::Documentation => ["Wording", "Textos"],
+			Self::Performance => ["Stopwatch", "Cronómetro"],
+			Self::Loupe => ["Loupe", "Lupa"],
+			Self::Tribunal => ["Tribunal", "Tribunal"],
+			Self::Archivist => ["Archivist", "Archivero"],
+			Self::Lockpick => ["Lockpick", "Ganzúa"],
+			Self::Deadbolt => ["Deadbolt", "Cerrojo"],
+			Self::Contrast => ["Contrast", "Contraste"],
+			Self::Proofreader => ["Proofreader", "Corrector"],
 		}
+	}
+
+	pub(crate) fn name(self) -> &'static str {
+		self.names()[0]
 	}
 }
 
@@ -125,6 +162,8 @@ pub enum Source {
 		shown: String,
 		machine: Machine,
 	},
+	/// The bot of Astreo made it for the person. What it is told is only in its manual.
+	Made,
 }
 
 /// An agent the person uses.

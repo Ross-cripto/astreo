@@ -59,10 +59,16 @@ impl When {
 impl Included {
 	fn when(self) -> When {
 		match self {
-			Self::Reviewer => When::AfterEach,
-			Self::Security => When::Touches(Concern::Access),
-			Self::Interface => When::Touches(Concern::Seen),
-			Self::Tests | Self::Documentation | Self::Performance => When::Called,
+			Self::Reviewer | Self::Loupe | Self::Tribunal => When::AfterEach,
+			Self::Security | Self::Deadbolt => When::Touches(Concern::Access),
+			Self::Interface | Self::Contrast => When::Touches(Concern::Seen),
+			Self::Archivist => When::Touches(Concern::Data),
+			// The ones that write, and what takes long or is only wanted now and then.
+			Self::Tests
+			| Self::Documentation
+			| Self::Proofreader
+			| Self::Performance
+			| Self::Lockpick => When::Called,
 		}
 	}
 }

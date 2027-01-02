@@ -19,9 +19,9 @@ use tempfile::TempDir;
 
 use super::{Connection, Home, LinkCommand, Linking, Listen, There, Waiting, Words, join};
 use crate::{
-	Agent, BotId, Command, Computer, Conversation, Engine, Entry, Failure, Place, TaskId, Update,
-	World,
-	bots::{BotCommand, Browser, Control},
+	Agent, AgentRequest, Agents, BotId, Command, Computer, Conversation, Engine, Entry, Failure,
+	NewAgent, Place, Source, TaskId, Update, When, World,
+	bots::{BotCommand, Browser, Control, Heard, Piece, Scripted, Talk, What},
 	browser::{Hands, Page, Sight},
 	desk::tests::without_agent,
 	engine::{Message, State},
@@ -92,6 +92,8 @@ struct Side {
 	conversation: Arc<Conversation>,
 	terminal: Option<Opened>,
 	browser: Option<Browser>,
+	agents: Arc<Agents>,
+	talk: Arc<Talk>,
 	computer: Arc<Computer>,
 	linking: Option<Arc<Linking>>,
 	there: Option<Arc<There>>,
@@ -108,6 +110,8 @@ impl Side {
 			conversation: Arc::default(),
 			terminal: None,
 			browser: None,
+			agents: Arc::default(),
+			talk: Arc::default(),
 			computer: Arc::default(),
 			linking: None,
 			there: None,
@@ -129,6 +133,8 @@ impl Side {
 					});
 				}
 				Ok(Update::Bot(_, inside)) => self.browser = inside.browser.clone(),
+				Ok(Update::Agents(it)) => self.agents = it,
+				Ok(Update::Talk(_, it)) => self.talk = it,
 				Ok(Update::Computer(it)) => self.computer = it,
 				Ok(Update::Linking(it)) => self.linking = it,
 				Ok(Update::There(it)) => self.there = Some(it),
@@ -445,6 +451,87 @@ fn the_browser_of_a_bot_is_used_from_the_device() {
 
 	set(computer, None);
 	device.until("the end of it", |side| side.browser.is_none());
+}
+
+#[test]
+fn the_agents_for_one_job_are_used_from_the_device() {
+	let mut trip = Trip::new();
+	trip.device.until_it_is(Connection::On);
+	let (device, computer) = (&mut trip.device, &mut trip.computer);
+	// Nothing looks at the folders of who runs the tests.
+	computer.run(|state| {
+		state.know_agents();
+		state.data.agents.home = None;
+	});
+	let ask = |device: &Side, request| device.engine.send(Command::Agents(request));
+	ask(device, AgentRequest::Open);
+	device.until("the market", |side| !side.agents.market.is_empty());
+	let listing = device.agents.market[0].clone();
+	ask(device, AgentRequest::Add(listing.key.clone()));
+	device.until("the agent", |side| side.agents.mine.len() == 1);
+	assert_eq!(device.agents.mine[0].title, listing.title);
+
+	device.engine.send(Command::Bot(BotCommand::Helper {
+		name: "Helper".into(),
+		purpose: "Helps".into(),
+		hello: "Hello".into(),
+	}));
+	device.until("the bot", |side| side.world.bot(HELPER).is_some());
+	device.engine.send(Command::Bot(BotCommand::Open(HELPER)));
+	let wanted = Piece::NewAgent { changes: None };
+	device.engine.send(Command::Bot(BotCommand::NewAgent {
+		bot: HELPER,
+		changes: None,
+		hello: "What for?".into(),
+	}));
+	device.until("what it is for", |side| {
+		let last = side.talk.said.last().map(|said| &said.what);
+		matches!(last, Some(What::Bot { pieces }) if *pieces[0] == wanted)
+	});
+	let proposed = NewAgent {
+		changes: None,
+		name: "Dates".into(),
+		line: "Looks at the dates".into(),
+		face: listing.face,
+		instructions: "Look at the dates.".into(),
+		writes: false,
+		when: When::AfterEach,
+	};
+	let turns = [
+		vec![Heard::Question {
+			options: vec!["Yes".into(), "No".into()],
+			power: None,
+			job: None,
+			bot: None,
+			agent: Some(proposed.clone()),
+		}],
+		vec![Heard::Text("Done.".into())],
+	];
+	let (mind, _turns) = Scripted::new(turns, Duration::ZERO);
+	computer.engine.set_mind(Arc::new(mind));
+	device.engine.send(Command::Bot(BotCommand::Say {
+		bot: HELPER,
+		text: "The dates".into(),
+	}));
+	let asked = |side: &Side| match &side.talk.said.last()?.what {
+		What::Bot { pieces } => match &**pieces.last()? {
+			Piece::Question(asked) => Some(asked.clone()),
+			_ => None,
+		},
+		What::Person { .. } => None,
+	};
+	device.until("the proposal", |side| asked(side).is_some());
+	let question = asked(device).unwrap();
+	assert_eq!(question.agent, Some(proposed));
+	device.engine.send(Command::Bot(BotCommand::Answer {
+		bot: HELPER,
+		question: question.id,
+		answer: "Yes".into(),
+		job: None,
+	}));
+	device.until("it with the others", |side| side.agents.mine.len() == 2);
+	assert_eq!(device.agents.mine[1].source, Source::Made);
+	assert!(device.agents.helper_makes);
 }
 
 fn wait_for<T>(what: impl Future<Output = T>) -> T {

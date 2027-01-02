@@ -11,7 +11,8 @@ use super::{
 	data, world,
 };
 use crate::{
-	Agent, Available, Bot, BotState, Data, Look, Origin, Project, ProjectId, QuestionId, World,
+	Agent, Available, Bot, BotShape, BotState, Data, Face, Look, NewAgent, Origin, Project,
+	ProjectId, QuestionId, When, World,
 	agent::Model,
 	bots::{Choices, Piece, Power, Said, Talk},
 	forge::Slug,
@@ -19,6 +20,15 @@ use crate::{
 };
 
 const WHICH: &str = "¿Qué proyecto añadimos? Cuéntame qué quieres hacer, o pégame el enlace.";
+
+const TOLD: &str = "Mira solo las fechas y las horas que ha tocado la tarea.
+
+Busca:
+- Fechas que se guardan sin su zona horaria, o que se comparan con otra que tiene una distinta.
+- Días que se cuentan con horas: el cambio de hora hace que uno tenga 23 o 25.
+- Fechas que se enseñan en un idioma que no es el de quien las lee.
+
+De cada fallo di el archivo y la línea, qué fecha lo provoca y qué se vería. Si no hay ninguno, dilo en una frase.";
 
 /// The project that is being added in some of them.
 pub const ADDED: ProjectId = ProjectId(9);
@@ -103,6 +113,7 @@ pub fn adds_others(now: SystemTime) -> Data {
 		}),
 		job: None,
 		bot: None,
+		agent: None,
 		answer: Some("Sí".into()),
 	});
 	let added = Piece::Adding(Adding {
@@ -160,6 +171,51 @@ pub fn adds_own(now: SystemTime) -> Data {
 		),
 	];
 	talks(empty_project(now), said, now)
+}
+
+/// An agent for one job that the person asked for, before they say yes.
+pub fn makes_agent(now: SystemTime) -> Data {
+	let proposed = Piece::Question(Choices {
+		id: QuestionId(1),
+		options: vec!["Sí".into(), "No".into()],
+		power: None,
+		job: None,
+		bot: None,
+		agent: Some(NewAgent {
+			changes: None,
+			name: "Cronista".into(),
+			line: "Mira que las fechas se guarden y se digan bien".into(),
+			face: Face {
+				shape: BotShape::Egg,
+				color: 0x45b07f,
+			},
+			instructions: TOLD.into(),
+			writes: false,
+			when: When::AfterEach,
+		}),
+		answer: None,
+	});
+	let said = vec![
+		bot(
+			now,
+			vec![
+				Piece::NewAgent { changes: None },
+				text("¿Qué tiene que mirar, y de qué quieres que te avise?"),
+			],
+		),
+		person(
+			now,
+			"Las fechas. Ya van tres veces que una reserva sale un día antes",
+		),
+		bot(
+			now,
+			vec![
+				text("Solo mira y te avisa, no cambia nada. ¿Lo añado?"),
+				proposed,
+			],
+		),
+	];
+	talks(world(now), said, now)
 }
 
 fn talks(world: World, said: Vec<Said>, now: SystemTime) -> Data {

@@ -19,7 +19,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{
-	card, helper,
+	agents, card, helper,
 	inputs::{
 		AboutMe, Amount, Ask, AskBot, AskLeave, ChangeJob, DayIn, Every, Files, History, JobIn,
 		Kind, Lets, Nothing, OpenTask, Outcome, Read, Remember, Run, Search, ShowChart,
@@ -103,7 +103,7 @@ fn not_kept(why: NotKept) -> &'static str {
 pub(super) fn asks(tool: &str) -> bool {
 	matches!(
 		tool,
-		"ask" | "ask_leave" | "make_bot" | "upload_project" | "web_hand_over"
+		"ask" | "ask_leave" | "make_bot" | "make_agent" | "upload_project" | "web_hand_over"
 	)
 }
 
@@ -123,6 +123,7 @@ pub(super) fn is_slow(tool: &str) -> bool {
 			| "tasks"
 			| "run"
 			| "overview"
+			| "agents"
 			| "find_folder"
 			| "add_project"
 			| "new_project"
@@ -226,6 +227,8 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 			ends: false,
 		},
 		"make_bot" => hands.ending(read(input).and_then(|asked| helper::make_bot(hands, asked))),
+		"make_agent" => hands.ending(read(input).and_then(|asked| agents::make(hands, asked))),
+		"agents" => agents::act(hands, input).into(),
 		"upload_project" => upload::act(hands, input),
 		"overview" | "find_folder" | "add_project" | "new_project" | "guardrails"
 		| "set_guardrail" | "remove_guardrail" => helper::act(hands, tool, input).into(),
@@ -572,6 +575,7 @@ impl Hands {
 			power,
 			job,
 			bot: None,
+			agent: None,
 		});
 		Ok(())
 	}

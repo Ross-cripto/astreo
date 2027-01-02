@@ -8,7 +8,7 @@ use super::{
 	Ability, Browser, Line, Measure, Piece, Power, Run, Schedule, Snag, Tells, Verdict, View,
 };
 use crate::{
-	Agent, BotId, JobId, LineId, Project, ProjectId, TaskId, Written,
+	Agent, BotId, JobId, LineId, NewAgent, Project, ProjectId, TaskId, Written,
 	agent::Quota,
 	browser::Page,
 	engine::{Back, State},
@@ -120,6 +120,9 @@ pub enum Heard {
 		/// The bot it would make. Only the one that comes with Astreo makes others.
 		#[serde(default)]
 		bot: Option<NewBot>,
+		/// The agent for one job it would make, or change. Only that bot does this too.
+		#[serde(default)]
+		agent: Option<NewAgent>,
 	},
 	/// It asks to do something by itself from now on. Its words before this are the reason.
 	Wants {

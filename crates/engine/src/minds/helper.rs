@@ -848,6 +848,7 @@ pub(super) fn make_bot(hands: &Hands, asked: MakeBot) -> Result<(), String> {
 			abilities,
 			job,
 		}),
+		agent: None,
 	});
 	Ok(())
 }

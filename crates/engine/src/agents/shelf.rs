@@ -95,6 +95,7 @@ impl State {
 	pub(crate) fn tell_agents(&mut self) {
 		mark_used(&mut self.data.agents);
 		self.count_visits();
+		self.data.agents.helper_makes = self.can_make_agents();
 		self.tell(Update::Agents(Arc::new(self.data.agents.clone())));
 	}
 
@@ -267,7 +268,11 @@ impl State {
 		self.add_agent(agent, original);
 	}
 
-	fn add_agent(&mut self, mut agent: Specialist, original: Option<(Arc<str>, &'static str)>) {
+	pub(super) fn add_agent(
+		&mut self,
+		mut agent: Specialist,
+		original: Option<(Arc<str>, &'static str)>,
+	) {
 		let mut copy = None;
 		if let Some(store) = &self.store {
 			match insert(store.db(), &agent) {
@@ -303,10 +308,17 @@ impl State {
 			return;
 		};
 		Arc::make_mut(agent).when = Some(when);
-		if let Some(store) = &self.store
-			&& let Err(error) = replace(store.db(), agent)
-		{
+		let agent = agent.clone();
+		if let Err(error) = self.keep_changed(&agent) {
 			self.tell(Update::Failed(error.into()));
+		}
+	}
+
+	/// Writes one again where it is kept.
+	pub(super) fn keep_changed(&self, agent: &Specialist) -> Result<(), StoreError> {
+		match &self.store {
+			Some(store) => replace(store.db(), agent),
+			None => Ok(()),
 		}
 	}
 

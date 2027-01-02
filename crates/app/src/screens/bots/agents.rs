@@ -75,9 +75,19 @@ impl AgentsScreen {
 			.rounded(px(7.))
 			.hover(|style| style.bg(theme.fill_1))
 			.child(icon(IconName::Swap).size(15.).color(theme.text_3));
+		let app = self.state.read(cx);
+		let helper = app.helper().and_then(|bot| app.world.bot(bot));
+		let changes = agent.source == Source::Made && app.agents.helper_makes && helper.is_some();
+		let change = changes.then(|| {
+			let (state, agent) = (self.state.clone(), agent.clone());
+			menu_item(words::change_by_talking(cx), move |_, cx| {
+				state.update(cx, |state, cx| state.make_agent(Some(&agent), cx));
+			})
+		});
 		let menu = menu(("swap-menu", id), words::swap(cx), swap)
 			.place(HintSide::Below, HintAlign::Right)
 			.item(menu_item(words::find_another(cx), move |_, cx| find(cx)))
+			.items(change)
 			.item(
 				menu_item(words::stop_using(cx), move |_, cx| {
 					state
@@ -113,6 +123,9 @@ impl AgentsScreen {
 			Source::Included => foot
 				.child(icon(IconName::Box).size(13.))
 				.child(words::comes_with(cx)),
+			Source::Made => foot
+				.children(helper.map(|bot| look::bot(bot, 14., true)))
+				.children(helper.map(|bot| words::made_by(&bot.name, cx))),
 			Source::Found {
 				tool,
 				shown,
