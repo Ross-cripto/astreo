@@ -5,7 +5,6 @@ use std::{
 	fs,
 	process::Command as Program,
 	sync::{Arc, mpsc},
-	time::SystemTime,
 };
 
 use super::{
@@ -14,11 +13,37 @@ use super::{
 };
 use crate::{
 	AgentRequest, Agents, Command, LineChange, Listing, Manual, NotLooked, Note, ReviewCommand,
-	Row, SpecialistId, Spender, Spending, TaskId, Untried, When, Witness, agents::proof::Escape,
-	engine::State, forge::CheckState, project::testing::git_in, sample::pull_request,
+	Row, SpecialistId, Spender, Spending, TaskId, Untried, When, Witness,
+	agents::proof::Escape,
+	engine::State,
+	forge::{self, Check, CheckState, Merging, PullRequest},
+	project::testing::git_in,
 };
 
 const BREAKS: &str = r#"leaves '{"findings": [{"what": "Zero breaks it", "where": "made.txt:1"}, {"what": "A big one is lost", "where": "made.txt:80"}]}'; says 'I broke it'"#;
+
+fn pull_request(checks: CheckState, head: &str) -> PullRequest {
+	PullRequest {
+		number: 12,
+		url: "https://github.com/ada/trazos/pull/12".into(),
+		title: "Print the recipes".into(),
+		state: forge::State::Open,
+		base: "main".into(),
+		head: head.into(),
+		merge_commit: None,
+		merging: Merging::Unknown,
+		checks: vec![Check {
+			name: "test".into(),
+			group: Some("CI".into()),
+			state: checks,
+			url: None,
+		}],
+		more_checks: false,
+		reviews: Vec::new(),
+		decision: None,
+		to_answer: Vec::new(),
+	}
+}
 
 /// One of the market that does the job of the reviewer.
 const BREAKER: &str = "breaker";
@@ -34,6 +59,7 @@ fn with_breaker(looks: &[&str]) -> Trial {
 	trial.looks(&in_turns(looks));
 	change(trial.engine.as_ref().unwrap(), |state| {
 		let market = &mut state.data.agents.market;
+		market.retain(|listing| listing.instead_of.is_none());
 		let listing = Listing {
 			key: BREAKER.into(),
 			instead_of: Some("reviewer".into()),
@@ -330,9 +356,7 @@ fn what_the_checks_found_got_away_until_they_pass_with_the_same_commit() {
 	trial.until_it_can_be_tried();
 	let (task, copy) = (trial.task(), trial.copy());
 	let told = move |trial: &Trial, state: CheckState, head: &str| {
-		let mut pull = pull_request(SystemTime::now());
-		pull.checks[0].state = state;
-		pull.head = head.into();
+		let pull = pull_request(state, head);
 		change(trial.engine.as_ref().unwrap(), move |state| {
 			state.note_checks(task, &pull);
 		});
