@@ -93,11 +93,6 @@ impl AskView {
 		if let Some(at) = at {
 			scroll.scroll_to_item(at, ScrollStrategy::Center);
 		}
-		let first = match &field {
-			Some((field, _)) => field.focus_handle(cx),
-			None => focus.clone(),
-		};
-		window.focus(&first, cx);
 		Self {
 			asks,
 			address,
@@ -109,6 +104,14 @@ impl AskView {
 			scroll,
 			sought: Default::default(),
 		}
+	}
+
+	pub fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+		let first = match &self.field {
+			Some((field, _)) => field.focus_handle(cx),
+			None => self.focus.clone(),
+		};
+		window.focus(&first, cx);
 	}
 
 	pub fn set_place(&mut self, place: Option<Bounds<Pixels>>) {
