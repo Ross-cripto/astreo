@@ -711,7 +711,7 @@ impl State {
 		place.wall = Barrier::Rising;
 		place.rise = rise;
 		let known = place.kept.copy.clone();
-		let base = place.kept.base.unwrap_or(crate::Start::CheckedOut);
+		let base = (place.kept.base.clone()).unwrap_or(crate::Start::CheckedOut);
 		self.places.turns = rise;
 		let folders = Folders::new(data, task);
 		let copies = folders.copies.clone();
@@ -1008,6 +1008,7 @@ impl State {
 		};
 		place.kept.session = live.session;
 		let ran = live.ran;
+		let has_models = !live.models.is_empty() && place.desk.models != live.models;
 		place.kept.unfinished = live.unfinished;
 		let has_planned = place.kept.mode == Mode::Plan && live.mode != Mode::Plan;
 		place.kept.mode = live.mode;
@@ -1028,6 +1029,9 @@ impl State {
 				Arc::make_mut(&mut conversation).ready = Some(ready);
 			}
 			self.data.conversations.insert(task, conversation);
+		}
+		if has_models && let Some(known) = self.data.world.task(task) {
+			self.keep_models(known.agent, &live.models);
 		}
 		self.show_desk(task, |desk| {
 			desk.now = live.now;

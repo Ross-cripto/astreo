@@ -8,7 +8,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
 	Agent, Entry, Failure, GitError, ProjectId, Repository, Start, Task, TaskId, TaskState, Update,
-	Written, engine::State, git,
+	Written, agent::Model, engine::State, git,
 };
 
 /// The branches a task of a project can start from.
@@ -18,6 +18,8 @@ pub struct Bases {
 	pub default: Option<String>,
 	/// The one of [`Start::CheckedOut`], when it is not the same.
 	pub checked_out: Option<String>,
+	/// The rest, for [`Start::Branch`], the newest first.
+	pub others: Vec<String>,
 }
 
 impl State {
@@ -130,15 +132,21 @@ impl State {
 			self.tell(Update::Available(self.data.available.clone()));
 			return;
 		}
+		let known = (self.store.as_ref())
+			.and_then(|store| store.agent_models().ok())
+			.unwrap_or_default();
 		self.work(
 			"find agents",
-			|| {
+			move || {
 				[Agent::Claude, Agent::Codex]
 					.into_iter()
 					.filter_map(|agent| crate::agent::find(agent).ok())
 					.map(|found| Available {
 						agent: found.agent,
-						models: Arc::default(),
+						models: (known.iter())
+							.find(|(agent, _)| *agent == found.agent)
+							.map(|(_, models)| models.clone())
+							.unwrap_or_default(),
 					})
 					.collect::<Vec<_>>()
 			},
@@ -198,9 +206,12 @@ impl State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Available {
 	pub agent: Agent,
-	/// The best one first. Empty while nobody has asked the agent for them.
-	pub models: Arc<[crate::agent::Model]>,
+	/// The best one first, as it was the last time it worked. Empty until then.
+	pub models: Arc<[Model]>,
 }
+
+/// Nobody looks for an older one in a menu.
+const MOST_BRANCHES: usize = 50;
 
 fn bases(project: &Path, copies: &Path) -> Result<Bases, GitError> {
 	let repository = Repository::open(project, copies)?;
@@ -208,9 +219,13 @@ fn bases(project: &Path, copies: &Path) -> Result<Bases, GitError> {
 	let checked_out = repository
 		.branch_of(Start::CheckedOut)?
 		.filter(|branch| Some(branch) != default.as_ref());
+	let mut others = repository.branches()?;
+	others.retain(|branch| ![&default, &checked_out].contains(&&Some(branch.clone())));
+	others.truncate(MOST_BRANCHES);
 	Ok(Bases {
 		default,
 		checked_out,
+		others,
 	})
 }
 

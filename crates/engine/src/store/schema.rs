@@ -190,6 +190,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		position INTEGER PRIMARY KEY,
 		about TEXT NOT NULL
 	);",
+	// The models each agent had the last time it worked.
+	"CREATE TABLE agent_models (agent TEXT PRIMARY KEY, models TEXT NOT NULL);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

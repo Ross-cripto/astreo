@@ -577,6 +577,13 @@ fn who_plans_and_who_reviews_is_not_who_writes() {
 	trial.until("who writes", |_| {
 		who().ends_with("opus xhigh\nsonnet high\n")
 	});
+
+	// Another day they can be chosen before anybody works.
+	wait_for(trial.engine.take().unwrap().close());
+	let (store, ..) = crate::store::Store::open(&trial.data().join("astreo.db")).unwrap();
+	let known = store.agent_models().unwrap();
+	let names = known[0].1.iter().map(|model| &*model.name);
+	assert_eq!(names.collect::<Vec<_>>(), ["sonnet", "opus"]);
 }
 
 #[test]

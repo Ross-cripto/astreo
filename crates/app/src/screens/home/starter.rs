@@ -4,7 +4,7 @@
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use astreo_engine::{
-	Agent, Available, Bases, Command, GitError, ProjectId, Start, World, Written, reach::Beside,
+	Agent, Available, Bases, Command, GitError, ProjectId, Start, Written, reach::Beside,
 };
 use astreo_ui::{
 	ActiveTheme, Composer, Field, FieldEvent, HintAlign, HintSide, IconName, MenuItem, TextExt,
@@ -212,7 +212,8 @@ impl Starter {
 	/// The agent and the model the task would start with, or `None` when there is no agent.
 	fn agent(&self, cx: &App) -> Option<(Agent, Option<astreo_engine::agent::Model>)> {
 		let state = self.state.read(cx);
-		let wanted = self.agent.unwrap_or_else(|| last_agent(&state.world));
+		let writes = &state.settings.roles.writes;
+		let wanted = self.agent.unwrap_or(writes.agent);
 		// Until the engine has looked, nobody knows that it is not there.
 		let Some(agents) = &state.available else {
 			return Some((wanted, None));
@@ -221,24 +222,24 @@ impl Starter {
 			.iter()
 			.find(|available| available.agent == wanted)
 			.or(agents.first())?;
-		let model = agent
-			.models
-			.iter()
-			.find(|model| Some(&model.id) == self.model.as_ref())
+		let of_role = (writes.model.as_deref()).filter(|_| writes.agent == agent.agent);
+		let find = |id: &str| agent.models.iter().find(|model| *model.id == *id);
+		let model = (self.model.as_deref().and_then(find))
+			.or_else(|| of_role.and_then(find))
 			.or(agent.models.first());
 		Some((agent.agent, model.cloned()))
 	}
 
 	fn base(&self, bases: Option<&Bases>) -> Start {
-		match bases {
-			Some(Bases {
-				default: None,
-				checked_out: Some(_),
-			}) => Start::CheckedOut,
-			Some(Bases {
-				checked_out: None, ..
-			}) => Start::DefaultBranch,
-			_ => self.base,
+		let Some(bases) = bases else {
+			return self.base.clone();
+		};
+		let has_default = bases.default.is_some() || bases.checked_out.is_none();
+		match &self.base {
+			Start::Branch(name) if bases.others.contains(name) => self.base.clone(),
+			Start::CheckedOut if bases.checked_out.is_some() => Start::CheckedOut,
+			_ if has_default => Start::DefaultBranch,
+			_ => Start::CheckedOut,
 		}
 	}
 
@@ -440,9 +441,10 @@ impl Starter {
 			}
 		};
 		let base = self.base(Some(&bases));
-		let branch = match base {
+		let branch = match &base {
 			Start::CheckedOut => bases.checked_out.as_ref(),
-			_ => bases.default.as_ref(),
+			Start::DefaultBranch => bases.default.as_ref(),
+			Start::Branch(name) => Some(name),
 		}?;
 		let label = || {
 			branch_name(text::new_copy_of(branch, cx), cx)
@@ -451,9 +453,10 @@ impl Starter {
 				.max_w(px(230.))
 				.overflow_hidden()
 		};
-		let (Some(default), Some(checked_out)) = (&bases.default, &bases.checked_out) else {
+		let first = [&bases.default, &bases.checked_out].into_iter().flatten();
+		if first.count() + bases.others.len() < 2 {
 			return self.only.map(|_| label().into_any_element());
-		};
+		}
 		let trigger = div()
 			.id("base")
 			.role(Role::Button)
@@ -472,21 +475,28 @@ impl Starter {
 			.child(icon(IconName::ChevronDown).size(11.).color(theme.text_3));
 		let this = cx.weak_entity();
 		let item = |name: &str, start: Start| {
-			let this = this.clone();
+			let (this, is_chosen) = (this.clone(), start == base);
 			menu_item(name.to_owned(), move |window, cx| {
 				this.update(cx, |this, cx| {
-					this.base = start;
+					this.base = start.clone();
 					this.write_on(window, cx);
 				})
 				.ok();
 			})
 			.start(icon(IconName::Branch).size(13.).color(theme.text_3))
-			.chosen(start == base)
+			.chosen(is_chosen)
 		};
+		let default = bases.default.as_ref();
+		let checked_out = bases.checked_out.as_ref();
+		let others = bases.others.iter();
 		Some(
 			menu("home-base", text::base(cx), trigger)
-				.item(item(default, Start::DefaultBranch))
-				.item(item(checked_out, Start::CheckedOut).note(text::checked_out(cx)))
+				.items(default.map(|name| item(name, Start::DefaultBranch)))
+				.items(
+					checked_out
+						.map(|name| item(name, Start::CheckedOut).note(text::checked_out(cx))),
+				)
+				.items(others.map(|name| item(name, Start::Branch(name.clone()))))
 				.width(220.)
 				.into_any_element(),
 		)
@@ -603,15 +613,6 @@ fn choices(available: &Available) -> Vec<(Agent, Option<Arc<str>>, String)> {
 		.iter()
 		.map(|model| (agent, Some(model.id.clone()), model.name.clone()))
 		.collect()
-}
-
-/// The agent of the last task where something happened: people rarely change.
-fn last_agent(world: &World) -> Agent {
-	world
-		.tasks()
-		.max_by_key(|task| task.changed_at)
-		.map(|task| task.agent)
-		.unwrap_or_default()
 }
 
 /// A row of a list of things to start with.

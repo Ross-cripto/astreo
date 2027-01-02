@@ -167,7 +167,7 @@ pub enum Mode {
 	Plan,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
 	pub id: Arc<str>,
 	pub name: String,

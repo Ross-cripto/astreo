@@ -71,6 +71,7 @@ fn a_project_says_the_branches_it_can_start_from() {
 	assert_eq!(bases().checked_out.as_deref(), Some("mine"));
 	project.git(&["switch", "-q", "--detach"]);
 	assert_eq!(bases().checked_out, None);
+	assert_eq!(bases().others, ["mine"]);
 	open.close();
 }
 
