@@ -8,12 +8,14 @@
 mod bring;
 mod caps;
 mod facts;
+mod finish;
 mod guard;
 mod remember;
+mod script;
 mod shell;
 mod terminals;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{
 	collections::HashMap,
@@ -27,13 +29,14 @@ use std::{
 
 use bring::{Brought, Folders, Job, bring, raise};
 use facts::HandedIn;
+use finish::Finish;
 use guard::{Guard, Scene};
 use serde::{Deserialize, Serialize};
 use terminals::Held;
 
 use crate::{
-	Agent, Cap, Changes, Conversation, Entry, GitError, Need, ProjectId, QuestionId, Ready,
-	Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
+	Agent, Cap, Changes, Conversation, Entry, GitError, Need, Permissions, ProjectId, QuestionId,
+	Ready, Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
 		Quota, Session, Spent, Start, Told, Trouble,
@@ -188,6 +191,7 @@ pub(crate) struct Place {
 	watch: Watch,
 	guard: Guard,
 	handed: HandedIn,
+	finish: Finish,
 	/// What its wall gives it while it is up.
 	keys: Option<Arc<TaskKeys>>,
 	desk: Arc<Desk>,
@@ -232,6 +236,7 @@ impl Place {
 		self.turn = 0;
 		self.keys = None;
 		self.watch = Watch::Off;
+		self.finish.leave();
 		self.waiting.clear();
 		let wall = mem::replace(&mut self.wall, Barrier::Down);
 		let stage = mem::replace(&mut self.stage, Stage::Off);
@@ -291,6 +296,7 @@ impl State {
 				watch: Watch::Off,
 				guard: Guard::default(),
 				handed: HandedIn::default(),
+				finish: Finish::default(),
 				keys: None,
 				desk: Arc::new(desk),
 				saved: kept.clone(),
@@ -436,7 +442,14 @@ impl State {
 	}
 
 	pub(crate) fn stop_agent(&mut self, task: TaskId) {
+		let was_looking = (self.places.of.get(&task)).is_some_and(|place| place.finish.is_busy());
 		self.expect_nothing(task);
+		if was_looking {
+			if self.set_ready(task) {
+				self.tell_conversation(task);
+			}
+			self.follow_agent(task);
+		}
 		match self.places.of.get(&task).map(|place| &place.stage) {
 			Some(Stage::On(session)) => session.stop(),
 			Some(Stage::Starting | Stage::Waiting) => {
@@ -828,6 +841,7 @@ impl State {
 		let back = self.back();
 		let project = self.data.world.task(task).map(|task| task.project);
 		let harness = project.and_then(|project| self.harness(project).ok());
+		let permissions = project.map_or_else(Permissions::default, |it| self.permissions(it));
 		let plan = self.plan(task);
 		let at = self.copy_at(task);
 		let instructions = at.as_ref().map(|at| {
@@ -865,9 +879,18 @@ impl State {
 		let plans = Account::of(agent, &at.data).plans();
 		let mut scene = Scene::new(project, &at.copy, &private).plans_in(plans);
 		scene.place.writable.push(wall.temporary().to_owned());
-		place
-			.guard
-			.change(|rules| (rules.harness, rules.plan) = (harness, plan));
+		scene.before = {
+			let (project, copies, copy) =
+				(at.project.clone(), at.data.join("copies"), at.copy.clone());
+			Box::new(move |path| {
+				let repository = Repository::open(&project, &copies).ok()?;
+				repository.before(&copy, path).ok()?
+			})
+		};
+		place.guard.change(|rules| {
+			(rules.harness, rules.plan) = (harness, plan);
+			(rules.searches, rules.starts_web) = (permissions.searches, permissions.starts_web);
+		});
 		let adds = move || {
 			let repository = Repository::open(&at.project, &at.data.join("copies"))?;
 			let files = repository.additions(&at.copy)?;
@@ -930,8 +953,18 @@ impl State {
 	pub(crate) fn change_limits(&self) {
 		for (task, place) in &self.places.of {
 			let project = self.data.world.task(*task).map(|task| task.project);
-			let harness = project.and_then(|project| self.harness(project).ok());
-			place.guard.change(|rules| rules.harness = harness);
+			let Some(project) = project else {
+				continue;
+			};
+			let harness = self.harness(project).ok();
+			let permissions = self.permissions(project);
+			place.guard.change(|rules| {
+				rules.harness = harness;
+				(rules.searches, rules.starts_web) = (permissions.searches, permissions.starts_web);
+			});
+			if let Stage::On(session) = &place.stage {
+				session.rules_changed();
+			}
 		}
 	}
 
@@ -979,6 +1012,10 @@ impl State {
 		let Some(place) = self.at_turn(task, turn) else {
 			return;
 		};
+		// A short turn can begin and end without being heard.
+		if matches!(live.now, Now::Working { .. }) || live.spent.worked > place.noted.worked {
+			place.finish.begin();
+		}
 		place.kept.session = live.session;
 		let ran = live.ran;
 		place.handed.rested = live.rested;
@@ -1008,13 +1045,14 @@ impl State {
 			desk.unsent = live.unsent;
 		});
 		self.note_runs(task, ran);
-		let goes_on = self.read_hand_ins(task);
+		let goes_on = self.read_hand_ins(task) || self.finish(task);
 		self.show_cap(task);
 		if self.set_ready(task) || is_new {
 			self.tell_conversation(task);
 		}
 		if !goes_on {
 			self.follow_agent(task);
+			self.open_alone(task);
 		}
 		self.note_spent(task, live.spent);
 		self.keep_to_caps(task, live.quota, live.failing);
@@ -1103,7 +1141,7 @@ impl State {
 			Ok(changes) => {
 				self.note_edits(task, &changes);
 				self.set_changes(task, changes);
-				let goes_on = self.read_hand_ins(task);
+				let goes_on = self.read_hand_ins(task) || self.finish(task);
 				if self.set_ready(task) {
 					self.tell_conversation(task);
 				}
@@ -1112,6 +1150,7 @@ impl State {
 					&& let Some(Stage::On(_)) = self.places.of.get(&task).map(|place| &place.stage)
 				{
 					self.follow_agent(task);
+					self.open_alone(task);
 				}
 			}
 			// There is nothing to look at. The next start brings the copy back.
@@ -1130,6 +1169,7 @@ impl State {
 			return false;
 		};
 		let rests = matches!(place.desk.now, Now::Idle { .. } | Now::Gone { .. });
+		let is_busy = place.finish.is_busy();
 		let unchecked = self.unchecked(task);
 		place.guard.change(|rules| {
 			if let (Some(changes), Some(copy)) = (self.data.changes.get(&task), &place.kept.copy) {
@@ -1143,7 +1183,7 @@ impl State {
 			.data
 			.changes
 			.get(&task)
-			.filter(|changes| rests && !changes.files.is_empty())
+			.filter(|changes| rests && !is_busy && !changes.files.is_empty())
 			.map(|changes| Ready {
 				files: changes.files.len(),
 				added: changes.files.iter().map(|file| file.added).sum(),

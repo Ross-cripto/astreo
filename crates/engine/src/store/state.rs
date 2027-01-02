@@ -1,6 +1,6 @@
 //! How the engine's state and the store keep up with each other.
 
-use std::{collections::hash_map::Entry, sync::Arc};
+use std::{collections::hash_map::Entry, sync::Arc, time::SystemTime};
 
 use super::{Settings, Store, StoreError, records};
 use crate::{TaskId, Update, desk::Kept, engine::State};
@@ -197,6 +197,15 @@ impl State {
 		if let Err(error) = records::save_mark(db, task, path, version) {
 			self.tell(Update::Failed(error.into()));
 		}
+	}
+
+	/// The photo is not for who asks to choose.
+	pub(crate) fn settings_asked(&mut self, settings: Settings) {
+		let photo = self.settings.photo.clone();
+		self.set_settings(Settings { photo, ..settings });
+		self.change_limits();
+		self.start_waiting();
+		self.settle_accounts(SystemTime::now());
 	}
 
 	pub(crate) fn set_settings(&mut self, settings: Settings) {

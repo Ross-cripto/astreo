@@ -108,6 +108,7 @@ impl State {
 		}
 		let waits = place.kept.unfinished
 			|| place.desk.unsent > 0
+			|| place.finish.has_told()
 			|| matches!(place.desk.now, Now::Working { .. });
 		let cap = place.cap.clone().filter(|_| waits);
 		place.kept.cap.clone_from(&cap);
