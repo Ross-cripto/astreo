@@ -7,7 +7,8 @@ use std::{
 
 use super::{Trial, change, raise_fake};
 use crate::{
-	Agent, Cap, Caps, Command, Entry, Halt, Mark, Settings, TaskId, TaskState, Update, WeekCaps,
+	Agent, Cap, Caps, Command, Entry, Halt, Mark, Quiet, Settings, TaskId, TaskState, Update,
+	WeekCaps,
 	agent::{Now, Quota, Window},
 	project::Period,
 };
@@ -50,6 +51,11 @@ fn trial(caps: Caps) -> Trial {
 	fs::write(trial.data().join("bin/agent"), AGENT).unwrap();
 	trial.send(Command::SetSettings(Settings {
 		caps,
+		// What is told at night waits for the morning.
+		quiet: Quiet {
+			on: false,
+			..Quiet::default()
+		},
 		..Settings::default()
 	}));
 	trial
@@ -195,6 +201,11 @@ fn a_new_task_of_a_stopped_account_says_so_before_it_starts() {
 	);
 	trial.send(Command::SetSettings(Settings {
 		caps,
+		// What is told at night waits for the morning.
+		quiet: Quiet {
+			on: false,
+			..Quiet::default()
+		},
 		..Settings::default()
 	}));
 	trial.until_said("turn1");

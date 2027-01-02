@@ -1,5 +1,6 @@
 use std::process::{Child, Command, Stdio};
 
+use super::Apart;
 use crate::{TaskState, engine::State};
 
 /// Keeps the computer from going to sleep while it is held. The program it runs ends with Astreo,
@@ -15,6 +16,7 @@ impl Awake {
 					.stdin(Stdio::null())
 					.stdout(Stdio::null())
 					.stderr(Stdio::null())
+					.apart()
 					.spawn()
 					.ok();
 			}

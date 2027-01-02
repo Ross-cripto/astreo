@@ -23,7 +23,7 @@ use super::{
 	find::{ANSWER, path_with},
 	run::run,
 };
-use crate::Agent;
+use crate::{Agent, computer::Apart};
 
 /// How long the person has to finish in their browser.
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
@@ -146,6 +146,7 @@ impl Account {
 			.stdout(Stdio::null())
 			.stderr(Stdio::null())
 			.process_group(0)
+			.apart()
 			.spawn()?;
 		wait(child, stop, PATIENCE)
 	}
