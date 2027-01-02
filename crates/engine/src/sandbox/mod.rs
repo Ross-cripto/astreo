@@ -181,6 +181,11 @@ struct Places {
 	repository: Repository,
 }
 
+/// Ends what was left inside of a wall when Astreo ended without letting it fall. It waits for that.
+pub(crate) fn end_left(mark: &str) {
+	system::end_left(mark);
+}
+
 /// A wall that is up. Dropping it kills everything that is inside, which can take a moment: not in a
 /// thread that someone waits for.
 pub struct Enclosure {
@@ -452,6 +457,12 @@ impl Enclosure {
 	/// reach itself by HTTP. Empty when it can use them all.
 	pub fn ports(&self) -> &[u16] {
 		&self.ports
+	}
+
+	/// What [`end_left`] needs to end what is inside if Astreo ends before the wall. Nothing where the
+	/// system does it by itself.
+	pub(crate) fn mark(&self) -> Option<&str> {
+		self.system.mark()
 	}
 
 	/// The temporary folder of the task, which goes with the wall.
