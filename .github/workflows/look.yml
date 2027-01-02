@@ -1,0 +1,57 @@
+name: Look
+
+on:
+  push:
+    branches: [look/linux]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ["browser::", "minds::", "bots::", "sandbox::", "desk::", "web::", "terminal::", "rest"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes bubblewrap pkg-config
+          sudo install -m 644 packaging/linux/bwrap.apparmor /etc/apparmor.d/astreo-bwrap
+          sudo apparmor_parser --replace /etc/apparmor.d/astreo-bwrap
+          bwrap --unshare-all --ro-bind / / true
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked -p astreo-engine --features sample --no-run
+      - name: Begin
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          mkdir -p "$HOME/look"
+          cat > "$HOME/look.sh" <<'S'
+          #!/bin/bash
+          cd "$1"; shift
+          if [ "$GROUP" = rest ]; then
+            what=(--skip browser:: --skip minds:: --skip bots:: --skip sandbox:: --skip desk:: --skip web:: --skip terminal::)
+          else what=("$GROUP"); fi
+          timeout -k 10 720 cargo test --locked -p astreo-engine --features sample --lib -- "${what[@]}" > "$HOME/look/tests.log" 2>&1
+          echo "ended with $?" >> "$HOME/look/tests.log"
+          S
+          chmod +x "$HOME/look.sh"
+          nohup sudo systemd-run --scope -p MemoryMax=9G -p MemorySwapMax=0 -p CPUQuota=300% -p TasksMax=6000 \
+            --uid="$(id -u)" --gid="$(id -g)" env HOME="$HOME" PATH="$PATH" GROUP="$GROUP" "$HOME/look.sh" "$PWD" > "$HOME/look/scope.log" 2>&1 &
+          nohup bash -c 'while :; do { date +%T; free -m | sed -n 2p; cat /proc/loadavg; ps -eo rss,pid,ppid,stat,etimes,args --sort=-rss | head -6 | cut -c1-170; ps -eo stat,comm | sort | uniq -c | sort -rn | head -5; } >> "$HOME/look/computer.log"; sleep 3; done' > /dev/null 2>&1 &
+          sleep 100
+          tail -n 30 "$HOME/look/tests.log"
+      - uses: actions/upload-artifact@v4
+        with: { name: "first-${{ strategy.job-index }}", path: ~/look }
+      - run: for i in $(seq 1 60); do grep -q "ended with" ~/look/tests.log && break; sleep 3; done; tail -n 30 ~/look/tests.log
+      - uses: actions/upload-artifact@v4
+        with: { name: "second-${{ strategy.job-index }}", path: ~/look }
+      - run: for i in $(seq 1 170); do grep -q "ended with" ~/look/tests.log && break; sleep 3; done; sudo dmesg | tail -n 40 > ~/look/dmesg.log; grep -E "over 60|FAILED|panicked|test result|ended with" ~/look/tests.log
+      - uses: actions/upload-artifact@v4
+        with: { name: "third-${{ strategy.job-index }}", path: ~/look }
