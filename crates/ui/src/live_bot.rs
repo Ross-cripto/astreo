@@ -395,7 +395,7 @@ impl LiveBot {
 					window.paint_path(eye, white());
 				}
 				// Light out of the liquid and dark inside it.
-				if let Some(eye) = polygon(&under(&eye, &front), at) {
+				if let Some(eye) = polygon(&under(&eye, front), at) {
 					window.paint_path(eye, Hsla::from(gpui::rgb(crate::bot::NIGHT)));
 				}
 			}

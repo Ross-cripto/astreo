@@ -163,7 +163,7 @@ fn what_runs_is_never_at_the_side_of_the_sign_in() {
 	let (_, shell) = trial.until_open(2);
 	shell
 		.terminal
-		.text(&format!("cat {data}/account/sign-in; echo fi\"\"n\n"));
+		.text(format!("cat {data}/account/sign-in; echo fi\"\"n\n"));
 	let screen = text(&until_shown(&shell, |_, text| text.contains("fin")));
 	assert!(!screen.contains("the-sign-in"), "{screen}");
 

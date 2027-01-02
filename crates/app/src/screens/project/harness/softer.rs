@@ -102,19 +102,19 @@ fn changes(softer: &Softer, state: &Entity<AppState>, cx: &App) -> Vec<AnyElemen
 	if let Some(new) = new {
 		rows.extend(rules(&new.check, &limits(old), true, whole, cx));
 	}
-	if let (Some(old), Some(new)) = (old, new) {
-		if old.scope != new.scope {
-			let scope = |guardrail: &Guardrail| match guardrail.scope {
-				Scope::Everywhere => text::everywhere(cx).to_owned(),
-				Scope::Project(project) => {
-					let world = &state.read(cx).world;
-					let name = world.project(project).map(|project| project.name.clone());
-					text::only_in(&name.unwrap_or_default(), cx)
-				}
-			};
-			rows.push(changed(false, div().child(scope(old)), cx));
-			rows.push(changed(true, div().child(scope(new)), cx));
-		}
+	if let (Some(old), Some(new)) = (old, new)
+		&& old.scope != new.scope
+	{
+		let scope = |guardrail: &Guardrail| match guardrail.scope {
+			Scope::Everywhere => text::everywhere(cx).to_owned(),
+			Scope::Project(project) => {
+				let world = &state.read(cx).world;
+				let name = world.project(project).map(|project| project.name.clone());
+				text::only_in(&name.unwrap_or_default(), cx)
+			}
+		};
+		rows.push(changed(false, div().child(scope(old)), cx));
+		rows.push(changed(true, div().child(scope(new)), cx));
 	}
 	rows
 }

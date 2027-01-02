@@ -22,8 +22,6 @@ struct Watch {
 	_project: Project,
 }
 
-/// Much longer than it takes, for a computer that is doing other things.
-
 impl Watch {
 	fn new(one_by_one: bool, prepare: impl FnOnce(&Path)) -> Self {
 		let project = Project::new();

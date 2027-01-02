@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-	App, BoxShadow, Div, ElementId, Hsla, IntoElement, Pixels, RenderOnce, Rgba, SharedString,
+	App, BoxShadow, Div, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
 	Transformation, Window, div, linear_color_stop, linear_gradient, percentage, prelude::*, px,
 	svg, white,
 };
@@ -215,7 +215,7 @@ pub fn tile(look: TileLook, size: f32) -> Tile {
 
 impl RenderOnce for Tile {
 	fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-		let color = |rgb: u32| -> Hsla { Rgba::from(gpui::rgb(rgb)).into() };
+		let color = |rgb: u32| -> Hsla { gpui::rgb(rgb).into() };
 		let edge = BoxShadow::new(px(0.), px(0.), white().opacity(0.22))
 			.spread_radius(px(0.5))
 			.inset();

@@ -239,7 +239,7 @@ fn what_is_pasted_goes_in_when_it_has_been_copied(cx: &mut TestAppContext) {
 	let mut desk = open(cx);
 	desk.cx.simulate_input("like this ");
 	let bring = desk.page.read_with(desk.cx, |page, _| page.bring.clone());
-	let pasted = ["one.png", "gone.png", "two.png"].map(|name| std::path::PathBuf::from(name));
+	let pasted = ["one.png", "gone.png", "two.png"].map(std::path::PathBuf::from);
 	desk.cx.update(|window, cx| {
 		let paths = ExternalPaths(pasted.into_iter().collect());
 		bring.update(cx, |bring, cx| bring.take_files(&paths, window, cx));

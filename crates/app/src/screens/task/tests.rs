@@ -307,7 +307,7 @@ fn what_is_sent_to_others_is_what_the_person_left_written(cx: &mut TestAppContex
 		title: offer.title.clone(),
 		body: "Checked by hand".into(),
 	};
-	assert_eq!(pulls(cx), [yes.clone()]);
+	assert_eq!(pulls(cx), std::slice::from_ref(&yes));
 	press("leave-offer", cx);
 	assert_eq!(pulls(cx), [yes, PullCommand::LeaveOffer(sample::PDF)]);
 }

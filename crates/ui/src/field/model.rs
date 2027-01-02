@@ -513,7 +513,7 @@ impl Model {
 		let is_there = written.starts_with(call.trigger)
 			&& !written.contains(['\n', MENTION])
 			&& (self.selection.is_caret() || self.composition.is_some());
-		is_there.then(|| Call {
+		is_there.then_some(Call {
 			trigger: call.trigger,
 			range: start..caret,
 		})

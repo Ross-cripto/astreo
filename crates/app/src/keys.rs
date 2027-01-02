@@ -243,7 +243,7 @@ mod tests {
 			let keys = pressed("secondary-shift-p", cx);
 			let kept = choose(Search.name(), &keys, cx).unwrap().unwrap();
 			follow(&BTreeMap::from([(Search.name().into(), kept)]), cx);
-			assert_eq!(bound(&Search, cx), [keys.clone()]);
+			assert_eq!(bound(&Search, cx), std::slice::from_ref(&keys));
 			assert_eq!(of(Search.name(), cx), Some(keys));
 			// Nobody has the old ones now.
 			assert_eq!(bound(&NewTask, cx).len(), 1);

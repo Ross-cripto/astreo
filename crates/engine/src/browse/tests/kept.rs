@@ -50,7 +50,7 @@ impl Kitchen {
 		shut(&engine);
 		let kitchen = Self {
 			project,
-			copies: copies,
+			copies,
 			data,
 			id,
 		};

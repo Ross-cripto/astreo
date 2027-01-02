@@ -254,7 +254,7 @@ mod tests {
 	fn a_broken_file_is_counted_and_the_rest_are_read() {
 		let folder = Folder::new();
 		folder.write("a/broken.md", "---\nname: x\n");
-		folder.write("a/big.md", &"x".repeat(MOST_BYTES as usize + 1));
+		folder.write("a/big.md", "x".repeat(MOST_BYTES as usize + 1));
 		folder.write("a/notes.md", "# not an agent");
 		folder.write("a/review/good.md", GOOD);
 		folder.write("a/other.txt", GOOD);
