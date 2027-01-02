@@ -15,11 +15,11 @@ pub(crate) mod words;
 
 pub use find::{Busy, Link, Studied, Unfit, Work, tell_issue, tell_projects, tell_work};
 pub use rules::Rules;
-pub use state::{AddStep, AddTrouble, Adding, OfferId, OthersCommand, Stage, Theirs, Took};
+pub use state::{AddStep, AddTrouble, Adding, Fork, OfferId, OthersCommand, Stage, Theirs, Took};
 pub use words::is_yes;
 
 pub(crate) use clone::{add_fork, refresh, take};
-pub(crate) use state::Others;
+pub(crate) use state::{Others, needs};
 
 /// Where their repositories are, in the folder of Astreo.
 pub(crate) const FOLDER: &str = "others";

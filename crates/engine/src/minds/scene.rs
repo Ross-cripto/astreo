@@ -10,12 +10,13 @@ use super::{
 	words,
 };
 use crate::{
-	Agent, BotId, Entry, Language, Project, ProjectId, Role,
+	Agent, BotId, Entry, Language, Origin, Project, ProjectId, Role,
 	bots::{
 		Ability, Hour, Job, Keeps, Leave, Line, Owner, Piece, Power, Said, Schedule, Snag, Turn,
 		What, Why,
 	},
 	engine::State,
+	others::Stage,
 	reach::{Found, hand},
 };
 
@@ -185,6 +186,7 @@ impl Card<'_> {
 			Power::AddProject { path } => {
 				format!("make {} a project", name(&path.to_string_lossy()))
 			}
+			Power::BringProject { project, .. } => format!("bring {project}"),
 		}
 	}
 
@@ -213,7 +215,11 @@ impl Card<'_> {
 			text.push_str("- there are none yet\n");
 		}
 		for project in self.projects {
-			_ = writeln!(text, "- {}, {}", project.id.0, name(&project.name));
+			let of = match project.origin {
+				Origin::Own => "",
+				Origin::Others => " (of others)",
+			};
+			_ = writeln!(text, "- {}, {}{of}", project.id.0, name(&project.name));
 		}
 		if harness.is_none() {
 			self.write_abilities(&mut text);
@@ -363,6 +369,12 @@ fn told(piece: &Piece) -> Option<String> {
 		Piece::Text(text) => text.clone(),
 		Piece::Finding(finding) => format!("[you showed a failure: {}]", finding.title),
 		Piece::Task(task) => format!("[you opened the task {}]", task.0),
+		Piece::Adding(adding) => match adding.stage {
+			Stage::Added(id) => format!("[you brought {}: project {}]", adding.project, id.0),
+			Stage::Failed(_) => format!("[{} could not be brought]", adding.project),
+			_ => format!("[you are bringing {}]", adding.project),
+		},
+		Piece::Project { project, .. } => format!("[you added the project {}]", project.0),
 		Piece::Rows(rows) => {
 			let rows = rows
 				.iter()

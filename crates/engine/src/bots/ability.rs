@@ -5,7 +5,7 @@ use std::{path::PathBuf, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ProjectId;
+use crate::{ProjectId, forge::Slug, others::Fork};
 
 /// Something a bot can be let to do. What is not here, such as paying or pushing code, no bot can.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -23,6 +23,10 @@ pub enum Power {
 	Tool { name: String },
 	/// Make a folder a project. Only the bot that comes with Astreo does it, and it always asks.
 	AddProject { path: PathBuf },
+	/// Bring a project of others, and make a copy of it in the account of the person if `fork` says so.
+	/// Only the bot that comes with Astreo asks for it, and not even that one does it: the engine does,
+	/// when what the person answers is a plain yes.
+	BringProject { project: Slug, fork: Fork },
 }
 
 impl Power {
@@ -48,7 +52,10 @@ impl Power {
 			Self::Read { project } | Self::Run { project } | Self::OpenTasks { project } => {
 				Some(*project)
 			}
-			Self::Browse { .. } | Self::Tool { .. } | Self::AddProject { .. } => None,
+			Self::Browse { .. }
+			| Self::Tool { .. }
+			| Self::AddProject { .. }
+			| Self::BringProject { .. } => None,
 		}
 	}
 }

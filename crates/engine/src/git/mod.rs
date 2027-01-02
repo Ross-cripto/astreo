@@ -19,6 +19,8 @@ mod words;
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 pub(crate) use begin::begin;
 pub use commit::BranchState;
 pub use copies::{Repository, Start, WorkCopy};
@@ -29,7 +31,8 @@ pub use reader::Ticks;
 pub(crate) use words::pairs as alike;
 
 /// Why something about a project's Git could not be done.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GitError {
 	/// There is no `git` in this computer.
 	NoGit,

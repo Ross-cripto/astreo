@@ -8,6 +8,7 @@ use super::{Measure, NewBot, NewJob, Power};
 use crate::{
 	Agent, BotId, CodeLine, ProjectId, QuestionId, TaskId, Written,
 	agent::Trouble,
+	others::Adding,
 	reach::{Found, hand},
 };
 
@@ -47,6 +48,13 @@ pub enum Piece {
 	Finding(Finding),
 	/// A task it opened in a project.
 	Task(TaskId),
+	/// A project of others that it brings, as it is now.
+	Adding(Adding),
+	/// A folder that it made a project. `empty` is when there was nothing in it.
+	Project {
+		project: ProjectId,
+		empty: bool,
+	},
 	/// Things to choose from, each with its price or another figure.
 	Rows(Vec<Row>),
 	Chart(Chart),

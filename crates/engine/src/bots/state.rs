@@ -12,7 +12,7 @@ use super::{
 	Ability, Asked, Brings, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Inside, Job,
 	Keeps, Leave, Line, Measure, Memory, Mind, NewBot, NewJob, Owner, Piece, Point, Power, Ran,
 	Request, Run, Said, Snag, Source, Steps, Talk, Tells, Turn, Verdict, View, Voice, What, Why,
-	clock::Clock, in_harness::InHarness, keep, may,
+	bring::says_yes, clock::Clock, in_harness::InHarness, keep, may,
 };
 use crate::{
 	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Role, Start, TaskId, Update,
@@ -77,6 +77,12 @@ pub enum BotCommand {
 	Stop(BotId),
 	/// Tries again what it could not finish.
 	Retry(BotId),
+	/// Tries again to bring the project that it could not, as the person wanted it. `answer` is how
+	/// they say so.
+	BringAgain {
+		bot: BotId,
+		answer: String,
+	},
 	AddJob {
 		bot: BotId,
 		job: NewJob,
@@ -173,7 +179,7 @@ pub(super) struct Now {
 	pub(super) agent: Option<Agent>,
 	/// How the bot was before, for a turn the person does not hear about.
 	before: (BotState, String),
-	pieces: Vec<Arc<Piece>>,
+	pub(super) pieces: Vec<Arc<Piece>>,
 	/// Where in the conversation it is being written.
 	place: Option<usize>,
 	brings: Option<Brings>,
@@ -318,6 +324,14 @@ impl State {
 				});
 			}
 			BotCommand::Retry(bot) => self.retry_bot(bot),
+			BotCommand::BringAgain { bot, answer } => {
+				if let Some((project, fork)) = self.failed_to_bring(bot) {
+					self.close_questions(bot);
+					self.note_person(bot, answer.as_str().into(), now);
+					self.bring_as_said(bot, project, fork, now);
+					self.give_turn(bot, Why::Person, answer.into());
+				}
+			}
 			BotCommand::AddJob { bot, job } => {
 				self.add_job(bot, job, now);
 			}
@@ -409,7 +423,7 @@ impl State {
 		}
 	}
 
-	fn change_talk(&mut self, bot: BotId, change: impl FnOnce(&mut Vec<Arc<Said>>)) {
+	pub(super) fn change_talk(&mut self, bot: BotId, change: impl FnOnce(&mut Vec<Arc<Said>>)) {
 		if !self.load_talk(bot) {
 			return;
 		}
@@ -575,21 +589,29 @@ impl State {
 		if text.is_empty() || self.data.world.bot(bot).is_none() {
 			return;
 		}
+		let words = What::Person { text: text.clone() }.words();
+		if let Some(question) = self.answered_in_words(bot, &words) {
+			return self.answer_bot(bot, question, words, None, now);
+		}
 		self.close_questions(bot);
 		let inside = self.inside(bot);
 		if inside.making && inside.purpose.is_empty() {
 			// Until it has thought of better words, it is for what the person says first.
-			let words = What::Person { text: text.clone() }.words();
 			self.change_bot_itself(bot, None, Some(words), None);
 		}
 		self.say_for_person(bot, text, now);
 	}
 
 	fn say_for_person(&mut self, bot: BotId, text: Written, now: SystemTime) {
+		self.note_person(bot, text.clone(), now);
+		self.give_turn(bot, Why::Person, text);
+	}
+
+	fn note_person(&mut self, bot: BotId, text: Written, now: SystemTime) {
 		self.change_talk(bot, |said| {
 			said.push(Arc::new(Said {
 				at: now,
-				what: What::Person { text: text.clone() },
+				what: What::Person { text },
 			}));
 		});
 		self.change_inside(bot, |inside| inside.brings = None);
@@ -599,7 +621,6 @@ impl State {
 				bot.state = BotState::Calm;
 			}
 		});
-		self.give_turn(bot, Why::Person, text);
 	}
 
 	/// The person went on with something else, so nobody waits for those answers any more.
@@ -644,10 +665,18 @@ impl State {
 		let Some(asked) = asked else {
 			return;
 		};
-		if asked.options.first() == Some(&answer) {
+		self.note_person(bot, answer.as_str().into(), now);
+		if says_yes(&asked, &answer) {
+			let once = match asked.power {
+				Some(Power::BringProject { project, fork }) => {
+					self.bring_as_said(bot, project, fork, now);
+					None
+				}
+				power => power,
+			};
 			self.change_inside(bot, |inside| {
 				inside.making = false;
-				inside.once.extend(asked.power);
+				inside.once.extend(once);
 			});
 			if let Some(job) = asked.job.map(|offered| job.unwrap_or(offered)) {
 				self.add_job(bot, job, now);
@@ -656,7 +685,7 @@ impl State {
 				self.make_bot(new, now);
 			}
 		}
-		self.say_for_person(bot, answer.into(), now);
+		self.give_turn(bot, Why::Person, answer.into());
 	}
 
 	/// `given` is none when the person says no, and otherwise how many times a day.
@@ -762,6 +791,13 @@ impl State {
 				_ if !inside.helper => Verdict::No,
 				true => Verdict::YesOnce,
 				false => Verdict::Ask,
+			};
+		}
+		if let Power::BringProject { .. } = power {
+			return if inside.helper {
+				Verdict::Ask
+			} else {
+				Verdict::No
 			};
 		}
 		let day = |at: SystemTime| DateTime::<Local>::from(at).date_naive();
@@ -946,6 +982,7 @@ impl State {
 			return;
 		};
 		self.bots.failed.remove(&bot);
+		let (place, pieces) = self.goes_on_at(bot, &why).unzip();
 		self.bots.turns.insert(
 			bot,
 			Now {
@@ -954,8 +991,8 @@ impl State {
 				text,
 				agent: None,
 				before: (row.state, row.last.clone()),
-				pieces: Vec::new(),
-				place: None,
+				pieces: pieces.unwrap_or_default(),
+				place,
 				brings: None,
 				measured: None,
 				good: true,
@@ -1261,7 +1298,7 @@ impl State {
 		self.end_turn(bot, now);
 	}
 
-	fn add_piece(&mut self, bot: BotId, piece: Piece, now: SystemTime) {
+	pub(crate) fn add_piece(&mut self, bot: BotId, piece: Piece, now: SystemTime) {
 		if let Some(turn) = self.bots.turns.get_mut(&bot) {
 			turn.pieces.push(Arc::new(piece));
 			self.write_turn(bot, now);
@@ -1270,7 +1307,7 @@ impl State {
 
 	/// Shows what a bot has said so far, when the person is who it talks to. What comes of a task is
 	/// shown whole at its end, and what it tells another bot is in the conversation of that one.
-	fn write_turn(&mut self, bot: BotId, now: SystemTime) {
+	pub(super) fn write_turn(&mut self, bot: BotId, now: SystemTime) {
 		if self
 			.bots
 			.turns
@@ -1609,7 +1646,7 @@ fn next(job: &Job, after: SystemTime) -> Option<SystemTime> {
 	job.when.next(&after).map(SystemTime::from)
 }
 
-fn change_pieces(said: &mut Arc<Said>, mut change: impl FnMut(&mut Piece)) {
+pub(super) fn change_pieces(said: &mut Arc<Said>, mut change: impl FnMut(&mut Piece)) {
 	if let What::Bot { pieces } = &mut Arc::make_mut(said).what {
 		for piece in pieces {
 			// Only what differs becomes a new `Arc`, so what is the same is not drawn again.
@@ -1622,12 +1659,17 @@ fn change_pieces(said: &mut Arc<Said>, mut change: impl FnMut(&mut Piece)) {
 	}
 }
 
+/// The answers that can be given without seeing the conversation. What a yes to bringing a project
+/// makes is only said there.
 fn options(said: &Said) -> Vec<String> {
 	let What::Bot { pieces } = &said.what else {
 		return Vec::new();
 	};
 	let options = pieces.iter().find_map(|piece| match &**piece {
-		Piece::Question(question) => Some(question.options.clone()),
+		Piece::Question(question) => match question.power {
+			Some(Power::BringProject { .. }) => None,
+			_ => Some(question.options.clone()),
+		},
 		_ => None,
 	});
 	options.unwrap_or_default()

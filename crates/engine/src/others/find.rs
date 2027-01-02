@@ -3,6 +3,8 @@
 
 use std::time::{Duration, SystemTime};
 
+use serde::{Deserialize, Serialize};
+
 use super::{rules::Rules, words};
 use crate::forge::{Ended, Error, Event, GitHub, Issue, Listing, Slug};
 
@@ -48,7 +50,8 @@ impl Link {
 }
 
 /// Why a project is not one to send things to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Unfit {
 	/// Not everybody can see it.
 	Private,
@@ -60,6 +63,19 @@ pub enum Unfit {
 	Quiet,
 	/// The person can write in it: it is not of others.
 	Own,
+}
+
+impl Unfit {
+	/// For a model.
+	pub(crate) fn tell(self) -> &'static str {
+		match self {
+			Self::Private => "It is private: it is not one to send changes to like this.",
+			Self::Archived => "Its people archived it: it takes no changes.",
+			Self::Closed => "It only takes changes from its own people.",
+			Self::Quiet => "Nothing has moved there for a year: nobody may answer.",
+			Self::Own => "The person can write in it: it is not of others.",
+		}
+	}
 }
 
 /// What is known of a project before it is brought.
@@ -290,14 +306,7 @@ impl Studied {
 	/// The same of one project, with what its people say that matters to the person.
 	pub fn tell(&self) -> String {
 		let it = &self.listing;
-		let unfit = match self.unfit {
-			None => "Changes can be sent to it.",
-			Some(Unfit::Private) => "It is private: it is not one to send changes to like this.",
-			Some(Unfit::Archived) => "Its people archived it: it takes no changes.",
-			Some(Unfit::Closed) => "It only takes changes from its own people.",
-			Some(Unfit::Quiet) => "Nothing has moved there for a year: nobody may answer.",
-			Some(Unfit::Own) => "The person can write in it: it is not of others.",
-		};
+		let unfit = (self.unfit).map_or("Changes can be sent to it.", Unfit::tell);
 		let mut first = format!(
 			"{}. {unfit} Of the last changes that people from outside sent, {} were taken and {} were not.",
 			it.slug, self.taken, self.left
