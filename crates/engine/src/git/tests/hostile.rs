@@ -41,6 +41,10 @@ fn arm(project: &Project) -> PathBuf {
 		"merge.evil.driver",
 		"gpg.program",
 		"hook.evil.command",
+		"alias.update-index",
+		"pager.ls-files",
+		"trailer.evil.command",
+		"interactive.diffFilter",
 	] {
 		git(&project.folder, &["config", key, evil]);
 	}
