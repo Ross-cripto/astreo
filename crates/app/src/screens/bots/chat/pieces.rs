@@ -11,7 +11,7 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, MONO, TextExt, Tone, agent_mark, arrow, button,
-	card, chip, code_line, hint, icon, icon_button, piece, rich, sheen, tile,
+	card, chip, code_line, hint, icon, icon_button, piece, rich, sheen, tile, web_link,
 };
 use gpui::{
 	AnyElement, App, Context, Div, ImageSource, Role, Stateful, div, img, prelude::*, px, rems,
@@ -825,7 +825,8 @@ fn to_choose(place: Place, rows: &[Row], cx: &App) -> Stateful<Div> {
 	let rows =
 		rows.iter().enumerate().map(|(index, row)| {
 			// What a bot writes could be the address of anything, such as a file.
-			let link = row.link.as_ref().filter(|link| is_page(link)).cloned();
+			let link = row.link.as_deref().filter(|link| is_page(link));
+			let link = link.and_then(web_link);
 			div()
 				.id(index)
 				.flex()
@@ -870,9 +871,7 @@ fn to_choose(place: Place, rows: &[Row], cx: &App) -> Stateful<Div> {
 						.tabular()
 						.child(row.value.clone()),
 				)
-				.children(link.map(|link| {
-					// The start is what says where it goes.
-					let goes: String = link.chars().take(90).collect();
+				.children(link.map(|(link, goes)| {
 					hint("goes", goes)
 						.side(HintSide::Above)
 						.align(HintAlign::Right)

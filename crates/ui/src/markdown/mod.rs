@@ -18,6 +18,8 @@ use gpui::{
 	Render, SharedString, Task, Window, div, point, prelude::*, px,
 };
 
+pub use links::web_link;
+
 use self::{
 	element::MarkdownElement,
 	layout::Arrangement,
