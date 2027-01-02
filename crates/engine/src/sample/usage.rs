@@ -6,7 +6,10 @@ use std::{
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::{VIGIA, computer, home::first_day};
+use super::{
+	VIGIA, computer,
+	home::{begins, first_day},
+};
 use crate::{
 	AccountUse, Agent, BotId, BotState, Data, ProjectId, RecentTask, Spender, Spending, TaskId,
 	TaskState, Usage, add_up,
@@ -152,6 +155,8 @@ pub fn nothing_spent(now: SystemTime) -> Data {
 		computer: Arc::new(computer),
 		usage: [Period::Week, Period::Month, Period::All].map(usage).into(),
 		accounts: new_account(),
+		// Without the mark of the one who answers, the app makes another.
+		bots: begins(now).bots,
 		..Data::default()
 	}
 }
