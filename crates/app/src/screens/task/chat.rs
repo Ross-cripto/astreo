@@ -1444,13 +1444,15 @@ impl Chat {
 			&& pull.step.is_none()
 			&& pull.trouble.is_none()
 			&& self.offer.is_none();
-		if !sends {
+		if !sends && self.conversation.entries.is_empty() {
+			// What there is to send has not come yet.
 			return;
 		}
 		let (state, button) = (self.state.clone(), self.send_focus.clone());
 		window.defer(cx, move |window, cx| {
-			// Only once: the person may go somewhere else in the screen.
-			if state.update(cx, |state, _| state.to_send.take()).is_some() {
+			// Only once: the person may go somewhere else in the screen. And never later, when an
+			// Enter of something they are writing would send it.
+			if state.update(cx, |state, _| state.to_send.take()).is_some() && sends {
 				button.focus(window, cx);
 			}
 		});

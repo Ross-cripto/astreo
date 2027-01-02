@@ -6,7 +6,7 @@ use std::{
 };
 
 use astreo_engine::{
-	Data, Desk, Engine, Entry, NoteId, TaskDraft, Update,
+	Command, Data, Desk, Engine, Entry, NoteId, PullCommand, TaskDraft, Update,
 	agent::{Mode, Model},
 	sample,
 };
@@ -287,4 +287,56 @@ fn what_was_being_written_is_there_when_the_window_opens(cx: &mut TestAppContext
 	state.read_with(cx, |state, _| {
 		assert_eq!(state.task_drafts(sample::PDF).count(), 1);
 	});
+}
+
+#[gpui::test]
+fn what_is_sent_to_others_is_what_the_person_left_written(cx: &mut TestAppContext) {
+	let (state, _, cx) = open(cx, |_| {});
+	let pull = Arc::new(sample::pulls::offered());
+	let offer = pull.offer.clone().unwrap();
+	state.update(cx, |state, cx| {
+		state.apply(Update::Pull(sample::PDF, pull), cx);
+	});
+	press("offer-body", cx);
+	cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+		"cmd-a"
+	} else {
+		"ctrl-a"
+	});
+	cx.simulate_input("Checked by hand");
+	let pulls = |cx: &mut VisualTestContext| {
+		state.read_with(cx, |state, _| {
+			let sent = state.sent.borrow();
+			let pulls = sent.iter().filter_map(|command| match command {
+				Command::Pull(pull) => Some(pull.clone()),
+				_ => None,
+			});
+			pulls.collect::<Vec<_>>()
+		})
+	};
+	assert_eq!(pulls(cx), []);
+	press("send-offer", cx);
+	let yes = PullCommand::SendOffer {
+		task: sample::PDF,
+		offer: offer.id,
+		title: offer.title.clone(),
+		body: "Checked by hand".into(),
+	};
+	assert_eq!(pulls(cx), [yes.clone()]);
+	press("leave-offer", cx);
+	assert_eq!(pulls(cx), [yes, PullCommand::LeaveOffer(sample::PDF)]);
+}
+
+#[gpui::test]
+fn the_keyboard_does_not_go_to_the_button_that_sends_long_after_it_was_asked(
+	cx: &mut TestAppContext,
+) {
+	let (state, screen, cx) = open(cx, |data| {
+		let conversation = data.conversations.get_mut(&sample::PDF).unwrap();
+		Arc::make_mut(conversation).ready = None;
+	});
+	state.update(cx, |state, _| state.to_send = Some(sample::PDF));
+	screen.update(cx, |screen, cx| screen.chat.update(cx, |_, cx| cx.notify()));
+	cx.run_until_parked();
+	assert_eq!(state.read_with(cx, |state, _| state.to_send), None);
 }
