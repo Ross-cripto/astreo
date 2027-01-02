@@ -217,6 +217,7 @@ impl State {
 			pull.trouble = None;
 		});
 		let github = self.pulls.github.clone();
+		let of_others = self.is_of_others(task);
 		let theirs = (self.theirs_of(task)).map(|theirs| theirs.default_branch.clone());
 		let collides = self.pulls.of.get(&task).is_some_and(|held| {
 			let read = held.view.opened.as_ref().and_then(|it| it.read.as_ref());
@@ -233,6 +234,7 @@ impl State {
 						.and_then(|repository| repository.catch_up(&at.copy, &branch));
 				}
 				Some(_) => {}
+				None if of_others => {}
 				None => fetch(&github, &at.project, &at.copy, base.as_deref()),
 			},
 			move |state, ()| {
