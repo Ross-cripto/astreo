@@ -38,6 +38,7 @@ use crate::{
 
 pub use halt::is_at_work;
 pub use panel::PanelView;
+#[cfg(feature = "sample")]
 pub use preview::Preview;
 
 pub struct TaskScreen {
