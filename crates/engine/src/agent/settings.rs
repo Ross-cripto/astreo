@@ -259,9 +259,10 @@ pub(super) fn give_tools(params: &mut Value, door: &Door) {
 	});
 }
 
-/// Leaves it without what makes it somebody who writes code.
+/// Leaves it without what makes it somebody who writes code. What it searches for in the web, its
+/// maker does for it.
 pub(super) fn strip(params: &mut Value) {
-	params["_meta"]["claudeCode"]["options"]["tools"] = json!([]);
+	params["_meta"]["claudeCode"]["options"]["tools"] = json!(["WebSearch"]);
 	if params["systemPrompt"].is_object() {
 		params["systemPrompt"]["mode"] = "override".into();
 	}

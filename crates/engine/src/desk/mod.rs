@@ -137,6 +137,10 @@ impl Places {
 		}
 	}
 
+	pub(crate) fn desk(&self, task: TaskId) -> Option<&Desk> {
+		self.of.get(&task).map(|place| &*place.desk)
+	}
+
 	/// Ending what is behind a wall takes a moment, which nobody has to wait for.
 	fn end(&mut self, ending: impl FnOnce() + Send + 'static) {
 		self.ending.retain(|thread| !thread.is_finished());
@@ -449,6 +453,7 @@ impl State {
 				self.retry_agent(task);
 			}
 		}
+		self.retry_signed_out_bots(agent);
 	}
 
 	pub(crate) fn set_agent_mode(&mut self, task: TaskId, mode: Mode) {

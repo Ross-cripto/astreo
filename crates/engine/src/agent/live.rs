@@ -154,7 +154,8 @@ pub struct Start {
 	pub instructions: Option<String>,
 	/// The tools of Astreo that it has besides its own. The judge is not asked about them.
 	pub tools: Option<Door>,
-	/// It has no tool of its maker, nor is told anything but the instructions.
+	/// Of the tools of its maker it only has the one to search in the web, and it is told nothing but
+	/// the instructions.
 	pub bare: bool,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,

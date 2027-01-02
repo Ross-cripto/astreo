@@ -244,6 +244,7 @@ pub fn lines() -> Vec<Vec<Heard>> {
 			tells: Tells::Failing,
 			runs: Vec::new(),
 		}),
+		bot: None,
 	});
 	let mut keeps = text("Hecho. ");
 	keeps.push(Heard::Remember(
@@ -254,6 +255,7 @@ pub fn lines() -> Vec<Vec<Heard>> {
 		title: "Abrir tareas sin preguntarte".into(),
 		only: "Solo por errores de la tienda".into(),
 		power: Power::OpenTasks { project: SHOP },
+		also: Vec::new(),
 		per_day: Some(3),
 		options: None,
 	});
@@ -324,6 +326,7 @@ fn question(id: i64, yes: &str, no: &str) -> Piece {
 		options: vec![yes.into(), no.into()],
 		power: None,
 		job: None,
+		bot: None,
 		answer: None,
 	})
 }
@@ -334,6 +337,7 @@ fn answered(id: i64, answer: &str) -> Piece {
 		options: vec![answer.into()],
 		power: None,
 		job: None,
+		bot: None,
 		answer: Some(answer.into()),
 	})
 }
@@ -484,6 +488,7 @@ fn grows(clock: &Times) -> Vec<Said> {
 					title: "Abrir tareas sin preguntarte".into(),
 					only: "Solo por errores de la tienda".into(),
 					power: Power::OpenTasks { project: SHOP },
+					also: Vec::new(),
 					per_day: Some(3),
 					options: Some(("Sí, ábrelas tú".into(), "Sigue preguntando".into())),
 					given: None,
@@ -723,6 +728,7 @@ fn making(clock: &Times) -> Vec<Said> {
 					options: vec!["Me gusta".into(), "Más corto".into()],
 					power: None,
 					job: Some(weekly),
+					bot: None,
 					answer: None,
 				}),
 			],

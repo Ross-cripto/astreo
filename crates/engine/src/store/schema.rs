@@ -149,6 +149,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		thing TEXT PRIMARY KEY,
 		used_at INTEGER NOT NULL
 	) WITHOUT ROWID;",
+	// The conversation where the harness of each project is made.
+	"CREATE TABLE harness_talk (
+		project INTEGER PRIMARY KEY,
+		content TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

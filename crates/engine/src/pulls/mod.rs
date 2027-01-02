@@ -191,6 +191,12 @@ pub(crate) struct Pulls {
 	of: HashMap<TaskId, Held>,
 }
 
+impl Pulls {
+	pub(crate) fn pull(&self, task: TaskId) -> Option<&Pull> {
+		self.of.get(&task).map(|held| &*held.view)
+	}
+}
+
 impl State {
 	pub(crate) fn pull_command(&mut self, command: PullCommand) {
 		match command {

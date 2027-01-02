@@ -12,7 +12,7 @@ use std::{collections::HashMap, env, sync::Arc};
 use rusqlite::Connection;
 
 use crate::{
-	Conversation, Entry, Failure, ProjectId, StoreError, Update,
+	Failure, ProjectId, StoreError, Update,
 	engine::State,
 	limits::{Area, Guardrail, GuardrailId, Harness, Place, Problem, Proposal, Scope},
 };
@@ -323,18 +323,8 @@ impl State {
 			.softer
 			.retain(|softer| !about(&softer.old) && !softer.new.as_ref().is_some_and(about));
 		harnesses.own.remove(&project);
-		self.data.harness_talks.remove(&project);
+		self.forget_harness_talk(project);
 		self.tell_harnesses();
-	}
-
-	/// Says something in the conversation where the harness of a project is made, if there is one.
-	pub(crate) fn say_of_harness(&mut self, project: ProjectId, text: String) {
-		if let Some(talk) = self.data.harness_talks.get_mut(&project) {
-			let entry = Arc::new(Entry::Person { text: text.into() });
-			Arc::make_mut(talk).entries.push(entry);
-			let talk: Arc<Conversation> = talk.clone();
-			self.tell(Update::HarnessTalk(project, talk));
-		}
 	}
 
 	pub(crate) fn tell_harnesses(&self) {

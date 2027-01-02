@@ -203,7 +203,7 @@ fn what_it_says_is_written_as_it_comes_and_ends_in_its_row() {
 	assert_eq!(open.insides[&HELPER].commands.len(), 1);
 	let turn = turns.recv_blocking().unwrap();
 	assert_eq!(
-		(turn.text.as_str(), turn.why),
+		(turn.text.as_text().unwrap(), turn.why),
 		("¿Cómo está la web?", Why::Person)
 	);
 }
@@ -252,6 +252,7 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 				title: "Abrir tareas en tienda".into(),
 				only: "Solo por errores de la tienda".into(),
 				power: Power::OpenTasks { project },
+				also: Vec::new(),
 				per_day: Some(3),
 				options: None,
 			},
@@ -273,8 +274,8 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 		let (done, heard) = std::sync::mpsc::channel();
 		let apply = crate::engine::Message::Apply(Box::new(move |state| {
 			let title = "Quitar el carrito viejo";
-			done.send(state.bot_opens_task(HELPER, project, title, SystemTime::now()))
-				.unwrap();
+			let (verdict, _) = state.bot_opens_task(HELPER, project, title, SystemTime::now());
+			done.send(verdict).unwrap();
 		}));
 		open.engine.inbox.try_send(apply).unwrap();
 		heard.recv_timeout(Duration::from_secs(5)).unwrap()
@@ -290,7 +291,7 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 	open.send(say("Hola"));
 	open.until(|open| open.bot(HELPER).state == BotState::Waiting);
 	assert_eq!(open.bot(HELPER).last, "¿Abro yo las tareas?");
-	assert_eq!(verdict(&open), Verdict::No);
+	assert_eq!(verdict(&open), Verdict::Ask, "the one of Astreo asks");
 	open.send(give(1, false));
 	assert_eq!(verdict(&open), Verdict::Ask);
 	// It was answered, so a second answer is nobody's.
@@ -336,6 +337,7 @@ fn a_yes_is_for_one_time() {
 			options: vec!["Entra".into(), "No".into()],
 			power: Some(power.clone()),
 			job: None,
+			bot: None,
 		},
 	]]);
 	open.send(say("Mira"));
@@ -570,6 +572,7 @@ fn making_one_by_talking_ends_with_a_yes() {
 					at: Hour::new(9, 0),
 				},
 			)),
+			bot: None,
 		},
 	]]);
 	open.send(BotCommand::Say {
