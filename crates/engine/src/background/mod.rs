@@ -79,7 +79,10 @@ impl State {
 					let mut settings = state.settings.clone();
 					settings.background = Background::Photo;
 					state.set_settings(settings);
-					if let Some(old) = old {
+					// Until the new one is kept, it is the one that the next start looks for.
+					if state.save()
+						&& let Some(old) = old
+					{
 						state.work("old photo", || fs::remove_file(old), |_, _| {});
 					}
 				}
