@@ -313,7 +313,8 @@ pub(super) fn place(db: &Connection, task: TaskId) -> Result<Kept, StoreError> {
 		.query_row([task.0], |row| from_json(row, 0))
 		.optional()?;
 	let mut kept: Kept = kept.unwrap_or_default();
-	kept.renew(|| conversation(db, task))?;
+	// What can't be read of the conversation is told when it is opened.
+	kept.renew(|| conversation(db, task, &mut None))?;
 	Ok(kept)
 }
 

@@ -418,12 +418,6 @@ impl Engine {
 		self.inbox.is_closed()
 	}
 
-	/// Tells everybody of something around the engine that did not work.
-	pub fn tell_failure(&self, failure: Failure) {
-		let tell = Message::Apply(Box::new(|state| state.tell(Update::Failed(failure))));
-		self.inbox.try_send(tell).ok();
-	}
-
 	/// Goes on from `data`, as if it had started with it.
 	#[cfg(feature = "sample")]
 	pub fn show(&self, data: Data) {

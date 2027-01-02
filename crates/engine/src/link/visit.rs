@@ -675,7 +675,7 @@ mod tests {
 		let hosting = Hosting::new(engine.downgrade(), PathBuf::new(), Vec::new());
 		let key = || Dropped::File("link.key".into());
 		let asked = [
-			Command::UndoClose,
+			Command::UndoClose(TaskId(1)),
 			Command::Reach(Reach::Copy {
 				beside: Beside::Task(TaskId(1)),
 				ticket: 1,
@@ -728,7 +728,7 @@ mod tests {
 			Message::Ask(_, command, _) => Some(command),
 			_ => None,
 		});
-		assert_eq!(asked.collect::<Vec<_>>(), [Command::UndoClose]);
+		assert_eq!(asked.collect::<Vec<_>>(), [Command::UndoClose(TaskId(1))]);
 	}
 
 	#[test]

@@ -361,6 +361,8 @@ impl State {
 				guardrail: guardrail.id,
 				name: guardrail.name,
 				run: Arc::new(run),
+				program: None,
+				outdated: false,
 			});
 			return self.looked(task, turn, looked);
 		}
