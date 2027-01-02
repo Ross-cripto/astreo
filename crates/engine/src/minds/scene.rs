@@ -91,6 +91,11 @@ pub(super) fn scene(
 			Err(why) => format!("\n{why}"),
 		});
 	}
+	if turn.is_some_and(|turn| turn.why == Why::Person) && state.tells_which_project(bot) {
+		card.push_str(
+			"\nThe person pressed «new project», and you asked which one. What they say now answers that.",
+		);
+	}
 	let chosen = inside.role.as_ref().unwrap_or(&state.settings.roles.bots);
 	let thinks = thinks(state, chosen);
 	let stopped = thinks.iter().filter_map(|role| {
@@ -369,6 +374,7 @@ fn told(piece: &Piece) -> Option<String> {
 		Piece::Text(text) => text.clone(),
 		Piece::Finding(finding) => format!("[you showed a failure: {}]", finding.title),
 		Piece::Task(task) => format!("[you opened the task {}]", task.0),
+		Piece::NewProject => "[the person wants to add a project]".into(),
 		Piece::Adding(adding) => match adding.stage {
 			Stage::Added(id) => format!("[you brought {}: project {}]", adding.project, id.0),
 			Stage::Failed(_) => format!("[{} could not be brought]", adding.project),

@@ -48,6 +48,8 @@ pub enum Piece {
 	Finding(Finding),
 	/// A task it opened in a project.
 	Task(TaskId),
+	/// The person wants one more project, and it asks them which.
+	NewProject,
 	/// A project of others that it brings, as it is now.
 	Adding(Adding),
 	/// A folder that it made a project. `empty` is when there was nothing in it.

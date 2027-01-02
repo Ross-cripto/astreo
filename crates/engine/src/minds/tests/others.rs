@@ -425,3 +425,32 @@ fn the_bots_of_the_person_do_not_bring_projects() {
 	assert!(!fs::exists(app.folder.path().join("asked")).unwrap());
 	app.nothing_was_made();
 }
+
+#[test]
+fn a_new_project_starts_with_the_helper_asking_which() {
+	let mut app = app();
+	app.does(json!([
+		[say("Hello.")],
+		[say("Which maps?")],
+		[say("Fine.")]
+	]));
+	app.ask("Hello");
+	let new = || BotCommand::NewProject {
+		bot: HELPER,
+		hello: "Which project do we add?".into(),
+	};
+	app.bot(new());
+	// Pressed twice, it is asked once.
+	app.bot(new());
+	app.ask("One of maps");
+	let said = app.talks[&HELPER].said.iter();
+	let asked = said.filter(|said| match &said.what {
+		What::Bot { pieces } => *pieces[0] == Piece::NewProject,
+		What::Person { .. } => false,
+	});
+	assert_eq!(asked.count(), 1);
+	// It was awake, so it did not read its own question.
+	assert!(app.prompts()[1].contains("pressed «new project»"));
+	app.ask("Of the sea");
+	assert!(!app.prompts()[2].contains("pressed «new project»"));
+}

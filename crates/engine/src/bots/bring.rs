@@ -48,7 +48,44 @@ pub(super) fn cut_short(said: &mut [Arc<Said>]) {
 	}
 }
 
+fn asks_which(said: &Said) -> bool {
+	let first = pieces(said).first();
+	first.is_some_and(|piece| **piece == Piece::NewProject)
+}
+
 impl State {
+	/// Whether the person is answering which project they want to add.
+	pub(crate) fn tells_which_project(&self, bot: BotId) -> bool {
+		let Some(talk) = self.data.bots.talks.get(&bot) else {
+			return false;
+		};
+		let mut before = talk.said.iter().rev();
+		before.any(|said| matches!(said.what, What::Person { .. }))
+			&& before.next().is_some_and(|said| asks_which(said))
+	}
+
+	pub(super) fn ask_which_project(&mut self, bot: BotId, hello: String, now: SystemTime) {
+		if !self.inside(bot).helper || !self.load_talk(bot) {
+			return;
+		}
+		let talk = self.data.bots.talks.get(&bot);
+		if talk
+			.and_then(|talk| talk.said.last())
+			.is_some_and(|last| asks_which(last))
+		{
+			return;
+		}
+		self.change_bot(bot, |bot| bot.last.clone_from(&hello));
+		let pieces = [Piece::NewProject, Piece::Text(hello)];
+		let pieces = pieces.map(Arc::new).into();
+		self.change_talk(bot, |said| {
+			said.push(Arc::new(Said {
+				at: now,
+				what: What::Bot { pieces },
+			}));
+		});
+	}
+
 	/// The question about a project that the person answers by writing, when it is the last thing that
 	/// was said and what they write is a plain yes or no.
 	pub(super) fn answered_in_words(&mut self, bot: BotId, text: &str) -> Option<QuestionId> {

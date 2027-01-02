@@ -83,6 +83,12 @@ pub enum BotCommand {
 		bot: BotId,
 		answer: String,
 	},
+	/// The person wants one more project, which the bot Astreo comes with adds by talking. `hello` is
+	/// how it asks which.
+	NewProject {
+		bot: BotId,
+		hello: String,
+	},
 	AddJob {
 		bot: BotId,
 		job: NewJob,
@@ -332,6 +338,7 @@ impl State {
 					self.give_turn(bot, Why::Person, answer.into());
 				}
 			}
+			BotCommand::NewProject { bot, hello } => self.ask_which_project(bot, hello, now),
 			BotCommand::AddJob { bot, job } => {
 				self.add_job(bot, job, now);
 			}
@@ -415,7 +422,7 @@ impl State {
 		self.tell(Update::Bot(bot, inside));
 	}
 
-	fn change_bot(&mut self, id: BotId, change: impl FnOnce(&mut Bot)) {
+	pub(super) fn change_bot(&mut self, id: BotId, change: impl FnOnce(&mut Bot)) {
 		let bots = &mut self.data.world.bots;
 		if let Some(bot) = bots.iter_mut().find(|bot| bot.id == id) {
 			change(Arc::make_mut(bot));
