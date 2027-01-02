@@ -524,7 +524,11 @@ fn search_folders(
 }
 
 pub(super) fn name_of(guardrail: &Guardrail) -> &str {
-	match &guardrail.name {
+	words_of(&guardrail.name)
+}
+
+fn words_of(name: &Name) -> &str {
+	match name {
 		Name::Own(name) => name,
 		Name::Starting(Starting::Copy) => "Each agent works in a copy, not in the person's folder",
 		Name::Starting(Starting::Keys) => "No agent sees the person's keys",
@@ -535,7 +539,7 @@ pub(super) fn name_of(guardrail: &Guardrail) -> &str {
 pub(super) fn guardrails(state: &State, project: ProjectId) -> Result<String, String> {
 	let harness = state
 		.harness(project)
-		.map_err(|_| "The guardrails could not be read, so nothing is done in that project.")?;
+		.map_err(|_| damaged(state, project))?;
 	let mut text = String::new();
 	for guardrail in &harness.guardrails {
 		let scope = match guardrail.scope {
@@ -565,16 +569,55 @@ pub(super) fn guardrails(state: &State, project: ProjectId) -> Result<String, St
 			.harnesses
 			.softer
 			.iter()
-			.any(|softer| softer.old.id == guardrail.id)
+			.any(|softer| softer.id == guardrail.id)
 		{
-			text.push_str(" A change that makes it softer waits for the person's yes.");
+			text.push_str(" A change of it waits for the person's yes.");
 		}
 		text.push('\n');
+	}
+	let softer = state.data.harnesses.softer.iter();
+	for softer in softer.filter(|softer| softer.old.is_none() && softer.is_felt_in(project)) {
+		if let Some(new) = &softer.new {
+			_ = writeln!(
+				text,
+				"- {}: {} ({:?}). It does not hold yet: the person has to read its program and say yes.",
+				softer.id.0,
+				short(name_of(new), 160),
+				new.area
+			);
+		}
 	}
 	if text.is_empty() {
 		text.push_str("There are none.");
 	}
 	Ok(text)
+}
+
+/// Why nothing can be done in a project whose harness can't be read, and the only way out.
+fn damaged(state: &State, project: ProjectId) -> String {
+	let harnesses = &state.data.harnesses;
+	let scope = match harnesses.everywhere {
+		Ok(_) => Scope::Project(project),
+		Err(_) => Scope::Everywhere,
+	};
+	let names: Vec<String> = harnesses
+		.damaged
+		.iter()
+		.filter(|damaged| damaged.is_felt_in(scope))
+		.map(|damaged| match &damaged.name {
+			Some(name) => short(words_of(name), 160),
+			None => "one that lost its name too".into(),
+		})
+		.collect();
+	if names.is_empty() {
+		return "The guardrails could not be read, so nothing is done in that project.".into();
+	}
+	format!(
+		"Some of its guardrails are damaged and can't be read, so no agent does anything in that project: {}. \
+		 The person can press the button to repair it in the harness of the project: it takes those \
+		 out, and with you they make them again. You can't press it.",
+		names.join("; ")
+	)
 }
 
 /// What came of a change, for the one who asked for it.
@@ -601,6 +644,10 @@ const WAITS: &str = "It is not made yet: it lets through something that is stopp
                      person's yes, which is a button in the harness of the project. Tell them, and do not \
                      try another way.";
 
+const READS: &str = "It is not made yet: the person reads its program first, and says yes with a button in the \
+                     harness of the project. Tell them in a sentence what it looks at. Do not say that it \
+                     holds already.";
+
 fn set_guardrail(hands: &Hands, asked: SetGuardrail) -> Result<String, String> {
 	if hands.why != Why::Person {
 		return Err(NO_PERSON.into());
@@ -612,6 +659,10 @@ fn set_guardrail(hands: &Hands, asked: SetGuardrail) -> Result<String, String> {
 	let proposal = Proposal::read(&asked.guardrail.to_string())
 		.map_err(|problem| format!("It was not kept. {}", problem.for_agent()))?;
 	let (name, area) = (proposal.name.clone(), proposal.area);
+	let waits = match proposal.script {
+		Some(_) => READS,
+		None => WAITS,
+	};
 	let explained: Vec<String> = proposal
 		.limits
 		.iter()
@@ -640,7 +691,7 @@ fn set_guardrail(hands: &Hands, asked: SetGuardrail) -> Result<String, String> {
 			"Kept, and the person sees it. What it does: {} If that is not what they asked, correct it.",
 			explained.join(" ")
 		),
-		false => WAITS.into(),
+		false => waits.into(),
 	})
 }
 
@@ -650,7 +701,10 @@ fn remove_guardrail(hands: &Hands, asked: &RemoveGuardrail) -> Result<String, St
 	}
 	let id = GuardrailId(asked.id.trim().into());
 	let change = hands.voice.ask(move |state, _| state.remove_guardrail(&id));
-	came_of(change.ok_or(CLOSING)?).map(|_| WAITS.into())
+	Ok(match came_of(change.ok_or(CLOSING)?)? {
+		true => "Done: it never held, and it does not wait any more.".into(),
+		false => WAITS.into(),
+	})
 }
 
 pub(super) fn make_bot(hands: &Hands, asked: MakeBot) -> Result<(), String> {

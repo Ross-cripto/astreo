@@ -183,6 +183,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		used INTEGER,
 		removed INTEGER NOT NULL
 	);",
+	// What each project asks for besides what holds in all.
+	"CREATE TABLE permissions (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
 	// The conversation where the harness of each project is made.
 	"CREATE TABLE harness_talk (
 		project INTEGER PRIMARY KEY,

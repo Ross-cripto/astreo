@@ -261,8 +261,12 @@ pub(super) fn give_tools(params: &mut Value, door: &Door) {
 
 /// Leaves it without what makes it somebody who writes code. What it searches for in the web, its
 /// maker does for it.
-pub(super) fn strip(params: &mut Value) {
-	params["_meta"]["claudeCode"]["options"]["tools"] = json!(["WebSearch"]);
+pub(super) fn strip(params: &mut Value, searches: bool) {
+	let tools: &[&str] = if searches { &["WebSearch"] } else { &[] };
+	let options = &mut params["_meta"]["claudeCode"]["options"];
+	options["tools"] = json!(tools);
+	// Nobody opens it again, and what was said in it is kept by Astreo.
+	options["persistSession"] = false.into();
 	if params["systemPrompt"].is_object() {
 		params["systemPrompt"]["mode"] = "override".into();
 	}

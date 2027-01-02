@@ -299,16 +299,17 @@ impl Hands {
 		}
 		let data = self.nest.data.clone();
 		let ground = self.voice.look(move |state, _| {
-			Some(Ground {
+			let ground = Ground {
 				project,
 				folder: state.data.world.project(project)?.path.clone(),
 				harness: state.harness(project).ok()?,
 				data,
-			})
+			};
+			Some((ground, state.permissions(project).starts_web))
 		});
-		let ground = ground.flatten().ok_or("The project is not there.")?;
+		let (ground, starts_web) = ground.flatten().ok_or("The project is not there.")?;
 		self.voice.tell(Heard::Doing(short(&asked.step, 60)));
-		let ran = run::run(line, &ground, &self.nest, &self.over)?;
+		let ran = run::run(line, &ground, starts_web, &self.nest, &self.over)?;
 		self.voice.tell(Heard::Did {
 			text: short(&asked.step, 60),
 			seconds: ran.seconds,

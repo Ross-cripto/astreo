@@ -23,10 +23,11 @@ use super::{
 	seat::{Bring, Ready, Times},
 };
 use crate::{
-	Agent, BotId, BotState, Command, Conversation, Engine, Entry, ProjectId, Spender, Update,
-	Usage, WeekCaps, World,
+	Agent, BotId, BotState, Command, Conversation, Engine, Entry, Permissions, ProjectId, Spender,
+	Update, Usage, WeekCaps, World,
 	bots::{Ability, BotCommand, Helping, Inside, Leave, Owner, Piece, Power, Snag, Talk, What},
 	engine::{Message, State},
+	limits::{Check, GuardrailId},
 	project::Period,
 };
 
@@ -1203,4 +1204,107 @@ fn the_harness_of_a_project_is_made_by_talking() {
 	});
 	app.engine.send(Command::StopOfHarness(SHOP));
 	app.until("it stops", |app| app.helping == Helping::Idle);
+}
+
+#[test]
+fn a_program_that_it_writes_waits_for_who_reads_it() {
+	let mut app = App::new();
+	let place = app.nest(HELPER, Some(SHOP)).folder;
+	let writes = |code: &str, replaces: Option<&str>| {
+		let guardrail = json!({
+			"name": "Nada pasa de 24", "area": "interface",
+			"script": { "file": "sizes.sh", "code": code },
+		});
+		let input = json!({ "project": "shop", "guardrail": guardrail, "replaces": replaces });
+		uses("set_guardrail", input)
+	};
+	app.does_as(
+		&place,
+		json!([
+			[
+				writes("grep -rn 31px .", None),
+				uses("guardrails", json!({ "step": "Look", "project": "shop" })),
+				writes("! grep -rn 31px .", Some("g1")),
+				say("Léelo."),
+			],
+			[
+				uses("remove_guardrail", json!({ "id": "g1" })),
+				say("Fuera."),
+			],
+		]),
+	);
+	let says = |app: &mut App, text: &str, answer: &str| {
+		let text = text.into();
+		app.engine.send(Command::SayOfHarness {
+			project: SHOP,
+			text,
+		});
+		app.until("the answer", |app| {
+			let last = app.harness.entries.last().map(|it| &**it);
+			app.helping == Helping::Idle
+				&& matches!(last, Some(Entry::Agent { text }) if text == answer)
+		});
+	};
+	says(&mut app, "Que los títulos no pasen de 24", "Léelo.");
+	let answers = texts(&place, "answer");
+	assert!(answers[0].contains("reads its program"), "{answers:?}");
+	assert!(answers[1].contains("g1: Nada pasa de 24"), "{answers:?}");
+	let (waiting, holds) = app.state(|state| {
+		let holds = state.harness(SHOP).unwrap().guardrails;
+		let holds = holds.iter().any(|it| it.id == GuardrailId("g1".into()));
+		(state.data.harnesses.softer.clone(), holds)
+	});
+	assert!(!holds && waiting.len() == 1, "{waiting:?}");
+	let Some(Check::Script(script)) = waiting[0].new.as_ref().map(|new| &new.check) else {
+		panic!("{waiting:?}");
+	};
+	assert_eq!(script.text().trim(), "! grep -rn 31px .");
+
+	says(&mut app, "Déjalo", "Fuera.");
+	assert!(app.state(|state| state.data.harnesses.softer.is_empty()));
+}
+
+#[test]
+fn what_agents_may_do_in_the_web_holds_for_it_too() {
+	let mut app = App::new();
+	let shop = app.folder.path().join("shop");
+	fs::write(
+		shop.join("package.json"),
+		r#"{ "scripts": { "dev": "vite", "hello": "echo hello" } }"#,
+	)
+	.unwrap();
+	git(&shop, &["add", "."]);
+	git(&shop, &["commit", "-q", "-m", "web"]);
+	app.lets(HELPER, Power::Read { project: SHOP }, given());
+	app.lets(HELPER, Power::Run { project: SHOP }, given());
+	let run = |line: &str| {
+		uses(
+			"run",
+			json!({ "step": "Run", "project": "shop", "command": line }),
+		)
+	};
+	app.does(json!([
+		[say("One")],
+		[run("npm run dev"), run("echo hello"), say("Two")]
+	]));
+	app.ask("Hi");
+	app.engine.send(Command::SetPermissions {
+		project: SHOP,
+		own: Some(Permissions {
+			starts_web: false,
+			searches: false,
+			..Permissions::default()
+		}),
+	});
+	app.ask("And now?");
+	let tools = heard(&app.place(HELPER), "start");
+	let tools = tools
+		.iter()
+		.map(|it| &it["_meta"]["claudeCode"]["options"]["tools"]);
+	let tools: Vec<&Value> = tools.collect();
+	assert_eq!(tools[0], &json!(["WebSearch"]));
+	assert_eq!(tools.last(), Some(&&json!([])));
+	let answers = app.answers();
+	assert!(answers[0].contains("start the web"), "{answers:?}");
+	assert!(answers[1].starts_with("It ended with 0"), "{answers:?}");
 }

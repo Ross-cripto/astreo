@@ -492,7 +492,7 @@ impl Seat {
 			folder: self.nest.folder.clone(),
 			boxed: true,
 			mode: Mode::Careful,
-			judge: Some(judge()),
+			judge: Some(judge(shape.kind.searches)),
 			instructions: Some(words::instructions(shape.kind, shape.language)),
 			tools: Some(server.door()),
 			bare: true,

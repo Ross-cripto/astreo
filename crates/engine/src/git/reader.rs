@@ -18,7 +18,7 @@ use super::{
 	copies::Tree,
 	files::{Content, LARGEST, Name, different, look, read},
 	renames::{Print, renames},
-	run::{Git, Stamp},
+	run::{Git, Object, Stamp},
 };
 use crate::{Changes, Fate, FileChange, Unshown, syntax::Syntax};
 
@@ -109,6 +109,21 @@ impl Repository {
 		let mut reader = Reader::new(self.tree(copy)?, ticks.clone());
 		reader.read_all()?;
 		Ok(reader.changes())
+	}
+
+	/// A file as it was before the task. Nothing when it was not there, or is not text.
+	pub(crate) fn before(&self, copy: &WorkCopy, path: &str) -> Result<Option<String>, GitError> {
+		let mut reader = Reader::new(self.tree(copy)?, Ticks::new());
+		reader.find_base()?;
+		// Each line is the name of another object.
+		if path.contains('\n') {
+			return Ok(None);
+		}
+		let name = format!("{}:{path}", reader.base);
+		Ok(match reader.git().objects(&[name], LARGEST)?.pop() {
+			Some(Object::Bytes(bytes)) => String::from_utf8(bytes).ok(),
+			_ => None,
+		})
 	}
 
 	/// A file of a copy with all its lines, also when it did not change.

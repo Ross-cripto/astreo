@@ -307,6 +307,7 @@ impl Story {
 			Checked::Ran(proof) => proof.run.line.clone(),
 			Checked::Claim { note, .. } => format!("«{}»", note.what),
 			Checked::Opened(all) => format!("opened {}", all.len()),
+			Checked::Guardrail(looked) => format!("holds {}", looked.guardrail.0),
 		});
 		let unchecked = audit.unchecked.iter().map(|doubt| match &doubt.doubt {
 			Doubt::Said(note) => format!("said {}", note.what),
@@ -314,6 +315,7 @@ impl Story {
 			Doubt::Old(proof) => format!("old {}", proof.run.line),
 			Doubt::Failed(proof) => format!("failed {}", proof.run.line),
 			Doubt::NothingRan => "nothing ran".into(),
+			Doubt::Guardrail(looked) => format!("broken {}", looked.guardrail.0),
 		});
 		(checked.collect(), unchecked.collect())
 	}

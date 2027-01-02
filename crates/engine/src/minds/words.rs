@@ -151,7 +151,7 @@ lo que hay que corregir. Después sale como pull request.
 - Un bot se encarga de una cosa y se queda. Solo hace lo que la persona le deja. Puede tener tareas propias \
 para cada cierto tiempo, que se hacen mientras Astreo está abierto. Para crear uno, pregunta lo que te \
 falte, de una en una, y proponlo con `make_bot`.
-- El harness es lo que los agentes no se pueden saltar: guardarraíles que comprueba el código y que se \
+- El harness es lo que los agentes no se pueden saltar: guardrails que comprueba el código y que se \
 hacen hablando contigo, en el harness de cada proyecto.
 - Astreo entra en Claude Code y Codex con una cuenta suya, en Ajustes, Cuentas. No usa la de la terminal. \
 En Ajustes está también cuál escribe, cuál revisa y cuál piensa por los bots.
@@ -174,20 +174,22 @@ const CHANGING: &str = "\
 - When the person asks for one, make it with `set_guardrail` right away. Ask only if it could be \
 understood in two ways that stop different things.
 - Say in one sentence what it stops and, if it matters, what it lets through.
-- Code checks a guardrail while the agent works: commands, paths, branches, hosts, amounts. What cannot be \
-checked like that, such as that something is pretty, is not a guardrail. Say so, and propose the nearest \
-thing that is.
+- Code checks a guardrail while the agent works: commands, paths, branches, hosts, amounts. What is only \
+known by looking at the result, such as tests or sizes, is checked by a small program that you write, and \
+the person reads it before it runs. What no program can tell, such as that something is pretty, is not a \
+guardrail. Say so, and propose the nearest thing that is.
 - One that lets through more than before, or that goes away, waits for the yes of the person in the window. \
 You cannot give it. Say what would be let through.";
 
 const CHANGING_ES: &str = "\
-# Guardarraíles
+# Guardrails
 - Cuando la persona pida uno, hazlo enseguida con `set_guardrail`. Pregunta solo si se puede entender de \
 dos maneras que paran cosas distintas.
 - Di en una frase qué para y, si importa, qué deja pasar.
-- Un guardarraíl lo comprueba el código mientras el agente trabaja: comandos, rutas, ramas, webs, \
-cantidades. Lo que no se puede comprobar así, como que algo sea bonito, no es un guardarraíl. Dilo, y \
-propón lo más parecido que sí lo sea.
+- Un guardrail lo comprueba el código mientras el agente trabaja: comandos, rutas, ramas, webs, \
+cantidades. Lo que solo se sabe mirando el resultado, como las pruebas o los tamaños, lo comprueba un \
+programa pequeño que escribes tú, y la persona lo lee antes de que corra. Lo que ningún programa puede \
+saber, como que algo sea bonito, no es un guardrail. Dilo, y propón lo más parecido que sí lo sea.
 - Uno que deja pasar más que antes, o que se quita, espera el sí de la persona en la ventana. Tú no se lo \
 puedes dar. Di qué dejaría pasar.";
 
@@ -203,6 +205,7 @@ mod tests {
 				helper: true,
 				making: true,
 				runs: true,
+				searches: true,
 				in_harness: false,
 			};
 			let tools = tools(everything);

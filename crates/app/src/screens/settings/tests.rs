@@ -1,0 +1,191 @@
+use std::{
+	sync::Arc,
+	time::{Duration, Instant, SystemTime},
+};
+
+use astreo_engine::{
+	Bot, BotId, BotShape, BotState, Data, Engine, Look, Origin, Permissions, Project, ProjectId,
+	Update, World, plan::Delicate,
+};
+use async_channel::Receiver;
+use gpui::{AppContext as _, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+
+use crate::{
+	AppState, Screen, Workspace,
+	state::{Layer, ProjectPage, SettingsPage},
+};
+
+struct Desk<'a> {
+	state: Entity<AppState>,
+	updates: Receiver<Update>,
+	cx: &'a mut VisualTestContext,
+}
+
+fn world() -> World {
+	World {
+		projects: vec![Arc::new(Project {
+			id: ProjectId(1),
+			name: "shop".into(),
+			path: "/nowhere/shop".into(),
+			look: Look::ALL[0],
+			origin: Origin::Own,
+			missing: false,
+			git: true,
+			tasks: Vec::new(),
+		})],
+		bots: vec![Arc::new(Bot {
+			id: BotId(1),
+			name: "Helper".into(),
+			purpose: String::new(),
+			shape: BotShape::Ball,
+			color: 0x7c_6c_f0,
+			state: BotState::Calm,
+			last: String::new(),
+			changed_at: SystemTime::now(),
+			pinned: true,
+		})],
+		..World::default()
+	}
+}
+
+fn open(page: SettingsPage, cx: &mut TestAppContext) -> Desk<'_> {
+	cx.update(crate::prepare);
+	let data = Data {
+		world: world(),
+		..Data::default()
+	};
+	let (engine, updates) = Engine::start(data);
+	let state = cx.new(|cx| AppState::new(engine, cx));
+	let (_, cx) = {
+		let state = state.clone();
+		cx.add_window_view(|window, cx| Workspace::new(state, window, cx))
+	};
+	cx.update(|window, _| window.activate_window());
+	let mut desk = Desk { state, updates, cx };
+	desk.hear();
+	desk.state.update(desk.cx, |state, cx| {
+		state.show_layer(Some(Layer::Settings(page)), cx);
+	});
+	desk.cx.run_until_parked();
+	desk
+}
+
+impl Desk<'_> {
+	/// What the engine tells until it has nothing more to say.
+	fn hear(&mut self) {
+		let end = Instant::now() + Duration::from_secs(5);
+		let mut quiet = 0;
+		while quiet < 4 && Instant::now() < end {
+			let Ok(update) = self.updates.try_recv() else {
+				quiet += 1;
+				std::thread::sleep(Duration::from_millis(5));
+				continue;
+			};
+			quiet = 0;
+			self.state
+				.update(self.cx, |state, cx| state.apply(update, cx));
+		}
+		self.cx.run_until_parked();
+	}
+
+	fn press(&mut self, keys: &'static str) {
+		for key in keys.split(' ') {
+			self.cx.simulate_keystrokes(key);
+			// What has the keyboard is clicked when the key is let go.
+			let keystroke = Keystroke::parse(key).expect("it is a key");
+			self.cx.simulate_event(KeyUpEvent { keystroke });
+		}
+		self.hear();
+	}
+
+	fn permissions(&mut self) -> Permissions {
+		self.state
+			.read_with(self.cx, |state, _| state.settings.permissions.clone())
+	}
+
+	/// Leaves the keyboard in the first thing of the page, after the menu.
+	fn enter_the_page(&mut self) {
+		let menu = self.cx.update(|window, _| window.viewport_size().width) / 2.;
+		for _ in 0..40 {
+			self.press("tab");
+			let place = self.cx.update(|window, _| window.focused_bounds());
+			if place.is_some_and(|place| place.right() > menu) {
+				return;
+			}
+		}
+		panic!("the keyboard does not get to the page");
+	}
+}
+
+#[gpui::test]
+fn each_permission_changes_with_the_keyboard(cx: &mut TestAppContext) {
+	let mut desk = open(SettingsPage::Permissions, cx);
+	let mut wanted = Permissions::default();
+	desk.enter_the_page();
+	for delicate in [
+		Delicate::Data,
+		Delicate::Payments,
+		Delicate::SignIn,
+		Delicate::Library,
+	] {
+		desk.press("space");
+		wanted.ask_for(delicate, false);
+		assert_eq!(desk.permissions(), wanted);
+		desk.press("tab");
+	}
+	desk.press("end backspace backspace 2 5 tab");
+	wanted.files = 25;
+	assert_eq!(desk.permissions(), wanted);
+	let rest: [fn(&mut Permissions) -> &mut bool; 4] = [
+		|it| &mut it.many_files,
+		|it| &mut it.opens_pull,
+		|it| &mut it.starts_web,
+		|it| &mut it.searches,
+	];
+	for pick in rest {
+		desk.press("space tab");
+		let on = pick(&mut wanted);
+		*on = !*on;
+		assert_eq!(desk.permissions(), wanted);
+	}
+}
+
+#[gpui::test]
+fn what_is_not_a_number_of_files_changes_nothing(cx: &mut TestAppContext) {
+	let mut desk = open(SettingsPage::Permissions, cx);
+	desk.enter_the_page();
+	desk.press("tab tab tab tab");
+	for wrong in ["end backspace backspace 0 enter", "backspace tab"] {
+		desk.press(wrong);
+		assert_eq!(desk.permissions(), Permissions::default());
+	}
+	desk.press("shift-tab 7 enter");
+	assert_eq!(desk.permissions().files, 7);
+}
+
+#[gpui::test]
+fn what_is_said_in_the_harness_goes_on_with_the_first_bot(cx: &mut TestAppContext) {
+	let mut desk = open(SettingsPage::Harness, cx);
+	desk.enter_the_page();
+	// After the only project.
+	desk.press("tab enter");
+	desk.state.read_with(desk.cx, |state, _| {
+		assert!(state.layer.is_some(), "there is nothing to send");
+	});
+	desk.cx.simulate_input("No new libraries");
+	desk.press("enter");
+	desk.state.read_with(desk.cx, |state, _| {
+		assert_eq!((state.screen, state.layer), (Screen::Bot(BotId(1)), None));
+	});
+}
+
+#[gpui::test]
+fn a_project_opens_its_own_harness(cx: &mut TestAppContext) {
+	let mut desk = open(SettingsPage::Harness, cx);
+	desk.enter_the_page();
+	desk.press("enter");
+	desk.state.read_with(desk.cx, |state, _| {
+		let harness = Screen::Project(ProjectId(1), ProjectPage::Harness);
+		assert_eq!((state.screen, state.layer), (harness, None));
+	});
+}

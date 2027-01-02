@@ -121,6 +121,12 @@ pub(super) fn give_tools(params: &mut Value, door: &Door) {
 	params["_meta"]["mcpStartupAwaitTimeoutMs"] = 10_000.into();
 }
 
+/// What was said is kept by Astreo, so it leaves nothing in the disk. It doesn't spend in giving it a
+/// name either.
+pub(super) fn strip(params: &mut Value) {
+	params["_meta"]["codex"]["ephemeral"] = true.into();
+}
+
 fn session(folder: &Path, searches: bool) -> Value {
 	let mut config = Map::new();
 	for (key, value) in ALWAYS {

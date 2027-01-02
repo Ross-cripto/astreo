@@ -22,6 +22,7 @@ use crate::{
 	agent,
 	desk::{libraries, private_folder},
 	limits::{Act, Attempt, Place},
+	permissions::web::{self, Starts},
 	project::cli::{self, RunError, git},
 	sandbox::{Enclosure, Wall},
 };
@@ -43,6 +44,7 @@ pub(super) struct Ran {
 pub(super) fn run(
 	line: &str,
 	ground: &Ground,
+	starts_web: bool,
 	nest: &Nest,
 	over: &AtomicBool,
 ) -> Result<Ran, String> {
@@ -71,6 +73,11 @@ pub(super) fn run(
 		));
 	}
 	let objects = clone(&ground.folder, &copy)?;
+	// What a script of the project starts is known once it is there.
+	if !starts_web && web::starts(line, &place) != Starts::Nothing {
+		_ = fs::remove_dir_all(&copy);
+		return Err("The person does not let agents start the web of that project.".into());
+	}
 	ground.take_keys_out(&copy);
 	let mut wall = Wall::new(&copy, &home);
 	wall.path = agent::person_path();

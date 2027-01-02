@@ -113,9 +113,12 @@ pub(super) fn raise(agent: Agent, nest: &Nest) -> Result<Enclosure, WallError> {
 
 /// Its own tools are not asked about. Of the ones its maker gives it, it only has the one to search
 /// the web, which its company does for it: nothing goes out of this computer but the question.
-pub(super) fn judge() -> Judge {
-	Judge::new(|action, _| match action {
-		Action::Search(_) => Ruling::Go,
+pub(super) fn judge(searches: bool) -> Judge {
+	Judge::new(move |action, _| match action {
+		Action::Search(_) if searches => Ruling::Go,
+		Action::Search(_) => Ruling::Stop {
+			why: "The person does not let agents search the web.".into(),
+		},
 		Action::Try(_) => Ruling::Stop {
 			why: "Bots only use the tools of Astreo.".into(),
 		},

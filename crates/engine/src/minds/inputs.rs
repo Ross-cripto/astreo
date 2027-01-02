@@ -18,6 +18,8 @@ pub(super) struct Kind {
 	pub making: bool,
 	/// It can run commands in some project.
 	pub runs: bool,
+	/// The person lets agents look for things in the web, in all of its projects.
+	pub searches: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -520,7 +522,8 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				"set_guardrail",
 				&format!(
 					"Make a guardrail or change one, because the person asked for it now. It is tried before it \
-					 is kept. One that lets more through than before waits for the person's yes in the window.\n\n\
+					 is kept. One that lets more through than before, or that has a program, waits for the \
+					 person's yes in the window.\n\n\
 					 The guardrail is an object like this:\n{}",
 					shape()
 				),

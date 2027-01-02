@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Background, Caps, Notices, Quiet, Roles, Welcome};
+use crate::{Background, Caps, Notices, Permissions, Quiet, Roles, Welcome};
 
 /// What the person chose for the whole app.
 ///
@@ -31,6 +31,8 @@ pub struct Settings {
 	/// The keys the person changed: the name of an action and its keys.
 	pub keys: BTreeMap<String, String>,
 	pub tasks_at_once: crate::TasksAtOnce,
+	/// What holds in all the projects. Each one can ask for more.
+	pub permissions: Permissions,
 	pub caps: Caps,
 	pub welcome: Welcome,
 	pub background: Background,
@@ -86,6 +88,7 @@ impl Default for Settings {
 			keep_awake: true,
 			keys: BTreeMap::new(),
 			tasks_at_once: Default::default(),
+			permissions: Permissions::default(),
 			caps: Caps::default(),
 			welcome: Welcome::default(),
 			background: Background::default(),
