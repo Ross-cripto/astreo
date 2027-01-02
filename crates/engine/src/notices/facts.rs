@@ -162,6 +162,7 @@ impl State {
 					question,
 					text: asked.map(|it| it.text.clone()).unwrap_or_default(),
 					options: asked.map(|it| it.options.clone()).unwrap_or_default(),
+					reaching: asked.and_then(|it| it.reaching.clone()),
 					permission: ask
 						.is_some_and(|ask| matches!(ask.kind, AskKind::Permission { .. })),
 					several: ask.is_some_and(|ask| ask.several),

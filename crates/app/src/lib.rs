@@ -20,6 +20,7 @@ mod look;
 mod marks;
 mod menus;
 mod motion;
+mod options;
 mod paused;
 mod place;
 mod projects;
@@ -54,10 +55,9 @@ pub use workspace::Workspace;
 pub type Started = (Engine, Receiver<Update>);
 
 pub fn run() {
-	// The install script asks it, where there may be no screen.
-	if std::env::args().nth(1).as_deref() == Some("--version") {
-		println!("{}", env!("CARGO_PKG_VERSION"));
-		return;
+	// Before anything else: the install script asks for the version where there may be no screen.
+	if let Some(ended) = options::answer() {
+		std::process::exit(ended);
 	}
 	if let Some(listen) = serve::asked() {
 		std::process::exit(serve::serve(listen));
@@ -193,7 +193,7 @@ fn hear_later_starts(database: &Path, cx: &mut App) {
 
 /// Whether the app shows the data of the drawings.
 fn sampled() -> bool {
-	cfg!(feature = "sample") && std::env::args().any(|argument| argument == "--sample")
+	cfg!(feature = "sample") && std::env::args().any(|argument| argument == options::SAMPLE)
 }
 
 /// The engine of this computer, or that of the one it is a device of.

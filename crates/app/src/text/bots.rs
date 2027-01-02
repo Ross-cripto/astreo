@@ -54,7 +54,7 @@ texts! {
 
 	helper_name = "Helper" / "Ayudante";
 	helper_purpose = "Whatever you ask, in any project" / "Lo que le pidas, en cualquier proyecto";
-	helper_hello = "Where do we start?" / "¿Por dónde empezamos?";
+	helper_hello = "Where shall we start?" / "¿Por dónde empezamos?";
 	morning_name = "Tell you what waits for you" / "Contarte lo que te espera";
 	morning_what = "I tell you what waits for you: questions, plans and pull requests." / "Te cuento lo que te espera: preguntas, planes y pull requests.";
 	morning_one = "1 thing waits for you today" / "Hoy te espera 1 cosa";

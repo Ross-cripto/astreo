@@ -6,9 +6,9 @@ use astreo_engine::{Command, Settings, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
 	AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, KeyDownEvent,
-	Keystroke, Modifiers, MouseButton, Render, StyleRefinement, Subscription, TitlebarOptions,
-	Window, WindowBounds, WindowDecorations, WindowOptions, black, div, point, prelude::*, px,
-	size,
+	Keystroke, Modifiers, MouseButton, Render, Role, StyleRefinement, Subscription,
+	TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black, div, point,
+	prelude::*, px, size,
 };
 
 use crate::{
@@ -401,6 +401,8 @@ impl Render for Workspace {
 					// A click inside is for what is there, and not to leave.
 					div()
 						.id("layer-content")
+						.role(Role::Group)
+						.aria_modal(true)
 						.on_click(|_, _, cx| cx.stop_propagation())
 						.child(layer.view.clone()),
 				)
@@ -601,6 +603,63 @@ mod tests {
 		});
 		cx.simulate_keystrokes("secondary-t");
 		state.read_with(cx, |state, _| assert_eq!(state.layer, None));
+	}
+
+	/// What a screen reader is told of the window.
+	fn told_to_a_reader(cx: &mut gpui::VisualTestContext) -> serde_json::Value {
+		cx.run_until_parked();
+		let tree = cx
+			.update(|window, _| window.debug_a11y_tree_json())
+			.expect("there is a tree");
+		let mut tree: serde_json::Value = serde_json::from_str(&tree).expect("it is JSON");
+		// The number of the frame and its hour.
+		tree.as_object_mut().expect("an object").remove("frame");
+		tree
+	}
+
+	#[gpui::test]
+	fn a_screen_reader_keeps_what_is_not_drawn_again(cx: &mut TestAppContext) {
+		let (_, workspace, cx) = window_over_the_sample(cx);
+		cx.simulate_accessibility_activation();
+		let whole = told_to_a_reader(cx);
+		// Only the window is drawn again: the sidebar and the screen are kept as they were.
+		for _ in 0..2 {
+			workspace.update(cx, |_, cx| cx.notify());
+			assert_eq!(told_to_a_reader(cx), whole);
+		}
+	}
+
+	#[gpui::test]
+	fn a_screen_reader_is_told_what_was_said_in_a_task(cx: &mut TestAppContext) {
+		let (state, workspace, cx) = window_over_the_sample(cx);
+		cx.simulate_accessibility_activation();
+		state.update(cx, |state, cx| state.open(Screen::Task(sample::PDF), cx));
+		until(cx, "the talk", |cx| {
+			workspace.read_with(cx, |workspace, _| workspace.task(sample::PDF).is_some())
+		});
+		let tree = told_to_a_reader(cx).to_string();
+		for told in [
+			"Quiero descargar cada receta en PDF",
+			"Cada receta tiene ya su botón",
+			"Ready, with a question",
+		] {
+			assert!(tree.contains(told), "{told} isn't in {tree}");
+		}
+	}
+
+	#[gpui::test]
+	fn a_screen_reader_stays_in_what_is_over_the_page(cx: &mut TestAppContext) {
+		let (state, _, cx) = window_over_the_sample(cx);
+		cx.simulate_accessibility_activation();
+		assert!(!told_to_a_reader(cx).to_string().contains(r#""modal":true"#));
+		for layer in [
+			Layer::Search,
+			Layer::Notices,
+			Layer::Settings(SettingsPage::default()),
+		] {
+			state.update(cx, |state, cx| state.show_layer(Some(layer), cx));
+			assert!(told_to_a_reader(cx).to_string().contains(r#""modal":true"#));
+		}
 	}
 
 	#[gpui::test]

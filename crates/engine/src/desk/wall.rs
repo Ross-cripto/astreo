@@ -171,7 +171,7 @@ impl State {
 	}
 
 	/// The registries that the person lets the code of others reach.
-	fn packages(&self, task: TaskId, copy: &WorkCopy) -> Vec<HostRule> {
+	pub(super) fn packages(&self, task: TaskId, copy: &WorkCopy) -> Vec<HostRule> {
 		let Some(project) = self.data.world.task(task).map(|task| task.project) else {
 			return Vec::new();
 		};
@@ -191,6 +191,7 @@ impl State {
 		match raised {
 			Ok(walls) => {
 				place.wall = Barrier::Up(walls);
+				self.give_hosts(task);
 				self.renew_keys(task);
 				self.bring_agent(task);
 				self.run_terminals(task);
@@ -230,11 +231,7 @@ impl State {
 				rules.harness = harness;
 				(rules.searches, rules.starts_web) = (permissions.searches, permissions.starts_web);
 			});
-			if self.is_of_others(*task)
-				&& let (Barrier::Up(walls), Some(copy)) = (&place.wall, &place.kept.copy)
-			{
-				walls.code.set_hosts(self.packages(*task, copy));
-			}
+			self.give_hosts(*task);
 			if let Stage::On(session) = &place.stage {
 				session.rules_changed();
 			}

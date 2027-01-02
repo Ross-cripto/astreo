@@ -27,7 +27,10 @@ use gpui::{
 };
 
 use super::write;
-use crate::{AppState, Changed, text::review as text};
+use crate::{
+	AppState, Changed,
+	text::{reaching, review as text},
+};
 
 use page::{Item, Page, is_asked};
 use search::Search;
@@ -710,7 +713,7 @@ pub fn answers(
 	task: TaskId,
 	question: &Question,
 	state: &Entity<AppState>,
-	_: &App,
+	cx: &App,
 ) -> impl IntoElement + use<> {
 	let id = question.id;
 	let state = state.clone();
@@ -718,7 +721,8 @@ pub fn answers(
 	let options: Vec<_> = options
 		.map(|(index, option)| {
 			let (state, answer) = (state.clone(), option.clone());
-			button(("answer", index), option.clone()).on_click(move |_, _, cx| {
+			let option = reaching::option(option, question.reaching.as_ref(), cx);
+			button(("answer", index), option).on_click(move |_, _, cx| {
 				state.read(cx).send(Command::Answer {
 					task,
 					question: id,
@@ -727,5 +731,6 @@ pub fn answers(
 			})
 		})
 		.collect();
-	div().flex().flex_wrap().gap(px(6.)).children(options)
+	let answers = div().flex().flex_wrap().gap(px(6.)).children(options);
+	answers.debug_selector(|| "answers".into())
 }

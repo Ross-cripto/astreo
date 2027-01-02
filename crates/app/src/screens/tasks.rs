@@ -205,6 +205,7 @@ impl TasksScreen {
 			div()
 				.id(id)
 				.role(Role::Tab)
+				.aria_label(name)
 				.aria_selected(on)
 				.tab_index(0)
 				.flex_none()

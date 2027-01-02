@@ -302,6 +302,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	// another.
 	"ALTER TABLE tasks ADD COLUMN last_note INTEGER NOT NULL DEFAULT 0;
 	UPDATE tasks SET last_note = (SELECT coalesce(max(id), 0) FROM notes WHERE task = tasks.id);",
+	// The hosts that the person lets the tasks of each project get into.
+	"CREATE TABLE hosts (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

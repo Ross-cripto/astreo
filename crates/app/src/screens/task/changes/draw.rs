@@ -23,7 +23,7 @@ use crate::{
 	},
 	keys, look,
 	screens::task::write,
-	text::{review, task as text},
+	text::{reaching, review, task as text},
 };
 
 /// How much wider the column of now is than the one of before.
@@ -357,7 +357,11 @@ impl ChangesView {
 			.unwrap_or_default();
 		let words = rich([
 			piece(look::agent_name(agent)).weight(600.).gap(7.),
-			piece(question.text.clone()),
+			piece(reaching::asks_in_line(
+				&question.text,
+				question.reaching.as_ref(),
+				cx,
+			)),
 		]);
 		note(self.mark(cx), cx)
 			.child(div().mb(px(9.)).max_w(px(520.)).text_pretty().child(words))

@@ -1,12 +1,13 @@
 use crate::testing::PATIENCE;
 use std::{
+	collections::HashMap,
 	sync::Arc,
 	time::{Duration, Instant, SystemTime},
 };
 
 use astreo_engine::{
-	Bot, BotId, BotShape, BotState, Data, Engine, Look, Origin, Permissions, Project, ProjectId,
-	Update, World, plan::Delicate,
+	Bot, BotId, BotShape, BotState, Data, Engine, Failure, Harnesses, Look, Origin, Permissions,
+	Project, ProjectId, Update, World, plan::Delicate,
 };
 use async_channel::Receiver;
 use gpui::{
@@ -22,6 +23,7 @@ use crate::{
 
 struct Desk<'a> {
 	state: Entity<AppState>,
+	engine: Engine,
 	updates: Receiver<Update>,
 	cx: &'a mut VisualTestContext,
 }
@@ -54,19 +56,29 @@ fn world() -> World {
 }
 
 fn open(page: SettingsPage, cx: &mut TestAppContext) -> Desk<'_> {
+	open_with(page, Harnesses::default(), cx)
+}
+
+fn open_with(page: SettingsPage, harnesses: Harnesses, cx: &mut TestAppContext) -> Desk<'_> {
 	cx.update(crate::prepare);
 	let data = Data {
 		world: world(),
+		harnesses,
 		..Data::default()
 	};
 	let (engine, updates) = Engine::start(data);
-	let state = cx.new(|cx| AppState::new(engine, cx));
+	let state = cx.new(|cx| AppState::new(engine.clone(), cx));
 	let (_, cx) = {
 		let state = state.clone();
 		cx.add_window_view(|window, cx| Workspace::new(state, window, cx))
 	};
 	cx.update(|window, _| window.activate_window());
-	let mut desk = Desk { state, updates, cx };
+	let mut desk = Desk {
+		state,
+		engine,
+		updates,
+		cx,
+	};
 	desk.hear();
 	desk.state.update(desk.cx, |state, cx| {
 		state.show_layer(Some(Layer::Settings(page)), cx);
@@ -76,19 +88,20 @@ fn open(page: SettingsPage, cx: &mut TestAppContext) -> Desk<'_> {
 }
 
 impl Desk<'_> {
-	/// What the engine tells until it has nothing more to say.
+	/// What the engine tells of all that it was asked until now: it does one thing after another, and
+	/// what it is given at the end comes back after the rest.
 	fn hear(&mut self) {
-		let end = Instant::now() + PATIENCE;
-		let mut quiet = 0;
-		while quiet < 4 && Instant::now() < end {
-			let Ok(update) = self.updates.try_recv() else {
-				quiet += 1;
-				std::thread::sleep(Duration::from_millis(5));
-				continue;
-			};
-			quiet = 0;
-			self.state
-				.update(self.cx, |state, cx| state.apply(update, cx));
+		self.engine.tell_failure(Failure::OnlyThere);
+		let start = Instant::now();
+		loop {
+			match self.updates.try_recv() {
+				Ok(Update::Failed(Failure::OnlyThere)) => break,
+				Ok(update) => (self.state).update(self.cx, |state, cx| state.apply(update, cx)),
+				Err(_) => {
+					assert!(start.elapsed() < PATIENCE, "the engine does not answer");
+					std::thread::sleep(Duration::from_millis(1));
+				}
+			}
 		}
 		self.cx.run_until_parked();
 	}
@@ -181,6 +194,36 @@ fn a_project_changes_its_own_and_not_the_ones_of_all(cx: &mut TestAppContext) {
 	desk.state.read_with(desk.cx, |state, _| {
 		assert_eq!(state.permissions_of, None);
 	});
+}
+
+#[gpui::test]
+fn a_host_of_a_project_is_taken_away_and_comes_back(cx: &mut TestAppContext) {
+	let (project, host) = (ProjectId(1), "docs.example.com".to_owned());
+	let mut harnesses = Harnesses::default();
+	harnesses.hosts = HashMap::from([(project, Ok([host.clone()].into()))]);
+	let mut desk = open_with(SettingsPage::General, harnesses, cx);
+	desk.state
+		.update(desk.cx, |state, cx| state.open_permissions(project, cx));
+	desk.cx.run_until_parked();
+	desk.enter_the_page();
+	// It is what comes after all that there is for the others.
+	desk.press("tab tab tab tab tab tab tab tab tab tab space");
+	let of = |desk: &mut Desk| {
+		desk.state.read_with(desk.cx, |state, _| {
+			let hosts = state.harnesses.hosts_of(project).cloned();
+			(
+				hosts.collect::<Vec<_>>(),
+				state.harnesses.closed_host.clone(),
+			)
+		})
+	};
+	assert_eq!(of(&mut desk), (vec![], Some((project, host.clone()))));
+	desk.press(if cfg!(target_os = "macos") {
+		"cmd-z"
+	} else {
+		"ctrl-z"
+	});
+	assert_eq!(of(&mut desk), (vec![host], None));
 }
 
 #[gpui::test]

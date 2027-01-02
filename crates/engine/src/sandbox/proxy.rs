@@ -4,7 +4,7 @@
 //! that changes its answer between the check and the connection gains nothing.
 
 use std::{
-	collections::{HashMap, HashSet},
+	collections::HashMap,
 	io::{self, BufRead, BufReader, Cursor, Read, Write},
 	net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
 	sync::{
@@ -15,8 +15,6 @@ use std::{
 	time::Duration,
 };
 
-use async_channel::{Receiver, Sender};
-
 use super::{
 	hosts::{HostRule, Target, is_outside},
 	keys::{Keys, Trust},
@@ -24,25 +22,15 @@ use super::{
 	tls::{Hello, read_hello},
 };
 
-/// Something that the task asked to reach and the wall did not open.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Refusal {
-	/// Only letters, digits, dots and hyphens, or an address: it can be shown as it is.
-	pub host: String,
-	pub port: u16,
-	pub why: Why,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Why {
+/// Why the wall did not open what the task asked to reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
 	/// It isn't in the list. The only one that the person can change, by allowing the host.
 	NotAllowed,
 	/// An address instead of a name: nobody can tell what is there.
 	Address,
 	/// The name leads to this computer or its network, or to a service here that isn't the task's.
 	Inside,
-	/// What goes through the connection isn't for that host, or doesn't say for which one it is.
-	Disguised,
 }
 
 type Resolve = dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync;
@@ -72,7 +60,6 @@ impl Ways {
 
 /// Each connection takes two files of the app, which has a limit for all it does.
 const MOST_CONNECTIONS: usize = 256;
-const MOST_REFUSALS: usize = 1000;
 const LONGEST_HEAD: usize = 64 * 1024;
 const MOST_HEADERS: usize = 128;
 /// Where a task asks for what it lacks. It is a name that nobody can have out there.
@@ -94,8 +81,6 @@ struct Shared {
 	open: Mutex<HashMap<u64, Connection>>,
 	next: AtomicU64,
 	closed: AtomicBool,
-	refusals: Sender<Refusal>,
-	told: Mutex<HashSet<Refusal>>,
 }
 
 struct Connection {
@@ -111,8 +96,7 @@ impl Proxy {
 		rules: Vec<HostRule>,
 		ways: Ways,
 		keys: Keys,
-	) -> io::Result<(Self, Receiver<Refusal>)> {
-		let (refusals, told) = async_channel::bounded(MOST_REFUSALS);
+	) -> io::Result<Self> {
 		let shared = Arc::new(Shared {
 			ways,
 			rules: RwLock::new(rules),
@@ -120,22 +104,17 @@ impl Proxy {
 			open: Mutex::default(),
 			next: AtomicU64::new(0),
 			closed: AtomicBool::new(false),
-			refusals,
-			told: Mutex::default(),
 		});
 		let door = Arc::new(door);
 		let accepting = thread::Builder::new().name("wall door".into()).spawn({
 			let (shared, door) = (shared.clone(), door.clone());
 			move || shared.accept_all(&door)
 		})?;
-		Ok((
-			Self {
-				shared,
-				door,
-				accepting: Some(accepting),
-			},
-			told,
-		))
+		Ok(Self {
+			shared,
+			door,
+			accepting: Some(accepting),
+		})
 	}
 
 	/// Changes the list. What is open to a host that is no longer in it, closes.
@@ -145,7 +124,6 @@ impl Proxy {
 			.rules
 			.write()
 			.unwrap_or_else(PoisonError::into_inner) = rules;
-		lock(&self.shared.told).clear();
 		for connection in lock(&self.shared.open).values() {
 			if let Some((host, port)) = &connection.host
 				&& self.shared.rule_for(host, *port).is_none()
@@ -153,6 +131,19 @@ impl Proxy {
 				connection.close();
 			}
 		}
+	}
+
+	/// Opens one more, and leaves what is open as it is.
+	pub(super) fn add_rule(&self, rule: HostRule) {
+		let mut rules = (self.shared.rules.write()).unwrap_or_else(PoisonError::into_inner);
+		if !rules.contains(&rule) {
+			rules.push(rule);
+		}
+	}
+
+	/// Whether a name of out there is let through, by the list or because a key is for it.
+	pub(super) fn lets(&self, host: &str, port: u16) -> bool {
+		self.shared.rule_for(host, port).is_some()
 	}
 
 	/// Takes the keys that there are now. What is open to a host that has others, closes.
@@ -214,7 +205,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Why a request ends without what it asked for.
 enum No {
-	Refused(Refusal),
+	Refused {
+		/// Only letters, digits, dots and hyphens, or an address: it can be said as it is.
+		host: String,
+		port: u16,
+		why: Why,
+	},
 	Malformed,
 	Unreachable(String),
 	Busy,
@@ -229,7 +225,7 @@ impl From<io::Error> for No {
 }
 
 fn refused(host: String, port: u16, why: Why) -> No {
-	No::Refused(Refusal { host, port, why })
+	No::Refused { host, port, why }
 }
 
 impl Shared {
@@ -265,14 +261,6 @@ impl Shared {
 				.ok()
 				.filter(|_| port == 443 && self.keys.has(host))
 		})
-	}
-
-	fn tell(&self, refusal: &Refusal) {
-		let mut told = lock(&self.told);
-		// A task that asks for a thousand names is not asking: the person is not going to read them.
-		if told.len() < MOST_REFUSALS && told.insert(refusal.clone()) {
-			let _ = self.refusals.try_send(refusal.clone());
-		}
 	}
 }
 
@@ -323,9 +311,6 @@ impl Visit {
 			}
 		});
 		if let Err(no) = result {
-			if let No::Refused(refusal) = &no {
-				self.shared.tell(refusal);
-			}
 			answer_no(&self.client, &no);
 		}
 	}
@@ -398,12 +383,8 @@ impl Visit {
 				established(&self.client)?;
 				let mut first = head.rest;
 				let says_its_name = port == 443 || !rule.names_port();
+				// What goes in isn't for that host, or doesn't say for which one it is.
 				if says_its_name && !self.asks_for(&host, &mut first)? {
-					self.shared.tell(&Refusal {
-						host,
-						port,
-						why: Why::Disguised,
-					});
 					return Ok(());
 				}
 				if port == 443 && self.shared.keys.has(&host) {
@@ -741,16 +722,16 @@ fn answer_no(client: &TcpStream, no: &No) {
 			"too many connections at once.".to_owned(),
 		),
 		No::Unreachable(place) => ("502 Bad Gateway", format!("{place} can't be reached.")),
-		No::Refused(Refusal { host, port, why }) => {
+		No::Refused { host, port, why } => {
 			let text = match why {
 				Why::NotAllowed => {
-					"is not in the list of hosts of this task. The person can allow it."
+					"is not in the list of hosts of this task. If you have the tool `reach` of astreo, ask \
+					 the person for it there, and try again after a yes."
 				}
 				Why::Address => "is an address, and only names can be allowed.",
 				Why::Inside => {
 					"leads to this computer or its network, and nothing there is of this task."
 				}
-				Why::Disguised => "is not the host that the connection is for.",
 			};
 			("403 Forbidden", format!("{host}:{port} {text}"))
 		}
@@ -812,7 +793,7 @@ mod tests {
 		rules: &[&str],
 		to: SocketAddr,
 		is_outside: fn(IpAddr) -> bool,
-	) -> (Proxy, Receiver<Refusal>, SocketAddr) {
+	) -> (Proxy, SocketAddr) {
 		let door = TcpListener::bind("127.0.0.1:0").unwrap();
 		let address = door.local_addr().unwrap();
 		let ways = Ways {
@@ -823,8 +804,7 @@ mod tests {
 		};
 		let rules = rules.iter().map(|rule| rule.parse().unwrap()).collect();
 		let keys = keys::tests::none();
-		let (proxy, refusals) = Proxy::open(door, rules, ways, keys).unwrap();
-		(proxy, refusals, address)
+		(Proxy::open(door, rules, ways, keys).unwrap(), address)
 	}
 
 	fn ask(proxy: SocketAddr, bytes: &[u8]) -> TcpStream {
@@ -849,7 +829,7 @@ mod tests {
 	#[test]
 	fn a_tunnel_goes_to_the_host_it_was_opened_for() {
 		let (to, received) = server(b"bye");
-		let (_proxy, refusals, address) = proxy(&["a.example.com"], to, |_| true);
+		let (_proxy, address) = proxy(&["a.example.com"], to, |_| true);
 		let hello = tls::tests::hello("a.example.com");
 		let said = answer(ask(
 			address,
@@ -872,94 +852,68 @@ mod tests {
 			assert!(!said.contains("bye"), "{said}");
 			assert_eq!(received.recv().unwrap(), b"", "something got out");
 		}
-		let refusal = Refusal {
-			host: "a.example.com".into(),
-			port: 443,
-			why: Why::Disguised,
-		};
-		assert_eq!(refusals.try_recv().unwrap(), refusal);
-		assert!(refusals.try_recv().is_err(), "each thing is said once");
 	}
 
 	#[test]
 	fn what_is_not_allowed_is_told_and_not_reached() {
 		let (to, received) = server(b"bye");
-		let (proxy, refusals, address) =
-			proxy(&["a.example.com", "db.example.com:5432"], to, |_| false);
-		for (request, host, port, why) in [
+		let (_proxy, address) = proxy(&["a.example.com", "db.example.com:5432"], to, |_| false);
+		let get = |address: &str| format!("GET {address} HTTP/1.1\r\n\r\n").into_bytes();
+		let (asks, is_address, inside) = ("`reach`", "is an address", "leads to this computer");
+		for (request, place, why) in [
 			(
 				connect_to("other.example.com:443"),
-				"other.example.com",
-				443,
-				Why::NotAllowed,
+				"other.example.com:443",
+				asks,
 			),
+			(connect_to("a.example.com:22"), "a.example.com:22", asks),
 			(
-				connect_to("a.example.com:22"),
-				"a.example.com",
-				22,
-				Why::NotAllowed,
+				get("http://other.example.com/x"),
+				"other.example.com:80",
+				asks,
 			),
-			(
-				b"GET http://other.example.com/x HTTP/1.1\r\n\r\n".to_vec(),
-				"other.example.com",
-				80,
-				Why::NotAllowed,
-			),
-			(connect_to("8.8.8.8:443"), "8.8.8.8", 443, Why::Address),
-			(
-				b"GET http://0x08080808/ HTTP/1.1\r\n\r\n".to_vec(),
-				"0x08080808",
-				80,
-				Why::Address,
-			),
-			(connect_to("127.0.0.1:5432"), "127.0.0.1", 5432, Why::Inside),
-			(
-				b"GET http://localhost:3000/ HTTP/1.1\r\n\r\n".to_vec(),
-				"localhost",
-				3000,
-				Why::Inside,
-			),
+			(connect_to("8.8.8.8:443"), "8.8.8.8:443", is_address),
+			(get("http://0x08080808/"), "0x08080808:80", is_address),
+			(connect_to("127.0.0.1:5432"), "127.0.0.1:5432", inside),
+			(get("http://localhost:3000/"), "localhost:3000", inside),
 			// Allowed, but the name leads inside.
-			(
-				connect_to("a.example.com:443"),
-				"a.example.com",
-				443,
-				Why::Inside,
-			),
+			(connect_to("a.example.com:443"), "a.example.com:443", inside),
 			(
 				connect_to("db.example.com:5432"),
-				"db.example.com",
-				5432,
-				Why::Inside,
+				"db.example.com:5432",
+				inside,
 			),
 		] {
 			let said = answer(ask(address, &request));
 			assert!(said.starts_with("HTTP/1.1 403"), "{said}");
-			assert_eq!(
-				refusals.try_recv().unwrap(),
-				Refusal {
-					host: host.into(),
-					port,
-					why
-				}
-			);
+			assert!(said.contains(place) && said.contains(why), "{said}");
 		}
 		assert!(received.try_recv().is_err(), "something got out");
+	}
 
-		answer(ask(address, &connect_to("other.example.com:443")));
-		assert!(refusals.try_recv().is_err(), "each thing is said once");
-		proxy.set_rules(vec!["a.example.com".parse().unwrap()]);
-		answer(ask(address, &connect_to("other.example.com:443")));
-		assert!(
-			refusals.try_recv().is_ok(),
-			"and again when the hosts change"
-		);
+	#[test]
+	fn one_more_host_opens_and_the_rest_goes_on() {
+		let (to, received) = server(b"HTTP/1.1 200 OK\r\n\r\nhi");
+		let (proxy, address) = proxy(&["a.example.com"], to, |_| true);
+		let get = |host: &str| format!("GET http://{host}/ HTTP/1.1\r\n\r\n").into_bytes();
+		assert!(answer(ask(address, &get("b.example.com"))).contains("403"));
+		assert!(received.try_recv().is_err(), "something got out");
+
+		let rule: HostRule = "b.example.com".parse().unwrap();
+		proxy.add_rule(rule.clone());
+		proxy.add_rule(rule);
+		assert_eq!(proxy.rules().len(), 2);
+		for host in ["a.example.com", "b.example.com"] {
+			assert!(answer(ask(address, &get(host))).ends_with("hi"), "{host}");
+		}
+		assert!(answer(ask(address, &get("c.b.example.com"))).contains("403"));
+		assert!(proxy.lets("b.example.com", 443) && !proxy.lets("b.example.com", 8443));
 	}
 
 	#[test]
 	fn what_is_not_for_a_proxy_is_malformed() {
 		let (to, _received) = server(b"bye");
-		let (_proxy, _refusals, address) = proxy(&["a.example.com"], to, |_| true);
+		let (_proxy, address) = proxy(&["a.example.com"], to, |_| true);
 		for request in [
 			"GET / HTTP/1.1\r\nHost: a.example.com\r\n\r\n",
 			"GET https://a.example.com/ HTTP/1.1\r\n\r\n",
@@ -979,7 +933,7 @@ mod tests {
 	#[test]
 	fn a_plain_request_goes_alone_and_for_its_host() {
 		let (to, received) = server(b"HTTP/1.1 200 OK\r\n\r\nhi");
-		let (_proxy, _refusals, address) = proxy(&["a.example.com"], to, |_| true);
+		let (_proxy, address) = proxy(&["a.example.com"], to, |_| true);
 		let second = "GET http://evil.example.com/ HTTP/1.1\r\nHost: evil.example.com\r\n\r\n";
 		for (request, arrives) in [
 			(
@@ -1004,8 +958,7 @@ mod tests {
 	fn a_host_that_is_taken_away_closes() {
 		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 		let to = listener.local_addr().unwrap();
-		let (proxy, _refusals, address) =
-			proxy(&["a.example.com:99", "b.example.com:99"], to, |_| true);
+		let (proxy, address) = proxy(&["a.example.com:99", "b.example.com:99"], to, |_| true);
 		let open = |host: &str| {
 			let mut stream = ask(address, &connect_to(host));
 			let (mut server, _) = listener.accept().unwrap();

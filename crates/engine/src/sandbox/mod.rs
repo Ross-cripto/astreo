@@ -45,7 +45,6 @@ use std::{
 	time::Instant,
 };
 
-use async_channel::Receiver;
 use serde::{Deserialize, Serialize};
 
 use git::Repository;
@@ -56,12 +55,11 @@ use toolchains::{Toolchains, outermost};
 
 pub(crate) use drawing::draw_pdf;
 pub use holds::{Held, holds};
-pub(crate) use hosts::host_name;
 pub use hosts::{HostRule, NotAHost};
+pub(crate) use hosts::{host_name, is_local};
 pub use keys::{KeyId, Keyring, StandIn, WallKey};
 pub(crate) use keys::{certificate_variables, random};
 pub use limits::{Limits, TooMuch};
-pub use proxy::{Refusal, Why};
 
 /// Who is behind a wall.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -198,7 +196,6 @@ pub struct Enclosure {
 	watch: Option<Watch>,
 	proxy: Proxy,
 	_base: Base,
-	refusals: Receiver<Refusal>,
 	environment: BTreeMap<OsString, OsString>,
 	path: Vec<PathBuf>,
 	places: Places,
@@ -209,6 +206,16 @@ impl Enclosure {
 	/// Puts the wall up and checks that it holds. It waits for the disk and for a process.
 	pub fn raise(wall: Wall) -> Result<Self, WallError> {
 		Self::raise_with(wall, Ways::real)
+	}
+
+	/// Every name leads to a server of the test, as if it was out there.
+	#[cfg(test)]
+	pub(crate) fn raise_to(wall: Wall, server: SocketAddr) -> Result<Self, WallError> {
+		Self::raise_with(wall, |own_server| Ways {
+			resolve: Box::new(move |_, _| Ok(vec![server])),
+			is_outside: |_| true,
+			..Ways::real(own_server)
+		})
 	}
 
 	fn raise_with(
@@ -301,7 +308,7 @@ impl Enclosure {
 		let ways = ways(beginning.own_server());
 		let keys = wall.keys.filter(|_| !of_others);
 		let keys = Keys::new(of_keys, &ways.trust, keys)?;
-		let (proxy, refusals) = Proxy::open(beginning.door()?, wall.hosts, ways, keys)?;
+		let proxy = Proxy::open(beginning.door()?, wall.hosts, ways, keys)?;
 		let system = beginning.finish(&places)?;
 		system.check()?;
 
@@ -338,7 +345,6 @@ impl Enclosure {
 			watch,
 			proxy,
 			_base: base,
-			refusals,
 			environment,
 			path,
 			places,
@@ -427,16 +433,21 @@ impl Enclosure {
 		self.proxy.set_rules(hosts);
 	}
 
+	/// Opens one more host, and leaves what is open as it is.
+	pub(crate) fn open_host(&self, host: HostRule) {
+		self.proxy.add_rule(host);
+	}
+
+	/// Whether the task reaches that port of a name of out there.
+	pub(crate) fn lets(&self, host: &str, port: u16) -> bool {
+		self.proxy.lets(host, port)
+	}
+
 	/// Takes what [`Wall::keys`] says now. What starts from here on finds the keys in its variables, and
 	/// what already runs in the file that `ASTREO_KEYS_ENV` says. What is open to a host that has others
 	/// closes. It waits for the disk.
 	pub fn renew_keys(&self) -> io::Result<()> {
 		self.proxy.renew_keys()
-	}
-
-	/// What the task asked for and was not opened, each thing once until the hosts change.
-	pub fn refusals(&self) -> Receiver<Refusal> {
-		self.refusals.clone()
 	}
 
 	/// Where the person's browser finds a server of the task.

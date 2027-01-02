@@ -11,6 +11,7 @@ mod attachment;
 mod call;
 mod codex;
 mod find;
+mod hosts;
 mod judge;
 mod lines;
 mod link;
@@ -30,6 +31,8 @@ pub use adapter::{Adapter, AdapterError, prepare};
 pub use attachment::{Attachment, AttachmentError};
 pub use find::{FindError, Installed, SignIn, find};
 pub(crate) use find::{ask, is_there, person_path, places};
+pub use hosts::{Hosts, Known};
+pub(crate) use hosts::{LONGEST_WHY, Wish};
 pub use judge::{Action, Judge, Ruling};
 pub use live::{
 	Ask, AskKind, Choice, Doing, Failing, Live, Mode, Model, Now, Ran, Spent, Start, Told, Unsent,

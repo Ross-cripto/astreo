@@ -18,14 +18,18 @@ use super::{
 	Attachment, Quota, Trouble,
 	ask::{Asked, What},
 	codex,
+	hosts::{Host, Known, LONGEST_WHY, Waits, Wish, cancelled},
 	judge::{Action, Ruling, Wanted},
 	link::{Failure, Heard, Link},
-	live::{Ask, AskKind, Doing, Live, Mode, Model, Now, Spent, Start, Told, Unsent},
+	live::{Ask, AskKind, Choice, Doing, Live, Mode, Model, Now, Spent, Start, Told, Unsent},
 	settings::{self, Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
 };
-use crate::{Agent, Called, Duty, Effort, Entry, LineId, Preview, Question, QuestionId, tools};
+use crate::{
+	Agent, Called, Duty, Effort, Entry, LineId, Preview, Question, QuestionId, Reaching,
+	limits::Hit, others::words, tools,
+};
 
 /// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
 /// else is told.
@@ -94,6 +98,12 @@ impl Session {
 		self.order(Event::Answer(question, answers));
 	}
 
+	/// The agent asks to get into one more host. It is told once the person answers, or at once when
+	/// it is known already.
+	pub(crate) fn reach(&self, wish: Wish) {
+		self.order(Event::Reach(wish));
+	}
+
 	/// Stops what it is doing. Asking again while it stops does not wait for it any longer.
 	pub fn stop(&self) {
 		self.order(Event::Stop);
@@ -156,6 +166,7 @@ enum Event {
 	Leaves(String, Vec<Preview>, Vec<String>, usize),
 	Remembers(LineId, String),
 	Answer(QuestionId, Vec<String>),
+	Reach(Wish),
 	Stop,
 	Model(Arc<str>),
 	Serve(Duty, Option<Arc<str>>, Option<Effort>),
@@ -209,6 +220,8 @@ pub(super) struct Limits {
 	pub quiet_in_call: Duration,
 	/// To end by itself when it is closed.
 	pub close: Duration,
+	/// For the person to answer a tool, which its agent does not wait for much longer.
+	pub answer: Duration,
 }
 
 impl Default for Limits {
@@ -220,6 +233,7 @@ impl Default for Limits {
 			quiet: Duration::from_secs(3),
 			quiet_in_call: Duration::from_secs(120),
 			close: Duration::from_secs(2),
+			answer: Duration::from_secs(50 * 60),
 		}
 	}
 }
@@ -387,6 +401,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		if matches!(self.phase, Phase::Working { .. }) {
 			self.cancel();
 		}
+		self.withdraw_all();
 		if let Some(link) = self.link.take() {
 			link.close(self.limits.close);
 		}
@@ -402,6 +417,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.story.leaves(name, previews, paths, before);
 			}
 			Event::Answer(question, answers) => self.answer(question, answers),
+			Event::Reach(wish) => self.hear_wish(wish),
 			Event::Stop => self.stop(),
 			Event::Model(model) => self.change_model(model),
 			Event::Serve(duty, model, effort) => {
@@ -688,6 +704,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let Some(mut ask) = self.asks.pop_front() else {
 			return;
 		};
+		if let What::Host(host) = ask.what {
+			return self.decide_host(question, host, &answers);
+		}
 		if self.on_hold && !ask.is_permission() {
 			// The turn is cut with the answer, which could get lost with it: it goes in the next.
 			if let Some(link) = &self.link {
@@ -728,6 +747,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let Some(asked) = self.question(question) else {
 			return;
 		};
+		// Nothing opens for who does not wait any more: it asks again if it still wants it.
+		if asked.reaching.is_some() {
+			return self.story.answer(question, String::new());
+		}
 		let text = format!("{}\n\n{said}", asked.text);
 		self.story.answer(question, said.to_owned());
 		if !said.is_empty() {
@@ -755,6 +778,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		match self.phase {
 			Phase::Working { prompted, .. } => self.interrupt(prompted),
 			Phase::Stopping { .. } => self.lose(None),
+			// Something that it left behind its turn can still be asking.
+			Phase::Idle { .. } if self.is_asking() => self.withdraw_all(),
 			_ => {}
 		}
 	}
@@ -1013,6 +1038,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		if matches!(self.phase, Phase::Stopping { .. } | Phase::Gone { .. }) {
 			return link.reply(&id, &asked.nobody());
 		}
+		let mut reaches = None;
 		if let What::Permission(permission) = &asked.what {
 			self.story.hear_asked((*permission.call).clone());
 			let wanted = Wanted {
@@ -1049,11 +1075,134 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 					return;
 				}
 				(Some(Ruling::Ask(limit)), _) => asked.limit = limit,
+				(
+					Some(Ruling::Reach {
+						host,
+						address,
+						always,
+						limit,
+					}),
+					_,
+				) => reaches = Some((host, address, always, limit)),
 				_ => {}
 			}
 		}
+		if let Some((rule, address, always, limit)) = reaches
+			&& let What::Permission(permission) = asked.what
+		{
+			let waits = Waits::Call {
+				request: id,
+				permission: permission.into(),
+			};
+			let address = words::line(&address, LONGEST_WHY);
+			return self.ask_for_host(Host::new(rule, address, always, waits), limit);
+		}
 		self.asks.push_back(asked);
 		self.show_ask();
+	}
+
+	// Hosts.
+
+	fn hear_wish(&mut self, wish: Wish) {
+		let Wish { host, why, answer } = wish;
+		let waits = Waits::Tool {
+			answer,
+			until: Instant::now() + self.limits.answer,
+		};
+		let is_there = matches!(self.phase, Phase::Working { .. } | Phase::Idle { .. });
+		let known = self.start.hosts.as_ref().filter(|_| is_there);
+		// What it was when it was asked for can have changed on the way here.
+		let outcome = match known.map(|hosts| hosts.look(&host)) {
+			Some(Known::Ask { always, limit }) => {
+				return self.ask_for_host(Host::new(host, why, always, waits), limit);
+			}
+			Some(Known::Open) => Some(Ok(())),
+			Some(Known::Against(why)) => Some(Err(why)),
+			None => None,
+		};
+		self.tell_host(Host::new(host, why, false, waits), outcome.as_ref(), false);
+	}
+
+	/// The ones that ask for the same are one question.
+	fn ask_for_host(&mut self, host: Host, limit: Option<Hit>) {
+		let asked = self.asks.iter_mut().find_map(|ask| match &mut ask.what {
+			What::Host(asked) if asked.rule == host.rule => Some(asked),
+			_ => None,
+		});
+		match asked {
+			Some(asked) => asked.waits.extend(host.waits),
+			None => self.asks.push_back(Asked::host(host, limit)),
+		}
+		self.show_ask();
+	}
+
+	fn decide_host(&mut self, question: QuestionId, host: Host, answers: &[String]) {
+		let said = answers.join("\n");
+		let choice = host.read(&said);
+		let outcome = (choice.zip(self.start.hosts.as_ref()))
+			.map(|(choice, hosts)| hosts.decide(&host.rule, choice));
+		self.story.answer(question, said.clone());
+		if let Some(Ok(())) = outcome
+			&& let Phase::Idle { .. } = self.phase
+		{
+			// Its turn ended without waiting for the tool, and nothing else would bring it back.
+			let opened = host.reply(outcome.as_ref()).words();
+			self.queue.push_back(Message::note(opened));
+		}
+		// With a no, the person has said all there is to say.
+		let is_news = matches!(choice, Some(Choice::Yes | Choice::YesAlways));
+		let is_own_words = choice == Some(Choice::No) && said != Reaching::NO;
+		self.tell_host(host, outcome.as_ref(), is_news);
+		self.show_ask();
+		if is_own_words {
+			self.send(Message::answer(question, said.clone(), said));
+		}
+	}
+
+	/// Tells the ones that wait for a host what came of it: nothing when nobody answered. `is_news`:
+	/// why it is not open is not what the person said.
+	fn tell_host(&mut self, host: Host, outcome: Option<&Result<(), String>>, is_news: bool) {
+		let reply = host.reply(outcome);
+		for waits in host.waits {
+			let (request, permission) = match waits {
+				Waits::Tool { answer, .. } => {
+					answer.say_apart(reply.clone());
+					continue;
+				}
+				Waits::Call {
+					request,
+					permission,
+				} => (request, permission),
+			};
+			let opens = matches!(outcome, Some(Ok(())));
+			let said = permission.reply(opens).unwrap_or_else(cancelled);
+			if let Some(link) = &self.link {
+				link.reply(&request, &said);
+			}
+			if !opens {
+				(self.story).refuse(permission.call.tool_call_id.to_string());
+				self.closed |= ends_turn(&said);
+			}
+			if let Some(Err(why)) = outcome
+				&& is_news
+			{
+				self.queue.push_back(Message::note(why.clone()));
+			}
+		}
+	}
+
+	/// Leaves the questions whose agent does not wait any more, which it does not say, or has waited
+	/// for too long.
+	fn leave_unwanted(&mut self) {
+		for ask in &mut self.asks {
+			if let What::Host(host) = &mut ask.what {
+				host.leave_unwanted();
+			}
+		}
+		let is_left = |ask: &Asked| matches!(&ask.what, What::Host(host) if host.waits.is_empty());
+		while let Some(at) = self.asks.iter().position(is_left) {
+			self.leave_ask(at);
+		}
 	}
 
 	// Questions.
@@ -1070,10 +1219,14 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 						.says(permission.plan.as_deref().unwrap_or_default());
 					self.story.about_call(&permission.call.fields)
 				}
-				What::Form(_) => None,
+				What::Form(_) | What::Host(_) => None,
 			};
 			let shown = ask.shown();
-			let about = about.or_else(|| self.story.about_text(&shown.text));
+			// Where it wants to get into is not a line of the code, whatever its reason says.
+			let about = about.or_else(|| match &shown.reaching {
+				Some(_) => None,
+				None => self.story.about_text(&shown.text),
+			});
 			ask.question = Some(self.story.ask(shown, about));
 		}
 		if matches!(self.phase, Phase::Working { .. }) {
@@ -1083,27 +1236,43 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	/// The agent does not wait for the answer any more.
 	fn withdraw(&mut self, request: &Value) {
-		let Some(at) = self.asks.iter().position(|ask| ask.request == *request) else {
+		let is_it = |ask: &Asked| match &ask.what {
+			What::Host(host) => host.is_of(request),
+			What::Permission(_) | What::Form(_) => ask.request == *request,
+		};
+		let Some(at) = self.asks.iter().position(is_it) else {
 			return;
 		};
-		if let Some(ask) = self.asks.remove(at) {
-			if let Some(link) = &self.link {
-				link.refuse(&ask.request, CANCELLED, "Request cancelled");
-			}
-			if let Some(question) = ask.question {
-				self.story.answer(question, String::new());
-			}
-			self.show_ask();
+		if let Some(link) = &self.link {
+			link.refuse(request, CANCELLED, "Request cancelled");
 		}
+		if let What::Host(host) = &mut self.asks[at].what {
+			host.waits.retain(|wait| !wait.is_of(request));
+			if !host.waits.is_empty() {
+				return;
+			}
+		}
+		self.leave_ask(at);
+	}
+
+	/// Nobody waits for its answer.
+	fn leave_ask(&mut self, at: usize) {
+		if let Some(question) = self.asks.remove(at).and_then(|ask| ask.question) {
+			self.story.answer(question, String::new());
+		}
+		self.show_ask();
+		self.dirty = true;
 	}
 
 	fn withdraw_all(&mut self) {
 		for ask in mem::take(&mut self.asks) {
-			if let Some(link) = &self.link {
-				link.reply(&ask.request, &ask.nobody());
-			}
 			if let Some(question) = ask.question {
 				self.story.answer(question, String::new());
+			}
+			if let What::Host(host) = ask.what {
+				self.tell_host(host, None, false);
+			} else if let Some(link) = &self.link {
+				link.reply(&ask.request, &ask.nobody());
 			}
 		}
 	}
@@ -1297,6 +1466,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			heard: Instant::now(),
 		};
 		self.story.begin_turn();
+		self.show_ask();
 		self.ask("session/prompt", &params, Expected::End);
 		self.dirty = true;
 	}
@@ -1317,10 +1487,13 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	/// The turn ended, and the program is there for another.
 	fn rest(&mut self, trouble: Option<Trouble>) {
-		// The ones it goes on without can still be answered.
-		let (gone, left) = mem::take(&mut self.asks)
-			.into_iter()
-			.partition(|ask| ask.stops);
+		// The ones it goes on without can still be answered. It can also leave a tool waiting behind the
+		// turn, and come back when that ends.
+		let waits = |ask: &Asked| match &ask.what {
+			What::Host(host) => trouble.is_none() && host.is_wanted_by_tool(),
+			What::Permission(_) | What::Form(_) => !ask.stops,
+		};
+		let (left, gone) = mem::take(&mut self.asks).into_iter().partition(waits);
 		self.asks = gone;
 		self.withdraw_all();
 		self.asks = left;
@@ -1355,6 +1528,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		for ask in mem::take(&mut self.asks) {
 			if let Some(question) = ask.question.filter(|_| ask.is_permission()) {
 				self.story.answer(question, String::new());
+			}
+			if let What::Host(host) = ask.what {
+				self.tell_host(host, None, false);
 			}
 		}
 		self.story.remember(false);
@@ -1417,6 +1593,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		if now >= self.ticked + TICK {
 			self.ticked = now;
+			self.leave_unwanted();
 			// Something it started can keep its output open after it is gone.
 			if self.ending.is_none() && self.link.as_ref().is_some_and(Link::ended) {
 				self.ending = Some(now + TICK);
@@ -1487,6 +1664,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				},
 				step: self.story.step(),
 			},
+			Phase::Idle { .. } if self.is_asking() => Now::Asking,
 			Phase::Idle { trouble } => Now::Idle {
 				trouble: trouble.clone(),
 			},
@@ -1556,6 +1734,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				let wants = self
 					.story
 					.doing_in(&permission.call.tool_call_id.to_string());
+				AskKind::Permission { wants, choices }
+			}
+			(Some(choices), What::Host(host)) => {
+				let what = host.rule.name().to_owned();
+				let wants = Doing::Browsing { what };
 				AskKind::Permission { wants, choices }
 			}
 			(Some(choices), What::Form(_)) => {

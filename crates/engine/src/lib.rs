@@ -85,7 +85,7 @@ pub use computer::{
 pub use computer::{BY_ITSELF, set_up_service};
 pub use conversation::{
 	Called, CodeLine, Context, Conversation, Entry, NotLooked, Outcome, PlanStep, Preview,
-	Question, Ready, Said, Step, Work,
+	Question, Reaching, Ready, Said, Step, Work,
 };
 pub use desk::{Desk, Halt, Visiting};
 pub use engine::{Command, Data, Engine, Update};

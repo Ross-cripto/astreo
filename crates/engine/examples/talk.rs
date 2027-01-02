@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 				}
 			})
 		}),
+		hosts: None,
 		duty: Duty::Writes,
 		model: env::var("TALK_MODEL").ok().map(Into::into),
 		effort: None,

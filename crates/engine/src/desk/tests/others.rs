@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::{REVIEW, Trial, change, is_running, raise_fake, text, until_shown};
 use crate::{
-	Agent, Command, Halt, Origin, Update,
+	Agent, Command, Halt, Origin, TaskId, Update,
 	desk::{Barrier, apart::Walls},
 	needs,
 	sandbox::HostRule,
@@ -35,10 +35,10 @@ pub(super) fn others() -> Trial {
 }
 
 /// What the agent's program would do with the tools it was given.
-struct Hands(BufReader<UnixStream>);
+pub(super) struct Hands(BufReader<UnixStream>);
 
 impl Hands {
-	fn run(&mut self, line: &str) -> (String, bool) {
+	pub(super) fn run(&mut self, line: &str) -> (String, bool) {
 		self.run_with(json!({ "command": line }))
 	}
 
@@ -49,9 +49,18 @@ impl Hands {
 	}
 
 	fn run_with(&mut self, input: Value) -> (String, bool) {
-		let params = json!({ "name": "run", "arguments": input });
+		self.call("run", input);
+		self.hear()
+	}
+
+	pub(super) fn call(&mut self, tool: &str, input: Value) {
+		let params = json!({ "name": tool, "arguments": input });
 		let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
 		writeln!(self.0.get_mut(), "{call}").unwrap();
+	}
+
+	/// What a tool says, and whether it did it.
+	pub(super) fn hear(&mut self) -> (String, bool) {
 		let mut line = String::new();
 		self.0.read_line(&mut line).unwrap();
 		let answer: Value = serde_json::from_str(&line).unwrap();
@@ -67,7 +76,15 @@ impl Trial {
 		&self,
 		look: impl FnOnce(&crate::desk::Place) -> T + Send + 'static,
 	) -> T {
-		let (task, (tell, said)) = (self.task(), std::sync::mpsc::channel());
+		self.place_of(self.task(), look)
+	}
+
+	pub(super) fn place_of<T: Send + 'static>(
+		&self,
+		task: TaskId,
+		look: impl FnOnce(&crate::desk::Place) -> T + Send + 'static,
+	) -> T {
+		let (tell, said) = std::sync::mpsc::channel();
 		change(self.engine.as_ref().unwrap(), move |state| {
 			_ = tell.send(look(&state.places.of[&task]));
 		});
@@ -75,7 +92,11 @@ impl Trial {
 	}
 
 	fn walls(&self) -> Walls {
-		self.place(|place| match &place.wall {
+		self.walls_of(self.task())
+	}
+
+	pub(super) fn walls_of(&self, task: TaskId) -> Walls {
+		self.place_of(task, |place| match &place.wall {
 			Barrier::Up(walls) => walls.clone(),
 			_ => panic!("there is no wall"),
 		})
@@ -86,7 +107,11 @@ impl Trial {
 	}
 
 	fn hands(&self) -> Hands {
-		let door = self.place(|place| place.tools.as_ref().unwrap().door());
+		self.hands_of(self.task())
+	}
+
+	pub(super) fn hands_of(&self, task: TaskId) -> Hands {
+		let door = self.place_of(task, |place| place.tools.as_ref().unwrap().door());
 		let stream = UnixStream::connect(&door.arguments[1]).unwrap();
 		let wait = Some(Duration::from_secs(60));
 		stream.set_read_timeout(wait).unwrap();
@@ -471,8 +496,9 @@ fn no_other_place_starts_programs() {
 		("desk/terminals.rs", 1),
 		("desk/visit.rs", 2),
 		("web/serve.rs", 1),
-		// The agent in its wall, and what judges it.
-		("desk/start.rs", 2),
+		// The agent in its wall, what judges it and what opens for it.
+		("desk/start.rs", 4),
+		("desk/hosts.rs", 1),
 		("desk/wall.rs", 1),
 		// The same of a bot, and what it runs of a project, in a box apart that has no account.
 		// Git and `gh` from outside, that run nothing of the project: see `git::run`.

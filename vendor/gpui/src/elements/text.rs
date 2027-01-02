@@ -859,9 +859,10 @@ impl TextLayout {
 
     /// Letters are drawn at any fraction of a pixel, so a text starts where layout put it and not
     /// at the nearest pixel.
-    fn prepaint(&self, mut bounds: Bounds<Pixels>, text: &str, window: &Window) {
+    fn prepaint(&self, mut bounds: Bounds<Pixels>, text: &str, window: &mut Window) {
         bounds.size.width = window.exact_width(bounds);
         bounds.origin.x = window.text_left(bounds);
+        window.tell_text(text, bounds);
         let mut element_state = self.0.borrow_mut();
         let element_state = element_state
             .as_mut()

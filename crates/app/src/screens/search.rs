@@ -785,6 +785,7 @@ impl Search {
 					theme.text_2
 				};
 				self.row(index, cx)
+					.aria_label(text::more(*count, cx))
 					.h(px(34.))
 					.px(px(10.))
 					.gap(px(10.))
@@ -816,6 +817,7 @@ impl Search {
 				.into_any_element(),
 			Row::NewTask(_) => self
 				.row(index, cx)
+				.aria_label(format!("{} {}", text::new_task(cx), self.answer.to.trim()))
 				.h(px(44.))
 				.pl(px(10.))
 				.pr(px(12.))

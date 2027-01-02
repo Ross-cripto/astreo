@@ -3,6 +3,7 @@
 //!
 //! Merging is not here because it is always the person's.
 
+mod hosts;
 pub(crate) mod library;
 mod records;
 #[cfg(test)]

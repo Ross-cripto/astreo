@@ -56,6 +56,7 @@ pub(super) fn add(data: &mut Data, now: SystemTime) {
 				question: Some(Asked {
 					id: QuestionId(2),
 					text: "¿Una cita repetida se borra entera o solo ese día?".into(),
+					reaching: None,
 					options: vec!["Entera".into(), "Solo ese día".into()],
 				}),
 				..Card::default()
@@ -462,6 +463,7 @@ fn events() -> Conversation {
 		options: options.map(String::from).to_vec(),
 		details: details.map(String::from).to_vec(),
 		about: None,
+		reaching: None,
 		answer: None,
 	})])
 }

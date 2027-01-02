@@ -537,3 +537,40 @@ fn what_was_said_of_a_project_and_cannot_be_read_lets_nothing_through() {
 			.all(|it| holds.asks_for(*it))
 	);
 }
+
+#[test]
+fn the_hosts_of_a_project_go_with_it_and_unread_ones_are_none() {
+	let mut open = Open::new();
+	let project = open.project;
+	let gives = |open: &Open, host: &'static str| {
+		let (send, receive) = async_channel::bounded(1);
+		apply(open.engine.as_ref().unwrap(), move |state| {
+			send.try_send(state.give_host_to_project(project, host))
+				.unwrap();
+		});
+		receive.recv_blocking().unwrap()
+	};
+	let hosts = |told: &Harnesses| told.hosts_of(project).cloned().collect::<Vec<_>>();
+	gives(&open, "docs.example.com").unwrap();
+	gives(&open, "api.example.com").unwrap();
+	let told = open.again("");
+	assert_eq!(hosts(&told), ["api.example.com", "docs.example.com"]);
+
+	// What was written by something else is not taken for what the person said.
+	for wrong in [r#"["*.example.com"]"#, r#"["10.0.0.1"]"#, "what"] {
+		let told = open.again(&format!("UPDATE hosts SET content = '{wrong}'"));
+		assert!(told.hosts[&project].is_err(), "{wrong}");
+		assert_eq!(hosts(&told), [] as [&str; 0]);
+		assert!(gives(&open, "docs.example.com").is_err());
+		assert!(told.of(project).is_ok());
+	}
+	open.send(Command::RepairHarness(Scope::Project(project)));
+	assert!(open.told().hosts.is_empty());
+	gives(&open, "docs.example.com").unwrap();
+	assert_eq!(hosts(&open.again("")), ["docs.example.com"]);
+
+	open.send(Command::RemoveProject(project));
+	apply(open.engine.as_ref().unwrap(), State::forget_removed);
+	assert!(open.told().hosts.is_empty());
+	assert!(open.again("").hosts.is_empty());
+}

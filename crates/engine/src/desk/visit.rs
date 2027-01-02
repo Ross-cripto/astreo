@@ -435,6 +435,7 @@ impl State {
 			judge: Some(guard.judge_look(scene, looks)),
 			instructions: Some(instructions(&who, runs)),
 			tools: None,
+			hosts: None,
 			bare: false,
 			strange: others,
 			mode: Mode::Free,

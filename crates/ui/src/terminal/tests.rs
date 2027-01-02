@@ -106,6 +106,28 @@ fn a_link_is_shown_before_it_opens(cx: &mut TestAppContext) {
 	assert_eq!(opened.borrow().len(), 1);
 }
 
+#[gpui::test]
+fn a_screen_reader_is_told_what_the_terminal_says(cx: &mut TestAppContext) {
+	let (view, _, cx) = open(link("https://example.com"), cx);
+	cx.simulate_accessibility_activation();
+	cx.run_until_parked();
+	let told = |cx: &mut VisualTestContext| {
+		cx.run_until_parked();
+		cx.update(|window, _| window.debug_a11y_tree_json())
+			.expect("there is a tree")
+	};
+	assert!(told(cx).contains("here"));
+	view.update(cx, |view, cx| {
+		let said = Line {
+			text: "3 passed".into(),
+			cells: 8,
+			url: "",
+		};
+		view.set_picture(said, cx);
+	});
+	assert!(told(cx).contains("3 passed"));
+}
+
 #[test]
 fn a_wide_character_with_a_mark_is_one() {
 	let is_one = |text, cells| {

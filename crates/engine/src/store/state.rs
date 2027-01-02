@@ -115,6 +115,7 @@ impl State {
 				if let Some(error) = unread {
 					self.tell(Update::Failed(error.into()));
 				}
+				self.leave_asked_hosts(task);
 				true
 			}
 			Ok(None) => false,
