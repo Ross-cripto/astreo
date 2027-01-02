@@ -219,7 +219,7 @@ fn push_ref(folder: &Path, remote: &str, branch: &str) -> Result<(), Error> {
 	)
 }
 
-fn push(
+pub(super) fn push(
 	folder: &Path,
 	settings: &[String],
 	more: &[&str],

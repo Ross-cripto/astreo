@@ -28,7 +28,7 @@ use super::{
 	look::{Ground, bot, named, short},
 	others,
 	place::Nest,
-	run,
+	run, upload,
 	web::{self, Web},
 };
 use crate::{
@@ -100,7 +100,10 @@ fn not_kept(why: NotKept) -> &'static str {
 
 /// The ones that go under what it has just said.
 pub(super) fn asks(tool: &str) -> bool {
-	matches!(tool, "ask" | "ask_leave" | "make_bot" | "web_hand_over")
+	matches!(
+		tool,
+		"ask" | "ask_leave" | "make_bot" | "upload_project" | "web_hand_over"
+	)
 }
 
 /// The ones that take their time and do something that the next one needs.
@@ -130,6 +133,7 @@ pub(super) fn is_slow(tool: &str) -> bool {
 			| "study_project"
 			| "find_work"
 			| "bring_project"
+			| "upload_project"
 	)
 }
 
@@ -211,6 +215,7 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 			ends: false,
 		},
 		"make_bot" => hands.ending(read(input).and_then(|asked| helper::make_bot(hands, asked))),
+		"upload_project" => upload::act(hands, input),
 		"overview" | "find_folder" | "add_project" | "new_project" | "guardrails"
 		| "set_guardrail" | "remove_guardrail" => helper::act(hands, tool, input).into(),
 		"find_projects" | "study_project" | "find_work" | "bring_project" => {
@@ -221,7 +226,7 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 }
 
 impl Hands {
-	fn ending(&self, result: Result<(), String>) -> Done {
+	pub fn ending(&self, result: Result<(), String>) -> Done {
 		match result {
 			Ok(()) => Done {
 				reply: Reply::text(OVER),

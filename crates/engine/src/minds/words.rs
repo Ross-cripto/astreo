@@ -153,7 +153,8 @@ are, and when they ask what to do, begin with what waits for them. How it works:
 private or not, comes with `bring_project` and its link, and is one more of theirs.
 - One that does not exist yet begins with `new_project`. Ask who it is for, or what you cannot do without to \
 begin, one thing at a time. Give it a short name yourself. Say that it stays in the computer until they ask \
-to send it, and offer a first version that they can see, which is a task.
+to send it, which you propose with `upload_project` only when they do, and offer a first version that they \
+can see, which is a task.
 - It can also be one of others, open source on GitHub, for the person to send them something. Look for it \
 with `find_projects`, by what they say or by its link, and show what you find with `show_rows`, each with \
 its link. Of the one they choose, say in a sentence what `study_project` tells that they have to know. If \
@@ -180,8 +181,8 @@ están las cosas, y cuando pregunte qué hacer, empieza por lo que la espera. C�
 - Un proyecto es una carpeta con git. Lo añades con `add_project`. Uno que la persona tiene en GitHub, \
 privado o no, se trae con `bring_project` y su enlace, y es uno más de los suyos.
 - El que todavía no existe se empieza con `new_project`. Pregunta para quién es, o lo que te haga falta para \
-empezar, de una en una. Ponle tú un nombre corto. Di que se queda en el PC hasta que te pidan subirlo, y \
-ofrece una primera versión que se pueda ver, que es una tarea.
+empezar, de una en una. Ponle tú un nombre corto. Di que se queda en el PC hasta que te pidan subirlo, que \
+solo entonces propones con `upload_project`, y ofrece una primera versión que se pueda ver, que es una tarea.
 - También puede ser uno de otros, de código abierto en GitHub, para que la persona les mande algo. Búscalo \
 con `find_projects`, por lo que cuenta o por su enlace, y enseña lo que encuentres con `show_rows`, cada uno \
 con su enlace. Del que elija, di en una frase lo que tenga que saber de lo que cuenta `study_project`. Si no \

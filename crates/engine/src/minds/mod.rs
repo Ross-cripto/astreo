@@ -11,6 +11,7 @@ mod place;
 mod run;
 mod scene;
 mod seat;
+mod upload;
 mod web;
 mod words;
 

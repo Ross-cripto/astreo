@@ -16,7 +16,7 @@ use crate::{
 		What, Why,
 	},
 	engine::State,
-	others::Stage,
+	others::{Stage, UploadStage},
 	reach::{Found, hand},
 };
 
@@ -194,6 +194,9 @@ impl Card<'_> {
 				format!("make {} a project", name(&path.to_string_lossy()))
 			}
 			Power::BringProject { project, .. } => format!("bring {project}"),
+			Power::UploadProject { project, to, .. } => {
+				format!("upload {} to {to}", self.project(*project))
+			}
 		}
 	}
 
@@ -381,6 +384,13 @@ fn told(piece: &Piece) -> Option<String> {
 			Stage::Added(id) => format!("[you brought {}: project {}]", adding.project, id.0),
 			Stage::Failed(_) => format!("[{} could not be brought]", adding.project),
 			_ => format!("[you are bringing {}]", adding.project),
+		},
+		Piece::Upload(upload) => match upload.stage {
+			UploadStage::Done => format!("[project {} is now in {}]", upload.project.0, upload.to),
+			UploadStage::Failed(_) => {
+				format!("[project {} could not be uploaded]", upload.project.0)
+			}
+			UploadStage::Doing(_) => format!("[project {} is being uploaded]", upload.project.0),
 		},
 		Piece::Project { project, .. } => format!("[you added the project {}]", project.0),
 		Piece::Rows(rows) => {

@@ -9,6 +9,7 @@ mod commit;
 pub(crate) mod compare;
 mod copies;
 mod files;
+mod first;
 mod leaving;
 mod live;
 mod reader;

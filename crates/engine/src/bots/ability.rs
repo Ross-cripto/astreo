@@ -27,6 +27,13 @@ pub enum Power {
 	/// Only the bot that comes with Astreo asks for it, and not even that one does it: the engine does,
 	/// when what the person answers is a plain yes.
 	BringProject { project: Slug, fork: Fork },
+	/// Send a project to the account of the person for the first time, asked and done as that one.
+	/// `public` is only what the person chose in the question: a bot never asks for it.
+	UploadProject {
+		project: ProjectId,
+		to: Slug,
+		public: bool,
+	},
 }
 
 impl Power {
@@ -49,9 +56,10 @@ impl Power {
 	/// The project it is about.
 	pub fn project(&self) -> Option<ProjectId> {
 		match self {
-			Self::Read { project } | Self::Run { project } | Self::OpenTasks { project } => {
-				Some(*project)
-			}
+			Self::Read { project }
+			| Self::Run { project }
+			| Self::OpenTasks { project }
+			| Self::UploadProject { project, .. } => Some(*project),
 			Self::Browse { .. }
 			| Self::Tool { .. }
 			| Self::AddProject { .. }

@@ -481,6 +481,20 @@ pub(super) struct MakeBot {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct UploadProject {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// What it is called there: only letters without accents, numbers, `-`, `_` and `.`.
+	pub name: String,
+	/// A plain yes and a plain no and nothing more, in the person's language, such as «Sí» and «No».
+	pub yes: String,
+	pub no: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Guardrails {
 	/// What you are doing, in 3 to 6 words of the person's language.
 	pub step: String,
@@ -782,8 +796,18 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				time: super::others::TIME,
 				..tool::<BringProject>(
 					"bring_project",
-					"Bring a project of others to this computer. It says if the person has to be asked first. \
-					 It waits until it is here, which can be minutes, and the person sees each step.",
+					"Bring a project of GitHub to this computer, of the person or of others. It says if the \
+					 person has to be asked first. It waits until it is here, which can be minutes, and the person sees each step.",
+				)
+			},
+			Tool {
+				time: super::others::TIME,
+				..tool::<UploadProject>(
+					"upload_project",
+					"Propose to send a project that is only in this computer to the person's account of GitHub, \
+					 when they ask for it. Write first, in one sentence, what you would do. They see the account \
+					 and the name, choose whether only they see it, and say yes or no, and your turn ends. If \
+					 they say yes it is done, and you use this again to know how it went.",
 				)
 			},
 		]);

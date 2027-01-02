@@ -9,6 +9,7 @@ mod pieces;
 mod profile;
 mod project;
 mod talk;
+mod upload;
 mod week;
 
 use astreo_engine::{BotId, Command, bots::BotCommand};

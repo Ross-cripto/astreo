@@ -187,6 +187,9 @@ pub fn power(power: &Power, world: &World, cx: &App) -> String {
 		Power::Tool { name } => uses(name, cx),
 		Power::AddProject { path } => adds_project(&path.to_string_lossy(), cx),
 		Power::BringProject { project, fork } => super::adding::brings(project, fork, cx),
+		Power::UploadProject { project, to, .. } => {
+			super::upload::uploads(&name(*project), &to.owner, &to.name, cx)
+		}
 	}
 }
 

@@ -301,7 +301,7 @@ fn cut(text: &str) -> String {
 	words::clean(&text[..end])
 }
 
-fn listing(found: &Value) -> Result<Listing, Error> {
+pub(super) fn listing(found: &Value) -> Result<Listing, Error> {
 	let is = |key: &str| found[key].as_bool();
 	let parent = found.get("parent").filter(|parent| !parent.is_null());
 	Ok(Listing {

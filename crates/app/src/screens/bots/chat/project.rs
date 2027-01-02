@@ -24,9 +24,11 @@ use crate::{
 /// Whether a project is on its way in what was said, which says by itself what is being done.
 pub(super) fn is_bringing(said: &Said) -> bool {
 	match &said.what {
-		What::Bot { pieces } => pieces
-			.iter()
-			.any(|piece| matches!(&**piece, Piece::Adding(adding) if adding.is_under_way())),
+		What::Bot { pieces } => pieces.iter().any(|piece| match &**piece {
+			Piece::Adding(adding) => adding.is_under_way(),
+			Piece::Upload(upload) => upload.is_under_way(),
+			_ => false,
+		}),
 		What::Person { .. } => false,
 	}
 }
@@ -53,7 +55,38 @@ pub(super) fn new_project(cx: &App) -> Div {
 		.child(text::new_project(cx))
 }
 
+/// What is done of something, and what is being done now.
+pub(super) fn under_way(steps: &Steps, now: Option<String>, cx: &App) -> Div {
+	let now = now.map(|now| {
+		div()
+			.flex()
+			.items_center()
+			.min_h(px(26.))
+			// Under the words of what is done, which have a mark before.
+			.when(!steps.did.is_empty(), |now| now.pl(px(22.)))
+			.text_color(cx.theme().text_3)
+			.child(sheen(div().truncate().child(now)))
+	});
+	let did = steps.did.iter().map(|did| done(did, cx));
+	div().max_w(px(620.)).children(did).children(now)
+}
+
 impl TalkView {
+	/// The button that tries something again, when it is the last thing that was said.
+	pub(super) fn again(
+		&self,
+		id: &'static str,
+		(words, command): (&'static str, BotCommand),
+		last: bool,
+		cx: &mut Context<Self>,
+	) -> Option<Div> {
+		let button = (last && !self.is_working(cx)).then(|| button(id, words))?;
+		let button = button.on_click(cx.listener(move |this, _, _, cx| {
+			this.state.read(cx).send_bots(command.clone());
+		}));
+		Some(div().debug_selector(|| id.into()).child(button))
+	}
+
 	/// `last` is whether nothing has been said after it.
 	pub(super) fn adding(
 		&self,
@@ -72,18 +105,7 @@ impl TalkView {
 		let shown = div().flex().flex_col().gap(px(12.));
 		match &adding.stage {
 			Stage::Looking | Stage::Doing(_) => {
-				let now = text::doing(adding, cx).map(|now| {
-					div()
-						.flex()
-						.items_center()
-						.min_h(px(26.))
-						// Under the words of what is done, which have a mark before.
-						.when(!steps.did.is_empty(), |now| now.pl(px(22.)))
-						.text_color(cx.theme().text_3)
-						.child(sheen(div().truncate().child(now)))
-				});
-				let did = steps.did.iter().map(|did| done(did, cx));
-				shown.child(div().max_w(px(620.)).children(did).children(now))
+				shown.child(under_way(&steps, text::doing(adding, cx), cx))
 			}
 			Stage::Added(project) => {
 				let about = match adding.fork {
@@ -106,20 +128,14 @@ impl TalkView {
 			Stage::Failed(why) => {
 				let said = text::say_trouble(adding, why, cx);
 				let bot = self.bot;
-				let again = said.again.filter(|_| last && !self.is_working(cx));
-				let again = again.map(|again| {
-					let button = button("bring-again", again);
-					let button = button.on_click(cx.listener(move |this, _, _, cx| {
-						let answer = again.into();
-						let again = BotCommand::BringAgain { bot, answer };
-						this.state.read(cx).send_bots(again);
-					}));
-					div().debug_selector(|| "bring-again".into()).child(button)
+				let again = said.again.map(|again| {
+					let answer = again.into();
+					(again, BotCommand::BringAgain { bot, answer })
 				});
-				let did = steps.did.iter().map(|did| done(did, cx));
+				let again = again.and_then(|again| self.again("bring-again", again, last, cx));
 				shown
 					.when(!steps.did.is_empty(), |shown| {
-						shown.child(div().max_w(px(620.)).children(did))
+						shown.child(under_way(&steps, None, cx))
 					})
 					.child(snag::line(said.what, said.detail, again, cx))
 			}
@@ -203,7 +219,7 @@ impl TalkView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 	use std::{
 		sync::Arc,
 		time::{Duration, Instant, SystemTime},
@@ -220,13 +236,13 @@ mod tests {
 	use super::*;
 	use crate::{AppState, Screen, Workspace};
 
-	struct Desk<'a> {
-		state: Entity<AppState>,
+	pub(in crate::screens::bots::chat) struct Desk<'a> {
+		pub state: Entity<AppState>,
 		updates: Receiver<Update>,
-		cx: &'a mut VisualTestContext,
+		pub cx: &'a mut VisualTestContext,
 	}
 
-	fn open(data: Data, cx: &mut TestAppContext) -> Desk<'_> {
+	pub(in crate::screens::bots::chat) fn open(data: Data, cx: &mut TestAppContext) -> Desk<'_> {
 		cx.update(crate::prepare);
 		let (engine, updates) = Engine::start(data);
 		let state = cx.new(|cx| AppState::new(engine, cx));
@@ -241,7 +257,7 @@ mod tests {
 
 	impl Desk<'_> {
 		#[track_caller]
-		fn hear_until(&mut self, is_so: impl Fn(&AppState) -> bool) {
+		pub fn hear_until(&mut self, is_so: impl Fn(&AppState) -> bool) {
 			let end = Instant::now() + Duration::from_secs(10);
 			while !self.state.read_with(self.cx, |state, _| is_so(state)) {
 				assert!(Instant::now() < end, "it never happened");
