@@ -407,7 +407,9 @@ fn settings_of(page: SettingsPage, state: &Entity<AppState>, cx: &App) -> Vec<Sh
 		SettingsPage::Look => look::settings(cx),
 		SettingsPage::Notices => notices::settings(state, cx),
 		SettingsPage::Keys => keys::settings(cx),
+		SettingsPage::Secrets => secrets::settings(state, cx),
 		SettingsPage::Computer => computer::settings(state, cx),
+		SettingsPage::Limits => limits::settings(state, cx),
 		_ => Vec::new(),
 	}
 }
@@ -433,7 +435,9 @@ fn open(
 			.into(),
 		SettingsPage::Limits => cx.new(|cx| limits::LimitsPage::new(state, cx)).into(),
 		SettingsPage::Memory => cx.new(|cx| memory::MemoryPage::new(state, cx)).into(),
-		SettingsPage::Secrets => cx.new(|cx| secrets::SecretsPage::new(state, cx)).into(),
+		SettingsPage::Secrets => cx
+			.new(|cx| secrets::SecretsPage::new(state, window, cx))
+			.into(),
 		SettingsPage::Computer => cx.new(|cx| computer::ComputerPage::new(state, cx)).into(),
 		SettingsPage::Devices => cx.new(|cx| devices::DevicesPage::new(state, cx)).into(),
 	}

@@ -1,9 +1,11 @@
 use std::{
 	collections::{HashMap, HashSet},
 	fs,
+	hash::{DefaultHasher, Hash, Hasher},
+	mem,
 	path::{Path, PathBuf},
 	sync::Arc,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use agent_client_protocol_schema::v1::{
@@ -16,8 +18,8 @@ use super::{
 	ask::Shown,
 	codex,
 	lines::Lines,
-	live::Doing,
-	outcome::{failure, outcome, without_colours},
+	live::{Doing, Failing, Ran},
+	outcome::{failure, outcome, without_colours, without_times},
 };
 use crate::{
 	CodeLine, CodeText, Context, Conversation, Entry, Outcome, PlanStep, Question, QuestionId,
@@ -53,6 +55,10 @@ pub(super) struct Story {
 	focus: Focus,
 	/// It is being told what was said another day.
 	remembering: bool,
+	/// The commands that ended and that nobody has been told of.
+	ran: Vec<Ran>,
+	/// How many times each failure came: what failed, and with what.
+	failures: HashMap<(String, u64), Failing>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,6 +94,8 @@ struct Call {
 	exit: Option<i64>,
 	end: Option<End>,
 	compacts: bool,
+	/// It goes on by itself behind the agent, and how it ends is not known.
+	behind: bool,
 	since: Duration,
 	until: Option<Duration>,
 	entry: Option<usize>,
@@ -124,6 +132,8 @@ impl Story {
 			thought: String::new(),
 			focus: Focus::Thinking,
 			remembering: false,
+			ran: Vec::new(),
+			failures: HashMap::new(),
 		}
 	}
 
@@ -570,7 +580,8 @@ impl Story {
 			refused,
 		);
 		let is_over = call.end.is_some();
-		if call.until.is_none() && is_over {
+		let ends = call.until.is_none() && is_over;
+		if ends {
 			call.until = Some(now);
 		}
 		if is_hidden(call) && !call.compacts {
@@ -591,6 +602,84 @@ impl Story {
 			self.focus = Focus::Call(id.clone());
 		}
 		self.draw(&id);
+		if ends && !self.remembering {
+			self.note_failure(&id);
+			self.note_run(&id);
+		}
+	}
+
+	fn note_run(&mut self, id: &str) {
+		let Some(call) = self.calls.get(id) else {
+			return;
+		};
+		let (true, Some(line), Some(end)) = (call.runs(), &call.command, call.end) else {
+			return;
+		};
+		if call.behind || end == End::Refused {
+			return;
+		}
+		let ended = SystemTime::now();
+		let took = call.until.unwrap_or(call.since) - call.since;
+		let output = match call.output.trim() {
+			"" => &call.said,
+			_ => &call.output,
+		};
+		let exit = call.exit.unwrap_or(i64::from(end != End::Well));
+		self.ran.push(Ran {
+			line: line.clone(),
+			started: ended - took,
+			ended,
+			exit: (end != End::Interrupted).then_some(exit as i32),
+			output: output.clone(),
+		});
+	}
+
+	pub fn take_ran(&mut self) -> Vec<Ran> {
+		mem::take(&mut self.ran)
+	}
+
+	/// The same failure is the same command, or the same tool over the same thing, that ends badly
+	/// saying the same, times apart, without having gone well in between.
+	fn note_failure(&mut self, id: &str) {
+		let Some(call) = self.calls.get(id) else {
+			return;
+		};
+		let what = call.command.clone().unwrap_or_else(|| {
+			let subject = call.subject(&self.folder);
+			format!("{:?} {subject}", call.kind)
+		});
+		if call.went_well() {
+			self.failures.retain(|(failed, _), _| *failed != what);
+			return;
+		}
+		let said = match call.output.trim() {
+			"" => &call.said,
+			output => output,
+		};
+		let said = without_times(said);
+		// One that says nothing, such as a search without results, is not a failure to anybody.
+		if said.is_empty() || matches!(call.end, Some(End::Refused | End::Interrupted)) {
+			return;
+		}
+		let mut hasher = DefaultHasher::new();
+		said.hash(&mut hasher);
+		let failing = (self.failures.entry((what, hasher.finish()))).or_insert(Failing {
+			what: call.subject(&self.folder),
+			times: 0,
+		});
+		failing.times += 1;
+	}
+
+	pub fn failing(&self) -> Option<Failing> {
+		self.failures
+			.values()
+			.max_by_key(|failing| failing.times)
+			.cloned()
+	}
+
+	/// What failed until now does not count any more.
+	pub fn forgive(&mut self) {
+		self.failures.clear();
 	}
 
 	fn think(&mut self) {
@@ -863,6 +952,7 @@ impl Call {
 			}
 			_ => None,
 		};
+		self.behind |= input["run_in_background"] == true;
 		if let Some(command) = command.filter(|command| !command.trim().is_empty()) {
 			if self.command.is_none() {
 				// Until here it was writing it.
@@ -913,6 +1003,8 @@ impl Call {
 		}
 		if !said.is_empty() {
 			keep_end(&mut said, OUTPUT);
+			// One that takes too long is sent there without anybody asking for it.
+			self.behind |= said.starts_with("Command running in background with ID");
 			self.said = said;
 		}
 	}
@@ -989,7 +1081,7 @@ impl Call {
 
 	fn outcome(&self) -> Option<Outcome> {
 		let end = self.end?;
-		let good = end == End::Well && self.exit.unwrap_or_default() == 0;
+		let good = self.went_well();
 		let text = match end {
 			End::Interrupted => String::new(),
 			_ if self.command.is_some() => outcome(&self.output, good),
@@ -997,6 +1089,10 @@ impl Call {
 			_ => failure(&self.said),
 		};
 		Some(Outcome { text, good })
+	}
+
+	fn went_well(&self) -> bool {
+		self.end == Some(End::Well) && self.exit.unwrap_or_default() == 0
 	}
 
 	fn line(&self) -> String {

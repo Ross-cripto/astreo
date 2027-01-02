@@ -8,7 +8,10 @@ use agent_client_protocol_schema::v1::{ToolCallUpdate, ToolCallUpdateFields, Too
 use serde_json::Value;
 
 use super::{live::Mode, settings::JUDGED};
-use crate::{Agent, limits::Attempt};
+use crate::{
+	Agent,
+	limits::{Attempt, Hit},
+};
 
 /// Who decides about each thing that the agent is about to do, before it does it.
 ///
@@ -27,8 +30,8 @@ pub enum Action {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ruling {
 	Go,
-	/// The person decides.
-	Ask,
+	/// The person decides. With what asked for it, when it is a limit of theirs.
+	Ask(Option<Hit>),
 	/// It does not happen, and the agent is told why.
 	Stop {
 		why: String,
@@ -47,12 +50,12 @@ impl Judge {
 	/// What is not understood is never let through.
 	pub(super) fn rule(&self, asked: &Wanted, mode: Mode) -> Ruling {
 		let (actions, known) = asked.read();
-		let mut ruling = if known { Ruling::Go } else { Ruling::Ask };
+		let mut ruling = if known { Ruling::Go } else { Ruling::Ask(None) };
 		for action in &actions {
 			match self.about(action, mode) {
 				stop @ Ruling::Stop { .. } => return stop,
-				Ruling::Ask => ruling = Ruling::Ask,
-				Ruling::Go => {}
+				ask @ Ruling::Ask(_) if !matches!(ruling, Ruling::Ask(Some(_))) => ruling = ask,
+				Ruling::Ask(_) | Ruling::Go => {}
 			}
 		}
 		ruling
@@ -300,6 +303,6 @@ mod tests {
 			patch(&["/work/a", "/work/key"]),
 			Ruling::Stop { .. }
 		));
-		assert_eq!(patch(&[]), Ruling::Ask);
+		assert_eq!(patch(&[]), Ruling::Ask(None));
 	}
 }

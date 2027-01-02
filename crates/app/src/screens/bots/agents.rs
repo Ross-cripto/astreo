@@ -112,7 +112,7 @@ impl AgentsScreen {
 			.gap(px(8.))
 			.border_t_1()
 			.border_color(theme.line_1)
-			.text_size(px(12.))
+			.text_px(12.)
 			.text_color(theme.text_3);
 		let foot = match &agent.source {
 			Source::Included => foot
@@ -130,7 +130,7 @@ impl AgentsScreen {
 						.min_w_0()
 						.truncate()
 						.mono()
-						.text_size(px(11.5))
+						.text_px(11.5)
 						.child(shown.clone()),
 				)
 				.child(
@@ -200,7 +200,7 @@ impl AgentsScreen {
 						div()
 							.ml_auto()
 							.flex_none()
-							.text_size(px(12.))
+							.text_px(12.)
 							.text_color(theme.text_3)
 							.tabular()
 							.child(count)
@@ -312,7 +312,7 @@ impl AgentsScreen {
 						.flex_none()
 						.flex()
 						.justify_end()
-						.text_size(px(12.))
+						.text_px(12.)
 						.text_color(theme.text_3)
 						.tabular()
 						.child(common::ago(finding.at, now, cx)),
@@ -613,7 +613,7 @@ pub(super) fn machine_name(machine: Machine, cx: &App) -> impl IntoElement {
 		.items_center()
 		.gap(px(5.))
 		.whitespace_nowrap()
-		.text_size(px(12.))
+		.text_px(12.)
 		.text_color(theme.text_2)
 		.child(icon(picture).size(13.).color(theme.text_3))
 		.child(name)

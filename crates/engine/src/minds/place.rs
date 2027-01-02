@@ -77,7 +77,7 @@ pub(super) fn bring(agent: Agent, nest: &Nest) -> Result<Ready, Stop> {
 	})?;
 	let adapter = agent::prepare(&installed, &nest.data).map_err(|error| Stop {
 		why: match error {
-			AdapterError::NotDownloaded => Snag::Offline,
+			AdapterError::NotDownloaded => Snag::Offline { agent },
 			_ => Snag::Other,
 		},
 		detail: format!("{error:?}"),

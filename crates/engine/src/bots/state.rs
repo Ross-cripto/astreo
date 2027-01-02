@@ -142,11 +142,11 @@ pub enum JobChange {
 pub(crate) struct Bots {
 	mind: Option<Arc<dyn Mind>>,
 	/// The bots that are thinking now.
-	turns: HashMap<BotId, Now>,
+	pub(super) turns: HashMap<BotId, Now>,
 	/// What each has to do after that, or when another one ends.
 	later: HashMap<BotId, VecDeque<Later>>,
-	/// What could not be done, for when the person tries again.
-	failed: HashMap<BotId, Later>,
+	/// What could not be done, for when the person tries again, and why.
+	pub(super) failed: HashMap<BotId, (Later, Snag)>,
 	/// What goes on in each conversation where a harness is made.
 	pub(super) in_harness: HashMap<ProjectId, InHarness>,
 	pub(super) count: u64,
@@ -156,17 +156,19 @@ pub(crate) struct Bots {
 }
 
 #[derive(Clone)]
-struct Later {
+pub(super) struct Later {
 	/// When it was asked for, among all of them.
 	number: u64,
 	why: Why,
 	text: Written,
 }
 
-struct Now {
+pub(super) struct Now {
 	number: u64,
 	why: Why,
 	text: Written,
+	/// Who it thinks with, once it is known.
+	pub(super) agent: Option<Agent>,
 	/// How the bot was before, for a turn the person does not hear about.
 	before: (BotState, String),
 	pieces: Vec<Arc<Piece>>,
@@ -310,7 +312,7 @@ impl State {
 				self.change_inside(bot, |inside| {
 					inside.role = role;
 					// It says which one it is when it starts.
-					inside.model = None;
+					(inside.agent, inside.model) = (None, None);
 				});
 			}
 			BotCommand::Retry(bot) => self.retry_bot(bot),
@@ -828,16 +830,6 @@ impl State {
 		}
 	}
 
-	/// How many bots can think at the same time.
-	fn bots_at_once(&self) -> usize {
-		let harness = self.data.harnesses.everywhere.as_ref();
-		let amounts = harness.map(|harness| harness.amounts.bots);
-		amounts
-			.unwrap_or_else(|_| crate::limits::Amounts::default().bots)
-			.max(1)
-			.into()
-	}
-
 	fn change_queued(&mut self, bot: BotId) {
 		let queued = !self.bots.turns.contains_key(&bot)
 			&& (self.bots.later.get(&bot)).is_some_and(|later| !later.is_empty());
@@ -847,11 +839,11 @@ impl State {
 	}
 
 	/// Goes on with what waited for a bot to end. The person goes before what is done by itself.
-	pub(super) fn start_queued(&mut self) {
+	pub(crate) fn start_queued(&mut self) {
 		loop {
 			let in_harness = self.bots.in_harness.values();
 			let busy = self.bots.turns.len() + in_harness.filter(|it| it.is_busy()).count();
-			if busy >= self.bots_at_once() {
+			if busy >= usize::from(self.settings.caps.bots_at_once.max(1)) {
 				return;
 			}
 			if self.start_in_harness() {
@@ -951,6 +943,7 @@ impl State {
 				number,
 				why,
 				text,
+				agent: None,
 				before: (row.state, row.last.clone()),
 				pieces: Vec::new(),
 				place: None,
@@ -976,7 +969,7 @@ impl State {
 		);
 	}
 
-	fn retry_bot(&mut self, bot: BotId) {
+	pub(super) fn retry_bot(&mut self, bot: BotId) {
 		self.load_talk(bot);
 		let talk = self.data.bots.talks.get(&bot).cloned().unwrap_or_default();
 		let asked = talk.said.iter().rev().find_map(|said| match &said.what {
@@ -984,7 +977,7 @@ impl State {
 			What::Bot { .. } => None,
 		});
 		let failed = self.bots.failed.remove(&bot);
-		let Some((why, text)) = failed.map(|it| (it.why, it.text)).or(asked) else {
+		let Some((why, text)) = failed.map(|(it, _)| (it.why, it.text)).or(asked) else {
 			return;
 		};
 		// What went wrong is over, and what it had said before stays.
@@ -1006,17 +999,17 @@ impl State {
 
 	/// Goes on with the bots that were waiting for the person to sign in.
 	pub(crate) fn retry_signed_out_bots(&mut self, agent: Agent) {
-		let waits = |state: &Self, bot: BotId| {
-			let talk = state.data.bots.talks.get(&bot)?;
-			let trouble = talk.said.last()?.trouble()?;
-			(*trouble == Snag::SignedOut { agent }).then_some(bot)
-		};
-		let bots = self.bots.failed.keys();
-		let bots: Vec<BotId> = bots.filter_map(|bot| waits(self, *bot)).collect();
-		for bot in bots {
+		self.retry_failed(|why| *why == Snag::SignedOut { agent });
+	}
+
+	/// Goes on with what could not be done for one of these reasons, also of a harness.
+	pub(super) fn retry_failed(&mut self, is_over: impl Fn(&Snag) -> bool) {
+		let failed = self.bots.failed.iter();
+		let bots = failed.filter(|(_, (_, why))| is_over(why));
+		for bot in bots.map(|(bot, _)| *bot).collect::<Vec<_>>() {
 			self.retry_bot(bot);
 		}
-		self.retry_signed_out_harness(agent);
+		self.retry_failed_harnesses(is_over);
 	}
 
 	/// Something a bot says, in the turn that has that number.
@@ -1180,10 +1173,10 @@ impl State {
 					self.add_piece(bot, Piece::Browser(Steps::default()), now);
 				}
 			}
-			Heard::Model(model) => {
-				if self.inside(bot).model.as_ref() != Some(&model) {
-					self.change_inside(bot, |inside| inside.model = Some(model));
-				}
+			Heard::Model { agent, name } => {
+				let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
+				turn.agent = Some(agent);
+				self.name_model(bot, agent, name);
 			}
 			Heard::Done => self.end_turn(bot, now),
 			Heard::Failed(detail) => self.fail_turn(bot, Snag::Other, detail, now),
@@ -1191,7 +1184,19 @@ impl State {
 		}
 	}
 
-	fn fail_turn(&mut self, bot: BotId, why: Snag, detail: String, now: SystemTime) {
+	pub(super) fn name_model(&mut self, bot: BotId, agent: Agent, name: String) {
+		let agent = Some(agent);
+		let inside = self.inside(bot);
+		let model = match name.is_empty() {
+			true => inside.model.clone().filter(|_| inside.agent == agent),
+			false => Some(name),
+		};
+		if (inside.agent, &inside.model) != (agent, &model) {
+			self.change_inside(bot, |inside| (inside.agent, inside.model) = (agent, model));
+		}
+	}
+
+	pub(super) fn fail_turn(&mut self, bot: BotId, why: Snag, detail: String, now: SystemTime) {
 		self.load_talk(bot);
 		let talk = self.data.bots.talks.get(&bot);
 		let last = talk.and_then(|talk| talk.said.last()?.trouble());
@@ -1205,7 +1210,7 @@ impl State {
 			text: turn.text.clone(),
 		};
 		let by_itself = matches!(turn.why, Why::Job(_));
-		self.bots.failed.insert(bot, failed);
+		self.bots.failed.insert(bot, (failed, why.clone()));
 		if !(known && by_itself) {
 			self.add_piece(bot, Piece::Trouble { why, detail }, now);
 		}

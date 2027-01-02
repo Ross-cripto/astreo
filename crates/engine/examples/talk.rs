@@ -57,6 +57,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 		conversation: Default::default(),
 		answered: Vec::new(),
 		said: Vec::new(),
+		unfinished: false,
 	};
 	let session = Session::open(adapter.command(), start, move |live| {
 		tell.send(live).is_ok()

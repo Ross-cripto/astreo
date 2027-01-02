@@ -20,6 +20,7 @@ use crate::{
 	computer::Looks,
 	desk::Places,
 	harnesses::Harnesses,
+	keys::{KeyCommand, KeyState, Keys},
 	limits::{Area, GuardrailId, Proposal, Scope},
 	notices::{Inbox, NoticeCommand, Ringer},
 	project::{Closing, Pages, Period, Summary, TasksPage},
@@ -27,6 +28,8 @@ use crate::{
 	reach::{self, AtHand, Beside, ProjectFile},
 	store::{Ids, Store},
 	terminal::{Session, TerminalCommand},
+	usage::{AccountUse, Accounts, Usage},
+	web::{Web, WebCommand, Webs},
 	welcome::Writers,
 };
 
@@ -37,6 +40,10 @@ pub enum Command {
 	OpenTask(TaskId),
 	/// Take a task out of the list.
 	CloseTask(TaskId),
+	RenameTask {
+		task: TaskId,
+		name: String,
+	},
 	/// Bring back the last task that was closed.
 	UndoClose,
 	/// Say something to the agent of a task, which starts if it is not at work.
@@ -141,10 +148,13 @@ pub enum Command {
 	},
 	/// Send the tasks of a project with their pull requests, and again when something of it changes.
 	OpenTasks(ProjectId),
+	/// Send what was spent in all, and again each time something else is.
+	OpenUsage(Period),
 	Agents(AgentRequest),
 	Board(BoardCommand),
 	/// Something to look for, or to bring into a message.
 	Reach(Reach),
+	Web(TaskId, WebCommand),
 	/// Look for the agents that write code, and whether the person is signed in to them.
 	FindWriters,
 	/// Open an agent's own page to sign in, because the person asked for it.
@@ -175,7 +185,7 @@ pub enum Command {
 	/// Say something in the conversation where the harness of a project is made.
 	SayOfHarness {
 		project: ProjectId,
-		text: String,
+		text: Written,
 	},
 	/// Stop what is being answered there.
 	StopOfHarness(ProjectId),
@@ -189,6 +199,7 @@ pub enum Command {
 	},
 	Terminal(TaskId, TerminalCommand),
 	Notice(NoticeCommand),
+	Key(KeyCommand),
 }
 
 /// What the engine tells. Each brings all there is of its kind, so the last one is enough.
@@ -209,6 +220,7 @@ pub enum Update {
 	Agents(Arc<Agents>),
 	Board(Arc<Board>),
 	Reached(Reached),
+	Web(TaskId, Arc<Web>),
 	Writers(Arc<Vec<Writer>>),
 	Code(CodeOf, CodeUpdate),
 	Pull(TaskId, Arc<crate::Pull>),
@@ -225,6 +237,9 @@ pub enum Update {
 	Available(Arc<[Available]>),
 	Summary(ProjectId, Arc<Summary>),
 	TasksPage(ProjectId, Arc<TasksPage>),
+	Usage(Arc<Usage>),
+	/// The accounts whose agent has said how much of its plan is used.
+	Accounts(Arc<[AccountUse]>),
 	Harnesses(Arc<Harnesses>),
 	/// The conversation where the harness of a project is made.
 	HarnessTalk(ProjectId, Arc<Conversation>),
@@ -234,6 +249,8 @@ pub enum Update {
 	Release(Arc<str>),
 	/// What interrupts the person now.
 	Inbox(Arc<Inbox>),
+	/// The keys of the projects, without what they say.
+	Keys(Arc<Keys>),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -253,7 +270,8 @@ pub(crate) enum Message {
 impl Engine {
 	pub fn start(data: Data) -> (Self, Receiver<Update>) {
 		let (settings, ids) = (Settings::default(), Ids::default());
-		Self::spawn(data, None, settings, ids, Places::default())
+		let webs = Webs::default();
+		Self::spawn(data, None, settings, ids, Places::default(), webs)
 	}
 
 	/// Starts with what is kept in the database at `path`, made if it is not there, and keeps it
@@ -261,7 +279,8 @@ impl Engine {
 	pub fn open(path: &Path) -> Result<(Self, Receiver<Update>), StoreError> {
 		let (store, data, settings, ids) = Store::open(path)?;
 		let places = path.parent().map(Places::new).unwrap_or_default();
-		Ok(Self::spawn(data, Some(store), settings, ids, places))
+		let webs = path.parent().map(Webs::new).unwrap_or_default();
+		Ok(Self::spawn(data, Some(store), settings, ids, places, webs))
 	}
 
 	fn spawn(
@@ -270,9 +289,11 @@ impl Engine {
 		settings: Settings,
 		ids: Ids,
 		places: Places,
+		webs: Webs,
 	) -> (Self, Receiver<Update>) {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
+		let keys = KeyState::new(store.is_some());
 		let state = State {
 			data,
 			store,
@@ -288,9 +309,12 @@ impl Engine {
 			pages: Pages::default(),
 			board: BoardState::default(),
 			reach: reach::Kept::default(),
+			webs,
 			writers: Writers::default(),
 			pulls: Pulls::default(),
 			ringer: Ringer::default(),
+			accounts: Accounts::default(),
+			keys,
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -345,6 +369,8 @@ pub struct Data {
 	pub computer: Arc<Computer>,
 	pub summaries: HashMap<(ProjectId, Period), Arc<Summary>>,
 	pub tasks_pages: HashMap<ProjectId, Arc<TasksPage>>,
+	pub usage: HashMap<Period, Arc<Usage>>,
+	pub accounts: Arc<[AccountUse]>,
 	pub agents: Agents,
 	pub board: BoardData,
 	/// The files of each project and of the copy of each task, since somebody looked for one.
@@ -357,9 +383,13 @@ pub struct Data {
 	/// Code that is drawn and in no disk.
 	#[cfg(feature = "sample")]
 	pub code: HashMap<CodeOf, crate::sample::DrawnCode>,
+	/// Webs that no program serves.
+	#[cfg(feature = "sample")]
+	pub webs: HashMap<TaskId, crate::web::Web>,
 	pub harnesses: Harnesses,
 	/// The conversations where the harness of each project is made.
 	pub harness_talks: HashMap<ProjectId, Arc<Conversation>>,
+	pub keys: Keys,
 }
 
 /// What the engine's thread owns. Each part of the engine adds its own `impl State` in its file.
@@ -380,9 +410,12 @@ pub(crate) struct State {
 	pub(crate) pages: Pages,
 	pub(crate) board: BoardState,
 	pub(crate) reach: reach::Kept,
+	pub(crate) webs: Webs,
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
 	pub(crate) ringer: Ringer,
+	pub(crate) accounts: Accounts,
+	pub(crate) keys: KeyState,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -415,11 +448,12 @@ impl State {
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
-		// What waits already is not news.
-		self.tell_notices();
 		if *self.data.computer != Computer::default() {
 			self.tell_computer();
 		}
+		self.load_accounts();
+		// What waits already is not news.
+		self.tell_notices();
 		if self.store.is_some() {
 			self.tell_place();
 			self.check_folders();
@@ -428,6 +462,10 @@ impl State {
 			self.load_board();
 			self.tell_drafts();
 			self.load_pulls();
+			self.load_keys();
+		}
+		if self.data.keys != Keys::default() {
+			self.tell_keys();
 		}
 		self.start_bots();
 		// It is let go at the end, after the database.
@@ -450,6 +488,7 @@ impl State {
 		}
 		// What is said from now on is for nobody.
 		messages.close();
+		self.leave_webs();
 		self.leave_places();
 		if let Some(mind) = self.bots.take_mind() {
 			// Nobody may be left waiting for an answer that is not going to come.
@@ -492,6 +531,7 @@ impl State {
 				self.show_pull(task);
 			}
 			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
+			Command::RenameTask { task, name } => self.rename_task(task, &name),
 			Command::UndoClose => self.undo_close(),
 			Command::Say { task, text } => self.say(task, text),
 			Command::Stop(task) => self.stop_agent(task),
@@ -542,6 +582,8 @@ impl State {
 				let photo = self.settings.photo.clone();
 				self.set_settings(Settings { photo, ..settings });
 				self.start_waiting();
+				self.start_queued();
+				self.settle_accounts(SystemTime::now());
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
 			Command::LookAtComputer => self.look_at_computer(),
@@ -557,9 +599,11 @@ impl State {
 			Command::OpenSummary { project, period } => self.open_summary(project, period),
 			Command::OpenTasks(project) => self.open_tasks(project),
 			Command::Bot(command) => self.handle_bots(command),
+			Command::OpenUsage(period) => self.open_usage(period),
 			Command::Agents(request) => self.agents_asked(request),
 			Command::Board(command) => self.board_command(command),
 			Command::Reach(asked) => self.reach(asked),
+			Command::Web(task, command) => self.web_command(task, command),
 			Command::FindWriters => self.find_writers(),
 			Command::SignIn(agent) => self.sign_in(agent),
 			Command::StopSigningIn(agent) => self.stop_signing_in(agent),
@@ -587,10 +631,12 @@ impl State {
 			Command::WatchReleases(releases) => self.watch_releases(releases),
 			Command::Terminal(task, command) => self.terminal_command(task, command),
 			Command::Notice(command) => self.notice_command(command),
+			Command::Key(command) => self.key_command(command),
 		}
 	}
 
 	pub(crate) fn close(&mut self, id: TaskId, how: Closing) {
+		self.forget_web(id);
 		self.leave_place(id);
 		self.leave_pull(id);
 		for known in &mut self.data.world.projects {
@@ -728,6 +774,13 @@ impl State {
 		}
 	}
 
+	fn rename_task(&mut self, id: TaskId, name: &str) {
+		let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+		if !name.is_empty() {
+			self.change_task(id, |task| task.title = name);
+		}
+	}
+
 	pub(crate) fn tell_world(&self) {
 		self.tell(Update::World(Arc::new(self.data.world.clone())));
 	}
@@ -797,6 +850,19 @@ mod tests {
 				other => panic!("expected the world, got {other:?}"),
 			}
 		}
+	}
+
+	#[test]
+	fn a_task_is_never_left_without_a_name() {
+		let (engine, updates) = engine();
+		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
+		for name in ["  ", " first \n of  all "] {
+			engine.send(Command::RenameTask {
+				task: TaskId(1),
+				name: name.into(),
+			});
+		}
+		assert_eq!(next_titles(&updates), ["first of all", "two", "three"]);
 	}
 
 	#[test]

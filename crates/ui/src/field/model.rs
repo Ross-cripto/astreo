@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
+use zeroize::Zeroizing;
 
 use super::content::{Content, MENTION};
 
@@ -135,17 +136,66 @@ pub(super) struct Call {
 	pub range: Range<usize>,
 }
 
+/// What is written in a field that doesn't show it. Each of its characters is a [`DOT`] in the content,
+/// so nothing that reads the field can tell it, and it is not in the history either.
+#[derive(Default)]
+struct Hidden(Zeroizing<String>);
+
+const DOT: char = '•';
+
+impl std::fmt::Debug for Hidden {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("Hidden")
+	}
+}
+
+impl Hidden {
+	/// Puts `new` where the dots of `range` are, and gives the dots for it.
+	fn put(&mut self, range: &Range<usize>, new: &str) -> Content {
+		let byte = |dots: usize| {
+			let character = self.0.char_indices().nth(dots / DOT.len_utf8());
+			character.map_or(self.0.len(), |(at, _)| at)
+		};
+		let (start, end) = (byte(range.start), byte(range.end));
+		// In one of its size from the start: a string that grows leaves what it had where it was.
+		let mut all = Zeroizing::new(String::with_capacity(self.0.len() + new.len()));
+		for part in [&self.0[..start], new, &self.0[end..]] {
+			all.push_str(part);
+		}
+		self.0 = all;
+		Content::from_text(&DOT.to_string().repeat(new.chars().count()))
+	}
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Model {
 	content: Content,
 	selection: Selection,
 	composition: Option<Composition>,
 	history: History,
+	hidden: Option<Hidden>,
 	/// Changes each time the content does.
 	revision: u64,
 }
 
 impl Model {
+	/// From now on it shows a dot for each character, whoever asks.
+	pub fn hide(&mut self) {
+		self.hidden = Some(Hidden::default());
+		self.reset(Content::default());
+	}
+
+	pub fn is_hidden(&self) -> bool {
+		self.hidden.is_some()
+	}
+
+	/// What is under the dots, and leaves it empty.
+	pub fn take_hidden(&mut self) -> Zeroizing<String> {
+		let hidden = self.hidden.as_mut().map(std::mem::take);
+		self.reset(Content::default());
+		hidden.unwrap_or_default().0
+	}
+
 	pub fn content(&self) -> &Content {
 		&self.content
 	}
@@ -171,8 +221,14 @@ impl Model {
 
 	/// Starts again with this content, and forgets how it was written.
 	pub fn reset(&mut self, content: Content) {
-		self.selection = Selection::caret(content.len());
-		self.content = content;
+		if self.hidden.is_some() {
+			self.hidden = Some(Hidden::default());
+			self.content = Content::default();
+			self.put(0..0, content);
+		} else {
+			self.selection = Selection::caret(content.len());
+			self.content = content;
+		}
 		self.composition = None;
 		self.history = History::default();
 		self.revision += 1;
@@ -196,7 +252,11 @@ impl Model {
 		}
 		let before = self.selection;
 		let removed = self.content.slice(range.clone());
-		self.put(range.clone(), &new);
+		if self.is_hidden() {
+			self.put(range, new);
+			return true;
+		}
+		self.put(range.clone(), new.clone());
 		self.history.push(Edit {
 			at: range.start,
 			removed,
@@ -208,10 +268,21 @@ impl Model {
 		true
 	}
 
-	fn put(&mut self, range: Range<usize>, new: &Content) {
-		self.content.splice(range.clone(), new);
-		self.selection = Selection::caret(range.start + new.len());
+	/// Gives where it ends.
+	fn put(&mut self, range: Range<usize>, new: Content) -> usize {
+		let shown = match &mut self.hidden {
+			Some(hidden) => {
+				let dots = hidden.put(&range, new.text());
+				new.wipe();
+				dots
+			}
+			None => new,
+		};
+		self.content.splice(range.clone(), &shown);
+		let end = range.start + shown.len();
+		self.selection = Selection::caret(end);
 		self.revision += 1;
+		end
 	}
 
 	/// What the keyboard or the input method writes. Without a range it goes where the input
@@ -225,8 +296,9 @@ impl Model {
 			let range = range.unwrap_or_else(|| self.selection.range());
 			return self.replace(range, new, EditKind::Typed);
 		};
-		self.put(composition.range.clone(), &new);
-		self.record(composition, new);
+		let start = composition.range.start;
+		let end = self.put(composition.range.clone(), new);
+		self.record(composition, self.content.slice(start..end));
 		true
 	}
 
@@ -249,17 +321,17 @@ impl Model {
 			Some(composition) => (composition.replaced, composition.before),
 			None => (self.content.slice(range.clone()), self.selection),
 		};
-		self.put(range.clone(), &new);
+		let end = self.put(range.clone(), new);
 		let composition = Composition {
-			range: range.start..range.start + new.len(),
+			range: range.start..end,
 			replaced,
 			before,
 		};
-		if new.is_empty() {
-			self.record(composition, new);
+		if end == range.start {
+			self.record(composition, Content::default());
 			return;
 		}
-		if let Some(selected) = selected {
+		if let Some(selected) = selected.filter(|_| !self.is_hidden()) {
 			self.selection = Selection {
 				anchor: self.nearest_boundary(range.start + selected.start),
 				head: self.nearest_boundary(range.start + selected.end),
@@ -279,7 +351,7 @@ impl Model {
 	}
 
 	fn record(&mut self, composition: Composition, written: Content) {
-		if composition.replaced == written {
+		if composition.replaced == written || self.is_hidden() {
 			return;
 		}
 		self.history.push(Edit {
@@ -298,7 +370,7 @@ impl Model {
 		let Some(edit) = self.history.undo.pop() else {
 			return false;
 		};
-		self.put(edit.at..edit.at + edit.inserted.len(), &edit.removed);
+		self.put(edit.at..edit.at + edit.inserted.len(), edit.removed.clone());
 		self.selection = edit.before;
 		self.history.redo.push(edit);
 		true
@@ -310,7 +382,7 @@ impl Model {
 		let Some(edit) = self.history.redo.pop() else {
 			return false;
 		};
-		self.put(edit.at..edit.at + edit.removed.len(), &edit.inserted);
+		self.put(edit.at..edit.at + edit.removed.len(), edit.inserted.clone());
 		self.selection = edit.after;
 		self.history.undo.push(edit);
 		true
@@ -390,6 +462,9 @@ impl Model {
 	/// What a double click selects.
 	pub fn word_at(&self, at: usize) -> Range<usize> {
 		let line = self.line(at);
+		if self.is_hidden() {
+			return line;
+		}
 		self.text()[line.clone()]
 			.split_word_bound_indices()
 			.map(|(start, piece)| line.start + start..line.start + start + piece.len())
@@ -666,6 +741,30 @@ mod tests {
 		model.write(Some(3..4), Content::from_text("é"));
 		assert_eq!(model.text(), "café");
 		assert_eq!(model.selection(), Selection::caret(5));
+	}
+
+	#[test]
+	fn what_is_hidden_is_only_in_one_place() {
+		let mut model = Model::default();
+		model.hide();
+		type_in(&mut model, "sk_ñ1");
+		model.replace(3..3, Content::from_text("X\nY"), EditKind::Whole);
+		assert_eq!(model.text(), "••••••••");
+		assert_eq!(model.selection(), Selection::caret(12));
+		model.select(Selection::of(0..3));
+		model.compose(None, Content::from_text("´"), Some(0..2));
+		assert_eq!(model.composing(), Some(0..3));
+		model.write(None, Content::from_text("á"));
+		assert!(!model.undo());
+		assert_eq!(model.text(), "••••••••");
+		assert_eq!(model.word_before(model.text().len()), 0);
+		assert!(!format!("{model:?}").contains("sk"));
+		assert_eq!(*model.take_hidden(), "áX\nYk_ñ1");
+		assert_eq!(model.text(), "");
+		assert!(model.take_hidden().is_empty());
+		model.reset(Content::from_text("other"));
+		assert_eq!(model.text(), "•••••");
+		assert_eq!(*model.take_hidden(), "other");
 	}
 
 	#[test]

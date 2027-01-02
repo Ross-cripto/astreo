@@ -8,7 +8,8 @@ use super::{
 	Ability, Browser, Go, Line, Measure, Piece, Power, Run, Schedule, Snag, Tells, Verdict, View,
 };
 use crate::{
-	BotId, JobId, Project, ProjectId, TaskId, Written,
+	Agent, BotId, JobId, Project, ProjectId, TaskId, Written,
+	agent::Quota,
 	engine::{Back, State},
 	reach::Source,
 };
@@ -154,8 +155,8 @@ pub enum Heard {
 	/// Its browser, each time it changes, or nothing once it is closed.
 	#[serde(skip)]
 	Browser(Option<Browser>),
-	/// The name of its model.
-	Model(String),
+	/// Who it thinks with, and the name of the model, or nothing while it is not known.
+	Model { agent: Agent, name: String },
 	/// It has finished.
 	Done,
 	/// It could not finish.
@@ -228,6 +229,14 @@ impl Voice {
 	pub fn could(&self, power: Power) -> Verdict {
 		self.look(move |state, bot| state.bot_could(bot, &power, SystemTime::now()))
 			.unwrap_or(Verdict::No)
+	}
+
+	/// Counts what it has just spent of an account, and notes what its agent said of it, also when
+	/// its turn is over.
+	pub(crate) fn spent(&self, agent: Agent, tokens: u64, quota: Option<Quota>) {
+		let bot = self.bot;
+		self.back
+			.apply(move |state| state.bot_spent(bot, agent, tokens, quota));
 	}
 
 	/// Opens a task in a project, if the bot may. `text` is what its agent is asked, and its first

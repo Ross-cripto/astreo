@@ -12,8 +12,8 @@ use super::{
 use crate::{
 	Agent, BotId, Entry, Language, Project, ProjectId, Role,
 	bots::{
-		Ability, Hour, Job, Keeps, Leave, Line, Owner, Piece, Power, Said, Schedule, Turn, What,
-		Why,
+		Ability, Hour, Job, Keeps, Leave, Line, Owner, Piece, Power, Said, Schedule, Snag, Turn,
+		What, Why,
 	},
 	engine::State,
 	reach::{Found, hand},
@@ -32,6 +32,8 @@ pub(super) struct Scene {
 	pub language: Language,
 	/// Who can think for it, the first one first.
 	pub thinks: Vec<Role>,
+	/// Which of them can't now, as its account got to where the person stops it.
+	pub stopped: Vec<(Agent, Snag)>,
 	pub card: String,
 	/// What was said in its conversation until now, for a session that was not there.
 	pub before: String,
@@ -86,6 +88,12 @@ pub(super) fn scene(
 			Err(why) => format!("\n{why}"),
 		});
 	}
+	let thinks = thinks(state, inside.role.as_ref());
+	let stopped = thinks.iter().filter_map(|role| {
+		let why = state.stopped_account(role.agent, SystemTime::now())?;
+		Some((role.agent, why))
+	});
+	let stopped = stopped.collect();
 	Some(Scene {
 		kind: super::inputs::Kind {
 			helper: inside.helper,
@@ -94,7 +102,8 @@ pub(super) fn scene(
 			runs,
 		},
 		language,
-		thinks: thinks(state, inside.role.as_ref()),
+		thinks,
+		stopped,
 		card: hide(&card),
 		before: match harness {
 			Some(project) => before_in_harness(state, project, turn.is_some()),
@@ -420,7 +429,7 @@ fn before_in_harness(state: &State, project: ProjectId, turn: bool) -> String {
 	recap(lines.collect())
 }
 
-fn date(at: SystemTime) -> String {
+pub(super) fn date(at: SystemTime) -> String {
 	DateTime::<Local>::from(at)
 		.format("%A %Y-%m-%d %H:%M")
 		.to_string()

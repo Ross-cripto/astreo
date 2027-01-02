@@ -12,6 +12,7 @@ mod background;
 mod board;
 pub mod bots;
 pub mod browse;
+pub mod browser;
 mod changes;
 mod code;
 mod computer;
@@ -23,6 +24,7 @@ pub mod forge;
 mod git;
 mod harnesses;
 mod ids;
+mod keys;
 pub mod limits;
 mod minds;
 mod notices;
@@ -42,6 +44,8 @@ mod store;
 mod syntax;
 pub mod terminal;
 pub mod tools;
+mod usage;
+pub mod web;
 mod welcome;
 mod world;
 
@@ -71,6 +75,10 @@ pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
 pub use harnesses::{HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, JobId, LineId, NoteId, ProjectId, QuestionId, TaskId};
+pub use keys::{
+	AskedKey, Key, KeyCommand, KeyFailure, Keys, Secret, StorageFailure, key_host, key_hosts,
+	key_name, key_value,
+};
 pub use minds::Minds;
 pub use notices::{
 	About, Alert, Channel, Channels, Inbox, Missed, Notice, NoticeCommand, Notices, Quiet, Say,
@@ -88,6 +96,10 @@ pub use store::{
 	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,
 };
 pub use syntax::color;
+pub use usage::{
+	AccountUse, Cap, Caps, DayTokens, Mark, RecentTask, Spender, SpenderTokens, Spending, Usage,
+	WeekCaps, add_up, runs_out,
+};
 pub use welcome::{Welcome, Writer, WriterState};
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,

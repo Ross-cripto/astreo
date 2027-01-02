@@ -22,6 +22,8 @@ pub enum Helping {
 #[derive(Default)]
 pub(crate) struct InHarness {
 	turn: Option<u64>,
+	/// Who it thinks with in this turn, once it is known.
+	agent: Option<Agent>,
 	/// What the person said that has no answer yet.
 	later: VecDeque<Written>,
 	/// What it was answering, for when the person tries again.
@@ -40,6 +42,10 @@ impl InHarness {
 
 	pub(super) fn turn(&self) -> Option<u64> {
 		self.turn
+	}
+
+	pub(super) fn working_agent(&self) -> Option<Agent> {
+		self.agent.filter(|_| self.is_busy())
 	}
 }
 
@@ -118,8 +124,8 @@ impl State {
 	}
 
 	/// The person says something in the conversation where the harness of a project is made.
-	pub(crate) fn say_of_harness(&mut self, project: ProjectId, text: String) {
-		let text = Written::from(text).trimmed();
+	pub(crate) fn say_of_harness(&mut self, project: ProjectId, text: Written) {
+		let text = text.trimmed();
 		if text.is_empty() || self.data.world.project(project).is_none() {
 			return;
 		}
@@ -164,6 +170,7 @@ impl State {
 		};
 		let harness = self.bots.in_harness.entry(project).or_default();
 		harness.turn = Some(number);
+		harness.agent = None;
 		harness.writing = false;
 		harness.asked = text;
 		self.tell_helping(
@@ -225,6 +232,22 @@ impl State {
 					},
 				);
 			}
+			Heard::Model { agent, name } => {
+				if let Some(harness) = self.bots.in_harness.get_mut(&project) {
+					harness.agent = Some(agent);
+				}
+				if let Some(talk) = self.data.harness_talks.get_mut(&project)
+					&& !name.is_empty()
+					&& talk.model != name
+				{
+					Arc::make_mut(talk).model.clone_from(&name);
+					let talk = talk.clone();
+					self.tell(Update::HarnessTalk(project, talk));
+				}
+				if let Some(helper) = self.helper() {
+					self.name_model(helper, agent, name);
+				}
+			}
 			Heard::Doing(doing) => self.tell_helping(project, Helping::Thinking { doing }),
 			Heard::Done => self.end_in_harness(project, Helping::Idle),
 			Heard::Failed(detail) => {
@@ -239,7 +262,7 @@ impl State {
 		}
 	}
 
-	fn end_in_harness(&mut self, project: ProjectId, now: Helping) {
+	pub(super) fn end_in_harness(&mut self, project: ProjectId, now: Helping) {
 		if let Some(harness) = self.bots.in_harness.get_mut(&project) {
 			harness.turn = None;
 		}
@@ -271,8 +294,8 @@ impl State {
 		}
 	}
 
-	pub(super) fn retry_signed_out_harness(&mut self, agent: Agent) {
-		let waits = |now: &Helping| matches!(now, Helping::Stuck { why: Snag::SignedOut { agent: of }, .. } if *of == agent);
+	pub(super) fn retry_failed_harnesses(&mut self, is_over: impl Fn(&Snag) -> bool) {
+		let waits = |now: &Helping| matches!(now, Helping::Stuck { why, .. } if is_over(why));
 		let projects: Vec<ProjectId> = (self.bots.in_harness.iter())
 			.filter(|(_, harness)| waits(&harness.now))
 			.map(|(project, _)| *project)

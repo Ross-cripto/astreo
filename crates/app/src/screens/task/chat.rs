@@ -133,7 +133,7 @@ impl Chat {
 				Changed::Changes(_) => cx.notify(),
 				Changed::Desk(id) | Changed::Review(id) if *id == task => cx.notify(),
 				Changed::Pull(id) if *id == task => cx.notify(),
-				Changed::Writers => cx.notify(),
+				Changed::Writers | Changed::Usage => cx.notify(),
 				Changed::Settings => this.name_field(cx),
 				_ => {}
 			}),

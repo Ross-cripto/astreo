@@ -1,6 +1,6 @@
 //! What a project has used and what came of it.
 
-mod groups;
+pub(crate) mod groups;
 mod table;
 
 use std::sync::Arc;
@@ -261,47 +261,9 @@ impl SummaryScreen {
 				cx,
 			)
 		});
-		let most = groups.iter().map(Group::tokens).max().unwrap_or(0) as f32;
-		let (step, steps) = if most > 0. {
-			let step = chart_step(most, TOKEN_STEPS).max(1.);
-			(step, (most / step).ceil().max(1.) as u32)
-		} else {
-			(1_000_000., 3)
-		};
-		let bars = groups.iter().enumerate().map(|(ix, group)| {
-			let used = group.tokens.iter().filter(|used| used.tokens > 0);
-			let figures = used.clone().map(|used| {
-				let value: SharedString = text::tokens(used.tokens, cx).into();
-				let name = look::agent_name(used.agent).into();
-				(agent_color(used.agent, cx), value, name)
-			});
-			let figures: Vec<_> = figures.collect();
-			let all = text::tokens(group.tokens(), cx);
-			let mut said = text::tokens_said(&group.said(unit, cx), &all, cx);
-			for (_, value, name) in &figures {
-				said.push_str(&format!(", {name} {value}"));
-			}
-			ChartBar {
-				label: said.into(),
-				tick: group.tick(unit, ix, groups.len(), cx),
-				title: group.title(unit, cx).into(),
-				total: Some(all.into()),
-				figures,
-				up: used
-					.map(|used| (used.tokens as f32, agent_color(used.agent, cx)))
-					.collect(),
-				down: None,
-			}
-		});
-		let chart = (0..=steps).fold(
-			bar_chart("tokens", text::tokens_spent(cx)).scale(0., step * steps as f32, 0.),
-			|chart, ix| {
-				let value = step * ix as f32;
-				chart.line(value, text::round_tokens(value, cx))
-			},
-		);
+		let chart = token_chart(unit, groups, TOKEN_STEPS, 1_000_000., cx);
 		// Nothing in this period is an empty chart; nothing ever is an invitation.
-		let chart = chart.bars(bars).when(!summary.started, |chart| {
+		let chart = chart.when(!summary.started, |chart| {
 			chart.child(quiet(text::first_bar(cx), cx)).child(
 				button("new-task", text::new_task(cx))
 					.kind(ButtonKind::Main)
@@ -519,6 +481,58 @@ impl SummaryScreen {
 	}
 }
 
+/// What was spent in each group of days, by agent. With nothing to show, its scale goes up by
+/// `if_empty`.
+pub(crate) fn token_chart(
+	unit: Unit,
+	groups: &[Group],
+	most_steps: u32,
+	if_empty: f32,
+	cx: &App,
+) -> BarChart {
+	let most = groups.iter().map(Group::tokens).max().unwrap_or(0) as f32;
+	let (step, steps) = if most > 0. {
+		let step = chart_step(most, most_steps).max(1.);
+		(step, (most / step).ceil().max(1.) as u32)
+	} else {
+		(if_empty, 3)
+	};
+	let bars = groups.iter().enumerate().map(|(ix, group)| {
+		let used = group.tokens.iter().filter(|used| used.tokens > 0);
+		let figures = used.clone().map(|used| {
+			let value: SharedString = text::tokens(used.tokens, cx).into();
+			let name = look::agent_name(used.agent).into();
+			(agent_color(used.agent, cx), value, name)
+		});
+		let figures: Vec<_> = figures.collect();
+		let all = text::tokens(group.tokens(), cx);
+		let mut said = text::tokens_said(&group.said(unit, cx), &all, cx);
+		for (_, value, name) in &figures {
+			said.push_str(&format!(", {name} {value}"));
+		}
+		ChartBar {
+			label: said.into(),
+			tick: group.tick(unit, ix, groups.len(), cx),
+			title: group.title(unit, cx).into(),
+			total: Some(all.into()),
+			figures,
+			up: used
+				.map(|used| (used.tokens as f32, agent_color(used.agent, cx)))
+				.collect(),
+			down: None,
+		}
+	});
+	(0..=steps)
+		.fold(
+			bar_chart("tokens", text::tokens_spent(cx)).scale(0., step * steps as f32, 0.),
+			|chart, ix| {
+				let value = step * ix as f32;
+				chart.line(value, text::round_tokens(value, cx))
+			},
+		)
+		.bars(bars)
+}
+
 /// The three figures between the charts.
 fn results(summary: &Summary, cx: &App) -> Div {
 	let theme = cx.theme();
@@ -722,7 +736,7 @@ fn share_row(mark: Div, name: AnyElement, tokens: u64, most: f32, color: Hsla, c
 		)
 }
 
-fn agent_color(agent: astreo_engine::Agent, cx: &App) -> Hsla {
+pub(crate) fn agent_color(agent: astreo_engine::Agent, cx: &App) -> Hsla {
 	let theme = cx.theme();
 	match agent {
 		astreo_engine::Agent::Claude => theme.claude,
@@ -732,7 +746,7 @@ fn agent_color(agent: astreo_engine::Agent, cx: &App) -> Hsla {
 }
 
 /// Said over the lines of a chart, in the place of its bars.
-fn quiet(what: &'static str, cx: &App) -> Div {
+pub(crate) fn quiet(what: &'static str, cx: &App) -> Div {
 	let theme = cx.theme();
 	div()
 		.px(px(14.))
@@ -743,7 +757,7 @@ fn quiet(what: &'static str, cx: &App) -> Div {
 		.child(what)
 }
 
-fn heading(name: &'static str) -> gpui::Stateful<Div> {
+pub(crate) fn heading(name: &'static str) -> gpui::Stateful<Div> {
 	div()
 		.id(name)
 		.role(Role::Heading)

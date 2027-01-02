@@ -19,6 +19,7 @@ use async_channel::{Receiver, Sender};
 
 use super::{
 	hosts::{HostRule, Target, is_outside},
+	keys::{Keys, Trust},
 	system,
 	tls::{Hello, read_hello},
 };
@@ -53,6 +54,8 @@ pub(super) struct Ways {
 	pub is_outside: fn(IpAddr) -> bool,
 	/// Connects to that port of this computer if who listens there is of this very task.
 	pub own_server: Box<OwnServer>,
+	/// Who says that a host is who it says, in the connections that are opened for the keys.
+	pub trust: Trust,
 }
 
 impl Ways {
@@ -62,6 +65,7 @@ impl Ways {
 			resolve: Box::new(resolve),
 			is_outside,
 			own_server,
+			trust: Trust::of_this_computer(),
 		}
 	}
 }
@@ -71,6 +75,8 @@ const MOST_CONNECTIONS: usize = 256;
 const MOST_REFUSALS: usize = 1000;
 const LONGEST_HEAD: usize = 64 * 1024;
 const MOST_HEADERS: usize = 128;
+/// Where a task asks for what it lacks. It is a name that nobody can have out there.
+pub(super) const OWN_NAME: &str = "astreo.internal";
 const CONNECT_TIME: Duration = Duration::from_secs(8);
 /// How long a connection stays with one side gone and the other silent.
 const IDLE: Duration = Duration::from_secs(30);
@@ -84,6 +90,7 @@ pub(super) struct Proxy {
 struct Shared {
 	ways: Ways,
 	rules: RwLock<Vec<HostRule>>,
+	keys: Keys,
 	open: Mutex<HashMap<u64, Connection>>,
 	next: AtomicU64,
 	closed: AtomicBool,
@@ -103,11 +110,13 @@ impl Proxy {
 		door: TcpListener,
 		rules: Vec<HostRule>,
 		ways: Ways,
+		keys: Keys,
 	) -> io::Result<(Self, Receiver<Refusal>)> {
 		let (refusals, told) = async_channel::bounded(MOST_REFUSALS);
 		let shared = Arc::new(Shared {
 			ways,
 			rules: RwLock::new(rules),
+			keys,
 			open: Mutex::default(),
 			next: AtomicU64::new(0),
 			closed: AtomicBool::new(false),
@@ -144,6 +153,23 @@ impl Proxy {
 				connection.close();
 			}
 		}
+	}
+
+	/// Takes the keys that there are now. What is open to a host that has others, closes.
+	pub(super) fn renew_keys(&self) -> io::Result<()> {
+		let changed = self.shared.keys.renew()?;
+		for connection in lock(&self.shared.open).values() {
+			if let Some((host, 443)) = &connection.host
+				&& changed.contains(host)
+			{
+				connection.close();
+			}
+		}
+		Ok(())
+	}
+
+	pub(super) fn keys(&self) -> &Keys {
+		&self.shared.keys
 	}
 
 	pub(super) fn rules(&self) -> Vec<HostRule> {
@@ -232,7 +258,13 @@ impl Shared {
 
 	fn rule_for(&self, host: &str, port: u16) -> Option<HostRule> {
 		let rules = self.rules.read().unwrap_or_else(PoisonError::into_inner);
-		rules.iter().find(|rule| rule.allows(host, port)).cloned()
+		let rule = rules.iter().find(|rule| rule.allows(host, port)).cloned();
+		// Who gives a key for a host lets it be reached.
+		rule.or_else(|| {
+			host.parse()
+				.ok()
+				.filter(|_| port == 443 && self.keys.has(host))
+		})
 	}
 
 	fn tell(&self, refusal: &Refusal) {
@@ -374,6 +406,11 @@ impl Visit {
 					});
 					return Ok(());
 				}
+				if port == 443 && self.shared.keys.has(&host) {
+					// What goes wrong is told to the task in there, or there is nobody left to tell.
+					let _ = (self.shared.keys).attend(&host, first, &self.client, &server);
+					return Ok(());
+				}
 				(&*server).write_all(&first)?;
 				join(&self.client, &server);
 				Ok(())
@@ -405,6 +442,14 @@ impl Visit {
 		let (server, own) = match Target::read(authority, Some(80)).ok_or(No::Malformed)? {
 			Target::Address(host, port) => return Err(refused(host, port, Why::Address)),
 			Target::Loopback(host, port) => (self.connect_own(host, port)?, true),
+			Target::Name(host, _) if host == OWN_NAME => {
+				let (status, text) = match self.shared.keys.ask(&path) {
+					Ok(text) => ("202 Accepted", text),
+					Err(text) => ("400 Bad Request", text),
+				};
+				answer(&self.client, status, text);
+				return Ok(());
+			}
 			Target::Name(host, port) => {
 				if self.shared.rule_for(&host, port).is_none() {
 					return Err(refused(host, port, Why::NotAllowed));
@@ -683,7 +728,7 @@ impl Head {
 }
 
 /// Says why to the program that asked. The agent reads it, and can tell the person or go another way.
-fn answer_no(mut client: &TcpStream, no: &No) {
+fn answer_no(client: &TcpStream, no: &No) {
 	let (status, text) = match no {
 		No::Gone => return,
 		No::Malformed => (
@@ -709,6 +754,10 @@ fn answer_no(mut client: &TcpStream, no: &No) {
 			("403 Forbidden", format!("{host}:{port} {text}"))
 		}
 	};
+	answer(client, status, &text);
+}
+
+fn answer(mut client: &TcpStream, status: &str, text: &str) {
 	let body = format!("The wall of this task: {text}\n");
 	let length = body.len();
 	let _ = client.write_all(
@@ -727,7 +776,10 @@ fn answer_no(mut client: &TcpStream, no: &No) {
 mod tests {
 	use std::{sync::mpsc, time::Instant};
 
-	use super::{super::tls, *};
+	use super::{
+		super::{keys, tls},
+		*,
+	};
 
 	/// A server «outside» that says what it receives and answers each connection with the same.
 	fn server(answer: &'static [u8]) -> (SocketAddr, mpsc::Receiver<Vec<u8>>) {
@@ -766,9 +818,11 @@ mod tests {
 			resolve: Box::new(move |_, _| Ok(vec![to])),
 			is_outside,
 			own_server: Box::new(|_| None),
+			trust: Trust::of_this_computer(),
 		};
 		let rules = rules.iter().map(|rule| rule.parse().unwrap()).collect();
-		let (proxy, refusals) = Proxy::open(door, rules, ways).unwrap();
+		let keys = keys::tests::none();
+		let (proxy, refusals) = Proxy::open(door, rules, ways, keys).unwrap();
 		(proxy, refusals, address)
 	}
 

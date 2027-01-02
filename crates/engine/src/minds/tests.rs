@@ -23,9 +23,11 @@ use super::{
 	seat::{Bring, Ready, Times},
 };
 use crate::{
-	Agent, BotId, BotState, Command, Conversation, Engine, Entry, ProjectId, Update, World,
+	Agent, BotId, BotState, Command, Conversation, Engine, Entry, ProjectId, Spender, Update,
+	Usage, WeekCaps, World,
 	bots::{Ability, BotCommand, Helping, Inside, Leave, Piece, Power, Snag, Talk, What},
 	engine::{Message, State},
+	project::Period,
 };
 
 const PLACE: &str = "ASTREO_FAKE_MIND";
@@ -134,6 +136,19 @@ impl Fake {
 			} else if !step["fail"].is_null() {
 				let error = &step["fail"];
 				return self.send(&json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": error }));
+			} else if let Some(tokens) = step["spend"].as_u64() {
+				let usage = json!({ "totalTokens": tokens });
+				let update = json!({ "sessionUpdate": "token_usage", "usage": usage });
+				let params = json!({ "sessionId": "s1", "update": update });
+				self.send(
+					&json!({ "jsonrpc": "2.0", "method": "session/update", "params": params }),
+				);
+			} else if let Some(used) = step["week"].as_u64() {
+				let meters = json!([{ "window": "P7D", "usedPercent": used }]);
+				let params = json!({ "pools": [{ "poolId": "plan", "meters": meters }] });
+				self.send(
+					&json!({ "jsonrpc": "2.0", "method": "quota/status_update", "params": params }),
+				);
 			} else if step == "die" {
 				process::exit(1);
 			} else if step == "hang" {
@@ -217,6 +232,7 @@ struct App {
 	talks: HashMap<BotId, Arc<Talk>>,
 	harness: Arc<Conversation>,
 	helping: Helping,
+	usage: Option<Arc<Usage>>,
 }
 
 impl App {
@@ -258,6 +274,7 @@ impl App {
 			talks: HashMap::new(),
 			harness: Arc::default(),
 			helping: Helping::Idle,
+			usage: None,
 		}
 	}
 
@@ -350,6 +367,7 @@ impl App {
 					Update::Talk(bot, talk) => drop(self.talks.insert(bot, talk)),
 					Update::HarnessTalk(_, talk) => self.harness = talk,
 					Update::Helping(_, now) => self.helping = now,
+					Update::Usage(usage) => self.usage = Some(usage),
 					Update::Failed(failure) => panic!("{failure:?}"),
 					_ => {}
 				}
@@ -543,6 +561,58 @@ fn what_it_was_not_let_do_waits_for_the_yes_of_the_person() {
 	app.until("its answer", |app| app.said() == "Fine.");
 	assert_eq!(could(&app), crate::bots::Verdict::Yes);
 	assert!(app.prompts()[1].contains("run commands in shop"));
+}
+
+#[test]
+fn it_stops_where_the_person_stops_the_account_and_goes_on_when_it_can() {
+	let mut app = App::new();
+	let stop_at = |app: &App, stop: u8| {
+		let mut settings = app.state(|state| state.settings.clone());
+		settings
+			.caps
+			.set_week(Agent::Claude, WeekCaps { warn: 10, stop });
+		app.engine.send(Command::SetSettings(settings));
+	};
+	let is_stopped = |app: &App| {
+		app.pieces().iter().any(|piece| {
+			let Piece::Trouble { why, .. } = &**piece else {
+				return false;
+			};
+			matches!(
+				why,
+				Snag::NoQuota {
+					agent: Agent::Claude,
+					used_up: false,
+					..
+				}
+			)
+		})
+	};
+	stop_at(&app, 50);
+	app.does(json!([
+		[{ "spend": 1200 }, { "week": 60 }, say("One"), "hang"],
+		[{ "spend": 300 }, say("Two")],
+		[],
+	]));
+	app.say("Hi");
+	app.until("its stop", is_stopped);
+	app.engine.send(Command::OpenUsage(Period::Week));
+	app.until("what it spent", |app| {
+		let usage = app.usage.as_ref();
+		usage.is_some_and(|usage| {
+			usage.total() == 1200 && usage.spenders[0].spender == Spender::Bot(HELPER)
+		})
+	});
+
+	stop_at(&app, 90);
+	app.until("the rest", |app| app.said() == "Two");
+	app.rests();
+	// Once it is stopped, what the person says does not even get to it.
+	stop_at(&app, 50);
+	let prompts = app.prompts().len();
+	app.say("And now?");
+	app.until("its stop again", is_stopped);
+	assert_eq!(app.prompts().len(), prompts);
 }
 
 #[test]
@@ -865,7 +935,8 @@ fn what_stops_it_is_told_for_what_it_is() {
 			Piece::Trouble {
 				why: Snag::NoQuota {
 					agent: Agent::Claude,
-					resets_at: Some(_)
+					renews_at: Some(_),
+					used_up: true,
 				},
 				..
 			}

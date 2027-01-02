@@ -1,5 +1,7 @@
 //! A task from the first message to another day, behind a real wall and with an agent that is not one.
 
+mod caps;
+
 use std::{
 	collections::HashMap,
 	fs,
@@ -20,9 +22,9 @@ use super::{
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, Changes, Command, Conversation, Engine, Entry, Need, Note, ProjectId, Question,
-	QuestionId, Review, ReviewCommand, Row, Sent, Settings, Start, TaskId, TaskState, TasksAtOnce,
-	Update, World, Written,
+	Agent, Changes, Command, Conversation, Engine, Entry, KeyCommand, Keys, Mark, Need, Note,
+	ProjectId, Question, QuestionId, Review, ReviewCommand, Row, Say, Secret, Sent, Settings,
+	Start, TaskId, TaskState, TasksAtOnce, Update, World, Written,
 	agent::{Mode, Now, Trouble},
 	audit::Audit,
 	board::BoardCommand,
@@ -59,6 +61,9 @@ while IFS= read -r line; do
 			printf '{"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"run","kind":"execute","rawInput":{"command":"%s"}},"options":[{"optionId":"yes","name":"yes","kind":"allow_once"},{"optionId":"no","name":"no","kind":"reject_once"}]}}\n' "$run"
 			IFS= read -r answer
 			case "$answer" in *'"optionId":"yes"'*) said=ran ;; *) said=refused ;; esac
+			if [ $said = ran ]; then
+				update '{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","_meta":{"terminal_output":{"data":"Tests: 24 passed, 24 total"},"terminal_exit":{"exit_code":0}}}'
+			fi
 			update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"'$said'"}}'
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'audit.json does not tell'*)
@@ -109,6 +114,9 @@ fn bring_fake(job: &Job) -> Result<Brought, Halt> {
 /// What the window would know.
 #[derive(Default)]
 struct Seen {
+	accounts: Vec<crate::AccountUse>,
+	/// The marks of the accounts that were told, once each notice.
+	marks: Vec<(u64, Mark)>,
 	world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
@@ -117,6 +125,7 @@ struct Seen {
 	summary: Option<Arc<Summary>>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
 	terminal_at_hand: bool,
+	keys: Arc<Keys>,
 }
 
 struct Trial {
@@ -216,6 +225,21 @@ impl Trial {
 				Ok(Update::Reached(Reached::AtHand(_, it))) => {
 					self.seen.terminal_at_hand = it.terminal;
 				}
+				Ok(Update::Accounts(it)) => self.seen.accounts = it.to_vec(),
+				Ok(Update::Inbox(it)) => {
+					for alert in &it.alerts {
+						if let Say::Account { mark, .. } = alert.say
+							&& !self
+								.seen
+								.marks
+								.iter()
+								.any(|(serial, _)| *serial == alert.serial)
+						{
+							self.seen.marks.push((alert.serial, mark));
+						}
+					}
+				}
+				Ok(Update::Keys(keys)) => self.seen.keys = keys,
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {
@@ -313,6 +337,67 @@ fn what_is_said_starts_the_agent_in_a_copy_behind_the_wall() {
 			.ready
 			.is_some_and(|ready| ready.files == 1)
 	});
+}
+
+#[test]
+fn a_task_asks_for_a_key_and_has_it_without_starting_over() {
+	/// What a shell of the task says.
+	fn inside(trial: &Trial, script: &'static str) -> String {
+		let (task, (tell, said)) = (trial.task(), std::sync::mpsc::channel());
+		change(trial.engine.as_ref().unwrap(), move |state| {
+			let Some(super::Barrier::Up(wall)) = state.places.of.get(&task).map(|it| &it.wall)
+			else {
+				panic!("there is no wall");
+			};
+			let output = (wall.command("/bin/sh", ["-c", script]).unwrap())
+				.output()
+				.unwrap();
+			_ = tell.send(String::from_utf8_lossy(&output.stdout).into_owned());
+		});
+		said.recv().unwrap()
+	}
+
+	let mut trial = Trial::new(raise_fake);
+	trial.say("cobra con tarjeta");
+	trial.until_state(&REVIEW);
+	let (task, project) = (trial.task(), trial.project());
+	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
+	assert!(
+		asked.contains("astreo.internal/keys/"),
+		"it is told how to ask"
+	);
+
+	let said = inside(
+		&trial,
+		"curl -sS http://astreo.internal/keys/STRIPE_KEY/api.stripe.com",
+	);
+	assert!(said.contains("can see it"), "{said}");
+	trial.until("what it asked", |seen| !seen.keys.asked.is_empty());
+	let asked = &trial.seen.keys.asked[0];
+	assert_eq!(
+		(asked.task, &*asked.name, &*asked.host),
+		(task, "STRIPE_KEY", "api.stripe.com")
+	);
+
+	let read = ". \"$ASTREO_KEYS_ENV\"; echo \"$STRIPE_KEY\"";
+	assert_eq!(inside(&trial, read), "\n");
+	trial.send(Command::Key(KeyCommand::Put {
+		project,
+		name: "STRIPE_KEY".into(),
+		hosts: vec!["api.stripe.com".into()],
+		value: Secret::new("sk_live_0123456789".to_owned()),
+	}));
+	trial.until("the key", |seen| !seen.keys.keys.is_empty());
+	assert!(trial.seen.keys.asked.is_empty());
+	let start = Instant::now();
+	while !inside(&trial, read).starts_with("astreo_") {
+		assert!(
+			start.elapsed() < Duration::from_secs(10),
+			"the wall did not get it"
+		);
+	}
+	trial.send(Command::CloseTask(task));
+	trial.until("its end", |seen| seen.world.tasks().next().is_none());
 }
 
 #[test]
@@ -449,6 +534,36 @@ fn the_audit_has_what_was_stopped_and_what_the_agent_tells() {
 	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
 	assert_eq!(asked.matches("does not tell what you changed").count(), 1);
 	assert!(asked.contains(r#""mode":"append""#));
+}
+
+#[test]
+fn the_audit_has_what_was_checked_and_what_the_person_let_do() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.say("RUN npm test");
+	trial.until("what it ran", |seen| {
+		audit(seen, task).is_some_and(|audit| !audit.checked.is_empty())
+	});
+	trial.until("it has ended", |seen| {
+		matches!(seen.desks[&task].now, Now::Idle { .. })
+	});
+
+	trial.say("RUN npm publish");
+	trial.until("the limit asks", |seen| {
+		let ask = seen.desks[&task].ask.as_ref();
+		ask.is_some_and(|ask| ask.limit.is_some())
+	});
+	let question = trial.seen.desks[&task].ask.as_ref().unwrap().question;
+	let text = "yes".to_owned();
+	trial.send(Command::Answer {
+		task,
+		question,
+		text,
+	});
+	trial.until("what the person said", |seen| {
+		let limits = audit(seen, task).map(|audit| &audit.limits);
+		limits.is_some_and(|limits| limits.iter().any(|acted| acted.allowed == Some(true)))
+	});
 }
 
 fn says(seen: &Seen, task: TaskId, what: &str) -> bool {

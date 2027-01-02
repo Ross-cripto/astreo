@@ -16,6 +16,7 @@ use super::{
 	changes::{ChangesEvent, ChangesView},
 	empty,
 	files::TaskFiles,
+	preview::Preview,
 	terminal::{TerminalsEvent, TerminalsView},
 };
 use crate::{
@@ -101,6 +102,7 @@ pub struct Panel {
 	audit: Entity<AuditView>,
 	/// Made when the person first looks at them.
 	files: Option<Entity<TaskFiles>>,
+	preview: Option<Entity<Preview>>,
 	terminals: Entity<TerminalsView>,
 	_subscriptions: [Subscription; 5],
 }
@@ -128,7 +130,10 @@ impl Panel {
 		let terminals = cx.new(|cx| TerminalsView::new(task, state.clone(), window, cx));
 		let subscriptions = [
 			cx.subscribe(&state, move |_, _, event, cx| match event {
-				Changed::Conversation(id) | Changed::Changes(id) | Changed::Review(id)
+				Changed::Conversation(id)
+				| Changed::Changes(id)
+				| Changed::Review(id)
+				| Changed::Web(id)
 					if *id == task =>
 				{
 					cx.notify();
@@ -153,6 +158,7 @@ impl Panel {
 			changes,
 			audit,
 			files: None,
+			preview: None,
 			terminals,
 			task,
 			state,
@@ -174,6 +180,10 @@ impl Panel {
 				.get_or_insert_with(|| cx.new(|cx| TaskFiles::new(task, state, window, cx)));
 			window.focus(&files.focus_handle(cx), cx);
 		}
+		if view == PanelView::Preview {
+			let preview = self.preview(window, cx);
+			window.focus(&preview.focus_handle(cx), cx);
+		}
 		self.look_at(view, cx);
 		if view == PanelView::Terminal {
 			self.terminals
@@ -193,6 +203,18 @@ impl Panel {
 			self.last = view;
 		}
 		self.moved(cx);
+	}
+
+	/// The web of the task.
+	pub fn preview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Preview> {
+		let (task, state) = (self.task, self.state.clone());
+		let preview = self.preview.get_or_insert_with(|| {
+			let preview = cx.new(|cx| Preview::new(task, state, window, cx));
+			// Its tools are in the bar here.
+			cx.observe(&preview, |_, _, cx| cx.notify()).detach();
+			preview
+		});
+		preview.clone()
 	}
 
 	/// Gives the changes the whole window, or only the side of the conversation.
@@ -226,6 +248,9 @@ impl Panel {
 	) {
 		if above == below {
 			return;
+		}
+		if [above, below].contains(&PanelView::Preview) {
+			self.preview(window, cx);
 		}
 		(self.view, self.below) = (above, Some(below));
 		self.set_expanded(false, cx);
@@ -285,6 +310,14 @@ impl Panel {
 		let in_sight = self.shows(PanelView::Files);
 		if let Some(files) = &self.files {
 			files.update(cx, |files, cx| files.set_in_sight(in_sight, cx));
+		}
+		let in_sight = self.shows(PanelView::Preview);
+		let is_last = self.below.is_none_or(|view| view == PanelView::Preview);
+		if let Some(preview) = &self.preview {
+			preview.update(cx, |preview, cx| {
+				preview.set_in_sight(in_sight, cx);
+				preview.set_last(is_last, cx);
+			});
 		}
 		cx.emit(PanelEvent::Moved);
 		cx.notify();
@@ -347,7 +380,11 @@ impl Panel {
 		let is_split = self.below.is_some();
 		let fits = match self.view {
 			PanelView::Terminal => !self.terminals.read(cx).is_fresh(),
-			PanelView::Changes | PanelView::Audit | PanelView::Files | PanelView::Preview => false,
+			PanelView::Preview => {
+				let preview = self.preview.as_ref();
+				preview.is_some_and(|preview| preview.read(cx).is_on())
+			}
+			PanelView::Changes | PanelView::Audit | PanelView::Files => false,
 		};
 		if !is_split && !fits {
 			return None;
@@ -392,7 +429,12 @@ impl Panel {
 					.update(cx, |terminals, cx| terminals.names(gap, cx));
 				Some(names.into_any_element())
 			}
-			PanelView::Audit | PanelView::Files | PanelView::Preview => None,
+			PanelView::Preview => {
+				let preview = self.preview.as_ref()?;
+				let tools = preview.update(cx, |preview, cx| preview.tools(cx))?;
+				Some(tools.into_any_element())
+			}
+			PanelView::Audit | PanelView::Files => None,
 		}
 	}
 
@@ -440,13 +482,12 @@ impl Panel {
 			}
 			PanelView::Changes => Some(self.changes.clone().into_any_element()),
 			PanelView::Terminal => Some(self.terminals.clone().cached(fill).into_any_element()),
-			#[cfg(feature = "sample")]
-			PanelView::Preview if cx.has_global::<crate::boards::Drawing>() => {
-				Some(empty::drawn::preview(cx).into_any_element())
-			}
 			PanelView::Files => self.files.clone().map(|files| files.into_any_element()),
 			PanelView::Audit => Some(self.audit.clone().into_any_element()),
-			PanelView::Preview => None,
+			PanelView::Preview => {
+				let preview = self.preview.clone();
+				preview.map(|preview| preview.into_any_element())
+			}
 		}
 	}
 
@@ -567,6 +608,12 @@ impl Render for Panel {
 			.px(px(6.))
 			.border_b_1()
 			.border_color(theme.line_1)
+			.relative()
+			.children(
+				(self.view == PanelView::Audit)
+					.then(|| marks::mark(Mark::Audit, 0, cx))
+					.flatten(),
+			)
 			.children(tabs)
 			.child(
 				div()

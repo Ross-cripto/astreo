@@ -10,8 +10,8 @@ use chrono::{DateTime, Local, NaiveTime};
 
 use super::{MINUTE, PDF, data};
 use crate::{
-	Bot, BotId, BotShape, BotState, CodeLine, CodeText, Data, JobId, ProjectId, QuestionId, Span,
-	TaskId, Token, World,
+	Agent, Bot, BotId, BotShape, BotState, CodeLine, CodeText, Data, JobId, ProjectId, QuestionId,
+	Span, TaskId, Token, World,
 	bots::{
 		Ability, Asked, Brings, Browser, Chart, Choices, Control, Day, Did, Figure, Finding,
 		Friend, Heard, Hour, Inside, Job, Kept, Leave, Measure, Memory, NewJob, Owner, Picture,
@@ -996,6 +996,7 @@ fn teller(clock: &Times) -> Inside {
 		made_at: clock.minutes_ago(3),
 		making: true,
 		model: Some("Opus 5.6".into()),
+		agent: Some(Agent::Claude),
 		last: LAST,
 		..Inside::default()
 	}

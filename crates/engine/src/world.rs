@@ -133,6 +133,10 @@ pub enum Agent {
 	Cursor,
 }
 
+impl Agent {
+	pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Cursor];
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
 	pub id: TaskId,

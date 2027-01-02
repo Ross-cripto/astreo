@@ -5,6 +5,7 @@
 //! any, and [`Engine::set_mind`](crate::Engine::set_mind) is the only place where one comes in.
 
 mod ability;
+mod caps;
 mod clock;
 mod in_harness;
 mod job;
@@ -39,7 +40,7 @@ pub use talk::{
 	Steps, Talk, What,
 };
 
-use crate::{BotId, BotShape, ProjectId, QuestionId, Role, TaskId, World, reach::Beside};
+use crate::{Agent, BotId, BotShape, ProjectId, QuestionId, Role, TaskId, World, reach::Beside};
 
 /// What a bot is, besides its row in the sidebar, which is a [`Bot`](crate::Bot), and what it has
 /// said, which is a [`Talk`].
@@ -63,6 +64,8 @@ pub struct Inside {
 	pub commands: Vec<Ran>,
 	/// The name of its model, as people know it, once there is one.
 	pub model: Option<String>,
+	/// Whose that model is. It can be another than the one that was chosen, when that one can't.
+	pub agent: Option<Agent>,
 	/// What it thinks with, when the person chose it for this bot and not for all.
 	pub role: Option<Role>,
 	/// It has something to do and waits for others to end: only some can work at once.
@@ -117,6 +120,7 @@ impl Default for Inside {
 			brings: None,
 			commands: Vec::new(),
 			model: None,
+			agent: None,
 			role: None,
 			queued: false,
 			browser: None,

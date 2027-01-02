@@ -86,14 +86,20 @@ pub enum Snag {
 	Missing {
 		agent: Agent,
 	},
-	/// The person used all that their plan gives.
+	/// Its account gives no more until it renews: all of its plan is used, or only what the person
+	/// lets be used.
 	NoQuota {
 		agent: Agent,
-		resets_at: Option<SystemTime>,
+		renews_at: Option<SystemTime>,
+		used_up: bool,
 	},
-	Offline,
+	Offline {
+		agent: Agent,
+	},
 	/// The company of the agent is answering too many people.
-	Busy,
+	Busy {
+		agent: Agent,
+	},
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

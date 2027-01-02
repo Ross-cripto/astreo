@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
 	Agent, BotId, Entry, Language, ProjectId, Role, Step,
-	agent::{Attachment, Doing, Live, Mode, Now, Session, Start, Told, Trouble},
+	agent::{Attachment, Doing, Live, Mode, Now, Quota, Session, Start, Told, Trouble},
 	bots::{Heard, Power, Snag, Turn, Verdict, Voice, Why},
 	reach::{Brought, Found, MOST_OF_ONE, Part, Written, hand},
 	tools::{Call, Reply, Server},
@@ -137,6 +137,9 @@ struct Up {
 	given: usize,
 	/// The card it has.
 	card: Option<String>,
+	/// What it has said of what it spends, which is counted once.
+	tokens: u64,
+	quota: Option<Quota>,
 	/// It was told that its turn is over, and since when it has to be quiet.
 	over: Option<(Instant, bool)>,
 }
@@ -422,6 +425,11 @@ impl Seat {
 		let Some(role) = role else {
 			return;
 		};
+		if let Some((_, why)) = scene.stopped.iter().find(|(agent, _)| *agent == role.agent) {
+			let (why, detail) = (why.clone(), String::new());
+			self.end_task(Some(Stop { why, detail }));
+			return;
+		}
 		let shape = Shape {
 			role,
 			kind: scene.kind,
@@ -494,6 +502,7 @@ impl Seat {
 			conversation: Arc::default(),
 			answered: Vec::new(),
 			said: Vec::new(),
+			unfinished: false,
 		};
 		let own = self.own.clone();
 		let session = Session::open(command, start, move |live| {
@@ -507,6 +516,8 @@ impl Seat {
 			live: None,
 			given: 0,
 			card: None,
+			tokens: 0,
+			quota: None,
 			over: None,
 		});
 		self.give();
@@ -562,6 +573,24 @@ impl Seat {
 		let Stage::Awake(up) = &mut self.stage else {
 			return;
 		};
+		let agent = up.shape.role.agent;
+		let tokens = live.spent.tokens.saturating_sub(up.tokens);
+		up.tokens += tokens;
+		let quota = live.quota.filter(|quota| up.quota != Some(*quota));
+		let quota = quota.map(|quota| quota.since(up.quota.replace(quota).unwrap_or_default()));
+		self.go_on_with(live);
+		// What it has just ended is not stopped by what it cost.
+		if (tokens > 0 || quota.is_some())
+			&& let Some(voice) = &self.voice
+		{
+			voice.spent(agent, tokens, quota);
+		}
+	}
+
+	fn go_on_with(&mut self, live: Box<Live>) {
+		let Stage::Awake(up) = &mut self.stage else {
+			return;
+		};
 		up.live = Some(live);
 		let quiet = up.is_quiet();
 		let live = up.live.as_ref().expect("it was just put there");
@@ -581,7 +610,7 @@ impl Seat {
 			}
 			return;
 		};
-		task.hear(live, up.given);
+		task.hear(live, up.shape.role.agent, up.given);
 		if let Some(trouble) = gone {
 			let trouble = trouble.unwrap_or(Trouble::Died {
 				said: String::new(),
@@ -766,11 +795,11 @@ impl Seat {
 
 impl Task {
 	/// Tells what is new in what the session has said since it was given the turn.
-	fn hear(&mut self, live: &Live, given: usize) {
+	fn hear(&mut self, live: &Live, agent: Agent, given: usize) {
 		let voice = &self.hands.voice;
-		let model = &live.conversation.model;
-		if self.told.is_empty() && !model.is_empty() {
-			voice.tell(Heard::Model(model.clone()));
+		if self.told.is_empty() {
+			let name = live.conversation.model.clone();
+			voice.tell(Heard::Model { agent, name });
 		}
 		let mut messages = 0;
 		let entries = live.conversation.entries.iter().skip_while(|entry| {
@@ -875,12 +904,15 @@ fn snag(agent: Agent, trouble: &Trouble) -> Snag {
 		Trouble::SignedOut => Snag::SignedOut { agent },
 		Trouble::NoQuota { resets_at } => Snag::NoQuota {
 			agent,
-			resets_at: resets_at
+			renews_at: resets_at
 				.and_then(|at| u64::try_from(at).ok())
-				.map(|at| SystemTime::UNIX_EPOCH + Duration::from_secs(at)),
+				.map(|at| SystemTime::UNIX_EPOCH + Duration::from_secs(at))
+				// One that is over says nothing of when to go on.
+				.filter(|at| *at > SystemTime::now()),
+			used_up: true,
 		},
-		Trouble::Offline => Snag::Offline,
-		Trouble::Busy => Snag::Busy,
+		Trouble::Offline => Snag::Offline { agent },
+		Trouble::Busy => Snag::Busy { agent },
 		_ => Snag::Other,
 	}
 }

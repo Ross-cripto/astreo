@@ -643,6 +643,52 @@ fn all_of_it_is_there_the_next_day() {
 }
 
 #[test]
+fn only_some_think_at_once_and_the_rest_wait_their_turn() {
+	/// It thinks until it is stopped.
+	struct Slow;
+	impl Mind for Slow {
+		fn think(&self, _turn: Turn, _voice: Voice) {}
+		fn stop(&self, _bot: BotId) {}
+	}
+	let at_once = |open: &Open, bots: u8| {
+		let mut settings = crate::Settings::default();
+		settings.caps.bots_at_once = bots;
+		open.engine.send(Command::SetSettings(settings.into()));
+	};
+	let other = BotId(2);
+	let mut open = Open::with_helper();
+	open.engine.set_mind(Arc::new(Slow));
+	at_once(&open, 1);
+	open.send(BotCommand::Make {
+		name: "Nuevo".into(),
+		hello: "¿De qué me encargo?".into(),
+		face: None,
+	});
+	open.until(|open| open.world.bots.len() == 2);
+	let works = |open: &Open, bot| open.bot(bot).state == BotState::Working;
+	open.send(say("one"));
+	open.send(BotCommand::Say {
+		bot: other,
+		text: "two".into(),
+	});
+	open.until(|open| open.insides[&other].queued);
+	assert!(works(&open, HELPER) && !works(&open, other));
+	// More room is enough for the one that waits to start.
+	at_once(&open, 2);
+	open.until(|open| works(open, other) && !open.insides[&other].queued);
+
+	open.send(BotCommand::Stop(other));
+	at_once(&open, 1);
+	open.send(BotCommand::Say {
+		bot: other,
+		text: "three".into(),
+	});
+	open.until(|open| open.insides[&other].queued);
+	open.send(BotCommand::Stop(HELPER));
+	open.until(|open| works(open, other));
+}
+
+#[test]
 fn a_turn_that_was_stopped_says_nothing_more() {
 	let mut open = Open::with_helper();
 	let (mind, _turns) = Scripted::new(

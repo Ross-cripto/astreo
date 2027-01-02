@@ -3,12 +3,13 @@
 
 use std::{collections::HashMap, fs, path::Path, sync::Arc, time::SystemTime};
 
-use super::{Folders, Stage};
+use super::{Folders, Stage, guard::Scene};
 use crate::{
-	Changes, TaskId,
-	agent::Now,
-	audit::{BadHandIn, HandIn, What, handed_in},
+	Changes, QuestionId, TaskId,
+	agent::{Ask, AskKind, Choice, Now, Ran},
+	audit::{BadHandIn, HandIn, Run, What, handed_in},
 	engine::State,
+	keys,
 	plan::{Plan, PlanRule, PlanState},
 };
 
@@ -31,7 +32,46 @@ impl State {
 	pub(super) fn instructions(&self, task: TaskId, private: &Path) -> String {
 		let plan = self.plan_rule(task).instructions(private);
 		let audit = HandIn::instructions(private);
-		format!("{plan}\n\n{audit}")
+		format!("{plan}\n\n{audit}\n\n{}", keys::INSTRUCTIONS.trim())
+	}
+
+	/// What the agent ran that checks something.
+	pub(super) fn note_runs(&mut self, task: TaskId, ran: Vec<Ran>) {
+		if ran.is_empty() {
+			return;
+		}
+		let (Some(at), Some(known)) = (self.copy_at(task), self.data.world.task(task)) else {
+			return;
+		};
+		let private = Folders::new(at.data.clone(), task).private;
+		let place = Scene::new(known.project, &at.copy, &private).place;
+		let runs = ran.into_iter().filter_map(|ran| {
+			let when = (ran.started, ran.ended);
+			let run = Run::new(&ran.line, &place, when, ran.exit, &ran.output)?;
+			Some((ran.ended, What::Ran(Arc::new(run))))
+		});
+		self.add_facts(task, runs.collect());
+	}
+
+	/// What the person says to a limit that asks. Anything that is not a yes is a no.
+	pub(super) fn note_answer(&mut self, task: TaskId, question: QuestionId, text: &str) {
+		let place = self.places.of.get(&task);
+		let ask = place.and_then(|place| place.desk.ask.as_ref());
+		let Some(Ask {
+			limit: Some(hit),
+			kind: AskKind::Permission { choices, .. },
+			..
+		}) = ask.filter(|ask| ask.question == question)
+		else {
+			return;
+		};
+		let conversation = self.data.conversations.get(&task);
+		let asked = conversation.and_then(|conversation| conversation.open_question());
+		let chosen = asked.and_then(|asked| asked.options.iter().position(|it| it == text));
+		let choice = chosen.and_then(|at| choices.get(at));
+		let yes = matches!(choice, Some(Choice::Yes | Choice::YesAlways));
+		let hit = hit.clone();
+		self.answer_limit(task, &hit, yes);
 	}
 
 	pub(crate) fn plan_rule(&self, task: TaskId) -> PlanRule {

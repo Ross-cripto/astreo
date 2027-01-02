@@ -23,10 +23,11 @@ use super::{
 		read,
 	},
 	look::{hide, short},
+	scene::date,
 };
 use crate::{
 	Agent, Entry, Failure, HarnessFailure, Need, ProjectFailure, ProjectId, Task, TaskId,
-	TaskState,
+	TaskState, TasksAtOnce,
 	agent::{Now, Trouble},
 	bots::{Ability, Heard, Leave, NewBot, Power, Verdict, Voice, Why},
 	engine::State,
@@ -280,28 +281,36 @@ fn overview(state: &State) -> String {
 		_ = writeln!(text, "- {}: {how}", agent_name(agent));
 	}
 	text.push_str("## Limits\n");
-	match &state.data.harnesses.everywhere {
-		Ok(harness) => {
-			let amounts = &harness.amounts;
-			_ = writeln!(
-				text,
-				"- {} tasks and {} bots work at the same time at most",
-				amounts.tasks, amounts.bots
-			);
-			for week in &amounts.weeks {
-				if let Some(stop) = week.stop {
-					_ = writeln!(
-						text,
-						"- {} stops at {stop} % of what the person's plan gives in a week",
-						agent_name(week.agent)
-					);
-				}
-			}
-			if let Some(tokens) = amounts.task_tokens {
-				_ = writeln!(text, "- each task stops at {tokens} tokens");
-			}
+	let (caps, TasksAtOnce(tasks)) = (&state.settings.caps, state.settings.tasks_at_once);
+	_ = writeln!(
+		text,
+		"- {tasks} tasks and {} bots work at the same time at most",
+		caps.bots_at_once
+	);
+	for agent in [Agent::Claude, Agent::Codex] {
+		if state.writer(agent).is_none() {
+			continue;
 		}
-		Err(_) => text.push_str("- They could not be read, so nothing is being done.\n"),
+		_ = write!(
+			text,
+			"- {} stops at {} % of what the person's plan gives in a week",
+			agent_name(agent),
+			caps.week(agent).stop
+		);
+		let spent = state.accounts.week(agent);
+		_ = match spent.map(|week| (week.used.round(), week.renews_at)) {
+			Some((used, Some(at))) => {
+				writeln!(text, ". It is at {used} %, and renews {}", date(at))
+			}
+			Some((used, None)) => writeln!(text, ". It is at {used} %"),
+			None => writeln!(text),
+		};
+	}
+	if let Some(tokens) = caps.task_tokens {
+		_ = writeln!(text, "- each task stops at {tokens} tokens");
+	}
+	if let Some(times) = caps.same_failure {
+		_ = writeln!(text, "- a task stops when the same fails {times} times");
 	}
 	let softer = &state.data.harnesses.softer;
 	if !softer.is_empty() {
