@@ -33,14 +33,14 @@ jobs:
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
 
-  macos:
+  # Compiling runs code of others, so it has a computer of its own, where no secret ever is.
+  macos-build:
     needs: version
     strategy:
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: macos-15
     timeout-minutes: 120
-    environment: release
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -48,6 +48,29 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup target add ${{ matrix.target }}
+      - run: packaging/macos/bundle.sh ${{ matrix.target }} build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiled-${{ matrix.target }}
+          path: target/compiled/${{ matrix.target }}/
+          if-no-files-found: error
+
+  macos:
+    needs: macos-build
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiled-${{ matrix.target }}
+          path: target/compiled/${{ matrix.target }}/
       # Without these secrets the app is signed ad hoc.
       - name: The certificate of Apple
         env:
@@ -71,15 +94,15 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
           echo "ASTREO_SIGN_IDENTITY=$IDENTITY" >>"$GITHUB_ENV"
-      - name: Build and package
+      - name: Package
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: packaging/macos/bundle.sh ${{ matrix.target }}
+        run: packaging/macos/bundle.sh ${{ matrix.target }} pack
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.target }}
+          name: package-${{ matrix.target }}
           path: target/dist/
           if-no-files-found: error
 
@@ -111,7 +134,7 @@ jobs:
         run: packaging/linux/package.sh ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.target }}
+          name: package-${{ matrix.target }}
           path: target/dist/
           if-no-files-found: error
 
@@ -131,6 +154,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          pattern: package-*
           merge-multiple: true
       - name: Say what is there and sign it
         env:

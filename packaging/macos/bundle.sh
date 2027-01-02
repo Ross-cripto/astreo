@@ -1,7 +1,10 @@
 #!/bin/bash
 # Makes Astreo.app, its disk image and the archive it updates itself from, in target/dist.
 #
-#   packaging/macos/bundle.sh [aarch64-apple-darwin | x86_64-apple-darwin]
+#   packaging/macos/bundle.sh [aarch64-apple-darwin | x86_64-apple-darwin] [build | pack]
+#
+# `build` only compiles, and `pack` only makes the packages of what `build` left: compiling runs code
+# of others, which must not be where the identity and the passwords below are.
 #
 # Signs ad hoc unless ASTREO_SIGN_IDENTITY names a "Developer ID Application" identity that is
 # already in a keychain. With that and APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD, it also
@@ -20,23 +23,35 @@ case $target in
 	x86_64-apple-darwin) arch=x86_64 ;;
 	*) echo "not a target of macOS: $target" >&2 && exit 2 ;;
 esac
-version=$(cargo pkgid -p astreo | sed 's/.*[#@]//')
+step=${2:-}
+case $step in
+	"" | build | pack) ;;
+	*) echo "not a step: $step" >&2 && exit 2 ;;
+esac
+version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -n 1)
 built=${CARGO_TARGET_DIR:-target}
 out=$built/dist
 work=$built/package/$target
+compiled=$built/compiled/$target
+
+if [[ $step != pack ]]; then
+	rm -rf "$compiled"
+	mkdir -p "$compiled"
+	python3 packaging/notices.py --target "$target" --out "$compiled/notices.txt"
+	ASTREO_NOTICES="$(cd "$compiled" && pwd)/notices.txt" MACOSX_DEPLOYMENT_TARGET=13.0 \
+		cargo build --release --locked -p astreo --target "$target"
+	cp "$built/$target/release/astreo" "$compiled/astreo"
+fi
+[[ $step != build ]] || exit 0
+
 rm -rf "$work"
 mkdir -p "$work" "$out"
-
-python3 packaging/notices.py --target "$target" --out "$work/notices.txt"
-ASTREO_NOTICES="$(cd "$work" && pwd)/notices.txt" MACOSX_DEPLOYMENT_TARGET=13.0 \
-	cargo build --release --locked -p astreo --target "$target"
-
 app=$work/Astreo.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/en.lproj" "$app/Contents/Resources/es.lproj"
-cp "$built/$target/release/astreo" "$app/Contents/MacOS/astreo"
+install -m 755 "$compiled/astreo" "$app/Contents/MacOS/astreo"
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist.in >"$app/Contents/Info.plist"
 cp LICENSE "$app/Contents/Resources/LICENSE"
-cp "$work/notices.txt" "$app/Contents/Resources/notices.txt"
+cp "$compiled/notices.txt" "$app/Contents/Resources/notices.txt"
 # The folders say which languages there are, so that what macOS adds to menus is in them.
 usage="Tus proyectos de ahí, y los agentes que pones a trabajar en ellos, lo necesitan."
 for folder in Desktop Documents Downloads RemovableVolumes NetworkVolumes; do
