@@ -41,6 +41,10 @@ const KNOWN_FILTERS: &[&str] = &[
 	"git-lfs filter-process",
 ];
 
+/// Says in the repository of a project of others that it is. Its files say which commands of the person
+/// run over them, and some of those ask a server that the project names.
+pub(crate) const STRANGERS: (&str, &str) = ("astreo.strangers", "true");
+
 const PROTOCOLS: &str = if cfg!(test) {
 	"https:ssh:file"
 } else {
@@ -115,7 +119,7 @@ pub(super) enum Object {
 }
 
 impl Git {
-	pub(super) fn new(folder: &Path) -> Self {
+	pub(crate) fn new(folder: &Path) -> Self {
 		Self {
 			folder: folder.to_owned(),
 			places: Vec::new(),
@@ -235,7 +239,7 @@ impl Git {
 		Ok(command)
 	}
 
-	pub(super) fn run<A: AsRef<OsStr>>(
+	pub(crate) fn run<A: AsRef<OsStr>>(
 		&self,
 		arguments: impl IntoIterator<Item = A>,
 	) -> Result<Vec<u8>, GitError> {
@@ -243,7 +247,7 @@ impl Git {
 	}
 
 	/// A run that says one line, without what ends it.
-	pub(super) fn line<A: AsRef<OsStr>>(
+	pub(crate) fn line<A: AsRef<OsStr>>(
 		&self,
 		arguments: impl IntoIterator<Item = A>,
 	) -> Result<String, GitError> {
@@ -251,7 +255,7 @@ impl Git {
 	}
 
 	/// A question: git says no with an exit code and no more.
-	pub(super) fn ask<A: AsRef<OsStr>>(
+	pub(crate) fn ask<A: AsRef<OsStr>>(
 		&self,
 		arguments: impl IntoIterator<Item = A>,
 	) -> Result<Option<String>, GitError> {
@@ -433,6 +437,9 @@ fn undo(listing: &[u8], only_reads: bool) -> (Settings, bool) {
 	let mut theirs = BTreeSet::new();
 	let (mut helpers, mut their_helpers) = (Vec::new(), false);
 	let mut includes = false;
+	let (key, value) = STRANGERS;
+	let mark = format!("{key}\n{value}");
+	let of_strangers = (listing.split(|byte| *byte == 0)).any(|word| word == mark.as_bytes());
 	let mut words = listing.split(|byte| *byte == 0);
 	while let (Some(scope), Some(entry)) = (words.next(), words.next()) {
 		let end = entry.iter().position(|byte| *byte == b'\n');
@@ -450,7 +457,9 @@ fn undo(listing: &[u8], only_reads: bool) -> (Settings, bool) {
 			}
 			continue;
 		}
-		if only_reads {
+		let by_files = ["filter.", "diff.", "merge."];
+		let by_files = || by_files.iter().any(|it| key.starts_with(it.as_bytes()));
+		if only_reads || of_strangers && by_files() {
 			theirs.insert(key);
 		} else if of_person
 			|| KNOWN_FILTERS
@@ -590,6 +599,18 @@ mod tests {
 			("local", "filter.lfs.smudge\ngit-lfs smudge -- %f"),
 		]);
 		assert_eq!(all, pairs(&[("filter.lfs.process", "")]));
+	}
+
+	#[test]
+	fn the_files_of_strangers_run_nothing_of_the_person() {
+		let all = undone(&[
+			("global", "filter.lfs.smudge\ngit-lfs smudge -- %f"),
+			("global", "diff.pdf.textconv\npdftotext"),
+			("global", "gpg.program\nmy-gpg"),
+			("local", "astreo.strangers\ntrue"),
+		]);
+		let nothing = [("diff.pdf.textconv", ""), ("filter.lfs.smudge", "")];
+		assert_eq!(all, pairs(&nothing));
 	}
 
 	#[test]

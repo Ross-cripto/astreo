@@ -164,6 +164,7 @@ impl Repository {
 		};
 		// Of an older copy with the same name.
 		self.forget_snapshots(&tree.origin.branch)?;
+		self.forget_sent(&tree.origin.branch)?;
 		Ok(tree.copy())
 	}
 
@@ -199,6 +200,7 @@ impl Repository {
 		}
 		self.delete(&copy.root, tree.as_ref().map(|tree| tree.own.as_path()))?;
 		self.forget_snapshots(&copy.branch)?;
+		self.forget_sent(&copy.branch)?;
 		// It stays when the person has it in another folder.
 		self.git.ask(["branch", "--quiet", "-D", &copy.branch])?;
 		Ok(())

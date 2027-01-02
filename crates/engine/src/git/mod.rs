@@ -8,6 +8,7 @@ mod commit;
 pub(crate) mod compare;
 mod copies;
 mod files;
+mod leaving;
 mod live;
 mod reader;
 mod renames;
@@ -19,6 +20,7 @@ use std::path::Path;
 
 pub use commit::BranchState;
 pub use copies::{Repository, Start, WorkCopy};
+pub(crate) use leaving::Leaving;
 pub use live::Watching;
 pub use reader::Ticks;
 pub(crate) use words::pairs as alike;
@@ -51,7 +53,7 @@ pub enum GitError {
 }
 
 impl GitError {
-	fn from_git(said: &[u8]) -> Self {
+	pub(crate) fn from_git(said: &[u8]) -> Self {
 		let said = String::from_utf8_lossy(said);
 		let has = |text: &str| said.contains(text);
 		if has("not a git repository") || has("must be run in a work tree") {
