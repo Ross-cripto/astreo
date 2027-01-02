@@ -156,10 +156,11 @@ impl State {
 		if command == CodeCommand::MoreHistory && (is_busy || open.next.is_none()) {
 			return;
 		}
-		if command == CodeCommand::History
-			&& lane.running == Some(CodeCommand::MoreHistory)
-			&& !lane.told
-		{
+		let pending = lane
+			.waiting
+			.as_ref()
+			.or(lane.running.as_ref().filter(|_| !lane.told));
+		if command == CodeCommand::History && pending == Some(&CodeCommand::MoreHistory) {
 			open.owes_page = true;
 		}
 		lane.waiting = Some(command);

@@ -107,7 +107,6 @@ impl Line {
 			message["sessionId"] = session.into();
 		}
 		let mut line = message.to_string().into_bytes();
-		trace(">", &line);
 		line.push(0);
 		{
 			let mut waiting = lock(&self.waiting);
@@ -169,7 +168,6 @@ impl Ear {
 			if message.last() == Some(&0) {
 				message.pop();
 			}
-			trace("<", &message);
 			if message.starts_with(br#"{"method":"Page.screencastFrame""#)
 				&& let Ok(frame) = serde_json::from_slice::<CastFrame>(&message)
 			{
@@ -217,8 +215,6 @@ pub(super) fn start(mut command: Command) -> io::Result<(Child, Line, Ear)> {
 		.process_group(0)
 		.apart();
 	let (from, to) = (reads.as_raw_fd(), writes.as_raw_fd());
-	#[cfg(target_os = "linux")]
-	let as_before = std::env::var_os("LOOK_AS_BEFORE").is_some();
 	// SAFETY: only async-signal-safe calls between fork and exec, on descriptors open until then.
 	unsafe {
 		command.pre_exec(move || {
@@ -226,9 +222,7 @@ pub(super) fn start(mut command: Command) -> io::Result<(Child, Line, Ear)> {
 				return Err(io::Error::last_os_error());
 			}
 			#[cfg(target_os = "linux")]
-			if !as_before {
-				leave_no_memory();
-			}
+			leave_no_memory();
 			Ok(())
 		});
 	}
@@ -320,16 +314,4 @@ fn high(end: &OwnedFd) -> io::Result<OwnedFd> {
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 	mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Temporary: what is said, for a test that fails.
-fn trace(way: &str, message: &[u8]) {
-	#[cfg(test)]
-	{
-		static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-		let at = START.get_or_init(std::time::Instant::now).elapsed();
-		let text = String::from_utf8_lossy(&message[..message.len().min(420)]).into_owned();
-		eprintln!("TRACE {:.3} {way} {text}", at.as_secs_f64());
-	}
-	let _ = (way, message);
 }
