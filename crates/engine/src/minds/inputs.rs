@@ -562,6 +562,93 @@ pub(super) struct MakeBot {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct AgentsIn {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MakeAgent {
+	/// The number of the agent it changes, which is one that you made. All of the rest is then how it will
+	/// be, also what stays the same. Nothing for a new one.
+	#[serde(default)]
+	pub changes: Option<i64>,
+	/// One word, two at most.
+	pub name: String,
+	/// What it does, in three to eight words that begin with a verb, without a full stop.
+	pub line: String,
+	/// What it is told, in the person's language, which they read before they say yes. Under 1500 letters
+	/// if you can, and never over 3000. What it looks at, how it makes sure of what it finds, what it must
+	/// not report and how it writes what it found. It sees the code of a task and its changes and can run
+	/// its tests, and nothing else: no internet, no browser, no page on a screen.
+	pub instructions: String,
+	/// It changes files. Only if the person said that it has to. Without it, it only looks.
+	#[serde(default)]
+	pub writes: bool,
+	/// When it comes. One that changes files is always called.
+	#[serde(default)]
+	pub comes: Comes,
+	/// How it looks. Without it, it gets one of its own.
+	#[serde(default)]
+	pub face: Option<FaceIn>,
+	/// A plain yes and a plain no and nothing more, in the person's language, such as «Sí» and «No».
+	pub yes: String,
+	pub no: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Comes {
+	/// Only when the person calls it in a task.
+	#[default]
+	Called,
+	/// At the end of each task.
+	AfterEach,
+	/// At the end of the tasks that touch who can get in: sessions, permissions, payments, keys.
+	Access,
+	/// At the end of the tasks that change what people see.
+	Seen,
+	/// At the end of the tasks that touch the data that is kept.
+	Data,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FaceIn {
+	pub shape: Shape,
+	pub color: Color,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Shape {
+	Ball,
+	Hexagon,
+	Drop,
+	Cloud,
+	Capsule,
+	Peak,
+	Box,
+	Egg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Color {
+	Orange,
+	Green,
+	Blue,
+	Purple,
+	Red,
+	Sky,
+	Yellow,
+	Pink,
+	Gray,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct UploadProject {
 	/// What you are doing, in 3 to 6 words of the person's language.
 	pub step: String,
@@ -879,6 +966,17 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				"make_bot",
 				"Propose a bot, once you know what it is for. Write first in one or two sentences what it would \
 				 do and when. The person sees all it could do and says yes or no, and your turn ends.",
+			),
+			tool::<AgentsIn>(
+				"agents",
+				"The agents for one job that the person uses, with what the ones that you made are told, and the \
+				 ones of the market that they do not use.",
+			),
+			tool::<MakeAgent>(
+				"make_agent",
+				"Propose an agent for one job, or a change in one that you made. Write first in one or two \
+				 sentences what it would do. The person reads all of it, also what it is told, and says yes or \
+				 no, and your turn ends. If they say yes, Astreo has it with the others.",
 			),
 			tool::<PauseBot>(
 				"pause_bot",

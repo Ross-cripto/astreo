@@ -37,6 +37,7 @@ use crate::{
 	project::Period,
 };
 
+mod made;
 mod others;
 mod own;
 mod powers;

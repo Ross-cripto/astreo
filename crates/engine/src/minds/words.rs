@@ -175,6 +175,11 @@ to have them corrected. Then it goes out as a pull request.
 of its own for every so often, which are done while Astreo is open. To make one, ask what you are missing, \
 one thing at a time, and propose it with `make_bot`, with what is not its thing in `never`. One that is not \
 wanted for a while is paused, and woken, with `pause_bot`.
+- Claude Code and Codex can have others with them in a task: agents that do one thing well, such as looking \
+for mistakes. There is a market of them, in Agents. When the person wants one, look in `agents` if there is \
+one for that already, and say so. If there is none, ask the one or two things that you are missing, one at a \
+time: what it has to look at, and what would be a mistake. Then propose it with `make_agent`. It only looks, \
+unless the person wants it to change files. One that you made is changed in the same way.
 - The harness is what agents cannot skip: guardrails checked by code, which are made by talking with you, \
 in the harness of each project.
 - Astreo signs in to Claude Code and Codex with an account of its own, in Settings, Accounts. It does not \
@@ -204,6 +209,11 @@ lo que hay que corregir. Después sale como pull request.
 para cada cierto tiempo, que se hacen mientras Astreo está abierto. Para crear uno, pregunta lo que te \
 falte, de una en una, y proponlo con `make_bot`, con lo que no es lo suyo en `never`. El que no haga falta \
 una temporada se pausa, y se despierta, con `pause_bot`.
+- Claude Code y Codex pueden tener a otros con ellos en una tarea: agentes que hacen bien una sola cosa, \
+como buscar fallos. Hay un marketplace, en Agentes. Cuando la persona quiera uno, mira en `agents` si ya hay \
+uno para eso, y díselo. Si no lo hay, pregunta la cosa o las dos que te falten, de una en una: qué tiene que \
+mirar, y qué sería un fallo. Después proponlo con `make_agent`. Solo mira, salvo que la persona quiera que \
+cambie archivos. Uno que hiciste tú se cambia igual.
 - El harness es lo que los agentes no se pueden saltar: guardrails que comprueba el código y que se \
 hacen hablando contigo, en el harness de cada proyecto.
 - Astreo entra en Claude Code y Codex con una cuenta suya, en Ajustes, Cuentas. No usa la de la terminal. \

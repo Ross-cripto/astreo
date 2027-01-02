@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Measure, NewBot, NewJob, Power};
 use crate::{
-	Agent, BotId, CodeLine, ProjectId, QuestionId, TaskId, Written,
+	Agent, BotId, CodeLine, NewAgent, ProjectId, QuestionId, SpecialistId, TaskId, Written,
 	agent::Trouble,
 	others::{Adding, Upload},
 	reach::{Found, hand},
@@ -52,6 +52,11 @@ pub enum Piece {
 	Because(String),
 	/// The person wants one more project, and it asks them which.
 	NewProject,
+	/// The person wants an agent for one job, or something else of one that it made, and it asks them
+	/// what.
+	NewAgent {
+		changes: Option<SpecialistId>,
+	},
 	/// A project of others that it brings, as it is now.
 	Adding(Adding),
 	/// A project that goes up to the account of the person, as it is now.
@@ -240,6 +245,9 @@ pub struct Choices {
 	/// The bot a yes makes.
 	#[serde(default)]
 	pub bot: Option<NewBot>,
+	/// The agent for one job that a yes makes or changes.
+	#[serde(default)]
+	pub agent: Option<NewAgent>,
 	/// What the person answered, or nothing when they went on with something else.
 	pub answer: Option<String>,
 }

@@ -208,7 +208,7 @@ fn agent(place: &Place, path: &Path, relative: &Path) -> Result<Option<Found>, p
 }
 
 /// The same name always gets the same bot.
-fn face(name: &str) -> Face {
+pub(super) fn face(name: &str) -> Face {
 	const SHAPES: [BotShape; 8] = [
 		BotShape::Ball,
 		BotShape::Hexagon,

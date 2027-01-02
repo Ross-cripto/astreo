@@ -98,6 +98,7 @@ fn upload(hands: &Hands, asked: &UploadProject) -> Result<Option<String>, String
 		}),
 		job: None,
 		bot: None,
+		agent: None,
 	});
 	Ok(None)
 }

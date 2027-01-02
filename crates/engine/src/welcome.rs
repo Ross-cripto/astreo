@@ -214,8 +214,19 @@ impl State {
 		self.tell_writers();
 	}
 
-	fn tell_writers(&self) {
+	fn tell_writers(&mut self) {
 		self.tell(Update::Writers(Arc::new(self.writers.list.clone())));
+		self.see_who_makes_agents();
+	}
+
+	/// Whether nothing is known that keeps an agent from thinking. One that nobody has looked at yet
+	/// could be the only one there is.
+	pub(crate) fn could_think(&self, agent: Agent) -> bool {
+		use WriterState::{Broken, Missing, SignedOut, TooOld};
+		!matches!(
+			self.writer(agent),
+			Some(Broken | Missing | SignedOut { .. } | TooOld { .. })
+		)
 	}
 }
 

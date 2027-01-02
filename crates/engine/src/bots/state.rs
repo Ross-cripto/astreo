@@ -14,12 +14,18 @@ use super::{
 	Ability, Asked, Brings, Browser, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Held,
 	Hold, Inside, Job, Keeps, Leave, Line, Measure, Memory, Mind, NewBot, NewJob, Owner, Piece,
 	Point, Power, Ran, Request, Run, Said, Snag, Source, Steps, Talk, Tells, Turn, Verdict, View,
-	Voice, What, Why, about::About, bring::says_yes, clock::Clock, in_harness::InHarness, is_never,
-	keep, may, mornings::Morning, projects_of, view,
+	Voice, What, Why,
+	about::About,
+	bring::{needs_plain_yes, says_yes},
+	clock::Clock,
+	in_harness::InHarness,
+	is_never, keep, may,
+	mornings::Morning,
+	projects_of, view,
 };
 use crate::{
-	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Role, Start, TaskId, Update,
-	Written,
+	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Role, SpecialistId, Start,
+	TaskId, Update, Written,
 	browser::{Hands, Page},
 	clients::Viewer,
 	engine::State,
@@ -118,6 +124,13 @@ pub enum BotCommand {
 	/// how it asks which.
 	NewProject {
 		bot: BotId,
+		hello: String,
+	},
+	/// The person wants an agent for one job, which that bot makes too, or to change one that it made.
+	/// `hello` is how it asks for what.
+	NewAgent {
+		bot: BotId,
+		changes: Option<SpecialistId>,
 		hello: String,
 	},
 	AddJob {
@@ -231,7 +244,7 @@ pub(super) struct Now {
 }
 
 impl Bots {
-	pub(super) fn mind(&self) -> Option<Arc<dyn Mind>> {
+	pub(crate) fn mind(&self) -> Option<Arc<dyn Mind>> {
 		self.mind.clone()
 	}
 
@@ -305,6 +318,7 @@ impl State {
 
 	pub(crate) fn set_mind(&mut self, mind: Arc<dyn Mind>) {
 		self.bots.mind = Some(mind);
+		self.see_who_makes_agents();
 		self.run_due(SystemTime::now());
 	}
 
@@ -430,7 +444,14 @@ impl State {
 					self.give_turn(bot, Why::Person, answer.into());
 				}
 			}
-			BotCommand::NewProject { bot, hello } => self.ask_which_project(bot, hello, now),
+			BotCommand::NewProject { bot, hello } => {
+				self.ask_first(bot, Piece::NewProject, hello, now);
+			}
+			BotCommand::NewAgent {
+				bot,
+				changes,
+				hello,
+			} => self.ask_first(bot, Piece::NewAgent { changes }, hello, now),
 			BotCommand::AddJob { bot, job } => {
 				self.add_job(bot, job, now);
 			}
@@ -844,6 +865,9 @@ impl State {
 			}
 			if let Some(new) = asked.bot {
 				self.make_bot(new, now);
+			}
+			if let Some(new) = asked.agent {
+				self.keep_agent(new);
 			}
 		}
 		self.give_turn(bot, Why::Person, answer.into());
@@ -1279,6 +1303,7 @@ impl State {
 				power,
 				job,
 				bot: new,
+				agent,
 			} => {
 				let id = self.next_question(bot);
 				let question = Piece::Question(Choices {
@@ -1287,6 +1312,7 @@ impl State {
 					power,
 					job,
 					bot: new.filter(|_| self.inside(bot).helper),
+					agent: agent.filter(|_| self.inside(bot).helper),
 					answer: None,
 				});
 				self.ask_person(bot, question, now);
@@ -1885,17 +1911,14 @@ pub(super) fn change_pieces(said: &mut Arc<Said>, mut change: impl FnMut(&mut Pi
 	}
 }
 
-/// The answers that can be given without seeing the conversation. What a yes to bringing a project
-/// makes is only said there.
+/// The answers that can be given without seeing the conversation. What a yes makes may only be said
+/// there.
 fn options(said: &Said) -> Vec<String> {
 	let What::Bot { pieces } = &said.what else {
 		return Vec::new();
 	};
 	let options = pieces.iter().find_map(|piece| match &**piece {
-		Piece::Question(question) => match question.power {
-			Some(Power::BringProject { .. } | Power::UploadProject { .. }) => None,
-			_ => Some(question.options.clone()),
-		},
+		Piece::Question(question) => (!needs_plain_yes(question)).then(|| question.options.clone()),
 		_ => None,
 	});
 	options.unwrap_or_default()

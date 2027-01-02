@@ -162,6 +162,8 @@ pub enum Source {
 		shown: String,
 		machine: Machine,
 	},
+	/// The bot of Astreo made it for the person. What it is told is only in its manual.
+	Made,
 }
 
 /// An agent the person uses.

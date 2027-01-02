@@ -344,6 +344,7 @@ fn a_yes_is_for_one_time() {
 			power: Some(power.clone()),
 			job: None,
 			bot: None,
+			agent: None,
 		},
 	]]);
 	open.send(say("Mira"));
@@ -580,6 +581,7 @@ fn making_one_by_talking_ends_with_a_yes() {
 				},
 			)),
 			bot: None,
+			agent: None,
 		},
 	]]);
 	open.send(BotCommand::Say {
@@ -813,4 +815,52 @@ fn a_browser_that_ends_goes_away_and_another_one_does_not() {
 	};
 	assert!(forget(&mut open, old));
 	assert!(!forget(&mut open, new));
+}
+
+#[test]
+fn only_the_bot_of_astreo_makes_agents() {
+	let mut open = Open::with_helper();
+	open.send(BotCommand::Make {
+		name: "Nuevo".into(),
+		hello: "¿De qué me encargo?".into(),
+		face: None,
+	});
+	let other = BotId(2);
+	let agent = crate::NewAgent {
+		changes: None,
+		name: "Cronista".into(),
+		line: "Mira las fechas".into(),
+		face: crate::Face {
+			shape: crate::BotShape::Egg,
+			color: 0,
+		},
+		instructions: "Mira las fechas.".into(),
+		writes: true,
+		when: crate::When::Called,
+	};
+	open.mind([vec![
+		text("¿Lo hago?"),
+		Heard::Question {
+			options: vec!["Sí".into(), "No".into()],
+			power: None,
+			job: None,
+			bot: None,
+			agent: Some(agent),
+		},
+	]]);
+	open.send(BotCommand::Say {
+		bot: other,
+		text: "Hazme un agente".into(),
+	});
+	open.until(|open| {
+		let bot = open.world.bot(other);
+		bot.is_some_and(|bot| bot.state == BotState::Waiting)
+	});
+	open.send(BotCommand::Open(other));
+	open.until(|open| !open.pieces(other).is_empty());
+	let pieces = open.pieces(other);
+	assert!(
+		matches!(&**pieces.last().unwrap(), Piece::Question(asked) if asked.agent.is_none()),
+		"{pieces:?}"
+	);
 }

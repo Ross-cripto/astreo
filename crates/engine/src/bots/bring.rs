@@ -1,5 +1,6 @@
-//! A project that the person asked a bot to bring, or to send to their account: their yes to it, and how
-//! it goes, which is seen in that conversation from then on.
+//! What the person asks the bot of Astreo for and only a plain yes of theirs does: a project to bring or to
+//! send to their account, with how it goes, which is seen in that conversation from then on, and an agent
+//! for one job.
 
 use std::{sync::Arc, time::SystemTime};
 
@@ -26,11 +27,12 @@ fn upload(piece: &Piece) -> Option<&Upload> {
 }
 
 /// What only a plain yes of the person does.
-fn needs_plain_yes(asked: &Choices) -> bool {
-	matches!(
-		asked.power,
-		Some(Power::BringProject { .. } | Power::UploadProject { .. })
-	)
+pub(super) fn needs_plain_yes(asked: &Choices) -> bool {
+	asked.agent.is_some()
+		|| matches!(
+			asked.power,
+			Some(Power::BringProject { .. } | Power::UploadProject { .. })
+		)
 }
 
 fn pieces(said: &Said) -> &[Arc<Piece>] {
@@ -40,8 +42,8 @@ fn pieces(said: &Said) -> &[Arc<Piece>] {
 	}
 }
 
-/// Whether the person said yes to a question. What others can see needs words that mean nothing else,
-/// whatever the bot wrote in its answers.
+/// Whether the person said yes to a question. What others can see, or what will be told to an agent from
+/// then on, needs words that mean nothing else, whatever the bot wrote in its answers.
 pub(super) fn says_yes(asked: &Choices, answer: &str) -> bool {
 	if needs_plain_yes(asked) {
 		is_yes(answer) == Some(true)
@@ -69,35 +71,33 @@ pub(super) fn cut_short(said: &mut [Arc<Said>]) {
 	}
 }
 
-fn asks_which(said: &Said) -> bool {
-	let first = pieces(said).first();
-	first.is_some_and(|piece| **piece == Piece::NewProject)
+/// What the person wants, when what was said begins with asking them about it.
+fn asks_first(said: &Said) -> Option<&Piece> {
+	let first = &**pieces(said).first()?;
+	matches!(first, Piece::NewProject | Piece::NewAgent { .. }).then_some(first)
 }
 
 impl State {
-	/// Whether the person is answering which project they want to add.
-	pub(crate) fn tells_which_project(&self, bot: BotId) -> bool {
-		let Some(talk) = self.data.bots.talks.get(&bot) else {
-			return false;
-		};
+	/// What the person is answering about, when they wanted something and were asked for more of it.
+	pub(crate) fn answers_first(&self, bot: BotId) -> Option<&Piece> {
+		let talk = self.data.bots.talks.get(&bot)?;
 		let mut before = talk.said.iter().rev();
-		before.any(|said| matches!(said.what, What::Person { .. }))
-			&& before.next().is_some_and(|said| asks_which(said))
+		before.find(|said| matches!(said.what, What::Person { .. }))?;
+		asks_first(before.next()?)
 	}
 
-	pub(super) fn ask_which_project(&mut self, bot: BotId, hello: String, now: SystemTime) {
+	/// Asks about what the person wants, which is in `first`.
+	pub(super) fn ask_first(&mut self, bot: BotId, first: Piece, hello: String, now: SystemTime) {
 		if !self.inside(bot).helper || !self.load_talk(bot) {
 			return;
 		}
 		let talk = self.data.bots.talks.get(&bot);
-		if talk
-			.and_then(|talk| talk.said.last())
-			.is_some_and(|last| asks_which(last))
-		{
+		let last = talk.and_then(|talk| talk.said.last());
+		if last.and_then(|last| asks_first(last)) == Some(&first) {
 			return;
 		}
 		self.change_bot(bot, |bot| bot.last.clone_from(&hello));
-		let pieces = [Piece::NewProject, Piece::Text(hello)];
+		let pieces = [first, Piece::Text(hello)];
 		let pieces = pieces.map(Arc::new).into();
 		self.change_talk(bot, |said| {
 			said.push(Arc::new(Said {
@@ -107,8 +107,8 @@ impl State {
 		});
 	}
 
-	/// The question about a project that the person answers by writing, when it is the last thing that
-	/// was said and what they write is a plain yes or no.
+	/// The question that the person answers by writing, when it is the last thing that was said, it needs
+	/// a plain yes and what they write is that or a plain no.
 	pub(super) fn answered_in_words(&mut self, bot: BotId, text: &str) -> Option<QuestionId> {
 		is_yes(text)?;
 		self.load_talk(bot);

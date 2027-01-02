@@ -185,10 +185,14 @@ fn scalar(text: &str) -> Result<String, Broken> {
 /// Characters that could hide or reorder what the person reads.
 fn hides(c: char) -> bool {
 	(c.is_control() && c != '\n' && c != '\t')
-		|| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}')
+		|| matches!(
+			c,
+			'\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+		)
+		|| matches!(c, '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
-fn clean_text(text: &str) -> String {
+pub(super) fn clean_text(text: &str) -> String {
 	text.chars()
 		.filter(|&c| !hides(c))
 		.collect::<String>()
@@ -197,7 +201,7 @@ fn clean_text(text: &str) -> String {
 }
 
 /// One line of at most `most` characters.
-fn clean_line(text: &str, most: usize) -> String {
+pub(super) fn clean_line(text: &str, most: usize) -> String {
 	let text = clean_text(text);
 	let words: Vec<&str> = text.split_whitespace().collect();
 	words.join(" ").chars().take(most).collect()
