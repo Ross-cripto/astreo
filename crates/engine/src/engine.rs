@@ -765,10 +765,10 @@ impl State {
 				self.closed = Some(Closed {
 					project,
 					position,
-					task,
+					task: task.clone(),
 				});
 				self.tell_world();
-				self.note_closing(id, how);
+				self.note_closing(&task, how);
 				return;
 			}
 		}

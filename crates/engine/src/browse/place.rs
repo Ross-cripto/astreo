@@ -136,7 +136,7 @@ fn branch_of(folder: &Path) -> Result<Option<String>, Error> {
 }
 
 /// The name of the main branch and its last commit, which can be on the server's side.
-fn main_branch(folder: &Path) -> Result<Option<(String, String)>, Error> {
+pub(crate) fn main_branch(folder: &Path) -> Result<Option<(String, String)>, Error> {
 	let server = ask(folder, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?;
 	let server = server.and_then(|name| {
 		let name = name.strip_prefix("refs/remotes/origin/")?;

@@ -34,7 +34,7 @@ use crate::{
 	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
 	limits::{Proposal, Scope},
-	project::{Period, Summary},
+	project::{Closing, Period, Summary, TasksPage},
 	reach::{Brought as Thing, Found, Part, Reach, Reached, Who, hand},
 	sandbox::{Enclosure, WallError},
 	terminal::{Exit, Opened, Screen, Session, SessionId, Stage, TerminalCommand},
@@ -178,6 +178,7 @@ struct Seen {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	reviews: HashMap<TaskId, Arc<Review>>,
 	summary: Option<Arc<Summary>>,
+	tasks_page: Option<Arc<TasksPage>>,
 	harnesses: Arc<Harnesses>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
 	terminal_at_hand: bool,
@@ -274,6 +275,7 @@ impl Trial {
 				}
 				Ok(Update::Harnesses(it)) => self.seen.harnesses = it,
 				Ok(Update::Summary(_, it)) => self.seen.summary = Some(it),
+				Ok(Update::TasksPage(_, it)) => self.seen.tasks_page = Some(it),
 				Ok(Update::Terminals(task, it)) => {
 					self.seen.terminals.insert(task, it);
 				}
@@ -1659,4 +1661,54 @@ fn a_program_that_is_not_there_says_so() {
 		let missing = Halt::Terminal(std::io::ErrorKind::NotFound);
 		sessions.is_some_and(|it| matches!(&it[0].stage, Stage::Failed(halt) if *halt == missing))
 	});
+}
+
+#[test]
+fn what_is_closed_says_whether_it_came_to_something() {
+	use Closing::{ByPerson, Discarded};
+	fn closed(trial: &mut Trial, task: TaskId, how: Closing) {
+		trial.send(Command::CloseTask(task));
+		trial.send(Command::OpenTasks(trial.project()));
+		trial.until("how it ended", |seen| {
+			let page = seen.tasks_page.as_ref();
+			page.is_some_and(|page| {
+				page.closed
+					.iter()
+					.any(|it| it.task == task && it.how == how)
+			})
+		});
+	}
+	let mut trial = Trial::new(raise_fake);
+	// Nobody has said anything to it yet.
+	let task = trial.task();
+	closed(&mut trial, task, Discarded);
+
+	let another = |trial: &mut Trial| {
+		trial.send(Command::NewTask {
+			project: trial.project(),
+			text: "Ordena las recetas".into(),
+			agent: Agent::Claude,
+			model: None,
+			base: Start::DefaultBranch,
+		});
+		trial.until_state(&REVIEW);
+		trial.task()
+	};
+	let task = another(&mut trial);
+	closed(&mut trial, task, Discarded);
+
+	// The person does the same by hand in what they have.
+	let task = another(&mut trial);
+	let project = trial.folder.path().join("recetario");
+	fs::write(project.join("made.txt"), "done\n").unwrap();
+	for arguments in [&["add", "made.txt"][..], &["commit", "-qm", "the same"]] {
+		let done = Program::new("git")
+			.arg("-C")
+			.arg(&project)
+			.args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+			.args(arguments)
+			.status();
+		assert!(done.unwrap().success());
+	}
+	closed(&mut trial, task, ByPerson);
 }

@@ -1,11 +1,16 @@
 //! How many lines a task has changed so far.
 
-use std::{fs, path::Path};
+use std::{
+	collections::{HashMap, HashSet},
+	fs,
+	path::Path,
+};
 
 use super::{
 	Error, Lines, MOST_BYTES,
-	cli::{checked_revision, git},
+	cli::{checked_revision, git, git_told},
 };
+use crate::browse::main_branch;
 
 /// The lines that are not as in `base`, also those of files git has not been told of.
 pub(super) fn lines_since(folder: &Path, base: &str) -> Result<Lines, Error> {
@@ -42,6 +47,96 @@ pub(super) fn lines_since(folder: &Path, base: &str) -> Result<Lines, Error> {
 		lines.added += lines_of(&folder.join(path));
 	}
 	Ok(lines)
+}
+
+/// Where the work of a task ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fate {
+	/// It changed nothing.
+	Nothing,
+	/// The main branch has it, however it got there.
+	InMain,
+	/// It is only in the copy of the task.
+	Apart,
+}
+
+pub(super) fn fate_of(folder: &Path, base: &str) -> Result<Fate, Error> {
+	let base = checked_revision(base)?;
+	let changed = different_from(folder, base)?;
+	let new = git(
+		folder,
+		&["ls-files", "-z", "--others", "--exclude-standard"],
+	)?;
+	let new: Vec<&str> = str::from_utf8(&new)
+		.map_err(|_| Error::NotFound)?
+		.split_terminator('\0')
+		.collect();
+	if changed.is_empty() && new.is_empty() {
+		return Ok(Fate::Nothing);
+	}
+	let Some((_, main)) = main_branch(folder)? else {
+		return Ok(Fate::Apart);
+	};
+	// Squashed, or done again by hand, main has the same in other commits.
+	let missing = different_from(folder, &main)?;
+	if changed.is_disjoint(&missing) && has_as_they_are(folder, &main, &new)? {
+		return Ok(Fate::InMain);
+	}
+	// Merged as it was, its files may have gone on changing there.
+	let head = git(folder, &["rev-parse", "HEAD"])?;
+	let merged = head != git(folder, &["rev-parse", &format!("{base}^{{commit}}")])?
+		&& head == git(folder, &["merge-base", "HEAD", &main])?
+		&& new.is_empty()
+		&& different_from(folder, "HEAD")?.is_empty();
+	Ok(if merged { Fate::InMain } else { Fate::Apart })
+}
+
+/// Whether a commit has files that git has not been told of in the folder.
+fn has_as_they_are(folder: &Path, commit: &str, new: &[&str]) -> Result<bool, Error> {
+	if new.is_empty() {
+		return Ok(true);
+	}
+	let paths = new.join("\n").into_bytes();
+	let here = git_told(
+		folder,
+		&["hash-object", "--no-filters", "--stdin-paths"],
+		Some(paths),
+	)?;
+	let there: HashMap<_, _> = git(folder, &["ls-tree", "-r", "-z", commit])?
+		.split(|byte| *byte == 0)
+		.filter_map(|entry| {
+			let (about, path) = str::from_utf8(entry).ok()?.split_once('\t')?;
+			Some((path.to_owned(), about.rsplit(' ').next()?.to_owned()))
+		})
+		.collect();
+	let here = str::from_utf8(&here).map_err(|_| Error::NotFound)?.lines();
+	Ok(here.clone().count() == new.len()
+		&& here
+			.zip(new)
+			.all(|(id, path)| there.get(*path).is_some_and(|there| there == id)))
+}
+
+/// The files of the folder that are not as in `commit`, without those git has not been told of.
+fn different_from(folder: &Path, commit: &str) -> Result<HashSet<Vec<u8>>, Error> {
+	let changed = git(
+		folder,
+		&[
+			"diff",
+			"-z",
+			"--name-only",
+			"--no-renames",
+			"--no-ext-diff",
+			"--no-textconv",
+			"--end-of-options",
+			commit,
+			"--",
+		],
+	)?;
+	let paths = changed.split(|byte| *byte == 0);
+	Ok(paths
+		.filter(|path| !path.is_empty())
+		.map(<[u8]>::to_vec)
+		.collect())
 }
 
 /// The branch the person has in the folder.
@@ -89,5 +184,47 @@ mod tests {
 				removed: 1
 			})
 		);
+	}
+
+	#[test]
+	fn work_ends_in_main_however_it_got_there() {
+		let folder = Folder::repository();
+		folder.write("kept.txt", "one\n");
+		folder.write("other.txt", "one\n");
+		folder.commit("start");
+		folder.git(&["branch", "-M", "main"]);
+		folder.git(&["tag", "start"]);
+		folder.git(&["checkout", "-q", "-b", "work"]);
+		let fate = || fate_of(folder.path(), "start").unwrap();
+		assert_eq!(fate(), Fate::Nothing);
+		folder.write("new.txt", "two\n");
+		assert_eq!(fate(), Fate::Apart, "not even added");
+		folder.git(&["checkout", "-q", "main"]);
+		folder.commit("the same there");
+		folder.git(&["checkout", "-q", "work"]);
+		folder.write("new.txt", "two\n");
+		assert_eq!(fate(), Fate::InMain, "without a commit of its own");
+		folder.write("kept.txt", "two\n");
+		folder.commit("work");
+		assert_eq!(fate(), Fate::Apart);
+
+		// The same in another commit, with more on top.
+		folder.git(&["checkout", "-q", "main"]);
+		folder.git(&["merge", "-q", "--squash", "work"]);
+		folder.write("other.txt", "two\n");
+		folder.commit("squashed");
+		folder.git(&["checkout", "-q", "work"]);
+		assert_eq!(fate(), Fate::InMain, "squashed");
+
+		// Merged as it is, and its file changed again later.
+		folder.git(&["checkout", "-q", "main"]);
+		folder.git(&["reset", "-q", "--hard", "start"]);
+		folder.git(&["merge", "-q", "--no-ff", "-m", "merge", "work"]);
+		folder.write("kept.txt", "three\n");
+		folder.commit("later");
+		folder.git(&["checkout", "-q", "work"]);
+		assert_eq!(fate(), Fate::InMain, "merged");
+		folder.write("kept.txt", "two and a half\n");
+		assert_eq!(fate(), Fate::Apart, "with something more");
 	}
 }

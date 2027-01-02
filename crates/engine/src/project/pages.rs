@@ -9,11 +9,11 @@ use std::{
 
 use super::{
 	Closing, Lines, Model, Period, Summary, TasksPage, Use, day_of, line_changes,
-	lines::{checked_out, lines_since},
+	lines::{Fate, checked_out, fate_of, lines_since},
 	summarize,
 };
 use crate::{
-	Agent, Need, ProjectId, StoreError, TaskId, TaskState, Update, agent,
+	Agent, Need, ProjectId, StoreError, Task, TaskId, TaskState, Update, agent,
 	clients::Viewer,
 	engine::State,
 	forge::{self, GitHub, PullRequest},
@@ -414,27 +414,61 @@ impl State {
 	}
 
 	/// Keeps how a task that was just closed ended, and what it changed.
-	pub(crate) fn note_closing(&mut self, task: TaskId, how: Closing) {
+	pub(crate) fn note_closing(&mut self, closed: &Task, how: Closing) {
+		let task = closed.id;
 		let Some(store) = &self.store else {
 			return;
 		};
+		// What others have, or had and took, is for them to say.
+		let asks = how == Closing::ByPerson && !self.is_out(task);
+		let ready = matches!(
+			closed.state,
+			TaskState::Done | TaskState::Waiting(Need::Review { .. })
+		);
 		let noted = store
 			.note_closing(task, how)
 			.and_then(|()| self.copy_of(task));
 		match noted {
 			Ok(Some(copy)) => self.work(
-				"lines of a closed task",
-				move || lines_since(&copy.folder, &copy.base),
-				move |state, lines| {
+				"what a closed task left",
+				move || {
+					let lines = lines_since(&copy.folder, &copy.base);
+					let fate = asks.then(|| fate_of(&copy.folder, &copy.base));
+					(lines, fate)
+				},
+				move |state, (lines, fate)| {
+					let discarded = match fate {
+						Some(Ok(Fate::Apart)) => true,
+						// A question that was answered changes nothing, and it isn't one left halfway.
+						Some(Ok(Fate::Nothing)) => !ready,
+						// Without knowing, nothing is said of it.
+						Some(Ok(Fate::InMain) | Err(_)) | None => false,
+					};
+					let Some(store) = &state.store else {
+						return;
+					};
 					// Without its copy, what was counted while it was open stays.
-					if let (Some(store), Ok(lines)) = (&state.store, lines)
-						&& let Err(error) = store.note_lines(task, lines)
-					{
+					let noted = lines
+						.map_or(Ok(()), |lines| store.note_lines(task, lines))
+						.and_then(|()| match discarded {
+							true => store.note_discarded(task),
+							false => Ok(()),
+						});
+					if let Err(error) = noted {
 						state.tell(Update::Failed(error.into()));
 					}
 					state.refresh_page();
 				},
 			),
+			Ok(None) if asks => {
+				let noted = store.has_worked(task).and_then(|began| match began {
+					true => Ok(()),
+					false => store.note_discarded(task),
+				});
+				if let Err(error) = noted {
+					self.tell(Update::Failed(error.into()));
+				}
+			}
 			Ok(None) => {}
 			Err(error) => self.tell(Update::Failed(error.into())),
 		}

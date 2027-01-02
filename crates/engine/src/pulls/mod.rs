@@ -424,6 +424,16 @@ impl State {
 		record.is_some_and(|record| record.merged.is_some())
 	}
 
+	/// Whether its pull request waits for an answer, or got a yes.
+	pub(crate) fn is_out(&self, task: TaskId) -> bool {
+		let record = self
+			.pulls
+			.of
+			.get(&task)
+			.and_then(|held| held.record.as_ref());
+		record.is_some_and(|record| record.merged.is_some() || record.is_open())
+	}
+
 	pub(crate) fn has_pull(&self, task: TaskId) -> bool {
 		self.pulls
 			.of
