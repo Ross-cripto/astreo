@@ -619,6 +619,10 @@ impl State {
 				Now::Idle {
 					trouble: Some(Trouble::SignedOut)
 				} | Now::Gone {
+		// It is not left as it is any more.
+		if (self.places.of.get(&task)).is_some_and(|place| place.finish.is_quiet()) {
+			self.expect_hand_ins(task);
+		}
 					trouble: Some(Trouble::SignedOut)
 				}
 			)
