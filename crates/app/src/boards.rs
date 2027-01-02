@@ -314,6 +314,10 @@ fn bots() -> Vec<Board> {
 		board("BotNuevo", |workspace, _, cx| {
 			show_scene(workspace, BotScene::Making, Screen::Bot, cx);
 		}),
+		board("BotNuevoEmpieza", |workspace, _, cx| {
+			show_scene(workspace, BotScene::Making, Screen::Bot, cx);
+			cx.set_global(ShownHint(("begins", 0usize).into()));
+		}),
 	]
 }
 

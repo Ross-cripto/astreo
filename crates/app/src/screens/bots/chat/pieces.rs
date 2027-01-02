@@ -27,7 +27,7 @@ use super::{
 	talk::{Place, TalkEvent, TalkView},
 };
 use crate::{
-	AppState, Screen, chrome, far, look,
+	AppState, Screen, far, look,
 	screens::bots::snag::trouble,
 	text::{adding, bots as text, sidebar},
 };
@@ -603,7 +603,9 @@ impl TalkView {
 		let public = self.will_be_public(id, question.power.as_ref());
 		let answers = question.options.iter().enumerate().map(|(index, option)| {
 			let (answer, job) = (option.clone(), job.clone());
-			button(("answer", index), option.clone())
+			// What a yes begins is not left to the words of the bot, which may say something else.
+			let begins = job.clone().filter(|_| index == 0);
+			let answer = button(("answer", index), option.clone())
 				.kind(if index == 0 {
 					ButtonKind::Main
 				} else {
@@ -626,7 +628,16 @@ impl TalkView {
 							job: job.clone(),
 						},
 					});
-				}))
+				}));
+			match begins {
+				Some(job) => hint(("begins", index), job.name)
+					.says(job.what)
+					.side(HintSide::Above)
+					.align(HintAlign::Left)
+					.child(answer)
+					.into_any_element(),
+				None => answer.into_any_element(),
+			}
 		});
 		let when = when.map(|when| {
 			let this = cx.entity().downgrade();
@@ -669,12 +680,6 @@ impl TalkView {
 				.child(div().min_w_0().child(self.says(power, cx)))
 		});
 		let bot = question.bot.as_ref().map(|bot| self.new_bot(bot, cx));
-		// The drawings have it only in the words of the bot, which may say something else.
-		let job = question.job.as_ref().filter(|_| !chrome::is_drawing(cx));
-		let job = job.map(|job| {
-			let said = named(job.name.clone(), job.what.clone(), cx);
-			card(cx).rounded(px(10.)).child(said)
-		});
 		let waits = question.answer.is_none();
 		let agent = question.agent.as_ref();
 		let agent = agent.map(|agent| self.new_agent(agent, waits, cx));
@@ -685,7 +690,6 @@ impl TalkView {
 			.gap(px(12.))
 			.children(lets)
 			.children(bot)
-			.children(job)
 			.children(agent)
 			.when(waits, |question| question.child(answers))
 	}
