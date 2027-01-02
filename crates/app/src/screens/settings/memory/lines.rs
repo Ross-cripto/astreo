@@ -39,7 +39,7 @@ impl Row {
 	/// It has words of the person that are not kept nor on their way.
 	fn is_writing(&self, cx: &App) -> bool {
 		let text = self.field.read(cx).text();
-		text != self.line.text && self.sent.as_ref() != Some(&text)
+		!self.forgotten && text != self.line.text && self.sent.as_ref() != Some(&text)
 	}
 }
 
