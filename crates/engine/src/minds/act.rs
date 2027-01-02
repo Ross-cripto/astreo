@@ -21,9 +21,9 @@ use sha2::{Digest, Sha256};
 use super::{
 	helper,
 	inputs::{
-		AboutMe, Amount, Ask, AskBot, AskLeave, ChangeJob, Every, Files, History, JobIn, Kind,
-		Lets, OpenTask, Outcome, Read, Remember, Run, Search, ShowChart, ShowFinding, ShowPictures,
-		ShowRows, Tasks, TellsIn, ViewIn, What, When, read,
+		AboutMe, Amount, Ask, AskBot, AskLeave, ChangeJob, DayIn, Every, Files, History, JobIn,
+		Kind, Lets, OpenTask, Outcome, Read, Remember, Run, Search, ShowChart, ShowFinding,
+		ShowPictures, ShowRows, Tasks, TellsIn, ViewIn, What, When, read,
 	},
 	look::{Ground, bot, named, short},
 	place::Nest,
@@ -767,7 +767,6 @@ fn schedule(when: &When) -> Result<Schedule, String> {
 		use chrono::Timelike;
 		Ok::<_, String>(Hour::new(time.hour() as u8, time.minute() as u8))
 	};
-	let on = |day| Ok(Schedule::Weekly { day, at: at()? });
 	match when.every {
 		Every::OnDemand => Ok(Schedule::OnDemand),
 		Every::Minutes => match when.minutes {
@@ -778,13 +777,19 @@ fn schedule(when: &When) -> Result<Schedule, String> {
 		},
 		Every::Day => Ok(Schedule::Daily { at: at()? }),
 		Every::Weekday => Ok(Schedule::Weekdays { at: at()? }),
-		Every::Monday => on(Day::Monday),
-		Every::Tuesday => on(Day::Tuesday),
-		Every::Wednesday => on(Day::Wednesday),
-		Every::Thursday => on(Day::Thursday),
-		Every::Friday => on(Day::Friday),
-		Every::Saturday => on(Day::Saturday),
-		Every::Sunday => on(Day::Sunday),
+		Every::Week if when.days.is_empty() => Err("Say which `days`.".into()),
+		Every::Week => {
+			let days = when.days.iter().map(|day| match day {
+				DayIn::Monday => Day::Monday,
+				DayIn::Tuesday => Day::Tuesday,
+				DayIn::Wednesday => Day::Wednesday,
+				DayIn::Thursday => Day::Thursday,
+				DayIn::Friday => Day::Friday,
+				DayIn::Saturday => Day::Saturday,
+				DayIn::Sunday => Day::Sunday,
+			});
+			Ok(Schedule::on(days.collect(), at()?))
+		}
 	}
 }
 

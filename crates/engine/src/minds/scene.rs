@@ -317,6 +317,10 @@ fn when(when: &Schedule) -> String {
 		Schedule::Daily { at } => format!("every day at {}", time(at)),
 		Schedule::Weekdays { at } => format!("from Monday to Friday at {}", time(at)),
 		Schedule::Weekly { day, at } => format!("every {day:?} at {}", time(at)),
+		Schedule::Days { days, at } => {
+			let days: Vec<String> = days.iter().map(|day| format!("{day:?}")).collect();
+			format!("every {} at {}", days.join(", "), time(at))
+		}
 	}
 }
 

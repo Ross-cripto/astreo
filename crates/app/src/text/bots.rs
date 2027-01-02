@@ -2,7 +2,7 @@ use std::time::SystemTime;
 
 use astreo_engine::{
 	BotShape, ProjectId, World,
-	bots::{Day, Hour, Measure, Power, Schedule},
+	bots::{Day, Days, Hour, Measure, Power, Schedule},
 };
 use gpui::App;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -130,7 +130,7 @@ texts! {
 
 texts! {
 	jobs_of(bot: &str) = "Tasks of {bot}" / "Tareas de {bot}";
-	no_jobs = "It has no tasks. Ask it for one, or add it." / "No tiene tareas. Pídele una o añádela.";
+	give_it_a_task = "Give it a task" / "Darle una tarea";
 	add = "Add" / "Añadir";
 	what_to_do = "What should it do?" / "¿Qué tiene que hacer?";
 	when = "When" / "Cuándo";
@@ -157,6 +157,12 @@ texts! {
 	each_day_at_one(time: &str) = "Every day at {time}" / "Cada día a la {time}";
 	each_night(time: &str) = "Every night at {time}" / "Cada noche a las {time}";
 	each_night_at_one(time: &str) = "Every night at {time}" / "Cada noche a la {time}";
+	every_day = "Every day" / "Cada día";
+	every_weekday = "Monday to Friday" / "De lunes a viernes";
+	every_weekend = "On weekends" / "Los fines de semana";
+	every(day: &str) = "Every {day}" / "Cada {day}";
+	days_a_week(count: usize) = "{count} days a week" / "{count} días a la semana";
+	both(first: &str, last: &str) = "{first} and {last}" / "{first} y {last}";
 	on_weekdays(time: &str) = "Monday to Friday at {time}" / "De lunes a viernes a las {time}";
 	on_a_day(day: &str, time: &str) = "{day}, {time}" / "{day}, {time}";
 
@@ -413,7 +419,35 @@ pub fn schedule(schedule: Schedule, cx: &App) -> String {
 		}
 		Schedule::Weekdays { at } => on_weekdays(&hour(at), cx),
 		Schedule::Weekly { day, at } => on_a_day(&day_name(day, cx), &hour(at), cx),
+		Schedule::Days { days, at } => on_a_day(&which_days(days, cx), &hour(at), cx),
 	}
+}
+
+/// Some days of each week, as people say them.
+pub fn which_days(days: Days, cx: &App) -> String {
+	let days: Vec<_> = days.iter().collect();
+	let name = |day: &Day| in_language(&DAYS, *day as usize, cx);
+	match &days[..] {
+		[] => on_demand(cx).to_owned(),
+		[day] => every(name(day), cx),
+		all if *all == Day::ALL => every_day(cx).to_owned(),
+		all if *all == Day::ALL[..5] => every_weekday(cx).to_owned(),
+		all if *all == Day::ALL[5..] => every_weekend(cx).to_owned(),
+		[first @ .., last] if first.len() < 3 => {
+			let first: Vec<_> = first.iter().map(name).collect();
+			capital(&both(&first.join(", "), name(last), cx))
+		}
+		all => days_a_week(all.len(), cx),
+	}
+}
+
+/// How a calendar names it.
+pub fn day_letter(day: Day, cx: &App) -> &'static str {
+	const LETTERS: [[&str; 7]; 2] = [
+		["M", "T", "W", "T", "F", "S", "S"],
+		["L", "M", "X", "J", "V", "S", "D"],
+	];
+	in_language(&LETTERS, day as usize, cx)
 }
 
 pub fn day_name(day: Day, cx: &App) -> String {

@@ -15,7 +15,10 @@ use gpui::{
 	div, prelude::*, px, rems,
 };
 
-use super::inner_line;
+use super::{
+	inner_line,
+	week::{Given, Week},
+};
 use crate::{AppState, Changed, text::bots as text};
 
 pub(super) struct Jobs {
@@ -29,9 +32,13 @@ pub(super) struct Jobs {
 	/// Where the person writes what a new task does.
 	new: Entity<Field>,
 	adding: bool,
+	/// When the new task is to be done.
+	new_when: Schedule,
+	/// It stands where the tasks would be while there are none.
+	week: Entity<Week>,
 	/// The tasks there were when one was added, to open the new one when it comes.
 	before: Option<Vec<JobId>>,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 4],
 }
 
 impl Jobs {
@@ -54,7 +61,11 @@ impl Jobs {
 				.rows(1, 4)
 				.enter_sends()
 		});
+		let week = cx.new(|_| Week::new(bot, state.clone()));
 		let subscriptions = [
+			cx.subscribe_in(&week, window, |this, _, Given(when), window, cx| {
+				this.start_adding(*when, window, cx);
+			}),
 			cx.subscribe_in(
 				&state,
 				window,
@@ -94,6 +105,8 @@ impl Jobs {
 			removing: false,
 			new,
 			adding: false,
+			new_when: Schedule::OnDemand,
+			week,
 			before: None,
 			_subscriptions: subscriptions,
 		}
@@ -172,7 +185,7 @@ impl Jobs {
 			job: NewJob {
 				name: name_from(&what),
 				what,
-				when: Schedule::OnDemand,
+				when: self.new_when,
 				view: View::Sentence,
 				tells: Tells::Always,
 				runs: Vec::new(),
@@ -182,8 +195,8 @@ impl Jobs {
 		self.stop_adding(window, cx);
 	}
 
-	fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.adding = true;
+	fn start_adding(&mut self, when: Schedule, window: &mut Window, cx: &mut Context<Self>) {
+		(self.adding, self.new_when) = (true, when);
 		self.new
 			.update(cx, |field, cx| field.focus_handle(cx).focus(window, cx));
 		cx.notify();
@@ -431,14 +444,34 @@ impl Render for Jobs {
 					.weight(600.)
 					.child(text::jobs_of(name.as_deref().unwrap_or_default(), cx)),
 			)
-			.child(
-				div().flex_none().ml_auto().child(
-					button("add", text::add(cx))
-						.kind(ButtonKind::Bare)
-						.height(24.)
-						.on_click(cx.listener(|this, _, window, cx| this.start_adding(window, cx))),
-				),
-			);
+			.when(!empty, |head| {
+				head.child(
+					div().flex_none().ml_auto().child(
+						button("add", text::add(cx))
+							.kind(ButtonKind::Bare)
+							.height(24.)
+							.on_click(cx.listener(|this, _, window, cx| {
+								this.start_adding(Schedule::OnDemand, window, cx);
+							})),
+					),
+				)
+			});
+		if empty {
+			return div()
+				.id("jobs")
+				.size_full()
+				.flex()
+				.flex_col()
+				.child(head.flex_none())
+				.child(div().flex_1().min_h_0().child(self.week.clone()));
+		}
+		let when = (self.new_when != Schedule::OnDemand).then(|| {
+			div()
+				.mt(px(8.))
+				.type_size(12., 16.)
+				.text_color(theme.text_2)
+				.child(text::schedule(self.new_when, cx))
+		});
 		div()
 			.id("jobs")
 			.size_full()
@@ -449,19 +482,11 @@ impl Render for Jobs {
 					div()
 						.px(px(16.))
 						.pb(px(14.))
-						.child(writing(&self.new, cx).child(self.new.clone())),
+						.child(writing(&self.new, cx).child(self.new.clone()))
+						.children(when),
 				)
 			})
-			.when(empty, |all| {
-				all.child(
-					div()
-						.px(px(16.))
-						.type_size(13., 18.)
-						.text_color(theme.text_3)
-						.child(text::no_jobs(cx)),
-				)
-			})
-			.when(!empty, |all| {
+			.when(!jobs.is_empty(), |all| {
 				all.child(div().border_b_1().border_color(theme.line_1).children(jobs))
 			})
 	}

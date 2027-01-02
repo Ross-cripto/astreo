@@ -46,6 +46,8 @@ pub enum BotScene {
 	Grows,
 	/// One that does nothing in the projects.
 	Free,
+	/// The same one before it was given anything to do.
+	Jobless,
 	/// Its browser inside the conversation.
 	Browser,
 	/// Its tasks.
@@ -94,6 +96,11 @@ pub fn bot_scene(scene: BotScene, now: SystemTime) -> (Data, BotId) {
 			WATCH
 		}
 		BotScene::Free => COMPASS,
+		BotScene::Jobless => {
+			let compass = all.bots.insides.get_mut(&COMPASS).expect("it is there");
+			Arc::make_mut(compass).jobs.clear();
+			COMPASS
+		}
 		BotScene::Browser => {
 			talk(&mut all, COMPASS, browser_talk(&clock));
 			browse(&mut all, flights());
@@ -138,7 +145,11 @@ fn rows(world: &mut World, scene: BotScene, clock: &Times) {
 	row(HELPER, News, clock.today(9, 0), "Hoy te esperan 3 cosas");
 	row(
 		COMPASS,
-		if scene == BotScene::Free { Calm } else { News },
+		if matches!(scene, BotScene::Free | BotScene::Jobless) {
+			Calm
+		} else {
+			News
+		},
 		clock.today(8, 2),
 		"Lisboa ha bajado a 62 €",
 	);

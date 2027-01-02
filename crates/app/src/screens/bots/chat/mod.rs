@@ -8,6 +8,7 @@ mod panel;
 mod pieces;
 mod profile;
 mod talk;
+mod week;
 
 use astreo_engine::{BotId, Command, bots::BotCommand};
 use astreo_ui::{

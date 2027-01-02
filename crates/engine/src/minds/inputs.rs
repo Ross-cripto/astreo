@@ -298,6 +298,9 @@ pub(super) struct JobIn {
 #[serde(deny_unknown_fields)]
 pub(super) struct When {
 	pub every: Every,
+	/// For `week`: which ones.
+	#[serde(default)]
+	pub days: Vec<DayIn>,
 	/// The time of the day, like "09:00". For all but `minutes` and `on_demand`.
 	#[serde(default)]
 	pub at: Option<String>,
@@ -315,6 +318,13 @@ pub(super) enum Every {
 	Day,
 	/// From Monday to Friday.
 	Weekday,
+	/// Some `days` of each week, or one.
+	Week,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DayIn {
 	Monday,
 	Tuesday,
 	Wednesday,

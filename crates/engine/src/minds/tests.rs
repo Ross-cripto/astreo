@@ -26,7 +26,10 @@ use crate::{
 	Agent, BotId, BotState, Command, Conversation, Engine, Entry, Permissions, ProjectId, Spender,
 	Update, Usage, WeekCaps, World, Writer, WriterState,
 	agent::Trouble,
-	bots::{Ability, BotCommand, Helping, Inside, Leave, Owner, Piece, Power, Snag, Talk, What},
+	bots::{
+		Ability, BotCommand, Day, Helping, Hour, Inside, Leave, Owner, Piece, Power, Schedule,
+		Snag, Talk, What,
+	},
 	engine::{Message, State},
 	limits::{Check, GuardrailId},
 	project::Period,
@@ -1157,7 +1160,7 @@ fn a_bot_is_made_by_talking() {
 	app.until("the bot", |app| app.world.bots.len() == 2);
 	let bot = BotId(2);
 	app.bot(BotCommand::Open(bot));
-	let job = json!({ "name": "Mirar los pagos", "what": "Look at them", "when": { "every": "weekday", "at": "09:00" } });
+	let job = json!({ "name": "Mirar los pagos", "what": "Look at them", "when": { "every": "week", "days": ["friday", "tuesday"], "at": "09:00" } });
 	app.does_as(
 		&app.place(bot),
 		json!([[
@@ -1191,6 +1194,9 @@ fn a_bot_is_made_by_talking() {
 		job: question.job.clone(),
 	});
 	app.until("its task", |app| app.insides[&bot].jobs.len() == 1);
+	let days = [Day::Tuesday, Day::Friday].into_iter().collect();
+	let when = app.insides[&bot].jobs[0].when;
+	assert_eq!(when, Schedule::on(days, Hour::new(9, 0)));
 }
 
 #[test]
