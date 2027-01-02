@@ -31,12 +31,12 @@ fn app() -> App {
 }
 
 impl App {
-	fn reaches(&self) {
+	pub(super) fn reaches(&self) {
 		let github = GitHub::fake(&self.folder.path().join("gh"));
 		self.state(move |state| state.pulls.github = github);
 	}
 
-	fn posted(&self) -> usize {
+	pub(super) fn posted(&self) -> usize {
 		posted(self.folder.path())
 	}
 
@@ -44,7 +44,7 @@ impl App {
 		fs::write(self.folder.path().join("user"), user(login)).unwrap();
 	}
 
-	fn adding(&self) -> Option<Adding> {
+	pub(super) fn adding(&self) -> Option<Adding> {
 		let said = self.talks.get(&HELPER)?.said.iter().rev();
 		said.filter_map(|said| match &said.what {
 			What::Bot { pieces } => Some(pieces),
@@ -57,7 +57,7 @@ impl App {
 		})
 	}
 
-	fn asked(&self) -> Choices {
+	pub(super) fn asked(&self) -> Choices {
 		let pieces = self.pieces();
 		match pieces.last().map(|piece| &**piece) {
 			Some(Piece::Question(asked)) => asked.clone(),
@@ -65,7 +65,7 @@ impl App {
 		}
 	}
 
-	fn answer(&self, question: QuestionId, answer: &str) {
+	pub(super) fn answer(&self, question: QuestionId, answer: &str) {
 		self.bot(BotCommand::Answer {
 			bot: HELPER,
 			question,
@@ -76,7 +76,7 @@ impl App {
 
 	/// Nothing was made, neither there nor here, and nothing is on its way.
 	#[track_caller]
-	fn nothing_was_made(&mut self) {
+	pub(super) fn nothing_was_made(&mut self) {
 		thread::sleep(WHILE);
 		self.until("how things are", |_| true);
 		assert_eq!(self.posted(), 0);
