@@ -125,6 +125,8 @@ fn what_is_settled_is_not_parsed_again() {
 fn what_would_reorder_or_hide_is_written_out() {
 	let document = parsed("a\u{202e}b\u{0007}c\n\n```\nx\u{2066}y\n```");
 	assert_eq!(texts(&document), ["a‹U+202E›b‹U+0007›c", "x‹U+2066›y"]);
+	let document = parsed("a\u{200b}b `a\u{200b}b`\n\n```\nx\u{200f}y\n```");
+	assert_eq!(texts(&document), ["a\u{200b}b a‹U+200B›b", "x‹U+200F›y"]);
 }
 
 #[test]
@@ -151,6 +153,7 @@ fn hostile_texts_are_quick_and_every_row_is_short() {
 		"a".repeat(1 << 20),
 		"\u{200b}\u{0301}".repeat(100_000),
 		"[".repeat(100_000),
+		"![a".repeat(100_000) + &"](https://example.com)".repeat(100_000),
 		"*a_ ".repeat(50_000),
 		"` `` ``` ".repeat(20_000),
 		"a\n\n".repeat(100_000),
@@ -164,6 +167,8 @@ fn hostile_texts_are_quick_and_every_row_is_short() {
 		"https://example.com/ ".repeat(20_000),
 		"[a](https://example.com) ".repeat(20_000),
 		format!("|a|\n|-|\n|{}|\n", "`x` ".repeat(5_000)),
+		format!("https://example.com/{}", ")".repeat(400_000)),
+		format!("https://example.com/{}", ").".repeat(200_000)),
 	];
 	for text in texts {
 		let shown: String = text.chars().take(40).collect();
@@ -187,6 +192,32 @@ fn hostile_texts_are_quick_and_every_row_is_short() {
 			for link in row.runs.iter().filter_map(|run| run.style.link) {
 				assert!(usize::from(link) < row.links.len());
 			}
+		}
+	}
+}
+
+#[test]
+fn a_cell_too_long_is_cut_between_characters() {
+	for long in ["x", "ñ", "一", "🙂"] {
+		for lacking in 0..12 {
+			let first = long.repeat((ROW_BYTES * 2 - lacking) / long.len());
+			let document = parsed(&format!("|a|b|c|\n|-|-|-|\n|{first}|`yz`|w|\n"));
+			let row = document.rows.last().expect("the row");
+			let Kind::Cells { cells, .. } = &row.kind else {
+				panic!("a row of a table: {row:?}");
+			};
+			let shown: Vec<_> = cells
+				.iter()
+				.map(|cell| row.text.get(cell.clone()))
+				.collect();
+			assert!(
+				shown.iter().all(Option::is_some),
+				"{lacking} {long}: {cells:?}"
+			);
+			assert!(shown[0].is_some_and(|cell| cell.starts_with(long)));
+			let is_cut = row.text.ends_with('…');
+			let at_the_cut = shown.iter().flatten().filter(|cell| cell.ends_with('…'));
+			assert_eq!(at_the_cut.count(), usize::from(is_cut), "{shown:?}");
 		}
 	}
 }

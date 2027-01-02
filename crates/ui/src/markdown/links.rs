@@ -3,9 +3,16 @@
 
 use std::ops::Range;
 
-use gpui::SharedString;
+use gpui::{
+	App, IntoElement, Pixels, Point, SharedString, anchored, deferred, point, prelude::*, px,
+};
+use url::{Position, Url};
+
+use crate::{ActiveTheme, TextExt, float};
 
 const LONGEST: usize = 2000;
+/// How much of an address is shown.
+const SHOWN: usize = 90;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -19,16 +26,49 @@ pub(crate) enum Target {
 }
 
 impl Target {
-	/// What the hint shows before it opens.
-	pub fn shown(&self) -> SharedString {
-		match self {
-			Self::Web(url) => url.clone(),
+	/// What the hint shows before it opens. Of an address too long, never less than the end of
+	/// its host, which is what says whose it is.
+	pub fn shown(&self) -> String {
+		let (text, whose) = match self {
+			Self::Web(url) => {
+				let whose = Url::parse(url).map_or(url.len(), |url| match url.has_host() {
+					true => url[..Position::AfterPort].len(),
+					false => url[..Position::AfterPath].len(),
+				});
+				(url.to_string(), whose)
+			}
 			Self::File {
 				path,
 				line: Some(line),
-			} => format!("{path}:{line}").into(),
-			Self::File { path, line: None } => path.clone(),
-		}
+			} => (format!("{path}:{line}"), 0),
+			Self::File { path, line: None } => (path.to_string(), 0),
+		};
+		let skipped = text[..whose].chars().count().saturating_sub(SHOWN);
+		let mut rest = text.chars().skip(skipped);
+		let before = if skipped > 0 { "…" } else { "" };
+		let shown: String = rest.by_ref().take(SHOWN).collect();
+		let after = if rest.next().is_some() { "…" } else { "" };
+		format!("{before}{shown}{after}")
+	}
+
+	/// What tells, over `at`, where the link under the pointer goes.
+	pub fn hint(&self, at: Point<Pixels>, cx: &App) -> impl IntoElement + use<> {
+		let label = float(cx)
+			.sans()
+			.type_size(12., 24.)
+			.h(px(24.))
+			.px(px(8.))
+			.rounded(px(6.))
+			.whitespace_nowrap()
+			.text_color(cx.theme().text_1)
+			.child(self.shown());
+		deferred(
+			anchored()
+				.position(point(at.x, at.y - px(32.)))
+				.snap_to_window()
+				.child(label),
+		)
+		.with_priority(1)
 	}
 }
 
@@ -37,14 +77,22 @@ pub(crate) fn target(address: &str) -> Option<Target> {
 	web(address).or_else(|| file(address, false))
 }
 
-fn web(address: &str) -> Option<Target> {
+/// An address to open outside. It loses the name and the password it may have before its host,
+/// which are only there to pass for another.
+pub(crate) fn web(address: &str) -> Option<Target> {
 	if address.len() > LONGEST || address.chars().any(|c| c.is_control() || c == ' ') {
 		return None;
 	}
-	let url = url::Url::parse(address).ok()?;
+	let mut url = Url::parse(address).ok()?;
+	if !matches!(url.scheme(), "http" | "https" | "mailto") {
+		return None;
+	}
+	if url.has_host() {
+		url.set_username("").ok()?;
+		url.set_password(None).ok()?;
+	}
 	// Parsing writes a foreign-looking host as punycode, so it can't pass for another.
-	matches!(url.scheme(), "http" | "https" | "mailto")
-		.then(|| Target::Web(String::from(url).into()))
+	Some(Target::Web(String::from(url).into()))
 }
 
 /// `src/a.rs`, `src/a.rs:12`, `src/a.rs:12:3` or `src/a.rs#L12`.
@@ -104,9 +152,12 @@ pub(crate) fn find(text: &str) -> impl Iterator<Item = (Range<usize>, Target)> +
 			']', '}', '>', '"', '\'', '»', '”', '.', ',', ';', ':', '!', '?',
 		]);
 		// A closing parenthesis belongs to the address only if it was opened inside it.
-		while trimmed.ends_with(')') && trimmed.matches('(').count() < trimmed.matches(')').count()
-		{
-			trimmed = trimmed[..trimmed.len() - 1].trim_end_matches(['.', ',', ';', ':']);
+		let (opened, closed) = (trimmed.matches('(').count(), trimmed.matches(')').count());
+		for _ in opened..closed {
+			let Some(shorter) = trimmed.strip_suffix(')') else {
+				break;
+			};
+			trimmed = shorter.trim_end_matches(['.', ',', ';', ':']);
 		}
 		let schemes = ["http://", "https://", "mailto:"];
 		let found = if schemes.iter().any(|scheme| trimmed.starts_with(scheme)) {
@@ -164,6 +215,30 @@ mod tests {
 			panic!("a web address");
 		};
 		assert!(url.contains("xn--"), "{url}");
+		let hidden = target("https://bank.example:pw@evil.example/a@b").unwrap();
+		assert_eq!(hidden.shown(), "https://evil.example/a@b");
+		assert_eq!(hidden, Target::Web("https://evil.example/a@b".into()));
+	}
+
+	#[test]
+	fn an_address_too_long_still_says_whose_it_is() {
+		let path = "a".repeat(200);
+		let shown = |address: &str| target(address).unwrap().shown();
+		let short = shown(&format!("https://example.com/{path}"));
+		assert!(short.starts_with("https://example.com/aa") && short.ends_with("a…"));
+		assert_eq!(short.chars().count(), SHOWN + 1);
+		let host = format!("bank.example.{}evil.example", "login.".repeat(30));
+		let long = shown(&format!("https://{host}/{path}"));
+		assert!(
+			long.starts_with('…') && long.ends_with(".evil.example…"),
+			"{long}"
+		);
+		let mail = shown(&format!(
+			"mailto:{}@evil.example?subject={path}",
+			"a.".repeat(60)
+		));
+		assert!(mail.ends_with("@evil.example…"), "{mail}");
+		assert!(shown(&format!("src/{}/ñ.rs", "ñ".repeat(200))).ends_with("ñ…"));
 	}
 
 	#[test]
