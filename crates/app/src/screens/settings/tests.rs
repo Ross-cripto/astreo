@@ -151,6 +151,34 @@ fn each_permission_changes_with_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_project_changes_its_own_and_not_the_ones_of_all(cx: &mut TestAppContext) {
+	let mut desk = open(SettingsPage::General, cx);
+	let project = desk
+		.state
+		.read_with(desk.cx, |it, _| it.world.projects[0].id);
+	desk.state
+		.update(desk.cx, |state, cx| state.open_permissions(project, cx));
+	desk.cx.run_until_parked();
+	desk.enter_the_page();
+	// The first thing is the way back to all.
+	desk.press("tab space");
+	let of = |desk: &mut Desk, project| {
+		desk.state
+			.read_with(desk.cx, |state, _| state.permissions(project))
+	};
+	assert!(!of(&mut desk, Some(project)).asks_for(Delicate::Data));
+	assert_eq!(of(&mut desk, None), Permissions::default());
+
+	desk.press("shift-tab enter");
+	desk.enter_the_page();
+	desk.press("space");
+	assert!(!of(&mut desk, None).asks_for(Delicate::Data));
+	desk.state.read_with(desk.cx, |state, _| {
+		assert_eq!(state.permissions_of, None);
+	});
+}
+
+#[gpui::test]
 fn what_is_not_a_number_of_files_changes_nothing(cx: &mut TestAppContext) {
 	let mut desk = open(SettingsPage::Permissions, cx);
 	desk.enter_the_page();

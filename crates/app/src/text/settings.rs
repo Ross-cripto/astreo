@@ -190,6 +190,7 @@ texts! {
 }
 
 texts! {
+	all_projects = "All projects" / "Todos los proyectos";
 	for_all = "It holds in all your projects." / "Vale para todos tus proyectos.";
 	each_can_change = "Each one can change it in its own." / "Cada uno puede cambiarlo en los suyos.";
 	asks_for_the_plan = "You approve the plan if it touches" / "Te pide aprobar el plan si toca";

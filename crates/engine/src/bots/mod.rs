@@ -29,7 +29,7 @@ pub use memory::{
 #[cfg(any(test, feature = "sample"))]
 pub use mind::Scripted;
 pub use mind::{Heard, Mind, NewJob, Turn, Voice, Why};
-pub use schedule::{Day, Hour, Schedule};
+pub use schedule::{Day, Days, Hour, Schedule};
 pub(crate) use state::Bots;
 pub use state::{BotCommand, JobChange};
 pub use talk::{

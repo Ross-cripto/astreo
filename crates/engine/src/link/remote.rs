@@ -444,7 +444,7 @@ fn road(command: &Command) -> Road {
 		| Command::Review(..)
 		| Command::SetSettings(_)
 		| Command::ChangeSettings { .. }
-		| Command::SetPermissions { .. }
+		| Command::ChangePermissions { .. }
 		| Command::Bot(_)
 		| Command::DeleteClosedCopies
 		| Command::StopConnecting
