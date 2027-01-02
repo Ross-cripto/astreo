@@ -52,6 +52,7 @@ pub mod sandbox;
 mod start;
 mod store;
 use astreo_syntax as syntax;
+mod tasks;
 pub mod terminal;
 pub mod tools;
 mod untrusted;
