@@ -38,3 +38,24 @@ pub(super) fn write(
 	};
 	Ok(())
 }
+
+/// Each of them by its name, and not a list: two changes made at once are joined name by name. One that
+/// is not there is asked for.
+pub(super) mod each {
+	use std::collections::BTreeMap;
+
+	use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+	use crate::plan::Delicate;
+
+	pub fn serialize<S: Serializer>(plan: &[Delicate], to: S) -> Result<S::Ok, S::Error> {
+		let each = Delicate::ALL.map(|delicate| (delicate, plan.contains(&delicate)));
+		BTreeMap::from(each).serialize(to)
+	}
+
+	pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Delicate>, D::Error> {
+		let each = BTreeMap::<Delicate, bool>::deserialize(from)?;
+		let asks = |delicate: &Delicate| each.get(delicate) != Some(&false);
+		Ok(Delicate::ALL.into_iter().filter(asks).collect())
+	}
+}

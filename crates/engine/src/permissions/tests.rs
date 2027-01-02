@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+	Settings,
 	limits::tests::Computer,
 	permissions::{
 		library,
@@ -29,6 +30,25 @@ fn the_stricter_of_the_two_holds() {
 	assert_eq!(both.plan_rule().files, Some(20));
 	assert!(both.opens_pull && both.searches && !both.starts_web);
 	assert!(!all.and(&Permissions::strictest()).opens_pull);
+}
+
+#[test]
+fn two_parts_changed_at_once_are_both_kept() {
+	let with = |plan: &[Delicate]| Settings {
+		permissions: Permissions {
+			plan: plan.into(),
+			..Permissions::default()
+		},
+		..Settings::default()
+	};
+	let was = with(&[Delicate::Library]);
+	let now = was
+		.changed(&was, with(&[Delicate::Data, Delicate::Library]))
+		.changed(&was, with(&[Delicate::Payments, Delicate::Library]));
+	let asked = [Delicate::Data, Delicate::Payments, Delicate::Library];
+	assert_eq!(now.permissions.plan, asked);
+	let none = now.changed(&now, with(&[]));
+	assert_eq!(none.permissions.plan, []);
 }
 
 #[test]

@@ -21,6 +21,7 @@ use crate::{
 #[serde(default)]
 pub struct Permissions {
 	/// What an agent can't touch without an approved plan.
+	#[serde(with = "records::each")]
 	pub plan: Vec<Delicate>,
 	/// Whether it also needs one to change many files.
 	pub many_files: bool,

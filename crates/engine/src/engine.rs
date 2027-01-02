@@ -126,6 +126,12 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Only what is different between the two changes: `was` may be from before another change that
+	/// is on its way.
+	ChangeSettings {
+		was: Arc<Settings>,
+		to: Settings,
+	},
 	Bot(BotCommand),
 	/// Find out who is signed in and what is installed.
 	LookAtComputer,
@@ -578,12 +584,10 @@ impl State {
 				self.look_for_merged();
 				self.refresh_page();
 			}
-			Command::SetSettings(settings) => {
-				let photo = self.settings.photo.clone();
-				self.set_settings(Settings { photo, ..settings });
-				self.change_limits();
-				self.start_waiting();
-				self.settle_accounts(SystemTime::now());
+			Command::SetSettings(settings) => self.settings_asked(settings),
+			Command::ChangeSettings { was, to } => {
+				let settings = self.settings.changed(&was, to);
+				self.settings_asked(settings);
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
 			Command::LookAtComputer => self.look_at_computer(),
