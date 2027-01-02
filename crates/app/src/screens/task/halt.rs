@@ -59,7 +59,9 @@ pub fn row(
 		(None, Now::Idle { trouble: Some(it) } | Now::Gone { trouble: Some(it) }) => {
 			text::say_trouble(it, name, state.read(cx).now, cx)
 		}
-		(None, Now::Gone { trouble: None }) if desk.unsent > 0 => text::say_unsent(name, cx),
+		(None, Now::Idle { trouble: None } | Now::Gone { trouble: None }) if desk.unsent > 0 => {
+			text::say_unsent(name, cx)
+		}
 		(None, Now::Gone { trouble: None }) if desk.is_half_seen && desk.visit.is_none() => {
 			text::say_half_seen(cx)
 		}

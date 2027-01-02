@@ -29,10 +29,11 @@ mod visit;
 
 use std::{
 	collections::HashMap,
+	convert::Infallible,
 	fs, io, mem,
 	path::{Path, PathBuf},
 	process::Command,
-	sync::Arc,
+	sync::{Arc, mpsc},
 	thread::{self, JoinHandle},
 	time::SystemTime,
 };
@@ -57,7 +58,7 @@ use crate::{
 	Ready, Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
-		Quota, Session, Spent, Start, Told, Trouble,
+		Quota, Session, Spent, Start, Told, Trouble, Unsent,
 	},
 	audit::What,
 	board::places,
@@ -138,10 +139,9 @@ pub(crate) struct Kept {
 	model: Option<Arc<str>>,
 	/// What the copy is made from.
 	base: Option<crate::Start>,
-	/// How many of the last messages of the person the agent never received.
-	unsent: usize,
-	/// What was answered with no agent at work, until one has it.
-	answers: Vec<(QuestionId, String)>,
+	/// What the person said and the agent has not received.
+	#[serde(rename = "waiting")]
+	unsent: Vec<Unsent>,
 	/// What stopped it with something to go on with.
 	cap: Option<Cap>,
 	/// Its last turn was cut before its end.
@@ -153,8 +153,45 @@ pub(crate) struct Kept {
 	calls: Vec<Call>,
 	/// What the ones that came said, until the one that writes has it.
 	overheard: Vec<Overheard>,
-	/// What was only said to them, while the one that writes has something to receive.
+	#[serde(flatten, skip_serializing)]
+	old: Old,
+}
+
+/// What was not received, as it was kept before: how many of the last messages of the person, without
+/// those that were only said to others, and the answers.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+struct Old {
+	unsent: usize,
+	answers: Vec<(QuestionId, String)>,
 	aside: Vec<Written>,
+}
+
+impl Kept {
+	/// Takes what was kept before. `said` gives the conversation of the task, if it is needed.
+	pub(crate) fn renew<E>(
+		&mut self,
+		said: impl FnOnce() -> Result<Conversation, E>,
+	) -> Result<(), E> {
+		let old = mem::take(&mut self.old);
+		if old.unsent > 0 {
+			let conversation = said()?;
+			let messages = conversation.entries.iter().rev();
+			let mut messages: Vec<_> = messages
+				.filter_map(|entry| match &**entry {
+					Entry::Person { text } if !old.aside.contains(text) => Some(text.clone()),
+					_ => None,
+				})
+				.take(old.unsent)
+				.map(Unsent::Said)
+				.collect();
+			messages.reverse();
+			self.unsent.extend(messages);
+		}
+		let answers = old.answers.into_iter();
+		(self.unsent).extend(answers.map(|(question, said)| Unsent::Answer(question, said)));
+		Ok(())
+	}
 }
 
 /// The places of the tasks that were opened, or had something said to them.
@@ -225,6 +262,10 @@ pub(crate) struct Place {
 	/// none.
 	rise: u64,
 	wall: Barrier,
+	/// Its copy is coming, also for a rise that is over: another would make a second one.
+	copying: bool,
+	/// Says when the last that goes [`in_turn`](Self::in_turn) has ended.
+	last: Option<mpsc::Receiver<Infallible>>,
 	/// The same for the start of the agent.
 	turn: u64,
 	stage: Stage,
@@ -287,6 +328,24 @@ impl Place {
 		self.spent.saturating_sub(self.kept.tokens_from)
 	}
 
+	/// What puts up a wall or ends one, so that it waits for the ones before: what ends takes away
+	/// folders that the next one uses.
+	fn in_turn<T>(
+		&mut self,
+		job: impl FnOnce() -> T + Send + 'static,
+	) -> impl FnOnce() -> T + Send + 'static {
+		let (ends, ended) = mpsc::channel();
+		let before = self.last.replace(ended);
+		move || {
+			// It tells by going away, also if the job fails.
+			let _ends = ends;
+			if let Some(before) = before {
+				_ = before.recv();
+			}
+			job()
+		}
+	}
+
 	/// Leaves the place with nothing running. What is given ends it, and waits until it has ended: the
 	/// agent and the terminals are asked to, and then the wall ends all that is left.
 	fn leave(&mut self) -> impl FnOnce() + Send + use<> {
@@ -337,7 +396,7 @@ impl State {
 			let desk = Desk {
 				mode: kept.mode,
 				model: kept.model.clone(),
-				unsent: kept.unsent,
+				unsent: kept.unsent.len(),
 				halt: kept.cap.clone().map(Halt::Cap),
 				is_half_seen: kept.rounds.was_cut(),
 				..Desk::default()
@@ -345,6 +404,8 @@ impl State {
 			let place = Place {
 				rise: 0,
 				wall: Barrier::Down,
+				copying: false,
+				last: None,
 				turn: 0,
 				stage: Stage::Off,
 				tools: None,
@@ -447,6 +508,10 @@ impl State {
 			voice,
 			aside,
 		});
+		// Until it says that it took it, which it may not have time to.
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.kept.unsent.push(Unsent::Said(text.clone()));
+		}
 		self.expect_hand_ins(task);
 		self.lift_cap(task);
 		true
@@ -458,13 +523,13 @@ impl State {
 		Some(copy.folder.clone())
 	}
 
-	/// Starts the agent of a task for the last message of its conversation.
-	pub(crate) fn start_agent(&mut self, task: TaskId) {
+	/// Starts the agent of a task for a message that is already in its conversation.
+	pub(crate) fn start_agent(&mut self, task: TaskId, said: Written) {
 		if self.places.tools.is_none() {
 			return;
 		}
 		if let Some(place) = self.place(task) {
-			place.kept.unsent += 1;
+			place.kept.unsent.push(Unsent::Said(said));
 			self.start(task);
 		}
 	}
@@ -487,10 +552,13 @@ impl State {
 			Entry::Person { text } => Some(text.clone()),
 			_ => None,
 		});
-		if first.is_some_and(|first| self.call(task, &first)) {
+		let Some(first) = first else {
+			return;
+		};
+		if self.call(task, &first) {
 			self.next_visit(task);
 		} else {
-			self.start_agent(task);
+			self.start_agent(task, first);
 		}
 	}
 
@@ -517,7 +585,7 @@ impl State {
 			return;
 		}
 		if let Some(place) = self.place(task) {
-			place.kept.answers.push((question, text));
+			place.kept.unsent.push(Unsent::Answer(question, text));
 			self.start(task);
 		}
 	}
@@ -551,6 +619,10 @@ impl State {
 
 	/// Goes on after something that was in the way.
 	pub(crate) fn retry_agent(&mut self, task: TaskId) {
+		// It is not left as it is any more.
+		if (self.places.of.get(&task)).is_some_and(|place| place.finish.is_quiet()) {
+			self.expect_hand_ins(task);
+		}
 		match self
 			.places
 			.of
@@ -641,21 +713,22 @@ impl State {
 	/// Ends what runs in a task and stops looking at its copy, which stays where it is.
 	pub(crate) fn leave_place(&mut self, task: TaskId) {
 		self.leave_trial_of(task);
+		// What the code of others left in its box lives only as long as the task is open.
+		let apart = (self.places.tools.as_ref())
+			.map(|tools| Folders::new(tools.data.clone(), task).apart)
+			.filter(|_| self.is_of_others(task));
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
 		let had_terminals = !place.terminals.is_empty();
 		let ending = place.leave();
-		// What the code of others left in its box lives only as long as the task is open.
-		let apart = (self.places.tools.as_ref())
-			.map(|tools| Folders::new(tools.data.clone(), task).apart)
-			.filter(|_| self.is_of_others(task));
-		self.places.end(move || {
+		let ending = place.in_turn(move || {
 			ending();
 			if let Some(apart) = apart {
 				_ = fs::remove_dir_all(apart);
 			}
 		});
+		self.places.end(ending);
 		self.forget_asked_keys(task);
 		if had_terminals {
 			self.tell_terminals(task);
@@ -830,9 +903,12 @@ impl State {
 		}
 		place.wall = Barrier::Rising;
 		place.rise = rise;
+		self.places.turns = rise;
+		if mem::replace(&mut place.copying, true) {
+			return;
+		}
 		let known = place.kept.copy.clone();
 		let base = (place.kept.base.clone()).unwrap_or(crate::Start::CheckedOut);
-		self.places.turns = rise;
 		// In one of others only its main branch is here, as it was the last time it was brought.
 		let theirs = self.theirs_of(task).map(|it| it.default_branch.clone());
 		let theirs = theirs.filter(|_| known.is_none());
@@ -849,17 +925,11 @@ impl State {
 				}
 				bring::copy(&project, &copies, &title, base, known)
 			},
-			move |state, copy| state.copied(task, rise, folders, copy),
+			move |state, copy| state.copied(task, folders, copy),
 		);
 	}
 
-	fn copied(
-		&mut self,
-		task: TaskId,
-		rise: u64,
-		folders: Folders,
-		copy: Result<WorkCopy, GitError>,
-	) {
+	fn copied(&mut self, task: TaskId, folders: Folders, copy: Result<WorkCopy, GitError>) {
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
@@ -867,9 +937,11 @@ impl State {
 			// Closed or not, the next start goes on with it.
 			place.kept.copy = Some(copy.clone());
 		}
-		if place.rise != rise {
+		place.copying = false;
+		if !matches!(place.wall, Barrier::Rising) {
 			return;
 		}
+		let rise = place.rise;
 		let copy = match copy {
 			Ok(copy) => copy,
 			Err(error) => return self.no_wall(task, Halt::Copy(error)),
@@ -902,14 +974,14 @@ impl State {
 			packages,
 			objects: None,
 		};
-		let Some(raise) = self.places.tools.as_ref().map(|tools| tools.raise) else {
+		let (Some(tools), Some(place)) = (&self.places.tools, self.places.of.get_mut(&task)) else {
 			return;
 		};
-		self.work(
-			"wall",
-			move || raise(&job),
-			move |state, raised| state.raised(task, rise, raised),
-		);
+		let raise = tools.raise;
+		let raise = place.in_turn(move || raise(&job));
+		self.work("wall", raise, move |state, raised| {
+			state.raised(task, rise, raised)
+		});
 	}
 
 	/// The code of the task is of people that the person does not answer for.
@@ -1068,10 +1140,8 @@ impl State {
 			.get(&task)
 			.cloned()
 			.unwrap_or_default();
-		let (unsent, aside) = (self.places.of.get(&task)).map_or((0, Vec::new()), |it| {
-			(it.kept.unsent, it.kept.aside.clone())
-		});
-		let (conversation, said) = take_unsent(&conversation, unsent, &aside);
+		let unsent = (self.places.of.get(&task)).map(|place| place.kept.unsent.clone());
+		let (conversation, said, answered) = take_unsent(&conversation, unsent.unwrap_or_default());
 		let duty = self.duty_for(task);
 		let doer = self.who(task, duty);
 		let mut said: Vec<_> = said
@@ -1171,7 +1241,7 @@ impl State {
 				effort: doer.effort,
 				session: place.kept.session.clone(),
 				conversation,
-				answered: place.kept.answers.clone(),
+				answered,
 				said,
 				unfinished: place.kept.unfinished,
 			},
@@ -1288,13 +1358,10 @@ impl State {
 		if live.duty == Duty::Writes {
 			place.kept.model.clone_from(&live.model);
 		}
-		// What was answered goes first.
-		place.kept.unsent = live.unsent.saturating_sub(place.kept.answers.len());
-		if live.unsent == 0 {
-			place.kept.answers.clear();
-			place.kept.aside.clear();
+		if live.unsent.is_empty() {
 			place.kept.overheard.retain(|it| !it.is_told);
 		}
+		place.kept.unsent = live.unsent;
 		self.leave_round(task);
 		let old = self.data.conversations.get(&task);
 		let is_new = old.is_none_or(|old| !same(old, &live.conversation));
@@ -1314,7 +1381,6 @@ impl State {
 			desk.mode = live.mode;
 			desk.model = live.model;
 			desk.models = live.models;
-			desk.unsent = live.unsent;
 		});
 		self.note_runs(task, ran);
 		self.note_opened(task, opened);
@@ -1411,6 +1477,7 @@ impl State {
 				{
 					place.watch = watching.map_or(Watch::Off, Watch::On);
 					state.tell_review(task);
+					state.carry_on(task);
 				}
 			},
 		);
@@ -1442,6 +1509,7 @@ impl State {
 			Err(GitError::Gone) => {
 				place.watch = Watch::Off;
 				self.tell_review(task);
+				self.copy_read(task, None, false);
 			}
 			// It is tried again with the next change.
 			Err(_) => {}
@@ -1451,7 +1519,9 @@ impl State {
 	/// Does what comes after the agent of a task, if it has come to rest. False when it is for the
 	/// person.
 	fn goes_on(&mut self, task: TaskId) -> bool {
-		self.read_hand_ins(task) || self.bring_called(task) || self.finish(task)
+		// What it left is not known yet.
+		let is_reading = (self.places.of.get(&task)).is_some_and(|it| it.finish.is_reading());
+		is_reading || self.read_hand_ins(task) || self.bring_called(task) || self.finish(task)
 	}
 
 	/// What there is to review, once the agent rests. Says whether it is not the same.
@@ -1527,7 +1597,9 @@ impl State {
 						Need::Answer
 					}))
 			}
-			Now::Starting | Now::Stopping | Now::Idle { .. } | Now::Gone { .. } => return,
+			// The person stopped it before it had what they said.
+			Now::Idle { .. } | Now::Gone { .. } => TaskState::Paused,
+			Now::Starting | Now::Stopping => return,
 		};
 		self.set_state(task, state);
 	}
@@ -1538,12 +1610,10 @@ impl State {
 		};
 		place.stage = Stage::Off;
 		place.turn = 0;
-		let unsent = place.kept.unsent;
 		self.show_desk(task, |desk| {
 			desk.now = Now::Gone { trouble: None };
 			desk.halt = Some(halt);
 			desk.waits = false;
-			desk.unsent = unsent;
 		});
 		self.set_state(task, TaskState::Paused);
 	}
@@ -1561,6 +1631,7 @@ impl State {
 		};
 		let mut desk = Desk::clone(&place.desk);
 		change(&mut desk);
+		desk.unsent = place.kept.unsent.len();
 		if *place.desk != desk {
 			place.desk = Arc::new(desk);
 			let desk = place.desk.clone();
@@ -1622,37 +1693,40 @@ fn same(one: &Conversation, other: &Conversation) -> bool {
 
 /// What the person said, and the files they attached.
 type Message = (Written, Vec<PathBuf>);
+type Answer = (QuestionId, String);
 
-/// Takes the last messages of the person from a conversation, with what was attached to them. Those
-/// of `aside` are for others.
+/// Takes from a conversation the messages that are going to be said again, with what was attached to
+/// them. Gives the answers apart: what they answer stays where it is.
 fn take_unsent(
 	conversation: &Arc<Conversation>,
-	count: usize,
-	aside: &[Written],
-) -> (Arc<Conversation>, Vec<Message>) {
-	if count == 0 {
-		return (conversation.clone(), Vec::new());
-	}
-	let mut rest = Conversation::clone(conversation);
-	let mut messages = Vec::new();
-	while messages.len() < count {
-		let is_person = |entry: &Arc<Entry>| matches!(&**entry, Entry::Person { text } if !aside.contains(text));
-		let Some(at) = rest.entries.iter().rposition(is_person) else {
-			break;
+	unsent: Vec<Unsent>,
+) -> (Arc<Conversation>, Vec<Message>, Vec<Answer>) {
+	let mut rest = conversation.clone();
+	let (mut messages, mut answers) = (Vec::new(), Vec::new());
+	for it in unsent.into_iter().rev() {
+		let said = match it {
+			Unsent::Answer(question, said) => {
+				answers.push((question, said));
+				continue;
+			}
+			Unsent::Said(said) => said,
 		};
-		let files = match rest.entries.get(at + 1).map(|entry| &**entry) {
-			Some(Entry::Files { paths }) => paths.clone(),
-			_ => Vec::new(),
-		};
-		if !files.is_empty() {
-			rest.entries.remove(at + 1);
+		let mut files = Vec::new();
+		let is_it =
+			|entry: &Arc<Entry>| matches!(&**entry, Entry::Person { text } if *text == said);
+		if let Some(at) = rest.entries.iter().rposition(is_it) {
+			let entries = &mut Arc::make_mut(&mut rest).entries;
+			if let Some(Entry::Files { paths }) = entries.get(at + 1).map(|entry| &**entry) {
+				files.clone_from(paths);
+				entries.remove(at + 1);
+			}
+			entries.remove(at);
 		}
-		if let Entry::Person { text } = &*rest.entries.remove(at) {
-			messages.push((text.clone(), files));
-		}
+		messages.push((said, files));
 	}
 	messages.reverse();
-	(Arc::new(rest), messages)
+	answers.reverse();
+	(rest, messages, answers)
 }
 
 /// What can be said of it without words of any language. Nothing when there is none.

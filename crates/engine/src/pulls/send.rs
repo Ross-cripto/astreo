@@ -8,7 +8,9 @@ use std::{
 
 use super::{PullStep, Record, Trouble, words};
 use crate::{
-	Conversation, GitError, Need, ProjectId, Repository, StoreError, TaskId, TaskState, WorkCopy,
+	Conversation, GitError, Need, ProjectId, Repository, StoreError, TaskId, TaskState, Ticks,
+	WorkCopy,
+	agents::proof::files_of,
 	engine::{Back, State},
 	forge::{self, GitHub, NewPullRequest},
 	git,
@@ -88,12 +90,13 @@ impl State {
 	}
 
 	pub(crate) fn send_pull(&mut self, task: TaskId) {
-		self.start_sending(task, false);
+		self.start_sending(task, None);
 	}
 
 	/// The same without the person, who let it be done. False while it is not known whether there is
-	/// something to send, which is found out. One that they merged or closed is over.
-	pub(crate) fn send_alone(&mut self, task: TaskId) -> bool {
+	/// something to send, which is found out. One that they merged or closed is over. Nothing goes if
+	/// the files are not those of `looked`, which are the ones that were looked at.
+	pub(crate) fn send_alone(&mut self, task: TaskId, looked: Vec<(String, u64)>) -> bool {
 		if self.is_of_others(task) {
 			// Nothing is sent there without a yes to what it is, whatever the settings say.
 			return true;
@@ -104,13 +107,14 @@ impl State {
 			Some((false, _)) => true,
 			Some((true, false)) => !self.look_for_unsent(task),
 			Some((true, true)) | None => {
-				self.start_sending(task, true);
+				self.start_sending(task, Some(looked));
 				true
 			}
 		}
 	}
 
-	fn start_sending(&mut self, task: TaskId, alone: bool) {
+	/// With `looked`, by itself.
+	fn start_sending(&mut self, task: TaskId, looked: Option<Vec<(String, u64)>>) {
 		let held = self.pulls.of.get(&task);
 		if held.is_some_and(|held| held.view.step.is_some()) {
 			return;
@@ -132,9 +136,16 @@ impl State {
 			pull.step = Some(PullStep::Committing);
 			pull.trouble = None;
 		});
+		let alone = looked.is_some();
 		self.work(
 			"send",
-			move || send(&job),
+			move || match looked {
+				// Something else has changed it, and is for the person.
+				Some(looked) if files_now(&job)? != looked => {
+					Err(Trouble::Forge(forge::Error::NothingToOpen))
+				}
+				_ => send(&job),
+			},
 			move |state, done| match done {
 				// Not every project has where to open one, and nobody asked for this one.
 				Err(Trouble::Forge(
@@ -306,6 +317,12 @@ impl State {
 		);
 		true
 	}
+}
+
+fn files_now(job: &Job) -> Result<Vec<(String, u64)>, Trouble> {
+	let repository = job.repository().map_err(Trouble::Git)?;
+	let changes = repository.changes(&job.copy, &Ticks::new());
+	Ok(files_of(&changes.map_err(Trouble::Git)?))
 }
 
 fn send(job: &Job) -> Result<Record, Trouble> {

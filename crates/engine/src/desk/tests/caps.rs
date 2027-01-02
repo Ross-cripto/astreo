@@ -167,6 +167,24 @@ fn at_the_stop_of_its_account_a_task_is_cut_and_goes_on_when_it_renews() {
 }
 
 #[test]
+fn what_the_person_stopped_does_not_go_on_when_its_account_renews() {
+	let mut trial = trial(Caps::default());
+	trial.say("WORK");
+	trial.until_said("turn1");
+	trial.say("and this");
+	trial.send(Command::Stop(trial.task()));
+	trial.until_state(&TaskState::Paused);
+	trial.hears(week(96., 3 * DAY));
+	trial.until_capped(is_account);
+	trial.days_pass(4);
+	thread::sleep(Duration::from_millis(150));
+	assert_eq!(trial.prompts(), 1);
+	trial.send(Command::Retry(trial.task()));
+	trial.until_said("turn2");
+	trial.until_free();
+}
+
+#[test]
 fn another_day_it_is_still_stopped_and_goes_on_by_itself() {
 	let mut trial = trial(Caps::default());
 	trial.say("WORK");

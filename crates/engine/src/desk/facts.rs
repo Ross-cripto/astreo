@@ -181,12 +181,17 @@ impl State {
 			let at = fs::symlink_metadata(folder.join(path)).and_then(|file| file.modified());
 			let is_noted = match &at {
 				Ok(at) => noted.get(path) == Some(at),
-				// Nobody knows when it was deleted.
 				Err(_) => !is_new && noted.contains_key(path),
 			};
 			if !is_noted {
+				// The folder of one that was deleted changed then.
+				let deleted = || {
+					let mut folders = Path::new(path).ancestors().skip(1);
+					folders.find_map(|it| fs::metadata(folder.join(it)).ok()?.modified().ok())
+				};
+				let at = at.ok().or_else(deleted).unwrap_or(now);
 				let path = path.to_owned();
-				edits.push((at.unwrap_or(now), What::Edited { path }));
+				edits.push((at, What::Edited { path }));
 			}
 		};
 		for file in &changes.files {

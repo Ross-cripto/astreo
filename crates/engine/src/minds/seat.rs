@@ -158,7 +158,7 @@ impl Up {
 		let heard = live.conversation.entries.iter();
 		let heard = heard.filter(|entry| matches!(***entry, Entry::Person { .. }));
 		match live.now {
-			Now::Idle { trouble: None } => live.unsent == 0 && heard.count() >= self.given,
+			Now::Idle { trouble: None } => live.unsent.is_empty() && heard.count() >= self.given,
 			Now::Idle { .. } | Now::Gone { .. } => true,
 			_ => false,
 		}

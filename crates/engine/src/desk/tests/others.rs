@@ -93,6 +93,30 @@ impl Trial {
 }
 
 #[test]
+fn what_is_left_takes_nothing_away_from_what_comes_back() {
+	let mut trial = others();
+	trial.say("arregla la fecha");
+	trial.until_state(&REVIEW);
+	let apart = trial.data().join("apart").join(trial.task().0.to_string());
+	fs::write(apart.join("left"), "").unwrap();
+	// It takes its time to end.
+	let stubborn = "trap '' TERM HUP; echo up; while :; do sleep 1; done";
+	trial.run("uno", &["/bin/sh", "-c", stubborn]);
+	let (_, opened) = trial.until_open(1);
+	until_shown(&opened, |_, text| text.contains("up"));
+	let task = trial.task();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.leave_place(task);
+		state.say(task, "y la hora".into());
+	});
+	trial.until("it is back", |seen| {
+		let talk = &seen.conversations[&task].entries;
+		talk.len() == 4 && seen.world.task(task).unwrap().state == REVIEW
+	});
+	assert!(apart.exists() && !apart.join("left").exists());
+}
+
+#[test]
 fn what_runs_is_never_at_the_side_of_the_sign_in() {
 	let mut trial = others();
 	trial.say("arregla la fecha");

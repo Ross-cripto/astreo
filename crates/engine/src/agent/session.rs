@@ -20,7 +20,7 @@ use super::{
 	codex,
 	judge::{Action, Ruling, Wanted},
 	link::{Failure, Heard, Link},
-	live::{Ask, AskKind, Live, Mode, Model, Now, Spent, Start, Told},
+	live::{Ask, AskKind, Doing, Live, Mode, Model, Now, Spent, Start, Told, Unsent},
 	settings::{self, Change, Settings, claude_meta},
 	story::Story,
 	trouble::NOT_FOUND,
@@ -173,8 +173,8 @@ enum Event {
 struct Message {
 	text: String,
 	attachments: Vec<Attachment>,
-	/// From Astreo and not from the person, who is not shown it.
-	is_note: bool,
+	/// What the person said with it. Without it, it is of Astreo, and the person is not shown it.
+	from: Option<Unsent>,
 	/// Who answers it, if it is not the agent itself.
 	voice: Option<Called>,
 }
@@ -183,14 +183,14 @@ impl Message {
 	fn note(text: String) -> Self {
 		Self {
 			text,
-			is_note: true,
 			..Self::default()
 		}
 	}
 
-	fn answer(text: String) -> Self {
+	fn answer(question: QuestionId, said: String, text: String) -> Self {
 		Self {
 			text,
+			from: Some(Unsent::Answer(question, said)),
 			..Self::default()
 		}
 	}
@@ -296,6 +296,8 @@ struct Worker<T> {
 	tokens: u64,
 	asks: VecDeque<Asked>,
 	queue: VecDeque<Message>,
+	/// What it did without asking before it planned, which is what a yes to the plan gives back.
+	before_plan: Mode,
 	/// The queue waits until the person says something else.
 	held: bool,
 	/// Nothing is sent, whatever the person says.
@@ -346,6 +348,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			tokens: 0,
 			asks: VecDeque::new(),
 			queue: VecDeque::new(),
+			before_plan: allowed(Mode::default(), start.boxed),
 			held: false,
 			on_hold: false,
 			unfinished: start.unfinished && start.session.is_some(),
@@ -411,7 +414,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.start.effort = effort.or(self.start.effort);
 			}
 			Event::Mode(mode) => {
-				self.start.mode = allowed(mode, self.start.boxed);
+				self.take_mode(allowed(mode, self.start.boxed));
 				self.change_mode();
 			}
 			Event::Retry => self.retry(),
@@ -479,13 +482,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			Phase::Starting { .. } => self.start_again(),
 			// What is being cut goes on later, and by then it is known what holds.
 			Phase::Working { .. } if !self.on_hold => {
-				let last = match self.progress {
-					true => Vec::new(),
-					false => mem::take(&mut self.last),
-				};
 				self.unfinished |= self.progress;
 				self.start_again();
-				self.put_back(last);
 			}
 			_ => {}
 		}
@@ -621,7 +619,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let mut message = Message {
 			text: handed.text,
 			attachments: told.attachments,
-			is_note: false,
+			from: Some(Unsent::Said(told.written.clone())),
 			voice: told.voice,
 		};
 		for file in handed.files {
@@ -643,7 +641,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			match permission {
 				// Saying something else is not a yes nor a no.
 				true => {}
-				false if message.attachments.is_empty() && !told.written.has_brought() => {
+				// What goes with it has no place in an answer.
+				false
+					if message.attachments.is_empty()
+						&& !told.written.has_brought()
+						&& told.aside.is_none() =>
+				{
 					return self.answer(question, vec![message.text]);
 				}
 				false => self.answer(question, Vec::new()),
@@ -657,7 +660,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	}
 
 	fn send(&mut self, message: Message) {
-		if !message.is_note {
+		if message.from.is_some() {
 			self.story.forgive();
 		}
 		self.queue.push_back(message);
@@ -694,7 +697,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			return self.show_ask();
 		}
 		let answered = ask.answer(&answers);
-		self.story.answer(question, said);
+		self.story.answer(question, said.clone());
 		match answered.reply {
 			None => {
 				ask.question = None;
@@ -716,7 +719,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		self.show_ask();
 		if let Some(text) = answered.say {
-			self.send(Message::answer(text));
+			self.send(Message::answer(question, said, text));
 		}
 	}
 
@@ -728,7 +731,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let text = format!("{}\n\n{said}", asked.text);
 		self.story.answer(question, said.to_owned());
 		if !said.is_empty() {
-			self.send(Message::answer(text));
+			self.send(Message::answer(question, said.to_owned(), text));
 		}
 	}
 
@@ -738,11 +741,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			self.closed = true;
 			return;
 		}
-		self.start.mode = if self.start.boxed {
-			Mode::Free
-		} else {
-			Mode::Careful
-		};
+		self.start.mode = self.acts();
 		// Claude changes it with the yes. Codex starts at once with what it may do at that moment.
 		if self.start.agent == Agent::Codex {
 			self.change_mode();
@@ -806,7 +805,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let (Phase::Idle { trouble } | Phase::Gone { trouble }) = &self.phase else {
 			return;
 		};
-		if trouble.is_some() && self.queue.is_empty() && !self.last.is_empty() {
+		if trouble.is_some() && !self.last.is_empty() {
 			if self.progress {
 				self.unfinished = true;
 			} else {
@@ -863,7 +862,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.rest(trouble);
 			}
 			Expected::Steer(messages) => match answer["outcome"].as_str() {
-				Some("injected" | "startedNewTurn") => {}
+				Some("injected" | "startedNewTurn") if self.progress => {}
+				// It is lost with the turn, if that ends without having begun.
+				Some("injected" | "startedNewTurn") if self.is_prompted() => {
+					self.last.extend(messages);
+				}
 				_ => self.not_steered(messages),
 			},
 			Expected::Quota => self.hear_quota(answer),
@@ -916,7 +919,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn put_back(&mut self, messages: Vec<Message>) {
 		for message in messages.into_iter().rev() {
-			if message.is_note && message.text == CONTINUE {
+			if message.from.is_none() && message.text == CONTINUE {
 				self.unfinished = true;
 			} else {
 				self.queue.push_front(message);
@@ -969,7 +972,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		let works = self.story.hear(update);
 		// What is said is not read until it has made room for it.
-		self.progress |= works && self.story.doing() != super::Doing::Compacting;
+		self.progress |= works && self.story.doing() != Doing::Compacting;
 		match &mut self.phase {
 			Phase::Working { heard, .. } => *heard = Instant::now(),
 			Phase::Idle { .. } if works => {
@@ -995,7 +998,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let Some(link) = &self.link else { return };
 		let asked = match method {
 			"session/request_permission" => {
-				let free = self.start.boxed && self.start.judge.is_none();
+				let free = self.acts() == Mode::Free && self.start.judge.is_none();
 				Asked::permission(id.clone(), params, free)
 			}
 			"elicitation/create" => Asked::form(id.clone(), &params),
@@ -1208,7 +1211,22 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		} = self.start;
 		let judged = self.start.judge.is_some();
 		if let Some(mode) = self.settings.mode(agent, boxed, judged, mode) {
-			self.start.mode = mode;
+			self.take_mode(mode);
+		}
+	}
+
+	fn take_mode(&mut self, mode: Mode) {
+		if mode == Mode::Plan {
+			self.before_plan = self.acts();
+		}
+		self.start.mode = mode;
+	}
+
+	/// How much it does without asking when it does not plan.
+	fn acts(&self) -> Mode {
+		match self.start.mode {
+			Mode::Plan => self.before_plan,
+			mode => mode,
 		}
 	}
 
@@ -1245,7 +1263,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			}
 			return;
 		}
-		if self.held || (self.queue.is_empty() && !self.unfinished) {
+		if !self.has_next() {
 			return;
 		}
 		match self.phase {
@@ -1264,7 +1282,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		if goes_on {
 			messages.insert(0, Message::note(CONTINUE.into()));
 		}
-		match messages.iter().rfind(|message| !message.is_note) {
+		match messages.iter().rfind(|message| message.from.is_some()) {
 			Some(last) => self.story.set_voice(last.voice.clone()),
 			None if !goes_on => self.story.set_voice(None),
 			None => {}
@@ -1285,7 +1303,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn steer(&mut self) {
 		let messages: Vec<_> = self.queue.drain(..).collect();
-		if let Some(last) = messages.iter().rfind(|message| !message.is_note) {
+		if let Some(last) = (messages.iter()).rfind(|message| message.from.is_some()) {
 			self.story.set_voice(last.voice.clone());
 		}
 		let params = json!({
@@ -1328,9 +1346,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		for expected in mem::take(&mut self.expected).into_values() {
 			match expected {
 				Expected::Steer(messages) => unheard.extend(messages),
-				Expected::End if !self.progress && trouble.is_some() => {
-					unheard.append(&mut self.last);
-				}
+				Expected::End if !self.progress => unheard.append(&mut self.last),
 				_ => {}
 			}
 		}
@@ -1461,8 +1477,16 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	}
 
 	fn live(&mut self) -> Live {
+		let is_working = matches!(self.phase, Phase::Working { prompted: true, .. });
 		let now = match &self.phase {
 			Phase::Starting { .. } => Now::Starting,
+			// It is not at rest: it only waits for a change of its settings.
+			Phase::Idle { .. } if self.has_next() => Now::Working {
+				doing: Doing::Thinking {
+					about: String::new(),
+				},
+				step: self.story.step(),
+			},
 			Phase::Idle { trouble } => Now::Idle {
 				trouble: trouble.clone(),
 			},
@@ -1476,10 +1500,6 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				trouble: trouble.clone(),
 			},
 		};
-		let steered = self.expected.values().map(|expected| match expected {
-			Expected::Steer(messages) => from_person(messages),
-			_ => 0,
-		});
 		Live {
 			conversation: self.story.conversation().clone(),
 			now,
@@ -1490,7 +1510,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			duty: self.start.duty,
 			model: self.start.model.clone(),
 			models: self.models.clone(),
-			unsent: from_person(&self.queue) + steered.sum::<usize>(),
+			unsent: self.unsent(),
 			spent: Spent {
 				tokens: self.tokens,
 				worked: self.story.worked(),
@@ -1500,8 +1520,32 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			ran: self.story.take_ran(),
 			opened: self.story.take_opened(),
 			began: self.story.turn_began(),
-			unfinished: self.unfinished,
+			unfinished: self.unfinished || (self.progress && is_working),
 		}
+	}
+
+	/// Until something comes back, it is not known that what was sent arrived.
+	fn unsent(&self) -> Vec<Unsent> {
+		let sent = self.expected.values().flat_map(|expected| match expected {
+			Expected::End if !self.progress => &self.last[..],
+			Expected::Steer(messages) => messages,
+			_ => &[],
+		});
+		let messages = sent.chain(&self.queue);
+		messages
+			.filter_map(|message| message.from.clone())
+			.collect()
+	}
+
+	/// It is in a turn that it was told to begin.
+	fn is_prompted(&self) -> bool {
+		let mut expected = self.expected.values();
+		expected.any(|it| matches!(it, Expected::End))
+	}
+
+	/// There is something to send, and nothing that holds it.
+	fn has_next(&self) -> bool {
+		!self.held && !self.on_hold && (self.unfinished || !self.queue.is_empty())
 	}
 
 	fn drawn(&self, ask: &Asked) -> Option<Ask> {
@@ -1515,7 +1559,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				AskKind::Permission { wants, choices }
 			}
 			(Some(choices), What::Form(_)) => {
-				let wants = super::Doing::Using { what: shown.text };
+				let wants = Doing::Using { what: shown.text };
 				AskKind::Permission { wants, choices }
 			}
 			(None, _) => AskKind::Question,
@@ -1534,11 +1578,6 @@ const CANCELLED: i64 = -32800;
 const CONTINUE: &str = "Continue from where you left off.";
 
 /// Without a box, nothing is done without asking.
-fn from_person<'a>(messages: impl IntoIterator<Item = &'a Message>) -> usize {
-	let messages = messages.into_iter();
-	messages.filter(|message| !message.is_note).count()
-}
-
 fn allowed(mode: Mode, boxed: bool) -> Mode {
 	if mode == Mode::Free && !boxed {
 		Mode::Careful

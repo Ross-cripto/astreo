@@ -21,7 +21,7 @@ use async_channel::Receiver;
 use tempfile::TempDir;
 
 use super::{
-	Desk, Halt, Tools,
+	Desk, Halt, Kept, Tools,
 	apart::{self, Walls},
 	bring::{Brought, Folders, Job, wall},
 };
@@ -30,8 +30,8 @@ use crate::{
 	Harnesses, KeyCommand, Keys, Mark, Need, Note, Preview, ProjectId, Question, QuestionId,
 	Review, ReviewCommand, Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId,
 	TaskState, TasksAtOnce, Update, World, Written,
-	agent::{Live, Mode, Now, Spent, Trouble},
-	audit::{Audit, Checked, Doubt},
+	agent::{Live, Mode, Now, Spent, Trouble, Unsent},
+	audit::{Audit, Checked, Doubt, What},
 	board::BoardCommand,
 	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
@@ -63,9 +63,17 @@ options() {
 }
 while IFS= read -r line; do
 	printf '%s\n' "$line" >> "$ACCOUNT/asked"
-	case "$line" in *'"method":"session/prompt"'*) printf '%s %s\n' "$model" "$effort" >> "$ACCOUNT/who" ;; esac
+	case "$line" in *'"method":"session/prompt"'*)
+		printf '%s %s\n' "$model" "$effort" >> "$ACCOUNT/who"
+		if [ -e "$ACCOUNT/deaf" ]; then continue; fi
+		if [ -e "$ACCOUNT/offline" ]; then
+			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"fetch failed"}}\n' "$(id "$line")"
+			continue
+		fi ;;
+	esac
 	case "$line" in
-		*'"method":"initialize"'*) reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
+		*'"method":"initialize"'*) while [ -e "$ACCOUNT/slow" ]; do sleep 0.05; done
+			reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
 		*'"method":"session/new"'*) if [ -e "$ACCOUNT/out" ]; then
 			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$(id "$line")"
 		else
@@ -343,6 +351,23 @@ impl Trial {
 		self.until("the world", |seen| seen.world.tasks().next().is_some());
 	}
 
+	/// Leaves something for the agent to find in the folder of its account.
+	fn leaves(&self, file: &str) -> PathBuf {
+		let account = self.data().join("account");
+		fs::create_dir_all(&account).unwrap();
+		fs::write(account.join(file), "").unwrap();
+		account.join(file)
+	}
+
+	#[track_caller]
+	fn until_asked(&self, what: &str) {
+		let start = Instant::now();
+		while self.asked(what) == 0 {
+			assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
+
 	fn said(&self) -> Vec<String> {
 		let conversation = self.seen.conversations.get(&self.task());
 		conversation
@@ -369,6 +394,24 @@ fn wait_for(what: impl Future<Output = ()>) {
 fn change(engine: &Engine, change: impl FnOnce(&mut State) + Send + 'static) {
 	let change = Message::Apply(Box::new(change));
 	engine.inbox.try_send(change).ok().unwrap();
+}
+
+/// Leaves a question open in the task, as one of another day.
+fn leave_question(trial: &Trial, text: &str) {
+	let (task, text) = (trial.task(), text.to_owned());
+	let question = Question {
+		id: QuestionId(70),
+		text,
+		options: Vec::new(),
+		details: Vec::new(),
+		about: None,
+		answer: None,
+	};
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.leave_place(task);
+		let talk = state.data.conversations.get_mut(&task).unwrap();
+		(Arc::make_mut(talk).entries).push(Arc::new(Entry::Question(question)));
+	});
 }
 
 fn write_agent(data: &Path) {
@@ -877,7 +920,7 @@ fn a_turn_too_short_to_be_seen_owes_its_audit_too() {
 			duty: crate::Duty::Writes,
 			model: None,
 			models: Arc::default(),
-			unsent: 0,
+			unsent: Vec::new(),
 			spent: Spent::default(),
 			quota: None,
 			failing: None,
@@ -1304,6 +1347,136 @@ fn without_a_wall_nothing_runs() {
 	trial.send(Command::Retry(task));
 	trial.until_state(&REVIEW);
 	assert_eq!(trial.said(), ["> uno", "closed"]);
+}
+
+#[test]
+fn a_task_stopped_while_its_agent_starts_gives_its_place_and_keeps_what_was_said() {
+	let mut trial = Trial::new(raise_fake);
+	let (task, slow) = (trial.task(), trial.leaves("slow"));
+	trial.say("uno");
+	trial.until_asked("initialize");
+	trial.send(Command::Stop(task));
+	fs::remove_file(slow).unwrap();
+	trial.until("it to be left", |seen| {
+		let desk = seen.desks.get(&task);
+		desk.is_some_and(|desk| {
+			matches!(desk.now, Now::Idle { .. } | Now::Gone { .. }) && desk.unsent == 1
+		})
+	});
+	trial.until_state(&TaskState::Paused);
+	assert_eq!(trial.asked("session/prompt"), 0);
+	trial.send(Command::Retry(task));
+	trial.until_state(&REVIEW);
+	assert_eq!(trial.said(), ["> uno", "closed"]);
+}
+
+#[test]
+fn one_that_is_closed_before_its_copy_comes_goes_on_with_it_later() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.say(task, "uno".into());
+		state.leave_place(task);
+		state.start(task);
+	});
+	trial.until_state(&REVIEW);
+	let copies = fs::read_dir(trial.data().join("copies/recetario")).unwrap();
+	assert_eq!(copies.count(), 1);
+}
+
+/// It is the work of the agent too, which did it before it came to rest.
+#[test]
+fn what_is_deleted_is_noted_as_of_when_it_was() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.say("uno");
+	trial.until_it_rests();
+	let (tell, told) = std::sync::mpsc::channel();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.places.of.get_mut(&task).unwrap().watch = crate::desk::Watch::Off;
+		fs::remove_file(state.copy_folder(task).unwrap().join("made.txt")).unwrap();
+		thread::sleep(Duration::from_millis(50));
+		let now = SystemTime::now();
+		state.note_edits(task, &crate::Changes::default());
+		let fact = state.data.reviews[&task].facts.log.last().cloned().unwrap();
+		tell.send((fact, now)).unwrap();
+	});
+	let (fact, now) = told.recv().unwrap();
+	assert!(matches!(&fact.what, What::Edited { path } if path == "made.txt"));
+	assert!(now.duration_since(fact.at).unwrap() >= Duration::from_millis(40));
+}
+
+/// Each thing is said again the next day, once, and nothing that the agent already had.
+#[test]
+fn what_the_agent_did_not_receive_is_said_another_day() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.say("uno");
+	trial.until_state(&REVIEW);
+	leave_question(&trial, "paper?");
+	let offline = trial.leaves("offline");
+	let answer = |text: &str| Command::Answer {
+		task,
+		question: QuestionId(70),
+		text: text.into(),
+	};
+	trial.send(answer("on paper"));
+	let waiting = move |count: usize| {
+		move |seen: &Seen| {
+			let desk = seen.desks.get(&task);
+			desk.is_some_and(|desk| {
+				desk.unsent == count && !matches!(desk.now, Now::Working { .. })
+			})
+		}
+	};
+	trial.until("the answer that failed", waiting(1));
+	trial.another_day(raise_fake);
+	fs::remove_file(offline).unwrap();
+	fs::remove_file(trial.data().join("account/asked")).unwrap();
+	trial.send(Command::OpenTask(task));
+	trial.until("what waits", waiting(1));
+	trial.send(Command::Retry(task));
+	trial.until("the answer", |seen| waiting(0)(seen));
+	trial.until_asked("paper?\\n\\non paper");
+	assert_eq!(trial.asked("uno"), 0);
+
+	// The same when it was closed before the agent began with it.
+	trial.until_state(&REVIEW);
+	let deaf = trial.leaves("deaf");
+	trial.say("dos");
+	trial.until_asked("dos");
+	trial.another_day(raise_fake);
+	fs::remove_file(deaf).unwrap();
+	fs::remove_file(trial.data().join("account/asked")).unwrap();
+	trial.send(Command::OpenTask(task));
+	trial.until("what waits", waiting(1));
+	trial.send(Command::Retry(task));
+	trial.until("the message", waiting(0));
+	trial.until_asked("dos");
+	assert_eq!((trial.asked("uno"), trial.asked("paper?")), (0, 0));
+	let said = trial.said();
+	assert_eq!(said.iter().filter(|said| *said == "> dos").count(), 1);
+}
+
+#[test]
+fn what_was_not_received_is_read_as_it_was_kept_before() {
+	let old = r#"{"unsent": 2, "aside": ["for the reviewer"], "answers": [[4, "on paper"]]}"#;
+	let mut kept: Kept = serde_json::from_str(old).unwrap();
+	let said = ["one", "two", "for the reviewer", "three"];
+	let entries = said.map(|text| Arc::new(Entry::Person { text: text.into() }));
+	let conversation = Conversation {
+		entries: entries.to_vec(),
+		..Conversation::default()
+	};
+	kept.renew(|| Ok::<_, ()>(conversation)).unwrap();
+	let unsent = [
+		Unsent::Said("two".into()),
+		Unsent::Said("three".into()),
+		Unsent::Answer(QuestionId(4), "on paper".into()),
+	];
+	assert_eq!(kept.unsent, unsent);
+	let again: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+	assert_eq!(again, kept);
 }
 
 #[test]

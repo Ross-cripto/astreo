@@ -471,7 +471,7 @@ impl State {
 			}
 			Now::Gone { trouble: None } => self.visit_ends(task, turn, Err(NotLooked::Failed)),
 			Now::Idle { trouble: None } => {
-				if live.unsent == 0 && live.rested != visit.rested {
+				if live.unsent.is_empty() && live.rested != visit.rested {
 					visit.rested = live.rested;
 					if visit.said.is_empty() {
 						let mut entries = live.conversation.entries.iter().rev();
