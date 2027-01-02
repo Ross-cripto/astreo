@@ -24,7 +24,6 @@ zeroize = "1"
 objc2 = "0.6"
 
 [dev-dependencies]
-astreo-engine.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 

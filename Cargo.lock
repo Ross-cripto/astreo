@@ -465,7 +465,6 @@ dependencies = [
 name = "astreo-ui"
 version = "0.1.0"
 dependencies = [
- "astreo-engine",
  "gpui",
  "gpui_platform",
  "gpui_platform_macos",
