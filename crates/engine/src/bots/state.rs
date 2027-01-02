@@ -205,6 +205,11 @@ impl Bots {
 		self.mind.clone()
 	}
 
+	/// One is thinking, or a harness is being made.
+	pub(crate) fn at_work(&self) -> bool {
+		!self.turns.is_empty() || self.in_harness.values().any(InHarness::is_busy)
+	}
+
 	/// For when the engine ends. Nobody is told anything more.
 	pub(crate) fn take_mind(&mut self) -> Option<Arc<dyn Mind>> {
 		self.mind.take()

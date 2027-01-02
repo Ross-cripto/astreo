@@ -93,6 +93,7 @@ impl Audience {
 			| Update::HarnessTalk(..)
 			| Update::Helping(..)
 			| Update::Release(_)
+			| Update::Newer(_)
 			| Update::Inbox(_)
 			| Update::Linking(_)
 			| Update::There(_)

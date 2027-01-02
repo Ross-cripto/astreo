@@ -146,7 +146,12 @@ fn load(load: &Load, cx: &App) -> Div {
 		))
 }
 
-fn installed(computer: &Computer, cx: &App) -> impl IntoElement + use<> {
+fn installed(
+	state: &Entity<AppState>,
+	computer: &Computer,
+	settings: &Settings,
+	cx: &App,
+) -> impl IntoElement + use<> {
 	let theme = cx.theme();
 	let row = |picture: AnyElement, name: SharedString, says: SharedString, color, first: bool| {
 		div()
@@ -194,10 +199,14 @@ fn installed(computer: &Computer, cx: &App) -> impl IntoElement + use<> {
 		let picture = agent_mark(mark(program.agent), 16., false, cx).into_any_element();
 		row(picture, program_name(program).into(), says, color, false)
 	});
-	// Nothing updates by itself yet, so the switch is only in the drawing.
-	let alone = chrome::is_drawing(cx).then(|| {
+	let alone = computer.updates_itself.then(|| {
 		let name = words::update_alone(cx);
-		form_row(name).child(switch("update-alone", name, true, |_, _, _| {}))
+		form_row(name).child(switch(
+			"update-alone",
+			name,
+			settings.update_alone,
+			changes(state, |settings, on| settings.update_alone = on),
+		))
 	});
 	section(words::installed(cx)).child(form_box().row(astreo).rows(programs).rows(alone))
 }
@@ -271,6 +280,9 @@ fn power(
 pub(super) fn settings(state: &Entity<AppState>, cx: &App) -> Vec<SharedString> {
 	let computer = &state.read(cx).computer;
 	let mut names = vec![words::installed(cx), words::restart(cx)];
+	if computer.updates_itself {
+		names.push(words::update_alone(cx));
+	}
 	if computer.copies.is_some() {
 		names.push(words::copies(cx));
 	}
@@ -300,7 +312,7 @@ impl Render for ComputerPage {
 					.load
 					.map(|measured| form_box().row(load(&measured, cx))),
 			)
-			.child(installed(&computer, cx))
+			.child(installed(&self.state, &computer, &settings, cx))
 			.children(computer.copies.map(|held| copies(&self.state, held, cx)))
 			.child(power(&self.state, computer.starts, &settings, cx))
 	}

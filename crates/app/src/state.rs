@@ -16,6 +16,7 @@ use astreo_engine::{
 	browse::{CodeCommand, CodeOf},
 	link::{Connection, Folders, Invitation, Linking, There},
 	project::{Period, Summary, TasksPage},
+	release::Newer,
 	terminal::Session,
 	web::Web,
 };
@@ -99,6 +100,8 @@ pub struct AppState {
 	pub available: Option<Arc<[Available]>>,
 	/// A newer version that runs the next time Astreo starts.
 	pub release: Option<Arc<str>>,
+	/// A newer version that is not in place yet.
+	pub newer: Option<Newer>,
 	/// What the times on screen count from. It moves on its own.
 	pub now: SystemTime,
 	/// The picture behind the window.
@@ -236,7 +239,7 @@ pub enum Changed {
 	Usage,
 	/// The keys of some project, or what a task asks for.
 	Keys,
-	/// A newer version is in place.
+	/// There is a newer version, or it is already in place.
 	Release,
 	/// The person went somewhere else.
 	Screen,
@@ -354,6 +357,7 @@ impl AppState {
 			bases: HashMap::new(),
 			available: None,
 			release: None,
+			newer: None,
 			now: SystemTime::now(),
 			behind: Behind::default(),
 			linking: None,
@@ -493,6 +497,11 @@ impl AppState {
 			}
 			Update::Release(version) => {
 				self.release = Some(version);
+				self.newer = None;
+				cx.emit(Changed::Release);
+			}
+			Update::Newer(newer) => {
+				self.newer = Some(newer);
 				cx.emit(Changed::Release);
 			}
 			Update::Failed(failure) => {
