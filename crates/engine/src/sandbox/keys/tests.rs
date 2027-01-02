@@ -250,7 +250,7 @@ impl Scene {
 		let door = TcpListener::bind("127.0.0.1:0").unwrap();
 		let address = door.local_addr().unwrap();
 		let hosts = hosts.iter().map(|host| host.parse().unwrap()).collect();
-		let (proxy, _) = Proxy::open(door, hosts, self.ways(), held).unwrap();
+		let proxy = Proxy::open(door, hosts, self.ways(), held).unwrap();
 		Opened {
 			proxy,
 			address,
