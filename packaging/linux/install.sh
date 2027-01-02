@@ -23,7 +23,7 @@ mv -f "$program/astreo.new" "$program/astreo"
 : >"$program/self-update"
 ln -sfn "$program/astreo" "$command"
 # The menu of the desktop may not have ~/.local/bin in its PATH.
-sed "s|^Exec=astreo\$|Exec=\"$program/astreo\"|" "$from/share/applications/astreo.desktop" \
+sed "s|^Exec=astreo |Exec=\"$program/astreo\" |" "$from/share/applications/astreo.desktop" \
 	>"$data/applications/astreo.desktop"
 cp "$from/share/metainfo/astreo.metainfo.xml" "$data/metainfo/"
 cp -R "$from/share/icons" "$data/"

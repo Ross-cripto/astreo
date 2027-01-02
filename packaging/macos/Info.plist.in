@@ -24,6 +24,18 @@
 	<string>13.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
+	<!-- What another computer of the person gives to open here, to work with it. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.github.ross-cripto.astreo</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>astreo</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>
@@ -39,5 +51,7 @@
 	<string>Your projects there, and the agents you put to work on them, need it.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>Your projects there, and the agents you put to work on them, need it.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Working from one of your computers with the projects of another needs it.</string>
 </dict>
 </plist>
