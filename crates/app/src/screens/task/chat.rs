@@ -15,7 +15,7 @@ use astreo_engine::{
 use astreo_ui::{
 	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
 	Tone, agent_mark, bot, card, chip, code_text, composer, counts, done_ring, file_path, icon,
-	icon_button, inline_code, mention_text, pane, pill, tile,
+	icon_button, inline_code, mention_text, pane, tile,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -29,6 +29,7 @@ use super::{
 	changes::answers,
 	halt::{self, is_at_work},
 	live,
+	model::model_menu,
 	offer::Draft,
 	plan::PlanCard,
 	pull_request,
@@ -47,6 +48,8 @@ pub enum ChatEvent {
 	/// The person wants to read the changes: all, or one file.
 	ReadChanges(Option<String>),
 	ReadAudit,
+	/// One line of a file: in the changes if it changed, and among the files if not.
+	OpenLine(String, u32),
 }
 
 pub struct Chat {
@@ -584,7 +587,7 @@ impl Chat {
 			.into_any_element()
 	}
 
-	fn question(&self, question: &Question, cx: &App) -> Div {
+	fn question(&self, question: &Question, cx: &Context<Self>) -> Div {
 		let theme = cx.theme();
 		let about = question.about.as_ref().map(|about| {
 			let (code, tokens) = look::code(&about.code);
@@ -595,6 +598,20 @@ impl Chat {
 				.map(|(range, token)| (range.start - cut..range.end - cut, token))
 				.collect();
 			let name = about.path.rsplit('/').next().unwrap_or(&about.path);
+			let (path, number) = (about.path.clone(), about.number);
+			// Taller than its icon, without making its row so.
+			let open = icon_button(
+				("open-about", question.id.0 as usize),
+				IconName::Open,
+				text::open_line(&path, number, cx),
+			)
+			.size(23., 13.)
+			.radius(6.)
+			.color(theme.text_3)
+			.hint(HintSide::Above, HintAlign::Right)
+			.on_click(cx.listener(move |_, _, _, cx| {
+				cx.emit(ChatEvent::OpenLine(path.clone(), number));
+			}));
 			div()
 				.pt(px(9.))
 				.px(px(12.))
@@ -611,11 +628,7 @@ impl Chat {
 						.text_color(theme.text_2)
 						.child(icon(IconName::File).size(13.).color(theme.text_3))
 						.child(name.to_owned())
-						.child(
-							div()
-								.ml_auto()
-								.child(icon(IconName::Open).size(13.).color(theme.text_3)),
-						),
+						.child(div().ml_auto().my(px(-5.)).mr(px(-5.)).child(open)),
 				)
 				.child(
 					div()
@@ -755,7 +768,8 @@ impl Chat {
 				composer.context(context.share(), common::thousands(context.total))
 			})
 			.when(!model.is_empty(), |composer| {
-				composer.child(pill("model", model, Some(mark), cx).ml(px(-4.)))
+				let menu = model_menu(self.task, &self.state, model.into(), mark, cx);
+				composer.child(div().ml(px(-4.)).child(menu))
 			})
 			.children(branch.filter(|_| !self.is_framed))
 			.map(|composer| bring::actions(composer, &self.bring, cx))
