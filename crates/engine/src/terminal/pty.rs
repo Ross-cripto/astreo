@@ -11,6 +11,7 @@ use std::{
 };
 
 use super::{Exit, Size, StartError, members};
+use crate::computer::Apart;
 
 /// Opens a pseudo-terminal and starts `command` as the leader of a new session on it.
 pub(super) fn spawn(mut command: Command, size: Size) -> Result<(File, Child), StartError> {
@@ -57,7 +58,7 @@ pub(super) fn spawn(mut command: Command, size: Size) -> Result<(File, Child), S
 			Ok(())
 		});
 	}
-	let child = command.spawn().map_err(StartError::Command)?;
+	let child = command.apart().spawn().map_err(StartError::Command)?;
 	// `command` holds our copies of the slave; without dropping it the end would never be seen.
 	drop(command);
 	Ok((File::from(master), child))

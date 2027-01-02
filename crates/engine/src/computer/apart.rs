@@ -139,8 +139,10 @@ pub(crate) fn leave_no_memory() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
 	use std::{
+		fs,
 		io::Read,
 		os::fd::AsRawFd,
+		path::Path,
 		time::{Duration, Instant},
 	};
 
@@ -166,6 +168,65 @@ mod tests {
 		assert!(start.elapsed() < Duration::from_secs(30));
 		stays.kill().unwrap();
 		stays.wait().unwrap();
+	}
+
+	/// A start says it itself, even when who made the command has already seen to it: then nothing
+	/// has to be followed to know that it forks. What is only of tests is in `HAVE_TESTS`.
+	#[test]
+	fn every_program_is_started_apart() {
+		/// Their starts are of tests that are not in a `mod tests`.
+		const HAVE_TESTS: &[&str] = &["link/trip.rs", "sandbox/strangers.rs"];
+		let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+		let mut folders = vec![src.clone()];
+		let mut found = Vec::new();
+		while let Some(folder) = folders.pop() {
+			for entry in fs::read_dir(folder).unwrap().flatten() {
+				let path = entry.path();
+				let name = path.strip_prefix(&src).unwrap().to_str().unwrap();
+				let is_test = name.ends_with("tests.rs")
+					|| name.ends_with("tests")
+					|| name.contains("testing")
+					|| HAVE_TESTS.contains(&name);
+				if is_test {
+					continue;
+				}
+				if path.is_dir() {
+					folders.push(path);
+				} else if name.ends_with(".rs") {
+					let text = fs::read_to_string(&path).unwrap();
+					let code = text.split("mod tests {").next().unwrap();
+					found.extend(bare_starts(code).map(|line| format!("{name}:{line}")));
+				}
+			}
+		}
+		assert_eq!(found, [""; 0], "started without `apart()`");
+	}
+
+	/// The lines where a program is started in a function that says neither `apart()` nor
+	/// `prepare_to_fork()`.
+	fn bare_starts(code: &str) -> impl Iterator<Item = usize> {
+		// `status()` is also asked of other things, in files that start no program.
+		let starts = [
+			".spawn()",
+			".output()",
+			".status()",
+			"fork()",
+			"posix_spawn(",
+		];
+		let has_programs = code.contains("Command") || code.contains(".command(");
+		let mut said = false;
+		code.lines().enumerate().filter_map(move |(at, line)| {
+			let line = line.trim_start();
+			if line.starts_with("//") {
+				return None;
+			}
+			if line.starts_with("fn ") || line.starts_with("pub") && line.contains(" fn ") {
+				said = false;
+			}
+			said |= line.contains(".apart()") || line.contains("prepare_to_fork()");
+			let is_start = has_programs && starts.iter().any(|start| line.contains(start));
+			(is_start && !said).then_some(at + 1)
+		})
 	}
 
 	#[cfg(target_os = "linux")]

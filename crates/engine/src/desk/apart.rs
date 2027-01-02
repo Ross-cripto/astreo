@@ -20,6 +20,8 @@ use std::{
 
 use serde_json::json;
 
+use crate::computer::Apart;
+
 use super::{
 	Halt,
 	bring::{Job, libraries, private_folder},
@@ -283,7 +285,7 @@ fn run(
 		.stdout(hears.try_clone()?)
 		.stderr(hears);
 	let output = listen(says);
-	let mut child = command.spawn()?;
+	let mut child = command.apart().spawn()?;
 	drop::<Command>(command);
 	let end = loop {
 		if let Some(status) = child.try_wait()? {
