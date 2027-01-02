@@ -19,6 +19,8 @@ texts! {
 	in_use = "Astreo is already open" / "Astreo ya está abierto";
 	in_use_do = "Close the other window and try again." / "Cierra la otra ventana y prueba otra vez.";
 	damaged = "Your data can't be read" / "No se pueden leer tus datos";
+	unread = "Some of your data can't be read" / "Hay datos tuyos que no se pueden leer";
+	unread_do = "It was left as it was." / "Se han dejado como estaban.";
 	full = "There is no room on the disk" / "No queda sitio en el disco";
 	full_do = "What you do now is not being saved." / "Lo que hagas ahora no se está guardando.";
 	denied = "Astreo can't write its data" / "Astreo no puede escribir sus datos";
@@ -84,17 +86,7 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 		},
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
 		Failure::Key(failure) => secrets::failure(failure, cx),
-		Failure::Git(error) => {
-			let detail = match error {
-				GitError::Failed(detail) => detail.clone(),
-				GitError::NoGit => halt::no_git(cx).into(),
-				GitError::NotOwned => halt::not_owned(cx).into(),
-				GitError::Gone => halt::no_folder(cx).into(),
-				GitError::Busy => halt::git_busy(cx).into(),
-				_ => return (halt::not_begun(cx).into(), None),
-			};
-			(halt::not_begun(cx).into(), Some(detail))
-		}
+		Failure::Git(error) => (halt::not_begun(cx).into(), say_git(error, cx)),
 		Failure::OnlyThere => (only_there(cx).into(), None),
 		Failure::Photo(failure) => {
 			let (what, path) = match failure {
@@ -108,11 +100,23 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 	}
 }
 
+fn say_git(error: &GitError, cx: &App) -> Option<String> {
+	Some(match error {
+		GitError::Failed(detail) => detail.clone(),
+		GitError::NoGit => halt::no_git(cx).into(),
+		GitError::NotOwned => halt::not_owned(cx).into(),
+		GitError::Gone => halt::no_folder(cx).into(),
+		GitError::Busy => halt::git_busy(cx).into(),
+		_ => return None,
+	})
+}
+
 pub fn say_store(error: &StoreError, cx: &App) -> (&'static str, Option<String>) {
 	match error {
 		StoreError::Newer { .. } => (newer(cx), Some(newer_do(cx).into())),
 		StoreError::InUse => (in_use(cx), Some(in_use_do(cx).into())),
 		StoreError::Damaged { detail } => (damaged(cx), Some(detail.clone())),
+		StoreError::Unread { .. } => (unread(cx), Some(unread_do(cx).into())),
 		StoreError::Full => (full(cx), Some(full_do(cx).into())),
 		StoreError::Denied { detail } => (denied(cx), Some(detail.clone())),
 		StoreError::Other { detail } => (not_saved(cx), Some(detail.clone())),

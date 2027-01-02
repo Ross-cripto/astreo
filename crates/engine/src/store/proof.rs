@@ -3,11 +3,11 @@
 
 use std::time::SystemTime;
 
-use rusqlite::{Row, params, types::ValueRef};
+use rusqlite::{Row, params};
 
 use super::{
 	Store, StoreError,
-	records::{from_json, stamp, time, to_json},
+	records::{from_json, readable, stamp, time, to_json},
 };
 use crate::{
 	ProjectId, SpecialistId, TaskId,
@@ -60,9 +60,7 @@ impl Store {
 			.db
 			.prepare_cached("SELECT agent, glance FROM visits WHERE task = ?1 ORDER BY id DESC")?;
 		let looks = query.query_map([task.0], |row| {
-			let has_glance = row.get_ref(1)? != ValueRef::Null;
-			let glance = has_glance.then(|| from_json(row, 1)).transpose()?;
-			Ok((SpecialistId(row.get(0)?), glance))
+			Ok((SpecialistId(row.get(0)?), from_json(row, 1).ok()))
 		})?;
 		Ok(looks.collect::<rusqlite::Result<_>>()?)
 	}
@@ -76,7 +74,7 @@ impl Store {
 			ORDER BY visits.id DESC LIMIT ?2",
 		)?;
 		let glances = query.query_map(params![agent.0, MOST], seen)?;
-		Ok(glances.collect::<rusqlite::Result<_>>()?)
+		readable(glances, &mut None)
 	}
 
 	/// What an agent of the market found in a task where it was only tried, in place of what it found
@@ -105,7 +103,7 @@ impl Store {
 			ORDER BY trials.at DESC LIMIT ?2",
 		)?;
 		let trials = query.query_map(params![listing, MOST], seen)?;
-		Ok(trials.collect::<rusqlite::Result<_>>()?)
+		readable(trials, &mut None)
 	}
 
 	/// Something got away from an agent. The same thing counts once.
@@ -156,7 +154,7 @@ impl Store {
 				at: time(row.get(5)?),
 			})
 		})?;
-		Ok(escapes.collect::<rusqlite::Result<_>>()?)
+		readable(escapes, &mut None)
 	}
 
 	/// An agent of the market that the person does not want to be told of again.

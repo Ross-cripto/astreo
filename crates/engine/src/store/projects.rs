@@ -227,6 +227,11 @@ impl State {
 			move || (bring(&path, &known), path),
 			move |state, (found, path)| match found {
 				Ok(Brought::New(path, folder)) => {
+					// Another one may have been put there while it was looked at.
+					let mut others = state.data.world.projects.iter();
+					if others.any(|other| other.id != id && other.path == path) {
+						return state.tell(Update::Failed(ProjectFailure::Taken { path }.into()));
+					}
 					if let Some(project) = state.project_mut(id) {
 						let project = Arc::make_mut(project);
 						project.path = path;

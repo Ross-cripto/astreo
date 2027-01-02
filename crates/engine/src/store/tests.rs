@@ -209,12 +209,15 @@ fn everything_is_the_same_the_next_time() {
 		name: "  mine ".into(),
 	});
 	open.send(Command::MoveProject { project, to: 9 });
-	open.send(Command::SetSettings(Settings {
-		appearance: Appearance::Light,
-		language: Language::Es,
-		welcome: Welcome::Tour,
-		..Settings::default()
-	}));
+	open.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			appearance: Appearance::Light,
+			language: Language::Es,
+			welcome: Welcome::Tour,
+			..Settings::default()
+		},
+	});
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
 	// The answer starts the agent, which can't make a copy of something that isn't a repository.
 	let is_working = |task: &Arc<crate::Task>| matches!(task.state, TaskState::Working { .. });
@@ -526,7 +529,7 @@ fn a_setting_that_cannot_be_read_leaves_the_others() {
 		('later', '1')",
 	)
 	.unwrap();
-	let settings = records::settings(&db).unwrap();
+	let settings = records::settings(&db, &mut None).unwrap();
 	assert_eq!(settings.appearance, Appearance::System);
 	assert_eq!(settings.language, Language::En);
 }
@@ -580,6 +583,217 @@ fn only_who_never_used_it_gets_the_welcome() {
 			.unwrap();
 		}
 		schema::migrate(&mut db, schema::MIGRATIONS).unwrap();
-		assert_eq!(records::settings(&db).unwrap().welcome, expected);
+		let settings = records::settings(&db, &mut None).unwrap();
+		assert_eq!(settings.welcome, expected);
 	}
+}
+
+/// Runs `sql` in the database while nobody has it open.
+fn spoil(database: &Path, sql: &str) {
+	let db = Connection::open(database).unwrap();
+	db.execute_batch(sql).unwrap();
+}
+
+fn told_settings(open: &Open) -> Arc<Settings> {
+	open.until(|update| match update {
+		Update::Settings(settings) => Some(settings),
+		_ => None,
+	})
+}
+
+#[test]
+fn what_cannot_be_read_is_told_and_is_there_as_it_was() {
+	let temp = Temp::new();
+	let open = Open::new(&temp.database());
+	let project = open.add(&temp.folder("app")).projects[0].id;
+	open.make_task(project, "t", Agent::Codex);
+	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
+	for text in ["one", "two"] {
+		open.send(Command::Say {
+			task,
+			text: text.into(),
+		});
+	}
+	open.close();
+	spoil(
+		&temp.database(),
+		r#"UPDATE projects SET look = '"plaid"', origin = '"lent"';
+		UPDATE tasks SET agent = '"another"', state = '{"dreaming": 1}';
+		INSERT INTO bots (id, name, purpose, shape, color, state, last, changed_at, pinned, position)
+			VALUES (1, 'bot', '', '"cube"', 1, '"asleep"', '', 0, 0, 0);
+		UPDATE entries SET content = '{"song": {}}' WHERE position = 0;"#,
+	);
+	let all = || {
+		let db = Connection::open(temp.database()).unwrap();
+		let all = "SELECT look || origin || agent || tasks.state || shape || bots.state || content
+			FROM projects, tasks, bots, entries WHERE entries.position = 0";
+		db.query_row(all, [], |row| row.get::<_, String>(0))
+			.unwrap()
+	};
+	let stored = all();
+
+	let open = Open::new(&temp.database());
+	assert!(matches!(
+		open.failure(),
+		Failure::Store(StoreError::Unread { .. })
+	));
+	let world = open.world(|_| true);
+	assert_eq!(world.projects[0].origin, crate::Origin::Others);
+	assert_eq!(world.projects[0].tasks[0].state, TaskState::Paused);
+	assert_eq!(world.bots[0].name, "bot");
+	let said = open.conversation(task);
+	assert_eq!(said.entries.len(), 2);
+	assert!(matches!(&*said.entries[1], Entry::Person { text } if text.as_text() == Some("two")));
+	open.send(Command::RenameProject {
+		project,
+		name: "mine".into(),
+	});
+	open.send(Command::RenameTask {
+		task,
+		name: "other".into(),
+	});
+	open.send(Command::PinBot {
+		bot: BotId(1),
+		pinned: true,
+	});
+	open.world(|world| world.bots[0].pinned);
+	open.close();
+	assert_eq!(all(), stored);
+	let named = "SELECT count(*) FROM projects, tasks, bots
+		WHERE projects.name = 'mine' AND title = 'other' AND pinned";
+	assert_eq!(count(&temp.database(), named), 1);
+}
+
+#[test]
+fn what_cannot_be_read_of_what_is_let_through_closes_and_is_not_lost() {
+	let temp = Temp::new();
+	Open::new(&temp.database()).close();
+	let permissions =
+		r#"{"plan":{"sign_in":false,"moon":false},"searches":false,"opens_pull":true}"#;
+	let caps = r#"{"weeks":[["another",{"warn":1,"stop":2}],["codex",{"warn":10,"stop":20}]],"task_tokens":7}"#;
+	spoil(
+		&temp.database(),
+		&format!(
+			"INSERT INTO settings VALUES ('permissions', '{permissions}'), ('caps', '{caps}');"
+		),
+	);
+
+	let open = Open::new(&temp.database());
+	let was = told_settings(&open);
+	open.failure();
+	// What the person said is there, and what they may have said is as strict as it gets.
+	assert!(!was.permissions.searches && !was.permissions.starts_web && was.permissions.opens_pull);
+	assert!(!was.permissions.asks_for(crate::plan::Delicate::SignIn));
+	assert_eq!(was.caps.week(Agent::Codex).stop, 20);
+	assert_eq!((was.caps.task_tokens, was.caps.goes_on), (Some(7), false));
+
+	let mut to = Settings::clone(&was);
+	to.sound = true;
+	to.permissions.opens_pull = false;
+	to.caps.bots_at_once = 1;
+	open.send(Command::ChangeSettings { was, to });
+	told_settings(&open);
+	open.close();
+	let db = Connection::open(temp.database()).unwrap();
+	let stored = |key: &str| -> serde_json::Value {
+		let value = db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+			row.get::<_, String>(0)
+		});
+		serde_json::from_str(&value.unwrap()).unwrap()
+	};
+	let (permissions, caps) = (stored("permissions"), stored("caps"));
+	assert_eq!(permissions["plan"]["moon"], false);
+	assert_eq!(permissions["opens_pull"], false);
+	assert!(permissions.get("starts_web").is_none());
+	assert_eq!(caps["weeks"][0][0], "another");
+	assert_eq!(caps["bots_at_once"], 1);
+	assert_eq!(stored("sound"), true);
+}
+
+#[test]
+fn a_conversation_that_could_not_be_read_is_saved_again_once_it_can() {
+	let temp = Temp::new();
+	let open = Open::new(&temp.database());
+	let project = open.add(&temp.folder("app")).projects[0].id;
+	open.make_task(project, "t", Agent::Claude);
+	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
+	let say = |open: &Open, text: &str| {
+		open.send(Command::Say {
+			task,
+			text: text.into(),
+		});
+	};
+	say(&open, "one");
+	open.close();
+
+	let open = Open::new(&temp.database());
+	let name = |from: &'static str, to: &'static str| {
+		open.run(move |state| {
+			let db = state.store.as_ref().unwrap().db();
+			db.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+				.unwrap();
+		});
+	};
+	name("entries", "away");
+	open.send(Command::OpenTask(task));
+	open.failure();
+	name("away", "entries");
+	say(&open, "two");
+	assert_eq!(open.conversation(task).entries.len(), 2);
+	open.close();
+	assert_eq!(count(&temp.database(), "SELECT count(*) FROM entries"), 2);
+}
+
+#[test]
+fn two_projects_can_change_folders() {
+	let temp = Temp::new();
+	let open = Open::new(&temp.database());
+	open.add(&temp.folder("one"));
+	let world = open.add(&temp.folder("two"));
+	let paths = [1, 0].map(|at: usize| world.projects[at].path.clone());
+	let to = paths.clone();
+	// As when the change of one of them could not be saved before the other.
+	open.run(move |state| {
+		for (project, path) in state.data.world.projects.iter_mut().zip(to) {
+			Arc::make_mut(project).path = path;
+		}
+		state.tell_world();
+	});
+	open.close();
+	let open = Open::new(&temp.database());
+	let world = open.world(|_| true);
+	assert!(
+		world
+			.projects
+			.iter()
+			.map(|project| &project.path)
+			.eq(&paths)
+	);
+	open.close();
+}
+
+#[test]
+fn what_was_there_is_kept_before_a_newer_astreo_changes_the_tables() {
+	let temp = Temp::new();
+	let copy = temp.0.join("data/astreo.db.before");
+	Open::new(&temp.database()).close();
+	Open::new(&temp.database()).close();
+	assert!(!copy.exists());
+
+	let before = schema::MIGRATIONS.len() - 1;
+	fs::remove_file(temp.database()).unwrap();
+	let mut db = Connection::open(temp.database()).unwrap();
+	db.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
+		.unwrap();
+	schema::migrate(&mut db, &schema::MIGRATIONS[..before]).unwrap();
+	db.execute_batch("INSERT INTO settings VALUES ('sound', 'true')")
+		.unwrap();
+	drop(db);
+	Open::new(&temp.database()).close();
+	let db = Connection::open(&copy).unwrap();
+	assert_eq!(schema::version(&db).unwrap() as usize, before);
+	assert_eq!(
+		count(&copy, "SELECT count(*) FROM settings WHERE key = 'sound'"),
+		1
+	);
 }

@@ -2,28 +2,45 @@
 
 use std::sync::Arc;
 
-use rusqlite::{Connection, params, types::Type};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::{Note, ReviewData, Sent};
-use crate::{NoteId, StoreError, TaskId, audit::Fact, plan::Plan};
+use crate::{
+	StoreError, TaskId,
+	audit::Fact,
+	plan::Plan,
+	store::{from_json, readable},
+};
 
-pub(super) fn read(db: &Connection, task: TaskId) -> Result<ReviewData, StoreError> {
+pub(super) fn read(
+	db: &Connection,
+	task: TaskId,
+	unread: &mut Option<StoreError>,
+) -> Result<ReviewData, StoreError> {
 	let notes = all::<Note>(
 		db,
 		"SELECT content FROM notes WHERE task = ?1 ORDER BY id",
 		task,
+		unread,
 	)?;
 	let log = all::<Fact>(
 		db,
 		"SELECT content FROM facts WHERE task = ?1 ORDER BY id",
 		task,
+		unread,
 	)?;
-	let plan = all::<Plan>(db, "SELECT content FROM plans WHERE task = ?1", task)?;
+	let plan = all::<Plan>(
+		db,
+		"SELECT content FROM plans WHERE task = ?1",
+		task,
+		unread,
+	)?;
 	let sent = all::<(String, Sent)>(
 		db,
 		"SELECT content FROM sent WHERE task = ?1 ORDER BY id",
 		task,
+		unread,
 	)?;
 	let mut data = ReviewData {
 		notes: notes.into_iter().map(Arc::new).collect(),
@@ -39,35 +56,52 @@ fn all<T: DeserializeOwned>(
 	db: &Connection,
 	sql: &str,
 	task: TaskId,
+	unread: &mut Option<StoreError>,
 ) -> Result<Vec<T>, StoreError> {
-	Ok(db
-		.prepare_cached(sql)?
-		.query_map([task.0], |row| {
-			let text: String = row.get(0)?;
-			serde_json::from_str(&text).map_err(|error| {
-				rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
-			})
-		})?
-		.collect::<Result<_, _>>()?)
+	let mut query = db.prepare_cached(sql)?;
+	readable(query.query_map([task.0], |row| from_json(row, 0))?, unread)
 }
 
 fn to_json(value: &impl Serialize) -> String {
 	serde_json::to_string(value).expect("what a review holds has no map")
 }
 
-pub(super) fn save_note(db: &Connection, task: TaskId, note: &Note) -> Result<(), StoreError> {
-	db.execute(
-		"INSERT OR REPLACE INTO notes (task, id, content) VALUES (?1, ?2, ?3)",
-		params![task.0, note.id.0, to_json(note)],
-	)?;
-	Ok(())
+pub(super) fn last_note(db: &Connection, task: TaskId) -> Result<i64, StoreError> {
+	let last = db
+		.prepare_cached("SELECT last_note FROM tasks WHERE id = ?1")?
+		.query_row([task.0], |row| row.get(0))
+		.optional()?;
+	Ok(last.unwrap_or(0))
 }
 
-pub(super) fn remove_note(db: &Connection, task: TaskId, note: NoteId) -> Result<(), StoreError> {
-	db.execute(
-		"DELETE FROM notes WHERE task = ?1 AND id = ?2",
-		params![task.0, note.0],
-	)?;
+/// Writes the notes that are not the same as in `old`, which is what was last written.
+pub(crate) fn save_notes(
+	db: &Connection,
+	task: TaskId,
+	old: &[Arc<Note>],
+	new: &[Arc<Note>],
+) -> Result<(), StoreError> {
+	for gone in old {
+		if new.iter().all(|note| note.id != gone.id) {
+			db.execute(
+				"DELETE FROM notes WHERE task = ?1 AND id = ?2",
+				params![task.0, gone.id.0],
+			)?;
+		}
+	}
+	for note in new {
+		if old.iter().any(|known| Arc::ptr_eq(known, note)) {
+			continue;
+		}
+		db.execute(
+			"INSERT OR REPLACE INTO notes (task, id, content) VALUES (?1, ?2, ?3)",
+			params![task.0, note.id.0, to_json(note)],
+		)?;
+		db.execute(
+			"UPDATE tasks SET last_note = max(last_note, ?2) WHERE id = ?1",
+			params![task.0, note.id.0],
+		)?;
+	}
 	Ok(())
 }
 

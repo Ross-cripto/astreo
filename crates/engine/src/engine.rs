@@ -530,6 +530,7 @@ impl State {
 			self.rest_tasks();
 			self.tell_settings();
 		}
+		self.tell_unread();
 		self.read_harnesses();
 		self.read_permissions();
 		self.count_visits();

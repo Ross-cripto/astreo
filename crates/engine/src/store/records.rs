@@ -12,10 +12,10 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{Ids, Settings, StoreError, spending::forget_spending};
+use super::{Ids, Settings, StoreError, settings::change, spending::forget_spending};
 use crate::{
-	Bot, BotId, Conversation, Entry, Project, ProjectId, Step, Task, TaskId, World, desk::Kept,
-	usage::Spender,
+	Agent, Bot, BotId, BotShape, BotState, Context, Conversation, Entry, Look, Origin, Project,
+	ProjectId, Step, Task, TaskId, TaskState, World, desk::Kept, usage::Spender,
 };
 
 pub(super) fn to_json(value: &impl Serialize) -> String {
@@ -23,11 +23,48 @@ pub(super) fn to_json(value: &impl Serialize) -> String {
 		.expect("what the engine holds has no map with other than text keys")
 }
 
-pub(super) fn from_json<T: DeserializeOwned>(row: &Row, column: usize) -> rusqlite::Result<T> {
+pub(crate) fn from_json<T: DeserializeOwned>(row: &Row, column: usize) -> rusqlite::Result<T> {
 	let text: String = row.get(column)?;
 	serde_json::from_str(&text).map_err(|error| {
 		rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(error))
 	})
+}
+
+/// What can't be read of a table stays there as it is, with the first reason in `unread`, and the rest
+/// is read. This is for what has to have something in its place.
+fn or<T: DeserializeOwned>(
+	row: &Row,
+	column: usize,
+	instead: T,
+	unread: &mut Option<StoreError>,
+) -> T {
+	from_json(row, column).unwrap_or_else(|error| {
+		unread.get_or_insert(error.into());
+		instead
+	})
+}
+
+/// The same for the rows of a list, which goes on without the ones that can't be read.
+pub(crate) fn readable<T>(
+	rows: impl Iterator<Item = rusqlite::Result<T>>,
+	unread: &mut Option<StoreError>,
+) -> Result<Vec<T>, StoreError> {
+	let mut all = Vec::new();
+	for row in rows {
+		match row {
+			Ok(row) => all.push(row),
+			Err(error @ rusqlite::Error::FromSqlConversionFailure(..)) => {
+				unread.get_or_insert(error.into());
+			}
+			Err(error) => return Err(error.into()),
+		}
+	}
+	Ok(all)
+}
+
+/// What to write of something that may be there and not be readable: nothing when it is the same.
+fn new_json<T: Serialize + PartialEq>(old: Option<&T>, new: &T) -> Option<String> {
+	(old != Some(new)).then(|| to_json(new))
 }
 
 /// Since 1970, in nanoseconds, so what is read back is equal to what was written.
@@ -41,7 +78,7 @@ pub(crate) fn time(stamp: i64) -> SystemTime {
 	UNIX_EPOCH + Duration::from_nanos(stamp.max(0) as u64)
 }
 
-pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
+pub(super) fn world(db: &Connection, unread: &mut Option<StoreError>) -> Result<World, StoreError> {
 	let mut tasks: HashMap<ProjectId, Vec<Arc<Task>>> = HashMap::new();
 	let mut query = db.prepare(
 		"SELECT id, project, title, agent, state, changed_at, branch FROM tasks
@@ -54,8 +91,8 @@ pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 			id: TaskId(row.get(0)?),
 			project,
 			title: row.get(2)?,
-			agent: from_json(row, 3)?,
-			state: from_json(row, 4)?,
+			agent: or(row, 3, Agent::Claude, unread),
+			state: or(row, 4, TaskState::Paused, unread),
 			changed_at: time(row.get(5)?),
 			branch: row.get(6)?,
 		}));
@@ -69,8 +106,9 @@ pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 				id,
 				name: row.get(1)?,
 				path: PathBuf::from(OsString::from_vec(row.get(2)?)),
-				look: from_json(row, 3)?,
-				origin: from_json(row, 4)?,
+				look: or(row, 3, Look::ALL[0], unread),
+				// The one whose code is let do the least.
+				origin: or(row, 4, Origin::Others, unread),
 				missing: false,
 				git: false,
 				tasks: tasks.remove(&id).unwrap_or_default(),
@@ -88,9 +126,9 @@ pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 				id: BotId(row.get(0)?),
 				name: row.get(1)?,
 				purpose: row.get(2)?,
-				shape: from_json(row, 3)?,
+				shape: or(row, 3, BotShape::Ball, unread),
 				color: row.get(4)?,
-				state: from_json(row, 5)?,
+				state: or(row, 5, BotState::Calm, unread),
 				last: row.get(6)?,
 				changed_at: time(row.get(7)?),
 				pinned: row.get(8)?,
@@ -153,6 +191,16 @@ pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<()
 		.map(|(position, task)| (task.id, (position, task)))
 		.collect();
 
+	// Two projects can have changed folders, and no two can be in the same one on the way.
+	for project in &new.projects {
+		let before = old_projects.get(&project.id);
+		if before.is_some_and(|(_, known)| known.path != project.path) {
+			db.execute(
+				"UPDATE projects SET path = CAST(x'00' || id AS BLOB) WHERE id = ?1",
+				[project.id.0],
+			)?;
+		}
+	}
 	for (position, project) in new.projects.iter().enumerate() {
 		let before = old_projects.get(&project.id);
 		if before.is_some_and(|(at, known)| *at == position && Arc::ptr_eq(known, project)) {
@@ -160,15 +208,17 @@ pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<()
 		}
 		db.prepare_cached(
 			"INSERT INTO projects (id, path, name, look, origin, position)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-			ON CONFLICT (id) DO UPDATE SET path = ?2, name = ?3, look = ?4, origin = ?5, position = ?6",
+			VALUES (?1, ?2, ?3, coalesce(?4, (SELECT look FROM projects WHERE id = ?1)),
+				coalesce(?5, (SELECT origin FROM projects WHERE id = ?1)), ?6)
+			ON CONFLICT (id) DO UPDATE SET path = excluded.path, name = excluded.name,
+				look = excluded.look, origin = excluded.origin, position = excluded.position",
 		)?
 		.execute(params![
 			project.id.0,
 			project.path.as_os_str().as_bytes(),
 			project.name,
-			to_json(&project.look),
-			to_json(&project.origin),
+			new_json(before.map(|(_, known)| &known.look), &project.look),
+			new_json(before.map(|(_, known)| &known.origin), &project.origin),
 			position as i64,
 		])?;
 		for (position, task) in project.tasks.iter().enumerate() {
@@ -179,16 +229,18 @@ pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<()
 			// Only the columns of a `Task`: the rest belong to other parts.
 			db.prepare_cached(
 				"INSERT INTO tasks (id, project, title, agent, state, changed_at, branch, position)
-				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-				ON CONFLICT (id) DO UPDATE SET project = ?2, title = ?3, agent = ?4, state = ?5,
-					changed_at = ?6, branch = ?7, position = ?8, closed_at = NULL",
+				VALUES (?1, ?2, ?3, coalesce(?4, (SELECT agent FROM tasks WHERE id = ?1)),
+					coalesce(?5, (SELECT state FROM tasks WHERE id = ?1)), ?6, ?7, ?8)
+				ON CONFLICT (id) DO UPDATE SET project = excluded.project, title = excluded.title,
+					agent = excluded.agent, state = excluded.state, changed_at = excluded.changed_at,
+					branch = excluded.branch, position = excluded.position, closed_at = NULL",
 			)?
 			.execute(params![
 				task.id.0,
 				project.id.0,
 				task.title,
-				to_json(&task.agent),
-				to_json(&task.state),
+				new_json(before.map(|(_, known)| &known.agent), &task.agent),
+				new_json(before.map(|(_, known)| &known.state), &task.state),
 				stamp(task.changed_at),
 				task.branch,
 				position as i64,
@@ -205,18 +257,20 @@ pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<()
 			}
 		}
 		for (position, bot) in new.bots.iter().enumerate() {
+			let before = old.bots.iter().find(|known| known.id == bot.id);
 			db.prepare_cached(
 				"INSERT OR REPLACE INTO bots
 					(id, name, purpose, shape, color, state, last, changed_at, pinned, position)
-				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+				VALUES (?1, ?2, ?3, coalesce(?4, (SELECT shape FROM bots WHERE id = ?1)), ?5,
+					coalesce(?6, (SELECT state FROM bots WHERE id = ?1)), ?7, ?8, ?9, ?10)",
 			)?
 			.execute(params![
 				bot.id.0,
 				bot.name,
 				bot.purpose,
-				to_json(&bot.shape),
+				new_json(before.map(|known| &known.shape), &bot.shape),
 				bot.color,
-				to_json(&bot.state),
+				new_json(before.map(|known| &known.state), &bot.state),
 				bot.last,
 				stamp(bot.changed_at),
 				bot.pinned,
@@ -251,7 +305,11 @@ pub(super) fn save_place(db: &Connection, task: TaskId, kept: &Kept) -> Result<(
 }
 
 /// What is stored of a task's conversation, which is empty if nothing was ever said.
-pub(super) fn conversation(db: &Connection, task: TaskId) -> Result<Conversation, StoreError> {
+pub(super) fn conversation(
+	db: &Connection,
+	task: TaskId,
+	unread: &mut Option<StoreError>,
+) -> Result<Conversation, StoreError> {
 	let mut conversation = db
 		.query_row(
 			"SELECT model, context, ready FROM conversations WHERE task = ?1",
@@ -260,8 +318,8 @@ pub(super) fn conversation(db: &Connection, task: TaskId) -> Result<Conversation
 				Ok(Conversation {
 					entries: Vec::new(),
 					model: row.get(0)?,
-					context: from_json(row, 1)?,
-					ready: from_json(row, 2)?,
+					context: or(row, 1, Context::default(), unread),
+					ready: or(row, 2, None, unread),
 				})
 			},
 		)
@@ -270,7 +328,11 @@ pub(super) fn conversation(db: &Connection, task: TaskId) -> Result<Conversation
 	conversation.entries = db
 		.prepare_cached("SELECT content FROM entries WHERE task = ?1 ORDER BY position")?
 		.query_map([task.0], |row| {
-			from_json(row, 0).map(|entry| Arc::new(as_left(entry)))
+			// Each one is at its place in the list, so the place is kept.
+			let nothing = Entry::Agent {
+				text: String::new(),
+			};
+			Ok(Arc::new(as_left(or(row, 0, nothing, unread))))
 		})?
 		.collect::<Result<_, _>>()?;
 	Ok(conversation)
@@ -374,34 +436,51 @@ pub(super) fn save_mark(
 	Ok(())
 }
 
-/// Each field apart: one this version can't read takes its default and leaves the others.
-pub(super) fn settings(db: &Connection) -> Result<Settings, StoreError> {
+/// Each field apart, and the ones of other parts are not looked at.
+pub(super) fn settings(
+	db: &Connection,
+	unread: &mut Option<StoreError>,
+) -> Result<Settings, StoreError> {
 	let mut settings = Settings::default();
 	let mut query = db.prepare("SELECT key, value FROM settings")?;
 	let mut rows = query.query([])?;
 	while let Some(row) = rows.next()? {
-		let key: String = row.get(0)?;
-		let Ok(value) = serde_json::from_str(&row.get::<_, String>(1)?) else {
-			continue;
-		};
-		let mut fields = serde_json::to_value(&settings).expect("settings are plain data");
-		fields[key] = value;
-		if let Ok(with_field) = serde_json::from_value(fields) {
-			settings = with_field;
+		if let Err(error) = settings.take(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?) {
+			unread.get_or_insert(StoreError::Unread {
+				detail: error.to_string(),
+			});
 		}
 	}
 	Ok(settings)
 }
 
-pub(super) fn save_settings(db: &Connection, settings: &Settings) -> Result<(), StoreError> {
-	let fields = serde_json::to_value(settings).expect("settings are plain data");
-	let transaction = db.unchecked_transaction()?;
-	for (key, value) in fields.as_object().into_iter().flatten() {
-		transaction.execute(
+/// Writes what differs from `old`, over what the table has: there may be more there than could be read.
+pub(super) fn save_settings(
+	db: &Connection,
+	old: &Settings,
+	new: &Settings,
+) -> Result<(), StoreError> {
+	let fields = |settings| serde_json::to_value(settings).expect("settings are plain data");
+	let (old, new) = (fields(old), fields(new));
+	for (key, to) in new.as_object().into_iter().flatten() {
+		let was = &old[key];
+		if was == to {
+			continue;
+		}
+		let stored = db
+			.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+				Ok(from_json(row, 0).ok())
+			})
+			.optional()?;
+		let value = change(
+			stored.flatten().unwrap_or_else(|| was.clone()),
+			was,
+			to.clone(),
+		);
+		db.execute(
 			"INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
 			params![key, value.to_string()],
 		)?;
 	}
-	transaction.commit()?;
 	Ok(())
 }

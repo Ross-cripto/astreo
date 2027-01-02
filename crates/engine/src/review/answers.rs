@@ -4,7 +4,6 @@ use std::{fs, path::Path, sync::Arc};
 
 use serde::Deserialize;
 
-use super::records;
 use crate::{
 	NoteId, TaskId,
 	audit::{BadHandIn, handed_in},
@@ -71,22 +70,18 @@ impl State {
 		let Some(review) = self.data.reviews.get_mut(&task) else {
 			return Ok(());
 		};
-		let mut answered = Vec::new();
+		let mut is_answered = false;
 		for answer in read.answers {
 			let id = NoteId(answer.note);
 			let note = review.notes.iter_mut().find(|note| note.id == id);
 			if let Some(note) = note.filter(|note| note.sent) {
 				Arc::make_mut(note).answer = Some(answer.text.trim().to_owned());
-				answered.push(note.clone());
+				is_answered = true;
 			}
 		}
-		if answered.is_empty() {
-			return Ok(());
+		if is_answered {
+			self.tell_review(task);
 		}
-		for note in answered {
-			self.save_review(task, |store| records::save_note(store.db(), task, &note));
-		}
-		self.tell_review(task);
 		Ok(())
 	}
 }

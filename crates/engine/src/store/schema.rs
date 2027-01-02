@@ -275,6 +275,10 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		PRIMARY KEY (agent, task, what)
 	) WITHOUT ROWID;
 	CREATE TABLE declined (listing TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;",
+	// The last number given to a note of each task. An answer to one that was removed is not for
+	// another.
+	"ALTER TABLE tasks ADD COLUMN last_note INTEGER NOT NULL DEFAULT 0;
+	UPDATE tasks SET last_note = (SELECT coalesce(max(id), 0) FROM notes WHERE task = tasks.id);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

@@ -6,7 +6,7 @@ use rusqlite::params;
 
 use super::{
 	Store, StoreError,
-	records::{from_json, to_json},
+	records::{from_json, readable, to_json},
 };
 use crate::{Agent, agent::Model};
 
@@ -14,7 +14,7 @@ impl Store {
 	pub(crate) fn agent_models(&self) -> Result<Vec<(Agent, Arc<[Model]>)>, StoreError> {
 		let mut query = self.db.prepare("SELECT agent, models FROM agent_models")?;
 		let known = query.query_map([], |row| Ok((from_json(row, 0)?, from_json(row, 1)?)))?;
-		Ok(known.collect::<rusqlite::Result<_>>()?)
+		readable(known, &mut None)
 	}
 
 	pub(crate) fn keep_agent_models(

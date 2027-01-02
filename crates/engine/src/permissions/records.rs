@@ -13,7 +13,7 @@ pub(super) fn read(
 	let mut query = db.prepare("SELECT project, content FROM permissions")?;
 	let rows = query.query_map([], |row| {
 		let content: String = row.get(1)?;
-		let own = serde_json::from_str(&content).map_err(|error| StoreError::Damaged {
+		let own = serde_json::from_str(&content).map_err(|error| StoreError::Unread {
 			detail: error.to_string(),
 		});
 		Ok((ProjectId(row.get(0)?), own))

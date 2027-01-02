@@ -51,9 +51,72 @@ impl Settings {
 		};
 		values().unwrap_or(to)
 	}
+
+	/// Puts in a field what was stored of it. Of one that this version can't read whole it takes what it
+	/// can, over the default, or over the strictest when it says what is let through.
+	pub(super) fn take(&mut self, name: &str, stored: &str) -> serde_json::Result<()> {
+		if serde_json::to_value(&*self)?.get(name).is_none() {
+			return Ok(());
+		}
+		let at = format!("/{name}");
+		let stored = serde_json::from_str::<Value>(stored);
+		let whole = stored
+			.as_ref()
+			.map_err(|error| serde::de::Error::custom(error))
+			.and_then(|stored| self.with(&at, stored.clone()));
+		match whole {
+			Ok(whole) => *self = whole,
+			Err(error) => {
+				match name {
+					"permissions" => self.permissions = Permissions::strictest(),
+					"caps" => self.caps.goes_on = false,
+					_ => {}
+				}
+				if let Ok(stored) = stored {
+					self.take_parts(&at, stored);
+				}
+				return Err(error);
+			}
+		}
+		Ok(())
+	}
+
+	fn take_parts(&mut self, at: &str, stored: Value) {
+		if let Ok(whole) = self.with(at, stored.clone()) {
+			*self = whole;
+			return;
+		}
+		match stored {
+			Value::Object(parts) => {
+				for (name, part) in parts {
+					self.take_parts(&format!("{at}/{name}"), part);
+				}
+			}
+			Value::Array(parts) => {
+				let mut kept = Vec::new();
+				for part in parts {
+					kept.push(part);
+					match self.with(at, kept.clone().into()) {
+						Ok(more) => *self = more,
+						Err(_) => _ = kept.pop(),
+					}
+				}
+			}
+			_ => {}
+		}
+	}
+
+	fn with(&self, at: &str, value: Value) -> serde_json::Result<Self> {
+		let mut all = serde_json::to_value(self)?;
+		if let Some(field) = all.pointer_mut(at) {
+			*field = value;
+		}
+		serde_json::from_value(all)
+	}
 }
 
-fn change(now: Value, was: &Value, to: Value) -> Value {
+/// What `now` is after a change from `was` to `to`. What only `now` has stays there.
+pub(super) fn change(now: Value, was: &Value, to: Value) -> Value {
 	match (now, was, to) {
 		(now, was, to) if *was == to => now,
 		(Value::Object(mut now), Value::Object(was), Value::Object(to)) => {
@@ -67,6 +130,14 @@ fn change(now: Value, was: &Value, to: Value) -> Value {
 				now.insert(name, value);
 			}
 			Value::Object(now)
+		}
+		// Their items are pairs of a name and a value.
+		(Value::Array(now), Value::Array(was), Value::Array(mut to)) => {
+			let is_known = |item: &Value| was.iter().chain(&to).any(|known| known[0] == item[0]);
+			let mut others = now;
+			others.retain(|item| !is_known(item));
+			to.append(&mut others);
+			Value::Array(to)
 		}
 		(_, _, to) => to,
 	}
