@@ -383,6 +383,7 @@ impl State {
 			}
 			cards.insert(task.id, read[&task.id].card.clone());
 		}
+		read.retain(|task, _| cards.contains_key(task));
 		// A card that was given as it is stays as it is.
 		let read = cards
 			.iter_mut()
