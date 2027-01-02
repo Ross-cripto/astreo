@@ -1,3 +1,8 @@
+use std::{
+	sync::atomic::{AtomicBool, Ordering},
+	thread,
+};
+
 use super::*;
 
 #[test]
@@ -46,6 +51,26 @@ fn a_copy_is_apart_from_the_folder_of_the_person() {
 	assert_eq!(git(&project.folder, &["status", "--porcelain"]), status);
 	assert_eq!(git(&project.folder, &["stash", "list"]).lines().count(), 1);
 	assert_eq!(fs::read(project.folder.join(".git/index")).unwrap(), index);
+}
+
+#[test]
+fn a_copy_is_not_gone_while_something_about_it_is_written() {
+	let project = Project::new();
+	let repository = project.open();
+	let copy = repository.create("Menú", Start::CheckedOut).unwrap();
+	let tree = repository.tree(&copy).unwrap();
+	let is_done = AtomicBool::new(false);
+	thread::scope(|scope| {
+		scope.spawn(|| {
+			for _ in 0..1000 {
+				tree.origin.write(&tree.own).unwrap();
+			}
+			is_done.store(true, Ordering::Relaxed);
+		});
+		while !is_done.load(Ordering::Relaxed) {
+			assert_eq!(repository.tree(&copy).err(), None);
+		}
+	});
 }
 
 #[test]
