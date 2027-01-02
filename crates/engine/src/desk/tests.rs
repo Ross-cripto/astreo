@@ -26,7 +26,7 @@ use super::{
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, AgentRequest, Agents, BotShape, Changes, Command, Conversation, Engine, Entry,
+	Agent, AgentRequest, Agents, BotShape, Changes, Command, Conversation, Engine, Entry, Failure,
 	Harnesses, KeyCommand, Keys, Mark, Need, Note, Preview, ProjectId, Question, QuestionId,
 	Review, ReviewCommand, Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId,
 	TaskState, TasksAtOnce, Update, World, Written,
@@ -740,6 +740,26 @@ fn a_program_of_the_harness_looks_and_the_agent_mends_what_it_says() {
 	assert_eq!(said(&trial.seen).as_deref(), Some("all mended, 1"));
 	// The person sees nothing of what the agent was told.
 	assert_eq!(trial.said(), ["> imprime las recetas", "closed"]);
+}
+
+#[test]
+fn that_git_cannot_say_what_changed_is_told() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("imprime las recetas");
+	trial.until_it_rests();
+	let link = fs::read_to_string(trial.copy().join(".git")).unwrap();
+	let own = Path::new(link.trim().strip_prefix("gitdir: ").unwrap());
+	fs::write(own.join("index"), "broken").unwrap();
+	let start = Instant::now();
+	let failure = loop {
+		assert!(start.elapsed() < Duration::from_secs(20));
+		match trial.updates.try_recv() {
+			Ok(Update::Failed(failure)) => break failure,
+			Ok(_) => {}
+			Err(_) => thread::sleep(Duration::from_millis(10)),
+		}
+	};
+	assert!(matches!(failure, Failure::Changes(_)), "{failure:?}");
 }
 
 #[test]

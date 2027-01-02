@@ -10,6 +10,7 @@ use super::{halt, harness, secrets, texts};
 
 texts! {
 	only_there = "That is done on the computer that has the projects" / "Eso se hace en el ordenador que tiene los proyectos";
+	no_changes = "Git can't say what a task changed" / "Git no puede decir qué ha cambiado una tarea";
 	own_mistake = "Something failed inside Astreo" / "Algo ha fallado dentro de Astreo";
 	own_mistake_do = "Try again what you were doing." / "Prueba otra vez lo que estabas haciendo.";
 	close = "Close" / "Cerrar";
@@ -89,6 +90,7 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
 		Failure::Key(failure) => secrets::failure(failure, cx),
 		Failure::Git(error) => (halt::not_begun(cx).into(), say_git(error, cx)),
+		Failure::Changes(error) => (no_changes(cx).into(), say_git(error, cx)),
 		Failure::Job => (own_mistake(cx).into(), Some(own_mistake_do(cx).into())),
 		Failure::OnlyThere => (only_there(cx).into(), None),
 		Failure::Photo(failure) => {

@@ -20,7 +20,7 @@ use super::{
 	script::{self, Look},
 };
 use crate::{
-	Repository, TaskId, TaskState, Ticks,
+	GitError, Repository, TaskId, TaskState, Ticks, Update,
 	agent::Now,
 	audit::{Looked, What, short},
 	engine::State,
@@ -220,10 +220,18 @@ impl State {
 			"libraries",
 			move || has_new_library(&at),
 			move |state, is_new| {
-				if let Some(finish) = state.finish_at(task, turn) {
-					finish.library = is_new.then_some(halt);
-					state.look_next(task, turn);
+				let Some(finish) = state.finish_at(task, turn) else {
+					return;
+				};
+				match is_new {
+					Ok(is_new) => finish.library = is_new.then_some(halt),
+					// Nothing goes out without the person while nobody knows it.
+					Err(error) => {
+						finish.opens = false;
+						state.tell(Update::Failed(crate::Failure::Changes(error)));
+					}
 				}
+				state.look_next(task, turn);
 			},
 		);
 		true
@@ -426,7 +434,7 @@ impl State {
 	/// What its program said the last time goes at the side of a guardrail.
 	fn say_now(&mut self, id: &GuardrailId, now: String) {
 		if let Err(error) = self.set_now(id, now) {
-			self.tell(crate::Update::Failed(error.into()));
+			self.tell(Update::Failed(error.into()));
 		}
 	}
 
@@ -483,13 +491,9 @@ impl State {
 }
 
 /// As git sees it now: who watches the copy may not have told the last change yet.
-fn has_new_library(at: &CopyAt) -> bool {
-	let Ok(repository) = Repository::open(&at.project, &at.data.join("copies")) else {
-		return false;
-	};
-	let Ok(changes) = repository.changes(&at.copy, &Ticks::new()) else {
-		return false;
-	};
+fn has_new_library(at: &CopyAt) -> Result<bool, GitError> {
+	let repository = Repository::open(&at.project, &at.data.join("copies"))?;
+	let changes = repository.changes(&at.copy, &Ticks::new())?;
 	let inside = at.copy.folder.strip_prefix(&at.copy.root);
 	let inside = inside.unwrap_or(Path::new(""));
 	let lists = changes
@@ -497,7 +501,7 @@ fn has_new_library(at: &CopyAt) -> bool {
 		.iter()
 		.filter(|file| library::is_list(&file.path))
 		.map(|file| inside.join(&file.path).to_string_lossy().into_owned());
-	library::in_copy(&at.copy.root, lists, |path| {
+	Ok(library::in_copy(&at.copy.root, lists, |path| {
 		repository.before(&at.copy, path).ok()?
-	})
+	}))
 }

@@ -53,8 +53,9 @@ pub use visit::Visiting;
 use visit::{Visit, Visits};
 
 use crate::{
-	Agent, Cap, Changes, Conversation, Duty, Entry, GitError, Need, Origin, ProjectId, QuestionId,
-	Ready, Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
+	Agent, Cap, Changes, Conversation, Duty, Entry, Failure, GitError, Need, Origin, ProjectId,
+	QuestionId, Ready, Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy,
+	Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
 		Quota, Session, Spent, Start, Told, Trouble,
@@ -241,6 +242,8 @@ pub(crate) struct Place {
 	terminals: Vec<Held>,
 	waiting: Vec<Waiting>,
 	watch: Watch,
+	/// What it changed could not be read the last time, and the person was told.
+	is_blind: bool,
 	guard: Guard,
 	/// What the session was last told that it does.
 	duty: Duty,
@@ -356,6 +359,7 @@ impl State {
 				terminals: Vec::new(),
 				waiting: Vec::new(),
 				watch: Watch::Off,
+				is_blind: false,
 				guard: Guard::default(),
 				duty: Duty::default(),
 				handed: HandedIn::default(),
@@ -1403,7 +1407,14 @@ impl State {
 					// It may have been closed meanwhile.
 					&& matches!(place.watch, Watch::Starting)
 				{
-					place.watch = watching.map_or(Watch::Off, Watch::On);
+					let (watch, failed) = match watching {
+						Ok(watching) => (Watch::On(watching), None),
+						Err(error) => (Watch::Off, Some(error)),
+					};
+					place.watch = watch;
+					if let Some(error) = failed.filter(|error| *error != GitError::Gone) {
+						state.tell(Update::Failed(Failure::Changes(error)));
+					}
 					state.tell_review(task);
 				}
 			},
@@ -1417,6 +1428,7 @@ impl State {
 		match told {
 			_ if matches!(place.watch, Watch::Off) => {}
 			Ok(changes) => {
+				place.is_blind = false;
 				self.note_edits(task, &changes);
 				self.set_changes(task, changes);
 				let goes_on = self.goes_on(task);
@@ -1437,8 +1449,13 @@ impl State {
 				place.watch = Watch::Off;
 				self.tell_review(task);
 			}
-			// It is tried again with the next change.
-			Err(_) => {}
+			// It is tried again with the next change, and who keeps git busy makes one when it ends.
+			Err(GitError::Busy) => {}
+			Err(error) => {
+				if !mem::replace(&mut place.is_blind, true) {
+					self.tell(Update::Failed(Failure::Changes(error)));
+				}
+			}
 		}
 	}
 
