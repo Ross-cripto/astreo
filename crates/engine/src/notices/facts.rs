@@ -6,7 +6,7 @@ use chrono::{Local, Timelike};
 
 use super::{
 	About, NoticeCommand, Say, Stuck, TimeOfDay,
-	inbox::{Fact, Moment, Reason},
+	inbox::{Fact, Moment, Reason, Ringer},
 };
 use crate::{
 	Agent, BotState, Cap, Conversation, Entry, Halt, Need, Task, TaskState, Update,
@@ -58,8 +58,28 @@ impl State {
 		};
 		ringer.hear(&moment, |about, reason| self.say_of(about, reason));
 		self.ringer = ringer;
+		self.keep_held();
 		if let Some(inbox) = self.ringer.news() {
 			self.tell(Update::Inbox(Arc::new(inbox)));
+		}
+	}
+
+	pub(crate) fn load_held(&mut self) {
+		let Some(store) = &self.store else {
+			return;
+		};
+		match store.held() {
+			Ok(held) => self.ringer = Ringer::holding(held),
+			Err(error) => self.tell(Update::Failed(error.into())),
+		}
+	}
+
+	fn keep_held(&mut self) {
+		if let Some(store) = &self.store
+			&& let Some(held) = self.ringer.to_keep()
+			&& let Err(error) = store.keep_held(held)
+		{
+			self.tell(Update::Failed(error.into()));
 		}
 	}
 

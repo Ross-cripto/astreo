@@ -455,6 +455,7 @@ impl State {
 			self.tell_computer();
 		}
 		self.load_accounts();
+		self.load_held();
 		// What waits already is not news.
 		self.tell_notices();
 		if self.store.is_some() {

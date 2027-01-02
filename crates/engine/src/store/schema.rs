@@ -185,6 +185,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	);",
 	// What was brought into a draft, in the place where it is. Without anything brought, it has none.
 	"ALTER TABLE drafts ADD COLUMN parts TEXT;",
+	// What the quiet hours hold back, in the order it came.
+	"CREATE TABLE held (
+		position INTEGER PRIMARY KEY,
+		about TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
