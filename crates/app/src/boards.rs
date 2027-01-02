@@ -308,6 +308,12 @@ fn settings() -> Vec<Board> {
 		board("AjustesAtajos", |workspace, _, cx| {
 			open_settings(SettingsPage::Keys, workspace, cx);
 		}),
+		board("Ajustes", |workspace, _, cx| {
+			open_settings(SettingsPage::Permissions, workspace, cx);
+		}),
+		board("AjustesHarness", |workspace, _, cx| {
+			open_settings(SettingsPage::Harness, workspace, cx);
+		}),
 		board("AjustesPC", |workspace, _, cx| {
 			open_settings(SettingsPage::Computer, workspace, cx);
 		}),

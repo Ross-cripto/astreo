@@ -67,6 +67,16 @@ pub struct Damaged {
 	pub name: Option<Name>,
 }
 
+impl Damaged {
+	/// True when it is what keeps the harness of that place from being read.
+	pub fn is_felt_in(&self, scope: Scope) -> bool {
+		match scope {
+			Scope::Everywhere => self.scope == Scope::Everywhere,
+			Scope::Project(project) => self.scope.holds_in(project),
+		}
+	}
+}
+
 /// Why a guardrail was not kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HarnessFailure {
@@ -310,17 +320,20 @@ impl State {
 		self.tell_harnesses();
 	}
 
-	/// Takes out of a project what can't be read of what holds in it. The person asked for it: until
+	/// Takes out what can't be read of what holds in a place. The person asked for it: until
 	/// then nothing can be done there, and after it those guardrails do not hold.
-	pub(crate) fn repair_harness(&mut self, project: ProjectId) {
+	pub(crate) fn repair_harness(&mut self, scope: Scope) {
 		let Some(store) = &self.store else {
 			return;
 		};
 		let damaged = self.data.harnesses.damaged.iter();
 		let mut done = damaged
-			.filter(|damaged| damaged.scope.holds_in(project))
+			.filter(|damaged| damaged.is_felt_in(scope))
 			.try_for_each(|damaged| records::forget(store.db(), &damaged.id));
-		if done.is_ok() && matches!(self.data.harnesses.permissions.get(&project), Some(Err(_))) {
+		if let Scope::Project(project) = scope
+			&& done.is_ok()
+			&& matches!(self.data.harnesses.permissions.get(&project), Some(Err(_)))
+		{
 			done = self.save_permissions(project, None);
 		}
 		if let Err(error) = done {

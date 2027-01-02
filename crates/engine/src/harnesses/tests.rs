@@ -419,7 +419,7 @@ fn what_cannot_be_read_is_left_out_when_the_person_says_so() {
 	assert_eq!(told.damaged[0].name, Some(Name::Own("Nobody".into())));
 	assert!(told.of(open.project).is_err());
 
-	open.send(Command::RepairHarness(open.project));
+	open.send(Command::RepairHarness(Scope::Project(open.project)));
 	let told = open.told();
 	assert!(told.damaged.is_empty());
 	assert_eq!(open.act(REMOVE), None);

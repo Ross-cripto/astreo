@@ -200,7 +200,7 @@ fn body(guardrail: &Guardrail, id: u64, open: bool, cx: &App) -> Vec<AnyElement>
 }
 
 /// The code of a script. What is wider than the card is reached by scrolling.
-fn code(lines: &[CodeText], id: u64, cx: &App) -> Div {
+pub(super) fn code(lines: &[CodeText], id: u64, cx: &App) -> Div {
 	let theme = cx.theme();
 	div()
 		.mx(px(14.))

@@ -20,6 +20,10 @@ texts! {
 	rounds[count] = "If they find something it goes back to Write, once" | "If they find something it goes back to Write, up to {count} times"
 		/ "Si encuentran algo, vuelve a Escribir, una vez" | "Si encuentran algo, vuelve a Escribir, hasta {count} veces";
 	unreadable = "This harness can't be read" / "No se puede leer este harness";
+	repair = "Repair it" / "Repararlo";
+	goes_away = "goes away" / "se quita";
+	as_it_came = "as it came" / "vuelve a como venía";
+	nameless = "One without a name" / "Uno sin nombre";
 
 	dont_want = "Write what you don't want to happen" / "Escribe qué no quieres que pase";
 	want_changed = "Write what you want to change" / "Escribe qué quieres cambiar";
@@ -77,8 +81,11 @@ texts! {
 	only_in(project: &str) = "Only in {project}" / "Solo en {project}";
 	take_out(name: &str) = "Take out «{name}»?" / "¿Quito «{name}»?";
 	change_for(old: &str, new: &str) = "Change «{old}» for «{new}»?" / "¿Cambio «{old}» por «{new}»?";
+	add_it(name: &str) = "Add «{name}»?" / "¿Añado «{name}»?";
 	change_it(name: &str) = "Change «{name}»?" / "¿Cambio «{name}»?";
 	no = "No" / "No";
+	yes_add = "Add it" / "Añadirlo";
+	when_it_runs = "runs each time a task ends" / "se ejecuta cada vez que acaba una tarea";
 	yes_take_out = "Take it out" / "Quitarlo";
 	yes_change = "Change it" / "Cambiarlo";
 
@@ -108,7 +115,11 @@ pub fn area(area: Area, cx: &App) -> &'static str {
 }
 
 pub fn name(guardrail: &Guardrail, cx: &App) -> String {
-	match &guardrail.name {
+	name_of(&guardrail.name, cx)
+}
+
+pub fn name_of(name: &Name, cx: &App) -> String {
+	match name {
 		Name::Own(name) => name.clone(),
 		Name::Starting(Starting::Copy) => works_in_a_copy(cx).into(),
 		Name::Starting(Starting::Keys) => no_keys(cx).into(),

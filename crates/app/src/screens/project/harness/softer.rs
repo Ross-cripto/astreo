@@ -1,23 +1,31 @@
-//! The question before a guardrail lets more through. Nothing changes until the person says yes.
+//! The question before a guardrail lets more through, or before one brings a program that runs in
+//! the tasks. Nothing changes until the person says yes.
 
 use astreo_engine::{
 	Command, Softer,
-	limits::{Check, Guardrail, Limit, Scope},
+	limits::{Check, Guardrail, Limit, Scope, Script},
 };
 use astreo_ui::{ActiveTheme, ButtonKind, TextExt, Tone, button, card, chip};
-use gpui::{AnyElement, App, Div, Entity, div, prelude::*, px};
+use gpui::{
+	AnyElement, App, Div, ElementId, Entity, KeyDownEvent, Role, ScrollHandle, Window, div,
+	prelude::*, px,
+};
 
-use super::{limits, pieces::edge};
+use super::{kind::code, limits, pieces::edge};
 use crate::{AppState, text::harness as text};
 
 /// What stops holding and what starts to, with its two answers.
 pub fn softer_card(softer: &Softer, state: &Entity<AppState>, cx: &App) -> Div {
 	let theme = cx.theme();
-	let old = text::name(&softer.old, cx);
-	let (title, yes) = match &softer.new {
-		None => (text::take_out(&old, cx), text::yes_take_out(cx)),
-		Some(new) => {
-			let new = text::name(new, cx);
+	let old = softer.old.as_ref().map(|old| text::name(old, cx));
+	let new = softer.new.as_ref().map(|new| text::name(new, cx));
+	let (title, yes) = match (old, new) {
+		(old, None) => {
+			let old = old.unwrap_or_default();
+			(text::take_out(&old, cx), text::yes_take_out(cx))
+		}
+		(None, Some(new)) => (text::add_it(&new, cx), text::yes_add(cx)),
+		(Some(old), Some(new)) => {
 			let title = if new == old {
 				text::change_it(&old, cx)
 			} else {
@@ -32,7 +40,9 @@ pub fn softer_card(softer: &Softer, state: &Entity<AppState>, cx: &App) -> Div {
 			state.read(cx).send(Command::AnswerSofter { number, yes });
 		}
 	};
-	let everywhere = softer.old.scope == Scope::Everywhere;
+	// Where it holds now or, when it is new, where it is going to.
+	let scope = softer.old.as_ref().or(softer.new.as_ref());
+	let everywhere = scope.is_some_and(|it| it.scope == Scope::Everywhere);
 	card(cx)
 		.flex_none()
 		.shadow(edge(theme.warn.opacity(0.5), 1.))
@@ -52,17 +62,14 @@ pub fn softer_card(softer: &Softer, state: &Entity<AppState>, cx: &App) -> Div {
 					title.child(chip(text::everywhere(cx), Tone::Warning, cx))
 				}),
 		)
-		.child(
-			div()
-				.id(("softer", softer.number))
-				.flex()
-				.flex_col()
-				.gap(px(2.))
-				.max_h(px(240.))
-				.overflow_y_scroll()
-				.mt(px(10.))
-				.children(changes(softer, state, cx)),
-		)
+		.child(Changes {
+			number: softer.number,
+			rows: changes(softer, state, cx),
+			program: softer.new.as_ref().and_then(|new| match &new.check {
+				Check::Script(script) => Some(script.clone()),
+				_ => None,
+			}),
+		})
 		.child(
 			div()
 				.flex()
@@ -85,12 +92,17 @@ pub fn softer_card(softer: &Softer, state: &Entity<AppState>, cx: &App) -> Div {
 
 fn changes(softer: &Softer, state: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
 	let Softer { old, new, .. } = softer;
-	let others = new.as_ref().map_or(&[][..], Guardrail::limits);
+	let limits = |it: &Option<Guardrail>| it.as_ref().map_or(Vec::new(), |it| it.limits().to_vec());
 	// Of one that is taken out, its name already says it all.
 	let whole = new.is_some();
-	let mut rows = rules(&old.check, others, false, whole, cx);
+	let mut rows = Vec::new();
+	if let Some(old) = old {
+		rows.extend(rules(&old.check, &limits(new), false, whole, cx));
+	}
 	if let Some(new) = new {
-		rows.extend(rules(&new.check, old.limits(), true, whole, cx));
+		rows.extend(rules(&new.check, &limits(old), true, whole, cx));
+	}
+	if let (Some(old), Some(new)) = (old, new) {
 		if old.scope != new.scope {
 			let scope = |guardrail: &Guardrail| match guardrail.scope {
 				Scope::Everywhere => text::everywhere(cx).to_owned(),
@@ -115,11 +127,90 @@ fn rules(check: &Check, others: &[Limit], added: bool, whole: bool, cx: &App) ->
 			.filter_map(|limit| limits::missing(limit, others))
 			.map(|limit| changed(added, limits::limit_row(&limit, whole, cx), cx))
 			.collect(),
+		// A new one shows whole, after the rows.
+		Check::Script(_) if added => Vec::new(),
 		Check::Script(script) => {
 			let file = div().mono().small().child(script.file.clone());
 			vec![changed(added, file, cx)]
 		}
 		Check::Ends(kind) => vec![changed(added, div().child(text::ends_with(*kind, cx)), cx)],
+	}
+}
+
+/// What the yes is about. It takes the keyboard when it is longer than its place, to be read whole.
+#[derive(IntoElement)]
+struct Changes {
+	number: u64,
+	rows: Vec<AnyElement>,
+	program: Option<Script>,
+}
+
+impl RenderOnce for Changes {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		const LINE: f32 = 19.;
+		let theme = cx.theme();
+		let id = ("softer", self.number);
+		let scroll = window.use_keyed_state((ElementId::from(id), "scroll"), cx, |_, _| {
+			ScrollHandle::new()
+		});
+		let scroll = scroll.read(cx).clone();
+		let moves = scroll.clone();
+		let name = self.program.as_ref().map(|script| script.file.clone());
+		let text = self.program.as_ref().map(Script::text);
+		let program = self.program.map(|script| {
+			div()
+				.flex_none()
+				.when(!self.rows.is_empty(), |program| program.mt(px(8.)))
+				.child(
+					div()
+						.flex()
+						.flex_wrap()
+						.items_baseline()
+						.gap_x(px(8.))
+						.mb(px(7.))
+						.small()
+						.text_color(theme.text_3)
+						.child(div().mono().text_color(theme.text_2).child(script.file))
+						.child(text::when_it_runs(cx)),
+				)
+				.child(code(&script.code, self.number, cx).mx_0())
+		});
+		div()
+			.id(id)
+			.flex()
+			.flex_col()
+			.gap(px(2.))
+			.max_h(px(if program.is_some() { 340. } else { 240. }))
+			.overflow_y_scroll()
+			.track_scroll(&scroll)
+			.mt(px(10.))
+			.rounded(px(8.))
+			.when_some(name, |changes, name| {
+				changes
+					.role(Role::Group)
+					.aria_label(name)
+					.aria_value(text.unwrap_or_default())
+					.tab_index(0)
+					.focus_visible(|style| style.shadow(edge(theme.accent, 2.)))
+					.on_key_down(move |event: &KeyDownEvent, window, cx| {
+						let page = f32::from(moves.bounds().size.height) - LINE;
+						let by = match event.keystroke.key.as_str() {
+							"down" => LINE,
+							"up" => -LINE,
+							"pagedown" | "space" => page,
+							"pageup" => -page,
+							_ => return,
+						};
+						let most = moves.max_offset().y;
+						let mut at = moves.offset();
+						at.y = (at.y - px(by)).clamp(-most, px(0.));
+						moves.set_offset(at);
+						cx.stop_propagation();
+						window.refresh();
+					})
+			})
+			.children(self.rows)
+			.children(program)
 	}
 }
 

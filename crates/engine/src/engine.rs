@@ -168,8 +168,9 @@ pub enum Command {
 		number: u64,
 		yes: bool,
 	},
-	/// Leave out of a project what of its harness can't be read, so that it can be worked in again.
-	RepairHarness(ProjectId),
+	/// Leave out what can't be read of what holds there, so that it can be worked in again. What
+	/// Astreo brings is as it brings it.
+	RepairHarness(Scope),
 	/// The person has seen the guardrails of a kind that hold in a project.
 	SeeGuardrails {
 		project: ProjectId,
@@ -580,7 +581,7 @@ impl State {
 				}
 			}
 			Command::AnswerSofter { number, yes } => self.answer_softer(number, yes),
-			Command::RepairHarness(project) => self.repair_harness(project),
+			Command::RepairHarness(scope) => self.repair_harness(scope),
 			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
 			Command::SetPermissions { project, own } => self.set_permissions(project, own),
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
