@@ -466,14 +466,14 @@ impl Delicate {
 	}
 }
 
-fn pair(words: &[String], pairs: &[(&str, &str)]) -> bool {
+pub(crate) fn pair(words: &[String], pairs: &[(&str, &str)]) -> bool {
 	words
 		.windows(2)
 		.any(|two| pairs.iter().any(|(a, b)| two[0] == *a && two[1] == *b))
 }
 
 /// The words of a path: `src/SignIn/loginForm.tsx` is src, sign, in, login, form, tsx.
-fn words(path: &str) -> Vec<String> {
+pub(crate) fn words(path: &str) -> Vec<String> {
 	let mut words = vec![String::new()];
 	let mut before = ' ';
 	for letter in path.chars() {

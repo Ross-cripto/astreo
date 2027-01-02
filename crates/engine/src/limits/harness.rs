@@ -3,7 +3,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use super::{Act, Area, Attempt, Guardrail, Limit, Measure, Place, Verdict, Watch, judge};
-use crate::{Agent, BotShape, plan::PlanRule};
+use crate::{Agent, BotShape, Included, plan::PlanRule};
 
 /// What holds in a project: its guardrails, who reviews the work and when a plan is asked for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,6 +43,9 @@ impl Stage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reviewer {
 	pub name: String,
+	/// It is one of the app, whose name is in the words of the window.
+	#[serde(default)]
+	pub included: Option<Included>,
 	pub shape: BotShape,
 	/// As 0xRRGGBB.
 	pub color: u32,

@@ -40,7 +40,7 @@ use crate::{
 	far, look,
 	marks::{self, Mark},
 	screens::project::harness::pieces::made,
-	text::{board as words, common, review, task as text},
+	text::{agents, board as words, common, review, task as text},
 };
 
 pub enum ChatEvent {
@@ -300,7 +300,11 @@ impl Chat {
 			.iter()
 			.zip(&new.entries[same..])
 			.take_while(|(a, b)| {
-				matches!((&***a, &***b), (Entry::Agent { .. }, Entry::Agent { .. }))
+				matches!(
+					(&***a, &***b),
+					(Entry::Agent { .. }, Entry::Agent { .. })
+						| (Entry::Called(_), Entry::Called(_))
+				)
 			})
 			.count();
 		self.list.remeasure_items(same..same + kept);
@@ -490,6 +494,11 @@ impl Chat {
 			.map(|(piece, said)| match said {
 				Said::Text(text) => self.said((index, piece), text, cx).into_any_element(),
 				Said::Picture(preview) => picture(preview, cx).into_any_element(),
+				Said::NotLooked(why) => div()
+					.type_size(14., 21.)
+					.text_color(cx.theme().text_3)
+					.child(agents::not_looked_because(*why, cx))
+					.into_any_element(),
 			})
 			.collect();
 		div()
@@ -505,7 +514,7 @@ impl Chat {
 					.left(px(-38.))
 					.top(px(-2.))
 					.role(Role::Image)
-					.aria_label(called.name.clone())
+					.aria_label(agents::named(&called.name, called.included, cx))
 					.child(bot("face", shape, color, 25.)),
 			)
 			.children(said)
