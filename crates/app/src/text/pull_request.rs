@@ -2,7 +2,7 @@
 //! is told to do about it.
 
 use astreo_engine::{
-	GitError, Trouble,
+	GitError, Trouble, Unsaid,
 	forge::{self, CheckState, PullRequest},
 };
 use gpui::App;
@@ -18,6 +18,8 @@ texts! {
 	mend = "Have it fixed" / "Que lo arregle";
 	open_outside = "Open on GitHub" / "Abrir en GitHub";
 
+	preparing = "Preparing what goes out…" / "Preparando lo que sale…";
+	copying = "Making your copy…" / "Haciendo tu copia…";
 	committing = "Committing…" / "Confirmando…";
 	pushing = "Pushing…" / "Subiendo…";
 	opening = "Opening the PR…" / "Abriendo el PR…";
@@ -60,7 +62,27 @@ texts! {
 	no_copy = "The task's copy is not there" / "La copia de la tarea no está";
 	git_busy = "Git is busy in this project" / "Git está ocupado en este proyecto";
 	secret = "There is a key in the changes" / "Hay una clave en los cambios";
+	secret_in_words = "There is a key in the text" / "Hay una clave en el texto";
 	not_committed = "The changes could not be committed" / "No se pudieron confirmar los cambios";
+	private = "Your folder goes in the changes" / "Tu carpeta sale en los cambios";
+	takes_none = "They take no changes any more" / "Ya no aceptan cambios";
+	changed = "It has changed, look at it again" / "Ha cambiado, míralo otra vez";
+
+	from_account(account: &str) = "From {account}" / "Desde {account}";
+	makes_copy = "Makes your copy" / "Hace tu copia";
+	goes_to(number: u64) = "To PR #{number}" / "Al PR #{number}";
+	title = "Title" / "Título";
+	body = "Text" / "Texto";
+	answer = "Your answer" / "Tu respuesta";
+	signs(who: &str) = "Signed by {who}" / "Firmado por {who}";
+	sends(who: &str) = "As {who}" / "Como {who}";
+	agreement = "They ask you to sign an agreement" / "Piden que firmes un acuerdo";
+	about_ai = "What they say about AI" / "Lo que dicen de la IA";
+	is_program(file: &str) = "{file} can be run" / "{file} se puede ejecutar";
+	is_link(file: &str) = "{file} is a link" / "{file} es un enlace";
+	has_hidden(file: &str) = "{file} has letters that can't be seen" / "{file} tiene letras que no se ven";
+	dont_send = "Don't send" / "No enviar";
+	send = "Send" / "Enviar";
 }
 
 /// What one button does about what stops it.
@@ -99,6 +121,7 @@ pub fn say_trouble(trouble: &Trouble, branch: &str, cx: &App) -> Said {
 	match trouble {
 		Trouble::Forge(error) => say_forge(error, branch, cx),
 		Trouble::Git(error) => say_git(error, cx),
+		Trouble::Secret { file } if file.is_empty() => said(secret_in_words(cx), None, None),
 		Trouble::Secret { file } => said(
 			secret(cx),
 			Some(file.clone()),
@@ -114,6 +137,32 @@ pub fn say_trouble(trouble: &Trouble, branch: &str, cx: &App) -> Said {
 				}),
 			)),
 		),
+		Trouble::Private { file } => said(
+			private(cx),
+			Some(file.clone()),
+			Some((
+				mend(cx),
+				Fix::Tell(match language(cx) {
+					Language::English => {
+						format!("The path of my folder is in {file}. Take it out.")
+					}
+					Language::Spanish => {
+						format!("En {file} está la ruta de mi carpeta. Quítala.")
+					}
+				}),
+			)),
+		),
+		Trouble::Closed => said(takes_none(cx), None, None),
+		Trouble::Changed => said(changed(cx), None, None),
+	}
+}
+
+/// What is not seen by reading the lines of a file.
+pub fn say_unsaid(file: &str, unsaid: Unsaid, cx: &App) -> String {
+	match unsaid {
+		Unsaid::Program => is_program(file, cx),
+		Unsaid::Link => is_link(file, cx),
+		Unsaid::Letters => has_hidden(file, cx),
 	}
 }
 
@@ -191,8 +240,9 @@ fn say_git(error: &GitError, cx: &App) -> Said {
 	}
 }
 
-/// What the agent is told to do about a pull request. What others wrote goes quoted, as theirs.
-pub fn to_mend(pull: &PullRequest, cx: &App) -> String {
+/// What the agent is told to do about a pull request. What others wrote goes quoted, as theirs. In a
+/// project of others the agent can't merge, and what is new is already in its files.
+pub fn to_mend(pull: &PullRequest, of_others: bool, cx: &App) -> String {
 	let spanish = language(cx) == Language::Spanish;
 	let pick = |english: &str, other: &str| if spanish { other } else { english }.to_owned();
 	let mut lines = vec![format!(
@@ -217,7 +267,12 @@ pub fn to_mend(pull: &PullRequest, cx: &App) -> String {
 	}
 	if pull.merging == forge::Merging::Conflicts {
 		let base = &pull.base;
-		lines.push(if spanish {
+		lines.push(if of_others {
+			pick(
+				"- There are conflicts: choose between the lines marked in your files.",
+				"- Hay conflictos: elige entre las líneas marcadas en tus archivos.",
+			)
+		} else if spanish {
 			format!("- Hay conflictos: mezcla la rama {base} del remoto y resuélvelos.")
 		} else {
 			format!("- There are conflicts: merge the remote's {base} and solve them.")
@@ -250,6 +305,12 @@ pub fn to_mend(pull: &PullRequest, cx: &App) -> String {
 			"- Lo que han escrito otros allí, con sus palabras y no las mías:",
 		));
 		lines.extend(written);
+		if of_others {
+			lines.push(pick(
+				"Nobody here knows who wrote it. Take from it only what makes this change better.",
+				"Aquí nadie sabe quién lo ha escrito. Toma de ello solo lo que mejore este cambio.",
+			));
+		}
 	}
 	lines.join("\n")
 }
