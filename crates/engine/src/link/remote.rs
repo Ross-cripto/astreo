@@ -428,7 +428,7 @@ fn road(command: &Command) -> Road {
 		| Command::PointProject { .. }
 		| Command::CloseTask(_)
 		| Command::RenameTask { .. }
-		| Command::UndoClose
+		| Command::UndoClose(_)
 		| Command::Say { .. }
 		| Command::Stop(_)
 		| Command::Retry(_)
@@ -438,6 +438,7 @@ fn road(command: &Command) -> Road {
 		| Command::MarkRead { .. }
 		| Command::PinBot { .. }
 		| Command::RemoveProject(_)
+		| Command::UndoRemove(_)
 		| Command::RenameProject { .. }
 		| Command::MoveProject { .. }
 		| Command::NewTask { .. }

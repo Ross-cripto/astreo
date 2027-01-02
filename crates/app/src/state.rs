@@ -91,10 +91,7 @@ pub struct AppState {
 	pub closed: Option<Arc<Task>>,
 	/// What can be looked for or brought into a message.
 	pub reach: AtReach,
-	/// The project being taken out. It is not in `world` any more, and the engine does not know it
-	/// until it can't be brought back.
-	pub removed: Option<Arc<Project>>,
-	/// The world as the engine told it, with `removed`.
+	/// The world as the engine told it, also while its computer does not answer.
 	told: Arc<World>,
 	ready: bool,
 	/// Where a task starts when the person goes home.
@@ -364,7 +361,6 @@ impl AppState {
 			failure: None,
 			closed: None,
 			reach: AtReach::default(),
-			removed: None,
 			told: Arc::default(),
 			ready: false,
 			home_project: None,
@@ -648,19 +644,12 @@ impl AppState {
 		}
 	}
 
-	/// The last world told, without the project that is being taken out.
+	/// The last world told, with nothing at work if its computer does not answer.
 	fn show_world(&mut self, cx: &mut Context<Self>) {
-		self.world = match &self.removed {
-			Some(removed) if self.told.project(removed.id).is_some() => {
-				let mut world = (*self.told).clone();
-				world.projects.retain(|project| project.id != removed.id);
-				Arc::new(world)
-			}
-			_ => self.told.clone(),
+		self.world = match self.silence() {
+			Some(_) => Arc::new(paused(&self.told)),
+			None => self.told.clone(),
 		};
-		if self.silence().is_some() {
-			self.world = Arc::new(paused(&self.world));
-		}
 		if !self.exists(self.screen) {
 			self.open(Screen::Home, cx);
 		}
@@ -683,10 +672,6 @@ impl AppState {
 
 	/// Goes to a folder that was just added, or to the project it already was.
 	fn show_added(&mut self, id: ProjectId, cx: &mut Context<Self>) {
-		// It was being taken out, and the person changed their mind.
-		if self.removed.take_if(|removed| removed.id == id).is_some() {
-			self.show_world(cx);
-		}
 		let Some(project) = self.world.project(id) else {
 			return;
 		};
@@ -716,11 +701,17 @@ impl AppState {
 
 	/// Whether it is there or can still be brought back.
 	pub(crate) fn may_come_back(&self, screen: Screen) -> bool {
-		is_in(&self.told, screen)
-			|| self
-				.closed
-				.as_ref()
-				.is_some_and(|task| screen == Screen::Task(task.id))
+		let closed = self.closed.iter();
+		let removed = self.world.removed.iter();
+		is_in(&self.world, screen)
+			|| closed
+				.map(|task| task.id)
+				.any(|id| screen == Screen::Task(id))
+			|| removed.into_iter().any(|project| match screen {
+				Screen::Project(id, _) => project.id == id,
+				Screen::Task(id) => project.tasks.iter().any(|task| task.id == id),
+				_ => false,
+			})
 	}
 
 	pub fn send(&self, command: Command) {
@@ -1164,8 +1155,6 @@ impl AppState {
 		let Some(task) = self.world.task(id).cloned() else {
 			return;
 		};
-		// There is one thing to undo at a time.
-		self.finish_removing(cx);
 		self.send(Command::CloseTask(id));
 		self.closed = Some(task.clone());
 		cx.emit(Changed::World);
@@ -1186,45 +1175,20 @@ impl AppState {
 		let in_keys = self.layer == Some(Layer::Settings(SettingsPage::Secrets));
 		if in_keys && self.keys.removed.is_some() {
 			self.send(Command::Key(KeyCommand::UndoRemove));
-		} else if self.closed.take().is_some() {
-			self.send(Command::UndoClose);
+		} else if let Some(task) = self.closed.take() {
+			self.send(Command::UndoClose(task.id));
 			cx.emit(Changed::World);
-		} else if self.removed.take().is_some() {
-			self.show_world(cx);
+		} else if let Some(project) = &self.world.removed {
+			self.send(Command::UndoRemove(project.id));
 		}
 	}
 
 	/// Takes a project out of the list, with a while to think twice: with it goes all that was said
 	/// in its tasks. Its folder is not touched.
-	pub fn remove_project(&mut self, id: ProjectId, cx: &mut Context<Self>) {
-		let Some(project) = self.world.project(id).cloned() else {
-			return;
-		};
-		self.finish_removing(cx);
+	pub fn remove_project(&mut self, id: ProjectId) {
+		// There is one thing to undo at a time.
 		self.closed = None;
-		self.removed = Some(project);
-		self.show_world(cx);
-		cx.spawn(async move |state, cx| {
-			cx.background_executor().timer(UNDO_LASTS).await;
-			state.update(cx, |state, cx| {
-				if state.removed.as_ref().is_some_and(|last| last.id == id) {
-					state.finish_removing(cx);
-				}
-			})
-		})
-		.detach_and_log_err(cx);
-	}
-
-	fn finish_removing(&mut self, cx: &mut Context<Self>) {
-		if let Some(project) = self.removed.take() {
-			self.send(Command::RemoveProject(project.id));
-			self.drafts.remove(&project.id);
-			// Until the engine says it, the world is still the one with it.
-			let mut world = (*self.told).clone();
-			world.projects.retain(|known| known.id != project.id);
-			self.told = Arc::new(world);
-			self.show_world(cx);
-		}
+		self.send(Command::RemoveProject(id));
 	}
 
 	pub fn set_now(&mut self, now: SystemTime, cx: &mut Context<Self>) {

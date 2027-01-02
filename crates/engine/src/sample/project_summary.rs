@@ -181,6 +181,7 @@ pub fn new_project(now: SystemTime) -> Data {
 		world: World {
 			projects: vec![Arc::new(project)],
 			bots: vec![Arc::new(helper)],
+			..World::default()
 		},
 		summaries: HashMap::from([((id, Period::Month), Arc::new(nothing))]),
 		bots: crate::bots::Kept {

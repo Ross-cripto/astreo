@@ -275,7 +275,11 @@ fn world(now: SystemTime) -> World {
 			false,
 		),
 	];
-	World { projects, bots }
+	World {
+		projects,
+		bots,
+		..World::default()
+	}
 }
 
 fn conversation(changes: &Changes) -> Conversation {

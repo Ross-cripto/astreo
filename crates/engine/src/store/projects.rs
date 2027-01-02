@@ -5,11 +5,16 @@ use std::{
 	os::unix::fs::MetadataExt,
 	path::{Path, PathBuf},
 	sync::Arc,
+	thread,
+	time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{Look, Origin, Project, ProjectId, TaskId, Update, World, engine::State};
+
+/// For how long a project that was removed can come back.
+const UNDO: Duration = Duration::from_secs(8);
 
 /// Why something asked about projects and tasks was not done.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,6 +207,11 @@ impl State {
 		if let Some(known) = self.data.world.projects.iter().find(|p| p.path == path) {
 			return known.id;
 		}
+		// The person changed their mind.
+		if let Some(id) = self.removed_in(&path) {
+			self.undo_remove(id);
+			return id;
+		}
 		let id = self.ids.next_project(&self.data.world);
 		let project = Project {
 			id,
@@ -227,6 +237,10 @@ impl State {
 			move || (bring(&path, &known), path),
 			move |state, (found, path)| match found {
 				Ok(Brought::New(path, folder)) => {
+					// A folder is of one project, also while one can come back.
+					if state.removed_in(&path).is_some() {
+						state.forget_removed();
+					}
 					if let Some(project) = state.project_mut(id) {
 						let project = Arc::make_mut(project);
 						project.path = path;
@@ -287,26 +301,84 @@ impl State {
 			.find(|project| project.id == id)
 	}
 
-	/// Forgets a project and all that Astreo knows about it. Its folder is not touched.
+	/// The project that can still come back, if this is its folder.
+	fn removed_in(&self, path: &Path) -> Option<ProjectId> {
+		let removed = self.data.world.removed.as_ref();
+		Some(removed.filter(|project| project.path == path)?.id)
+	}
+
+	/// Takes a project out at once, with a while to bring it back. Nothing of it runs meanwhile, and
+	/// its folder is not touched.
 	pub(crate) fn remove_project(&mut self, id: ProjectId) {
-		self.leave_project_terminals(id);
-		let Some(at) = self.data.world.projects.iter().position(|p| p.id == id) else {
+		let Some(project) = self.data.world.project(id).cloned() else {
 			return;
 		};
-		let project = self.data.world.projects.remove(at);
+		self.forget_removed();
+		self.leave_project_terminals(id);
+		self.stop_of_harness(id);
 		for task in &project.tasks {
-			self.data.conversations.remove(&task.id);
-			self.data.changes.remove(&task.id);
-			self.data.reviews.remove(&task.id);
-			self.forget_web(task.id);
-			self.forget_place(task.id);
+			self.leave_web(task.id);
+			self.leave_place(task.id);
+			self.leave_pull(task.id);
 		}
-		self.forget_closed(id);
+		let world = &mut self.data.world;
+		let Some(at) = world.projects.iter().position(|p| p.id == id) else {
+			return;
+		};
+		world.removed = Some(world.projects.remove(at));
+		self.removed = Some((at, Instant::now()));
+		self.tell_world();
+		self.work(
+			"remove project",
+			|| thread::sleep(UNDO),
+			|state, ()| {
+				// It may have come back and been removed again meanwhile.
+				if state.removed.is_some_and(|(_, at)| at.elapsed() >= UNDO) {
+					state.forget_removed();
+				}
+			},
+		);
+	}
+
+	pub(crate) fn undo_remove(&mut self, id: ProjectId) {
+		let world = &mut self.data.world;
+		let Some(project) = world.removed.take_if(|project| project.id == id) else {
+			return;
+		};
+		let at = self.removed.take().map_or(0, |(at, _)| at);
+		world
+			.projects
+			.insert(at.min(world.projects.len()), project.clone());
+		self.tell_world();
+		self.refresh_page();
+		for task in &project.tasks {
+			self.follow_pull(task.id);
+		}
+	}
+
+	pub(crate) fn forget_removed(&mut self) {
+		self.removed = None;
+		if let Some(project) = self.data.world.removed.take() {
+			self.forget_all_of(&project);
+			self.tell_world();
+		}
+	}
+
+	/// Forgets all that was said and done in a project that is not there any more.
+	pub(crate) fn forget_all_of(&mut self, project: &Project) {
+		let id = project.id;
+		let closed = self.take_closed(id);
+		for task in project.tasks.iter().map(|task| task.id).chain(closed) {
+			self.data.conversations.remove(&task);
+			self.data.changes.remove(&task);
+			self.data.reviews.remove(&task);
+			self.forget_web(task);
+			self.forget_place(task);
+		}
 		self.forget_project(id);
 		self.forget_harness(id);
 		self.forget_keys(id);
 		self.forget_theirs(id);
-		self.tell_world();
 	}
 
 	pub(crate) fn rename_project(&mut self, id: ProjectId, name: &str) {

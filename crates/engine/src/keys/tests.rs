@@ -95,6 +95,7 @@ fn a_key_is_kept_without_what_it_says() {
 
 	// Its project goes, and it goes with it.
 	engine.send(Command::RemoveProject(project));
+	change(&engine, State::forget_removed);
 	assert_eq!(
 		*until(&updates, |keys| keys.keys.is_empty()),
 		Keys::default()

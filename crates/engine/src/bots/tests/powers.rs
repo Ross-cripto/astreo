@@ -49,7 +49,7 @@ impl Open {
 		};
 		let world = crate::World {
 			projects: vec![project(SHOP, "tienda"), project(WEB, "web")],
-			bots: Vec::new(),
+			..crate::World::default()
 		};
 		let mut open = Self::new(Engine::start(Data {
 			world,

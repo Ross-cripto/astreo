@@ -103,7 +103,7 @@ fn a_closed_task_is_found_and_comes_back_even_in_another_session() {
 	let (engine, updates) = Engine::open(&data.path().join("astreo.db")).unwrap();
 	engine.send(Command::Board(BoardCommand::Reopen(ONE)));
 	// It is open, so there is nothing to undo that would bring it twice.
-	engine.send(Command::UndoClose);
+	engine.send(Command::UndoClose(ONE));
 	engine.send(Command::Reach(Reach::Everything { first: None }));
 	let mut open = Vec::new();
 	loop {

@@ -4,7 +4,8 @@ use async_channel::Receiver;
 
 use super::*;
 use crate::{
-	Brought, Command, Engine, Part, ProjectFailure, World, project::testing::Folder,
+	Brought, Command, Engine, Part, ProjectFailure, World, others::tests::apply,
+	project::testing::Folder,
 };
 
 struct Open {
@@ -166,6 +167,7 @@ fn what_was_being_written_in_a_task_is_there_the_next_time() {
 	let open = Open::new(&data);
 	assert_eq!(drafts(&open), [(task, message("And in A5"))]);
 	open.engine.send(Command::RemoveProject(id));
+	apply(&open.engine, State::forget_removed);
 	open.close();
 	let open = Open::new(&data);
 	assert_eq!(drafts(&open), []);

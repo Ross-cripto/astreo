@@ -14,6 +14,7 @@ use crate::{
 	TaskId,
 	engine::State,
 	forge::{self, PullRequest},
+	project::Closing,
 };
 
 /// A computer that sleeps does not count the time, so the clock is looked at every so often.
@@ -205,6 +206,6 @@ impl State {
 		};
 		record.closed_task = true;
 		self.keep_record(task, record);
-		self.close_by_itself(task);
+		self.close(task, Closing::ByItself);
 	}
 }

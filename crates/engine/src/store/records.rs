@@ -61,22 +61,29 @@ pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 		}));
 	}
 
-	let projects = db
-		.prepare("SELECT id, name, path, look, origin FROM projects ORDER BY position, id")?
-		.query_map([], |row| {
-			let id = ProjectId(row.get(0)?);
-			Ok(Arc::new(Project {
-				id,
-				name: row.get(1)?,
-				path: PathBuf::from(OsString::from_vec(row.get(2)?)),
-				look: from_json(row, 3)?,
-				origin: from_json(row, 4)?,
-				missing: false,
-				git: false,
-				tasks: tasks.remove(&id).unwrap_or_default(),
-			}))
-		})?
-		.collect::<Result<_, _>>()?;
+	let (mut projects, mut removed) = (Vec::new(), None);
+	let mut query = db.prepare(
+		"SELECT id, name, path, look, origin, removed FROM projects ORDER BY position, id",
+	)?;
+	let mut rows = query.query([])?;
+	while let Some(row) = rows.next()? {
+		let id = ProjectId(row.get(0)?);
+		let project = Arc::new(Project {
+			id,
+			name: row.get(1)?,
+			path: PathBuf::from(OsString::from_vec(row.get(2)?)),
+			look: from_json(row, 3)?,
+			origin: from_json(row, 4)?,
+			missing: false,
+			git: false,
+			tasks: tasks.remove(&id).unwrap_or_default(),
+		});
+		if row.get(5)? {
+			removed = Some(project);
+		} else {
+			projects.push(project);
+		}
+	}
 
 	let bots = db
 		.prepare(
@@ -98,7 +105,11 @@ pub(super) fn world(db: &Connection) -> Result<World, StoreError> {
 		})?
 		.collect::<Result<_, _>>()?;
 
-	Ok(World { projects, bots })
+	Ok(World {
+		projects,
+		bots,
+		removed,
+	})
 }
 
 /// The highest ids ever given, counting what has since been removed.
@@ -119,19 +130,28 @@ pub(super) fn last_ids(db: &Connection) -> Result<Ids, StoreError> {
 	})
 }
 
+/// Every project, and whether it is the one that was removed and can still come back.
+fn every(world: &World) -> impl Iterator<Item = (&Arc<Project>, bool)> {
+	let removed = world.removed.iter().map(|project| (project, true));
+	(world.projects.iter().map(|project| (project, false))).chain(removed)
+}
+
 /// Writes what differs between `old`, which is what the tables hold, and `new`.
 pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<(), StoreError> {
-	let kept: HashSet<ProjectId> = new.projects.iter().map(|project| project.id).collect();
-	let open: HashSet<TaskId> = new.tasks().map(|task| task.id).collect();
+	let kept: HashSet<ProjectId> = every(new).map(|(project, _)| project.id).collect();
+	let open: HashSet<TaskId> = every(new)
+		.flat_map(|(project, _)| &project.tasks)
+		.map(|task| task.id)
+		.collect();
 
 	// Removals go first: a folder that was removed may be coming back as another project.
-	for project in &old.projects {
+	for (project, _) in every(old) {
 		if !kept.contains(&project.id) {
 			db.execute("DELETE FROM projects WHERE id = ?1", [project.id.0])?;
 			forget_spending(db, Spender::Project(project.id))?;
 		}
 	}
-	for task in old.tasks() {
+	for task in every(old).flat_map(|(project, _)| &project.tasks) {
 		if !open.contains(&task.id) {
 			db.execute(
 				"UPDATE tasks SET closed_at = ?2 WHERE id = ?1",
@@ -140,28 +160,27 @@ pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<()
 		}
 	}
 
-	let old_projects: HashMap<ProjectId, (usize, &Arc<Project>)> = old
-		.projects
-		.iter()
+	let old_projects: HashMap<ProjectId, (usize, bool, &Arc<Project>)> = every(old)
 		.enumerate()
-		.map(|(position, project)| (project.id, (position, project)))
+		.map(|(position, (project, removed))| (project.id, (position, removed, project)))
 		.collect();
-	let old_tasks: HashMap<TaskId, (usize, &Arc<Task>)> = old
-		.projects
-		.iter()
-		.flat_map(|project| project.tasks.iter().enumerate())
+	let old_tasks: HashMap<TaskId, (usize, &Arc<Task>)> = every(old)
+		.flat_map(|(project, _)| project.tasks.iter().enumerate())
 		.map(|(position, task)| (task.id, (position, task)))
 		.collect();
 
-	for (position, project) in new.projects.iter().enumerate() {
+	for (position, (project, removed)) in every(new).enumerate() {
 		let before = old_projects.get(&project.id);
-		if before.is_some_and(|(at, known)| *at == position && Arc::ptr_eq(known, project)) {
+		if before.is_some_and(|(at, was_removed, known)| {
+			(*at, *was_removed) == (position, removed) && Arc::ptr_eq(known, project)
+		}) {
 			continue;
 		}
 		db.prepare_cached(
-			"INSERT INTO projects (id, path, name, look, origin, position)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-			ON CONFLICT (id) DO UPDATE SET path = ?2, name = ?3, look = ?4, origin = ?5, position = ?6",
+			"INSERT INTO projects (id, path, name, look, origin, position, removed)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+			ON CONFLICT (id) DO UPDATE SET path = ?2, name = ?3, look = ?4, origin = ?5,
+				position = ?6, removed = ?7",
 		)?
 		.execute(params![
 			project.id.0,
@@ -170,6 +189,7 @@ pub(super) fn save_world(db: &Connection, old: &World, new: &World) -> Result<()
 			to_json(&project.look),
 			to_json(&project.origin),
 			position as i64,
+			removed,
 		])?;
 		for (position, task) in project.tasks.iter().enumerate() {
 			let before = old_tasks.get(&task.id);

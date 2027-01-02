@@ -10,6 +10,7 @@ use async_channel::Receiver;
 use rusqlite::{Connection, params};
 
 use super::*;
+use crate::{engine::State, others::tests::apply};
 
 /// A project with a task that made two commits on `soup`, in a database of its own.
 struct Kitchen {
@@ -166,6 +167,7 @@ fn closing_a_task_and_merging_it_by_hand_keeps_its_commits() {
 
 	// Removing the project leaves nothing of it.
 	engine.send(Command::RemoveProject(kitchen.id));
+	apply(&engine, State::forget_removed);
 	kitchen.wait_for_kept(0);
 }
 

@@ -22,7 +22,7 @@ impl Sidebar {
 	pub(super) fn undo_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
 		let state = self.state.read(cx);
-		let (name, what) = match (&state.closed, &state.removed) {
+		let (name, what) = match (&state.closed, &state.world.removed) {
 			(Some(task), _) => (task.title.clone(), text::closed(cx)),
 			(_, Some(project)) => (project.name.clone(), text::removed(cx)),
 			_ => return None,

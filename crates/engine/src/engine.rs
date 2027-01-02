@@ -3,7 +3,7 @@ use std::{
 	path::{Path, PathBuf},
 	sync::Arc,
 	thread,
-	time::SystemTime,
+	time::{Instant, SystemTime},
 };
 
 use async_channel::{Receiver, Sender, WeakSender};
@@ -50,8 +50,8 @@ pub enum Command {
 		task: TaskId,
 		name: String,
 	},
-	/// Bring back the last task that was closed.
-	UndoClose,
+	/// Bring a task that was just closed back to its place.
+	UndoClose(TaskId),
 	/// Say something to the agent of a task, which starts if it is not at work.
 	Say {
 		task: TaskId,
@@ -96,8 +96,10 @@ pub enum Command {
 		project: ProjectId,
 		path: PathBuf,
 	},
-	/// Forget a project. Its folder is not touched.
+	/// Forget a project, which can come back for a while. Its folder is not touched.
 	RemoveProject(ProjectId),
+	/// Bring back the one that was just removed.
+	UndoRemove(ProjectId),
 	RenameProject {
 		project: ProjectId,
 		name: String,
@@ -373,7 +375,8 @@ impl Engine {
 			browsing: Browsing::default(),
 			clients: Clients::new(updates),
 			inbox: inbox.downgrade(),
-			closed: None,
+			closed: HashMap::new(),
+			removed: None,
 			releases: None,
 			bots: Bots::default(),
 			looks: Looks::default(),
@@ -479,7 +482,9 @@ pub(crate) struct State {
 	pub(crate) clients: Clients,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
-	closed: Option<Closed>,
+	closed: HashMap<TaskId, Closed>,
+	/// Where the project that was removed was, and since when it is.
+	pub(crate) removed: Option<(usize, Instant)>,
 	pub(crate) bots: Bots,
 	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
@@ -530,6 +535,8 @@ struct Closed {
 
 impl State {
 	fn run(mut self, messages: &Receiver<Message>) {
+		// It could come back only until Astreo closed.
+		let removed = self.data.world.removed.take();
 		if self.store.is_some() {
 			self.rest_tasks();
 			self.tell_settings();
@@ -560,6 +567,9 @@ impl State {
 		}
 		if self.data.keys != Keys::default() {
 			self.tell_keys();
+		}
+		if let Some(project) = removed {
+			self.forget_all_of(&project);
 		}
 		self.start_bots();
 		self.load_devices();
@@ -652,7 +662,7 @@ impl State {
 			}
 			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
 			Command::RenameTask { task, name } => self.rename_task(task, &name),
-			Command::UndoClose => self.undo_close(),
+			Command::UndoClose(task) => self.undo_close(task),
 			Command::Say { task, text } => self.say(task, text),
 			Command::Stop(task) => self.stop_agent(task),
 			Command::Retry(task) => self.retry_agent(task),
@@ -679,6 +689,7 @@ impl State {
 			Command::AddProject { path } => self.add_projects(vec![path]),
 			Command::AddProjects(paths) => self.add_projects(paths),
 			Command::RemoveProject(project) => self.remove_project(project),
+			Command::UndoRemove(project) => self.undo_remove(project),
 			Command::RenameProject { project, name } => self.rename_project(project, &name),
 			Command::MoveProject { project, to } => self.move_project(project, to),
 			Command::PointProject { project, path } => self.point_project(project, path),
@@ -773,11 +784,12 @@ impl State {
 				let task = Arc::make_mut(known).tasks.remove(position);
 				let project = known.id;
 				self.keep_closed(&task);
-				self.closed = Some(Closed {
+				let closed = Closed {
 					project,
 					position,
 					task: task.clone(),
-				});
+				};
+				self.closed.insert(id, closed);
 				self.tell_world();
 				self.note_closing(&task, how);
 				return;
@@ -785,30 +797,22 @@ impl State {
 		}
 	}
 
-	/// Takes a task out of the list without anybody asking, so there is nothing to undo.
-	pub(crate) fn close_by_itself(&mut self, id: TaskId) {
-		let last = self.closed.take();
-		self.close(id, Closing::ByItself);
-		self.closed = last;
-	}
-
-	fn undo_close(&mut self) {
+	fn undo_close(&mut self, id: TaskId) {
 		let Some(Closed {
 			project,
 			position,
 			task,
-		}) = self.closed.take()
+		}) = self.closed.remove(&id)
 		else {
 			return;
 		};
 		// It may have come back from the list of the closed ones.
-		if self.data.world.task(task.id).is_some() {
+		if self.data.world.task(id).is_some() {
 			return;
 		}
 		let projects = &mut self.data.world.projects;
 		if let Some(project) = projects.iter_mut().find(|known| known.id == project) {
 			let tasks = &mut Arc::make_mut(project).tasks;
-			let id = task.id;
 			tasks.insert(position.min(tasks.len()), task);
 			self.forget_kept(id);
 			self.tell_world();
@@ -817,14 +821,12 @@ impl State {
 		}
 	}
 
-	/// The closed task of a project that is gone has nowhere to come back to.
-	pub(crate) fn forget_closed(&mut self, project: ProjectId) {
-		if let Some(closed) = self.closed.take_if(|closed| closed.project == project) {
-			self.forget_place(closed.task.id);
-			self.data.conversations.remove(&closed.task.id);
-			self.data.changes.remove(&closed.task.id);
-			self.data.reviews.remove(&closed.task.id);
-		}
+	/// The closed tasks of a project that is gone have nowhere to come back to.
+	pub(crate) fn take_closed(&mut self, project: ProjectId) -> Vec<TaskId> {
+		let closed = self
+			.closed
+			.extract_if(|_, closed| closed.project == project);
+		closed.map(|(task, _)| task).collect()
 	}
 
 	pub(crate) fn say(&mut self, task: TaskId, text: Written) {
@@ -963,7 +965,7 @@ mod tests {
 		};
 		let world = World {
 			projects: vec![Arc::new(project)],
-			bots: Vec::new(),
+			..World::default()
 		};
 		Engine::start(Data {
 			world,
@@ -1002,8 +1004,11 @@ mod tests {
 		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
 		engine.send(Command::CloseTask(TaskId(2)));
 		assert_eq!(next_titles(&updates), ["one", "three"]);
-		engine.send(Command::UndoClose);
-		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
+		// Somebody else closes another one before the first is undone.
+		engine.send(Command::CloseTask(TaskId(3)));
+		assert_eq!(next_titles(&updates), ["one"]);
+		engine.send(Command::UndoClose(TaskId(2)));
+		assert_eq!(next_titles(&updates), ["one", "two"]);
 	}
 
 	#[test]
