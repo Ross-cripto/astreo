@@ -10,11 +10,11 @@ use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
 use super::{
-	Ability, Asked, Brings, Browser, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Inside,
-	Job, Keeps, Leave, Line, Measure, Memory, Mind, NewBot, NewJob, Owner, Piece, Point, Power,
-	Ran, Request, Run, Said, Snag, Source, Steps, Talk, Tells, Turn, Verdict, View, Voice, What,
-	Why, about::About, bring::says_yes, clock::Clock, in_harness::InHarness, keep, may,
-	mornings::Morning, view,
+	Ability, Asked, Brings, Browser, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Held,
+	Hold, Inside, Job, Keeps, Leave, Line, Measure, Memory, Mind, NewBot, NewJob, Owner, Piece,
+	Point, Power, Ran, Request, Run, Said, Snag, Source, Steps, Talk, Tells, Turn, Verdict, View,
+	Voice, What, Why, about::About, bring::says_yes, clock::Clock, in_harness::InHarness, is_never,
+	keep, may, mornings::Morning, projects_of, view,
 };
 use crate::{
 	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Role, Start, TaskId, Update,
@@ -78,6 +78,17 @@ pub enum BotCommand {
 		per_day: Option<u32>,
 		/// How the person said it.
 		answer: String,
+	},
+	/// Takes back what it may do. By hand, it also lets it ask about what was not its thing.
+	Hold {
+		bot: BotId,
+		what: Held,
+		hold: Hold,
+	},
+	/// It does none of its tasks until the person wakes it, writes to it or has it do something.
+	Pause {
+		bot: BotId,
+		paused: bool,
 	},
 	Stop(BotId),
 	/// Tries again what it could not finish.
@@ -181,7 +192,7 @@ pub(crate) struct Bots {
 pub(super) struct Later {
 	/// When it was asked for, among all of them.
 	number: u64,
-	why: Why,
+	pub(super) why: Why,
 	text: Written,
 }
 
@@ -201,7 +212,7 @@ pub(super) struct Now {
 	measured: Option<Measure>,
 	good: bool,
 	/// It waits for the person.
-	asks: bool,
+	pub(super) asks: bool,
 }
 
 impl Bots {
@@ -229,6 +240,18 @@ impl Bots {
 			.is_some_and(|turn| turn.number == number)
 	}
 
+	/// The bot that asked for what this one is doing now.
+	pub(super) fn asker(&self, bot: BotId) -> Option<BotId> {
+		match self.turns.get(&bot)?.why {
+			Why::Bot(asker) => Some(asker),
+			_ => None,
+		}
+	}
+
+	pub(super) fn later(&mut self, bot: BotId) -> &mut VecDeque<Later> {
+		self.later.entry(bot).or_default()
+	}
+
 	/// What is still being written, which is not worth saving at each word.
 	pub(super) fn unfinished(&self, bot: BotId) -> Option<usize> {
 		self.turns.get(&bot).and_then(|turn| turn.place)
@@ -246,6 +269,7 @@ impl State {
 				Arc::make_mut(bot).state = BotState::Calm;
 			}
 		}
+		self.keep_paused();
 		self.bots.clock = Some(Clock::start(self.back()));
 		self.tell_bots();
 		self.run_due(SystemTime::now());
@@ -334,6 +358,11 @@ impl State {
 				per_day,
 				answer,
 			} => self.give(bot, request, given.then_some(per_day), answer, now),
+			BotCommand::Hold { bot, what, hold } => self.hold_ability(bot, &what, hold, now),
+			BotCommand::Pause { bot, paused } => match paused {
+				true => self.pause_bot(bot),
+				false => self.wake_bot(bot, now),
+			},
 			BotCommand::Stop(bot) => {
 				if let Some(mind) = self.bots.mind.clone() {
 					mind.stop(bot);
@@ -350,7 +379,10 @@ impl State {
 					(inside.agent, inside.model) = (None, None);
 				});
 			}
-			BotCommand::Retry(bot) => self.retry_bot(bot),
+			BotCommand::Retry(bot) => {
+				self.wake_bot(bot, now);
+				self.retry_bot(bot);
+			}
 			BotCommand::BringAgain { bot, answer } => {
 				if let Some((project, fork)) = self.failed_to_bring(bot) {
 					self.close_questions(bot);
@@ -377,7 +409,10 @@ impl State {
 				self.change_inside(bot, |inside| inside.jobs.retain(|known| known.id != job));
 				self.set_clock();
 			}
-			BotCommand::RunJob { bot, job } => self.run_job(bot, job),
+			BotCommand::RunJob { bot, job } => {
+				self.wake_bot(bot, now);
+				self.run_job(bot, job);
+			}
 			BotCommand::SkipJob { bot, job } => self.change_job(bot, job, |job| {
 				job.next = job.next.and_then(|at| next(job, at.max(now)));
 			}),
@@ -686,6 +721,7 @@ impl State {
 	}
 
 	fn note_person(&mut self, bot: BotId, text: Written, now: SystemTime) {
+		self.wake_bot(bot, now);
 		self.change_talk(bot, |said| {
 			said.push(Arc::new(Said {
 				at: now,
@@ -792,38 +828,42 @@ impl State {
 		let Some(asked) = asked else {
 			return;
 		};
-		let leave = match given {
-			Some(per_day) => Leave::Given {
-				since: now,
-				per_day,
-			},
-			// It may go on asking each time.
-			None => Leave::Ask,
-		};
 		let several = !asked.also.is_empty();
 		let asked_for = std::iter::once(asked.power).chain(asked.also);
 		let abilities: Vec<Ability> = asked_for
+			.filter(Power::can_be_wanted)
 			.map(|power| {
 				let project = power.project().filter(|_| several);
 				let project = project.and_then(|project| self.data.world.project(project));
-				Ability {
-					text: match project {
-						Some(project) => format!("{} · {}", asked.title, project.name),
-						None => asked.title.clone(),
+				let text = match project {
+					Some(project) => format!("{} · {}", asked.title, project.name),
+					None => asked.title.clone(),
+				};
+				let leave = match given {
+					Some(per_day) => Leave::Given {
+						since: now,
+						// One look is many files, so reading is not counted.
+						per_day: per_day.filter(|_| !matches!(power, Power::Read { .. })),
 					},
-					power: Some(power),
-					leave,
+					// It may go on asking each time.
+					None => Leave::Ask,
+				};
+				Ability {
+					only: given.map(|_| asked.only.clone()).unwrap_or_default(),
+					request: given.map(|_| asked.id),
+					..Ability::new(text, Some(power), leave)
 				}
 			})
 			.collect();
 		self.change_inside(bot, |inside| {
 			for ability in abilities {
-				let known = inside
-					.abilities
-					.iter_mut()
-					.find(|known| known.power == ability.power);
-				match known {
-					Some(known) if given.is_some() => known.leave = leave,
+				let power = ability.power.as_ref();
+				if power.is_some_and(|power| is_never(&inside.abilities, power)) {
+					continue;
+				}
+				let mut known = inside.abilities.iter_mut();
+				match known.find(|known| known.power == ability.power) {
+					Some(known) if given.is_some() => *known = ability,
 					Some(_) => {}
 					None => inside.abilities.push(ability),
 				}
@@ -832,34 +872,8 @@ impl State {
 		self.say_for_person(bot, answer.into(), now);
 	}
 
-	/// What a bot may do. The one that comes with Astreo is there to help with all the projects, so
-	/// it reads them, and opens tasks asking each time, until the person says otherwise.
 	pub(crate) fn abilities(&self, bot: BotId) -> Vec<Ability> {
-		let inside = self.inside(bot);
-		let mut abilities = inside.abilities.clone();
-		if inside.helper {
-			let given = Leave::Given {
-				since: inside.made_at,
-				per_day: None,
-			};
-			let of_itself = self.data.world.projects.iter().flat_map(|project| {
-				let project = project.id;
-				[
-					(Power::Read { project }, given),
-					(Power::OpenTasks { project }, Leave::Ask),
-				]
-			});
-			for (power, leave) in of_itself {
-				if !(inside.abilities.iter()).any(|known| known.power.as_ref() == Some(&power)) {
-					abilities.push(Ability {
-						text: String::new(),
-						power: Some(power),
-						leave,
-					});
-				}
-			}
-		}
-		abilities
+		self.inside(bot).all_abilities()
 	}
 
 	pub(crate) fn bot_could(&self, bot: BotId, power: &Power, now: SystemTime) -> Verdict {
@@ -878,14 +892,18 @@ impl State {
 				Verdict::No
 			};
 		}
-		let day = |at: SystemTime| DateTime::<Local>::from(at).date_naive();
-		let today: Vec<Power> = inside
-			.done
-			.iter()
-			.filter(|(_, at)| day(*at) == day(now))
-			.map(|(power, _)| power.clone())
-			.collect();
-		may(&self.abilities(bot), &inside.once, &today, power)
+		// What it runs in a project reads all of it.
+		if let Power::Run { project } = *power
+			&& self.is_denied(bot, &Power::Read { project })
+		{
+			return Verdict::No;
+		}
+		let abilities = inside.all_abilities();
+		let verdict = may(&abilities, &inside.once, &inside.today(now), power);
+		match self.asker_may(bot, power, now) {
+			Some(asker) => verdict.most_careful(asker),
+			None => verdict,
+		}
 	}
 
 	pub(super) fn bot_may(&mut self, bot: BotId, power: &Power, now: SystemTime) -> Verdict {
@@ -895,9 +913,7 @@ impl State {
 			self.change_inside(bot, |inside| {
 				inside.done.retain(|(_, at)| day(*at) == day(now));
 				inside.done.push((power.clone(), now));
-				if verdict == Verdict::YesOnce
-					&& let Some(place) = inside.once.iter().position(|once| once == power)
-				{
+				if let Some(place) = inside.once.iter().position(|once| once == power) {
 					inside.once.remove(place);
 				}
 			});
@@ -910,12 +926,17 @@ impl State {
 		bot: BotId,
 		project: ProjectId,
 		text: &str,
+		because: &str,
 		now: SystemTime,
 	) -> (Verdict, Option<TaskId>) {
 		if text.trim().is_empty() || self.data.world.project(project).is_none() {
 			return (Verdict::No, None);
 		}
-		let verdict = self.bot_may(bot, &Power::OpenTasks { project }, now);
+		let power = Power::OpenTasks { project };
+		if because.trim().is_empty() && self.only_for(bot, &power, now).is_some() {
+			return (Verdict::Ask, None);
+		}
+		let verdict = self.bot_may(bot, &power, now);
 		let mut opened = None;
 		if matches!(verdict, Verdict::Yes | Verdict::YesOnce) {
 			let writes = self.settings.roles.writes.clone();
@@ -928,6 +949,9 @@ impl State {
 					writes.model.map(|model| model.into()),
 				);
 				self.add_piece(bot, Piece::Task(task), now);
+				if !because.trim().is_empty() {
+					self.add_piece(bot, Piece::Because(one_line(because)), now);
+				}
 			}
 		}
 		(verdict, opened)
@@ -941,6 +965,10 @@ impl State {
 		self.change_inside(bot, |inside| {
 			inside.making = false;
 			inside.abilities = new.abilities;
+			inside.abilities.retain(|ability| {
+				let power = ability.power.as_ref();
+				ability.leave == Leave::Never || power.is_none_or(Power::can_be_wanted)
+			});
 			// What the person just said yes to is given from now.
 			for ability in &mut inside.abilities {
 				if let Leave::Given { since, .. } = &mut ability.leave {
@@ -953,7 +981,7 @@ impl State {
 		}
 	}
 
-	fn change_queued(&mut self, bot: BotId) {
+	pub(super) fn change_queued(&mut self, bot: BotId) {
 		let queued = !self.bots.turns.contains_key(&bot)
 			&& (self.bots.later.get(&bot)).is_some_and(|later| !later.is_empty());
 		if self.inside(bot).queued != queued {
@@ -990,8 +1018,11 @@ impl State {
 
 	/// Tells a bot to do something, now or when it ends what it is doing. Without a mind nobody
 	/// answers.
-	fn give_turn(&mut self, bot: BotId, why: Why, text: Written) {
+	pub(super) fn give_turn(&mut self, bot: BotId, why: Why, text: Written) {
 		if self.bots.mind.is_none() || self.data.world.bot(bot).is_none() {
+			return;
+		}
+		if self.inside(bot).paused && !matches!(why, Why::Person | Why::Browser) {
 			return;
 		}
 		self.bots.count += 1;
@@ -1014,12 +1045,7 @@ impl State {
 		let row = self.data.world.bot(bot).cloned()?;
 		let inside = self.inside(bot);
 		let abilities = self.abilities(bot);
-		let mut projects: Vec<ProjectId> = Vec::new();
-		for power in abilities.iter().filter_map(|a| a.power.as_ref()) {
-			if let Some(project) = power.project().filter(|id| !projects.contains(id)) {
-				projects.push(project);
-			}
-		}
+		let projects = projects_of(&abilities, &self.data.world);
 		let memory = self.bot_memory(bot, &projects);
 		let beside = inside.beside(&self.data.world);
 		let source = self.source_for_bot(beside, &text);
@@ -1052,6 +1078,9 @@ impl State {
 	}
 
 	fn start_turn(&mut self, bot: BotId, later: Later) {
+		if matches!(later.why, Why::Person | Why::Browser) {
+			self.wake_bot(bot, SystemTime::now());
+		}
 		let Later { number, why, text } = later;
 		let (Some(mind), Some(row)) = (self.bots.mind(), self.data.world.bot(bot).cloned()) else {
 			return;
@@ -1130,7 +1159,7 @@ impl State {
 	/// Goes on with what could not be done for one of these reasons, also of a harness.
 	pub(super) fn retry_failed(&mut self, is_over: impl Fn(&Snag) -> bool) {
 		let failed = self.bots.failed.iter();
-		let bots = failed.filter(|(_, (_, why))| is_over(why));
+		let bots = failed.filter(|(bot, (_, why))| is_over(why) && !self.inside(**bot).paused);
 		for bot in bots.map(|(bot, _)| *bot).collect::<Vec<_>>() {
 			self.retry_bot(bot);
 		}
@@ -1223,6 +1252,14 @@ impl State {
 				per_day,
 				options,
 			} => {
+				let inside = self.inside(bot);
+				let mut powers = std::iter::once(power)
+					.chain(also)
+					.filter(|power| power.can_be_wanted() && !is_never(&inside.abilities, power));
+				let Some(power) = powers.next() else {
+					return;
+				};
+				let also = powers.collect();
 				let id = self.next_question(bot);
 				let request = Piece::Wants(Request {
 					id,
@@ -1278,6 +1315,13 @@ impl State {
 					}
 				}
 			}
+			Heard::Because(why) => {
+				let why = Arc::new(Piece::Because(one_line(&why)));
+				// Once is enough for all that it does for the same.
+				if !self.bots.turns[&bot].pieces.contains(&why) {
+					self.add_piece(bot, Piece::clone(&why), now);
+				}
+			}
 			Heard::NewJob(job) => {
 				let name = job.name.clone();
 				if self.add_job(bot, job, now) {
@@ -1288,9 +1332,11 @@ impl State {
 				name,
 				purpose,
 				sentence,
+				never,
 			} => {
 				// Once it is made, only the person changes what it is.
 				if self.inside(bot).making {
+					self.change_inside(bot, |inside| inside.leave_out(never, now));
 					self.change_bot_itself(bot, Some(name), Some(sentence), None);
 					self.change_bot(bot, |bot| bot.purpose = one_line(&purpose));
 				}
@@ -1444,6 +1490,18 @@ impl State {
 		match turn.why.clone() {
 			Why::Bot(asker) => {
 				let turn = self.bots.turns.remove(&bot).expect("it is there");
+				// What it did for another is its own doing, and the person sees it where it speaks.
+				let did = turn.pieces.iter();
+				let did = did.filter(|it| matches!(***it, Piece::Task(_) | Piece::Because(_)));
+				let pieces: Vec<_> = did.cloned().collect();
+				if !pieces.is_empty() {
+					self.change_talk(bot, |said| {
+						said.push(Arc::new(Said {
+							at: now,
+							what: What::Bot { pieces },
+						}));
+					});
+				}
 				let answer = Said {
 					at: now,
 					what: What::Bot {
@@ -1468,6 +1526,7 @@ impl State {
 			}
 			Why::Person | Why::Answer(_) | Why::Browser => self.settle(bot, true, now),
 		}
+		self.keep_paused();
 		self.start_queued();
 	}
 
@@ -1586,7 +1645,7 @@ impl State {
 	) {
 		let turn = &self.bots.turns[&bot];
 		// One that was asked answers by itself, or two could ask each other for ever.
-		let may = !matches!(turn.why, Why::Bot(_)) && bot != other;
+		let may = !matches!(turn.why, Why::Bot(_)) && bot != other && !self.inside(other).paused;
 		if !may || self.data.world.bot(other).is_none() {
 			return;
 		}
@@ -1657,7 +1716,7 @@ impl State {
 				runs: new.runs,
 			};
 			job.runs.truncate(Job::RUNS);
-			job.next = next(&job, now);
+			job.next = next(&job, now).filter(|_| !inside.paused);
 			inside.jobs.push(Arc::new(job));
 		});
 		self.set_clock();
@@ -1667,7 +1726,9 @@ impl State {
 	pub(super) fn change_job(&mut self, bot: BotId, id: JobId, change: impl FnOnce(&mut Job)) {
 		self.change_inside(bot, |inside| {
 			if let Some(job) = inside.jobs.iter_mut().find(|job| job.id == id) {
-				change(Arc::make_mut(job));
+				let job = Arc::make_mut(job);
+				change(job);
+				job.next = job.next.filter(|_| !inside.paused);
 			}
 		});
 		self.set_clock();
@@ -1714,7 +1775,7 @@ impl State {
 	}
 
 	/// With nobody to do them, the tasks wait until there is.
-	fn set_clock(&mut self) {
+	pub(super) fn set_clock(&mut self) {
 		let thinks = self.bots.mind.is_some();
 		let next = self
 			.data
@@ -1759,7 +1820,7 @@ impl Job {
 	}
 }
 
-fn next(job: &Job, after: SystemTime) -> Option<SystemTime> {
+pub(super) fn next(job: &Job, after: SystemTime) -> Option<SystemTime> {
 	let after = DateTime::<Local>::from(after);
 	job.when.next(&after).map(SystemTime::from)
 }

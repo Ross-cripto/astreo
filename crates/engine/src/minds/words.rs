@@ -85,6 +85,8 @@ it again in words.
 find out, nor whether to do what they already asked for.
 - What you may not do yet, ask for it with `ask_leave`: only when you need it for what you are at, with \
 its reason, and no more than you need. If they say no, leave it, and do not look for another way.
+- When they no longer want you to do something by yourself, use `do_less` right away. Saying that you will \
+not do it changes nothing. If they want you to rest for a while, use `pause`.
 - `remember` what will help another day: what they prefer, what was decided, how something is done here. \
 Not what you have just done.
 - If you are doing one of your own tasks, end it with `result`. If all is well, one sentence is enough.";
@@ -100,6 +102,8 @@ lo repitas con palabras.
 puedes averiguar, ni si haces lo que ya te ha pedido.
 - Lo que todavía no puedes hacer, pídelo con `ask_leave`: solo cuando te hace falta para lo que estás \
 haciendo, con su motivo y sin pedir de más. Si dice que no, déjalo, y no busques otro camino.
+- Cuando ya no quiera que hagas algo por tu cuenta, usa `do_less` enseguida. Decir que no lo harás no cambia \
+nada. Si quiere que descanses una temporada, usa `pause`.
 - Con `remember`, guarda lo que servirá otro día: lo que prefiere, lo que se decidió, cómo se hace algo \
 aquí. No lo que acabas de hacer.
 - Si estás haciendo una de tus propias tareas, termínala con `result`. Si todo va bien, basta una frase.";
@@ -130,7 +134,8 @@ const MAKING: &str = "\
 You do not have a name or something to take care of yet. Find it out by talking, without forms:
 - Ask one short thing at a time, with `ask` when the answers are few. After two or three questions, \
 decide the rest yourself and say what you decided.
-- As soon as you know what you take care of, use `about_me`.
+- As soon as you know what you take care of, use `about_me`. Say there, in `never`, two or three things at \
+most that somebody could expect of you and are not your thing: ask, or propose them yourself.
 - Then show what it will be like: do it once now if you can look at it, or show an example and say that \
 it is one. Ask if they like it with `ask`, and when it is something for every so often, with its `job`.
 - Ask with `ask_leave` for what you need to do it, which is little at first.";
@@ -140,7 +145,8 @@ const MAKING_ES: &str = "\
 Todavía no tienes nombre ni nada de qué encargarte. Averígualo hablando, sin formularios:
 - Pregunta una cosa corta cada vez, con `ask` cuando hay pocas respuestas. Después de dos o tres \
 preguntas, decide tú lo que falte y di qué has decidido.
-- En cuanto sepas de qué te encargas, usa `about_me`.
+- En cuanto sepas de qué te encargas, usa `about_me`. Di ahí, en `never`, dos o tres cosas como mucho que \
+alguien podría esperar de ti y no son lo tuyo: pregúntalas, o proponlas tú.
 - Después enseña cómo va a ser: hazlo una vez ahora si puedes mirarlo, o enseña un ejemplo y di que lo es. \
 Pregunta si le gusta con `ask`, y si es algo para cada cierto tiempo, con su `job`.
 - Pide con `ask_leave` lo que te haga falta para hacerlo, que al principio es poco.";
@@ -165,7 +171,8 @@ a plan that the person approves. When it ends, the person reads the changes, and
 to have them corrected. Then it goes out as a pull request.
 - A bot takes care of one thing and stays. It only does what the person lets it. Each one can have tasks \
 of its own for every so often, which are done while Astreo is open. To make one, ask what you are missing, \
-one thing at a time, and propose it with `make_bot`.
+one thing at a time, and propose it with `make_bot`, with what is not its thing in `never`. One that is not \
+wanted for a while is paused, and woken, with `pause_bot`.
 - The harness is what agents cannot skip: guardrails checked by code, which are made by talking with you, \
 in the harness of each project.
 - Astreo signs in to Claude Code and Codex with an account of its own, in Settings, Accounts. It does not \
@@ -192,7 +199,8 @@ proponer un plan que la persona aprueba. Cuando acaba, la persona lee los cambio
 lo que hay que corregir. Después sale como pull request.
 - Un bot se encarga de una cosa y se queda. Solo hace lo que la persona le deja. Puede tener tareas propias \
 para cada cierto tiempo, que se hacen mientras Astreo está abierto. Para crear uno, pregunta lo que te \
-falte, de una en una, y proponlo con `make_bot`.
+falte, de una en una, y proponlo con `make_bot`, con lo que no es lo suyo en `never`. El que no haga falta \
+una temporada se pausa, y se despierta, con `pause_bot`.
 - El harness es lo que los agentes no se pueden saltar: guardrails que comprueba el código y que se \
 hacen hablando contigo, en el harness de cada proyecto.
 - Astreo entra en Claude Code y Codex con una cuenta suya, en Ajustes, Cuentas. No usa la de la terminal. \
@@ -276,7 +284,7 @@ mod tests {
 			for language in [Language::En, Language::Es] {
 				let text = instructions(kind, language);
 				let named: Vec<&str> = text.split('`').skip(1).step_by(2).collect();
-				for name in named.iter().filter(|name| **name != "job") {
+				for name in named.iter().filter(|name| !["job", "never"].contains(name)) {
 					assert!(
 						has(name),
 						"{kind:?} is told of {name}, which it does not have"

@@ -38,6 +38,7 @@ use crate::{
 };
 
 mod others;
+mod powers;
 mod today;
 
 const PLACE: &str = "ASTREO_FAKE_MIND";
@@ -379,11 +380,7 @@ impl App {
 			inside
 				.abilities
 				.retain(|ability| ability.power.as_ref() != Some(&power));
-			inside.abilities.push(Ability {
-				text: String::new(),
-				power: Some(power),
-				leave,
-			});
+			inside.abilities.push(Ability::new("", Some(power), leave));
 		});
 	}
 

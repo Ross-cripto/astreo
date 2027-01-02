@@ -48,6 +48,8 @@ pub enum Piece {
 	Finding(Finding),
 	/// A task it opened in a project.
 	Task(TaskId),
+	/// Why it did what it was let do only for something.
+	Because(String),
 	/// The person wants one more project, and it asks them which.
 	NewProject,
 	/// A project of others that it brings, as it is now.
