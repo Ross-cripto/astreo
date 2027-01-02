@@ -1,3 +1,4 @@
+use crate::testing::{PATIENCE, Patience};
 use std::{
 	path::PathBuf,
 	sync::Arc,
@@ -57,10 +58,10 @@ impl Open {
 		turns
 	}
 
+	#[track_caller]
 	fn until(&mut self, seen: impl Fn(&Self) -> bool) {
-		let limit = SystemTime::now() + Duration::from_secs(5);
+		let patience = Patience::new();
 		while !seen(self) {
-			assert!(SystemTime::now() < limit, "it never happened");
 			match self.updates.try_recv() {
 				Ok(Update::World(world)) => self.world = world,
 				Ok(Update::Bot(bot, inside)) => drop(self.insides.insert(bot, inside)),
@@ -69,7 +70,7 @@ impl Open {
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(Update::Started(task)) => panic!("the person was taken to {task:?}"),
 				Ok(_) => {}
-				Err(_) => std::thread::sleep(Duration::from_millis(1)),
+				Err(_) => patience.rest("what the bots are to tell"),
 			}
 		}
 	}
@@ -79,7 +80,7 @@ impl Open {
 		let (done, heard) = std::sync::mpsc::channel();
 		let apply = crate::engine::Message::Apply(Box::new(move |_| done.send(()).unwrap()));
 		self.engine.inbox.try_send(apply).unwrap();
-		heard.recv_timeout(Duration::from_secs(5)).unwrap();
+		heard.recv_timeout(PATIENCE).unwrap();
 		let mut left = self.updates.len();
 		while left > 0 {
 			let before = self.updates.len();
@@ -111,7 +112,7 @@ impl Open {
 			done.send(ask(state)).unwrap();
 		}));
 		self.engine.inbox.try_send(apply).unwrap();
-		heard.recv_timeout(Duration::from_secs(5)).unwrap()
+		heard.recv_timeout(PATIENCE).unwrap()
 	}
 
 	/// The bot that is at work asks the other one, which goes on with it.
@@ -316,7 +317,7 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 				.unwrap();
 		}));
 		open.engine.inbox.try_send(apply).unwrap();
-		heard.recv_timeout(Duration::from_secs(5)).unwrap()
+		heard.recv_timeout(PATIENCE).unwrap()
 	};
 	let opens = |open: &Open| {
 		let (done, heard) = std::sync::mpsc::channel();
@@ -327,7 +328,7 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 			done.send(verdict).unwrap();
 		}));
 		open.engine.inbox.try_send(apply).unwrap();
-		heard.recv_timeout(Duration::from_secs(5)).unwrap()
+		heard.recv_timeout(PATIENCE).unwrap()
 	};
 	let give = |id, given| BotCommand::Give {
 		bot: HELPER,
@@ -406,7 +407,7 @@ fn a_yes_is_for_one_time() {
 		done.send(both).unwrap();
 	}));
 	open.engine.inbox.try_send(apply).unwrap();
-	let both: [Verdict; 2] = heard.recv_timeout(Duration::from_secs(5)).unwrap();
+	let both: [Verdict; 2] = heard.recv_timeout(PATIENCE).unwrap();
 	assert_eq!(both, [Verdict::YesOnce, Verdict::Ask]);
 }
 

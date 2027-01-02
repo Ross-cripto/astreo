@@ -1,3 +1,4 @@
+use crate::testing::heard;
 use std::{fs, time::Duration};
 
 use async_channel::Receiver;
@@ -19,14 +20,12 @@ fn start(folder: &Folder) -> (Engine, Receiver<Update>) {
 	(engine, updates)
 }
 
+#[track_caller]
 fn until(updates: &Receiver<Update>, done: impl Fn(&Agents) -> bool) -> Arc<Agents> {
-	loop {
-		if let Update::Agents(agents) = updates.recv_blocking().unwrap()
-			&& done(&agents)
-		{
-			return agents;
-		}
-	}
+	heard(updates, |update| match update {
+		Update::Agents(agents) if done(&agents) => Some(agents),
+		_ => None,
+	})
 }
 
 fn settled(path: &Path, content: Option<&str>) {

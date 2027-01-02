@@ -51,14 +51,10 @@ impl TerminalPicture for Line {
 
 type Opened = Rc<RefCell<Vec<String>>>;
 
-fn open<'a>(
+fn open(
 	line: Line,
-	cx: &'a mut TestAppContext,
-) -> (
-	Entity<TerminalView<Line>>,
-	Opened,
-	&'a mut VisualTestContext,
-) {
+	cx: &mut TestAppContext,
+) -> (Entity<TerminalView<Line>>, Opened, &mut VisualTestContext) {
 	let (view, cx) = cx.add_window_view(TerminalView::new);
 	let opened = Opened::default();
 	let heard = opened.clone();

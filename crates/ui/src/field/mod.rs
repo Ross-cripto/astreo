@@ -466,23 +466,6 @@ impl Field {
 		self.options.placeholder = placeholder.into();
 		cx.notify();
 	}
-
-	pub fn set_disabled(&mut self, is_disabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-		if self.options.is_disabled == is_disabled {
-			return;
-		}
-		self.options.is_disabled = is_disabled;
-		self.focus = self.focus.clone().tab_stop(!is_disabled);
-		if is_disabled && self.focus.is_focused(window) {
-			window.blur(cx);
-		}
-		cx.notify();
-	}
-
-	pub fn set_read_only(&mut self, is_read_only: bool, cx: &mut Context<Self>) {
-		self.options.is_read_only = is_read_only;
-		cx.notify();
-	}
 }
 
 /// What changes inside.

@@ -69,8 +69,8 @@ impl Looked {
 
 	/// The last thing it said, which is where a program says how it went.
 	pub fn said(&self) -> Option<&str> {
-		let lines = self.run.output.lines().map(str::trim);
-		lines.filter(|line| !line.is_empty()).next_back()
+		let mut lines = self.run.output.lines().map(str::trim);
+		lines.rfind(|line| !line.is_empty())
 	}
 }
 

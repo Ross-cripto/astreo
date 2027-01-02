@@ -14,14 +14,6 @@ pub struct Blame {
 	pub lines: Vec<Option<u32>>,
 }
 
-impl Blame {
-	/// Who wrote a line, counting from zero.
-	pub fn of(&self, line: usize) -> Option<&Arc<BlameCommit>> {
-		let commit = (*self.lines.get(line)?)?;
-		self.commits.get(commit as usize)
-	}
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlameCommit {
 	pub id: String,
@@ -119,7 +111,7 @@ mod tests {
 		project.write("a", "one\n2\nthree\n");
 		let blame = blame(project.path(), None, "a").unwrap();
 		let summaries: Vec<_> = (0..3)
-			.map(|line| blame.of(line).map(|commit| commit.summary.as_str()))
+			.map(|line| blame.lines[line].map(|at| blame.commits[at as usize].summary.as_str()))
 			.collect();
 		assert_eq!(summaries, [Some("first"), Some("second"), None]);
 		assert_eq!(blame.lines.len(), 3);

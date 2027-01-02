@@ -3,6 +3,7 @@
 
 mod others;
 
+use crate::testing::{PATIENCE, Patience};
 use std::{
 	fs,
 	path::PathBuf,
@@ -173,7 +174,10 @@ impl Trial {
 			if let Some(told) = told.recv().unwrap() {
 				return told;
 			}
-			assert!(start.elapsed() < Duration::from_secs(30));
+			assert!(
+				start.elapsed() < PATIENCE,
+				"what was asked of the engine did not come"
+			);
 			std::thread::sleep(Duration::from_millis(20));
 		}
 	}
@@ -190,8 +194,9 @@ impl Trial {
 		self.world.tasks().next().map(|task| task.state.clone())
 	}
 
+	#[track_caller]
 	fn until(&mut self, what: &str, is_it: impl Fn(&Self) -> bool) {
-		let start = Instant::now();
+		let patience = Patience::new();
 		while !is_it(self) {
 			match self.updates.try_recv() {
 				Ok(Update::World(world)) => self.world = world,
@@ -200,13 +205,7 @@ impl Trial {
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {
-					assert!(
-						start.elapsed() < Duration::from_secs(30),
-						"{what} did not come: {:?} {:?}",
-						self.pull,
-						self.state()
-					);
-					std::thread::sleep(Duration::from_millis(5));
+					patience.rest(format_args!("{what}: {:?} {:?}", self.pull, self.state()));
 				}
 			}
 		}
@@ -258,6 +257,13 @@ impl Trial {
 			.find(|path| path.is_dir())
 			.unwrap()
 	}
+}
+
+#[test]
+fn seconds_that_are_no_date_are_none() {
+	assert!(super::date(1_767_312_000).is_some());
+	assert_eq!(super::date(u64::MAX), None);
+	assert_eq!(super::date(i64::MAX as u64), None);
 }
 
 #[test]
@@ -516,7 +522,7 @@ fn a_task_that_ends_opens_its_pull_request_by_itself_if_the_person_lets_it() {
 	trial.say("and the names");
 	let start = Instant::now();
 	while commits(&trial) == before {
-		assert!(start.elapsed() < Duration::from_secs(20));
+		assert!(start.elapsed() < PATIENCE, "the new commit did not come");
 		std::thread::sleep(Duration::from_millis(20));
 	}
 	trial.until("it to be sent", |it| it.pull.step.is_none());

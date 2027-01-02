@@ -36,13 +36,9 @@ fn a_copy_is_apart_from_the_folder_of_the_person() {
 	assert_eq!(state.branch.as_deref(), Some("exportar-a-pdf"));
 	assert!(!state.on_server);
 
-	repository.remove(&copy, false).unwrap();
+	repository.put_away(&copy, || true).unwrap();
 	assert!(!copy.root.exists());
 	assert_eq!(repository.copies().unwrap(), []);
-	assert_eq!(
-		git(&project.folder, &["branch", "--format=%(refname:short)"]),
-		"main"
-	);
 	assert_eq!(
 		git(&project.folder, &["worktree", "list"]).lines().count(),
 		1
@@ -144,37 +140,7 @@ fn what_cannot_have_a_copy_says_why() {
 }
 
 #[test]
-fn work_that_is_nowhere_else_is_not_removed() {
-	let project = Project::new();
-	let repository = project.open();
-	let copy = repository.create("one", Start::CheckedOut).unwrap();
-	write(&copy.root, "new", "1");
-	write(&copy.root, "src/a.ts", "2");
-	write(&copy.root, "x.log", "ignored");
-	let refused = |files, commits| Err(GitError::OnlyHere { files, commits });
-	assert_eq!(repository.remove(&copy, false), refused(2, 0));
-	commit(&copy.root, "work");
-	assert_eq!(repository.remove(&copy, false), refused(0, 1));
-	assert!(copy.root.exists());
-
-	// As a server closes a pull request: the same changes in one commit with another name.
-	write(&copy.root, "new", "3");
-	commit(&copy.root, "more work");
-	write(&project.folder, "other", "");
-	commit(&project.folder, "other");
-	assert_eq!(repository.remove(&copy, false), refused(0, 2));
-	git(&project.folder, &["merge", "-q", "--squash", "one"]);
-	git(&project.folder, &["commit", "-q", "-m", "one, closed"]);
-	repository.remove(&copy, false).unwrap();
-
-	let copy = repository.create("two", Start::CheckedOut).unwrap();
-	write(&copy.root, "new", "1");
-	repository.remove(&copy, true).unwrap();
-	assert!(!copy.root.exists());
-}
-
-#[test]
-fn only_copies_of_ours_are_removed() {
+fn only_copies_of_ours_are_touched() {
 	let project = Project::new();
 	let repository = project.open();
 	let mut copy = repository.create("one", Start::CheckedOut).unwrap();
@@ -187,7 +153,7 @@ fn only_copies_of_ours_are_removed() {
 		project.copies.join("a/../.."),
 	] {
 		copy.root = root;
-		assert_eq!(repository.remove(&copy, true), Err(GitError::Gone));
+		assert_eq!(repository.recover(&copy), Err(GitError::Gone));
 	}
 	assert!(project.folder.join("src").exists());
 }
@@ -256,7 +222,7 @@ fn what_would_not_come_back_is_not_put_away() {
 	let project = Project::new();
 	let repository = project.open();
 	let copy = repository.create("one", Start::CheckedOut).unwrap();
-	let refused = |files| Err(GitError::OnlyHere { files, commits: 0 });
+	let refused = |files| Err(GitError::OnlyHere { files });
 	let big = fs::File::create(copy.root.join("video.mov")).unwrap();
 	big.set_len(65 * 1024 * 1024).unwrap();
 	let inner = copy.root.join("inner");

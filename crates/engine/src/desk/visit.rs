@@ -20,7 +20,7 @@ use super::{
 	call::Call,
 	duty::Doer,
 	guard::{Looks, Scene},
-	in_words,
+	hear::in_words,
 	nest::{Nest, VISITS, Without, note_changes},
 	round::{self, Left, Open, Round},
 	trial::Trial,
@@ -365,18 +365,23 @@ impl State {
 				files,
 			})
 		};
-		self.work("visit", make, move |state, ready| {
-			if state.visit_at(task, turn).is_none() {
-				return;
-			}
-			match ready {
-				Ok(ready) if wanted.is_some_and(|wanted| wanted != ready.files) => {
-					state.trial_ends(Err(Untried::Changed));
+		self.work_or(
+			"visit",
+			make,
+			move |state, ready| {
+				if state.visit_at(task, turn).is_none() {
+					return;
 				}
-				Ok(ready) => state.start_visit(task, turn, doer, ready),
-				Err(_) => state.visit_ends(task, turn, Err(NotLooked::Failed)),
-			}
-		});
+				match ready {
+					Ok(ready) if wanted.is_some_and(|wanted| wanted != ready.files) => {
+						state.trial_ends(Err(Untried::Changed));
+					}
+					Ok(ready) => state.start_visit(task, turn, doer, ready),
+					Err(_) => state.visit_ends(task, turn, Err(NotLooked::Failed)),
+				}
+			},
+			move |state| state.visit_ends(task, turn, Err(NotLooked::Failed)),
+		);
 	}
 
 	fn start_visit(&mut self, task: TaskId, turn: u64, doer: Doer, ready: Ready) {

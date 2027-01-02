@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::{Rules, Studied, Unfit, clone, find::unfit, stop::Stop};
 use crate::{
 	GitError, ProjectId, TaskId, Update,
+	engine::PANICKED,
 	engine::{Back, State},
 	forge::{self, GitHub, Slug},
 };
@@ -308,7 +309,8 @@ impl State {
 		self.change_adding(&project, |_| {});
 		let (github, slug) = (self.pulls.github.clone(), project.clone());
 		let sends = fork != Fork::Not;
-		self.work(
+		let lost = project.clone();
+		self.work_or(
 			"look at a project",
 			move || look(&github, &slug, sends),
 			move |state, looked| match looked.and_then(|found| copy(fork, found)) {
@@ -316,6 +318,7 @@ impl State {
 				Ok(copy) => state.bring_theirs(&project, copy, stop),
 				Err(trouble) => state.not_added(&project, trouble),
 			},
+			move |state| state.not_added(&lost, AddTrouble::Git(GitError::Failed(PANICKED.into()))),
 		);
 	}
 
@@ -337,7 +340,8 @@ impl State {
 			stop: stop.clone(),
 		};
 		let slug = slug.clone();
-		self.work(
+		let lost = slug.clone();
+		self.work_or(
 			"add a project",
 			move || bring(job),
 			move |state, done| match done {
@@ -345,6 +349,7 @@ impl State {
 				Err(_) if stop.is_set() => state.not_added(&slug, AddTrouble::Stopped),
 				Err(trouble) => state.not_added(&slug, trouble),
 			},
+			move |state| state.not_added(&lost, AddTrouble::Git(GitError::Failed(PANICKED.into()))),
 		);
 	}
 

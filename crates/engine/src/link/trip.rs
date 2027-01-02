@@ -1,5 +1,6 @@
 //! Two engines in this same computer and the real connection between them, which the test cuts.
 
+use crate::testing::{PATIENCE, Patience};
 use std::{
 	fs, io,
 	net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
@@ -31,7 +32,6 @@ use crate::{
 	terminal::{Opened, Screen, Stage, TerminalCommand},
 };
 
-const SOON: Duration = Duration::from_secs(30);
 /// The first bot there is.
 const HELPER: BotId = BotId(1);
 
@@ -128,8 +128,9 @@ impl Side {
 		}
 	}
 
+	#[track_caller]
 	fn until(&mut self, what: &str, is_it: impl Fn(&Self) -> bool) {
-		let start = Instant::now();
+		let patience = Patience::new();
 		while !is_it(self) {
 			match self.updates.try_recv() {
 				Ok(Update::World(world)) => self.world = world,
@@ -151,8 +152,7 @@ impl Side {
 				Ok(Update::Failed(failure)) => self.failures.push(failure),
 				Ok(_) => {}
 				Err(_) => {
-					assert!(start.elapsed() < SOON, "{what} did not come");
-					thread::sleep(Duration::from_millis(2));
+					patience.rest(what);
 				}
 			}
 		}
@@ -174,6 +174,7 @@ impl Side {
 			.collect()
 	}
 
+	#[track_caller]
 	fn until_said(&mut self, all: &[&str]) {
 		self.until(&format!("{all:?}"), |side| side.said() == all);
 	}
@@ -189,8 +190,9 @@ impl Side {
 	}
 
 	/// The first screen with that.
+	#[track_caller]
 	fn until_shown(&self, what: &str) -> Arc<Screen> {
-		let start = Instant::now();
+		let patience = Patience::new();
 		let opened = self.terminal.as_ref().unwrap();
 		let mut last = String::new();
 		loop {
@@ -201,8 +203,7 @@ impl Side {
 					return screen;
 				}
 			}
-			assert!(start.elapsed() < SOON, "{last}");
-			thread::sleep(Duration::from_millis(2));
+			patience.rest(format_args!("{what} on the screen:\n{last}"));
 		}
 	}
 
@@ -451,7 +452,10 @@ fn what_is_asked_without_the_computer_is_done_once_whichever_starts_again() {
 	computer.until_said(&["one", "two"]);
 	let start = Instant::now();
 	while asked.exists() {
-		assert!(start.elapsed() < SOON, "it is not known that it was heard");
+		assert!(
+			start.elapsed() < PATIENCE,
+			"it is not known that it was heard"
+		);
 		thread::sleep(Duration::from_millis(2));
 	}
 }

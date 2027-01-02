@@ -1,3 +1,4 @@
+use crate::testing::heard;
 use std::{path::Path, sync::Arc};
 
 use async_channel::Receiver;
@@ -18,14 +19,13 @@ fn change(engine: &Engine, change: impl FnOnce(&mut State) + Send + 'static) {
 }
 
 /// Waits for what is told of the keys, and gives the first that is as said.
+#[track_caller]
 fn until(updates: &Receiver<Update>, is_it: impl Fn(&Keys) -> bool) -> Arc<Keys> {
-	loop {
-		match updates.recv_blocking().unwrap() {
-			Update::Keys(keys) if is_it(&keys) => return keys,
-			Update::Failed(failure) => panic!("{failure:?}"),
-			_ => {}
-		}
-	}
+	heard(updates, |update| match update {
+		Update::Keys(keys) if is_it(&keys) => Some(keys),
+		Update::Failed(failure) => panic!("{failure:?}"),
+		_ => None,
+	})
 }
 
 fn failure(updates: &Receiver<Update>) -> Failure {

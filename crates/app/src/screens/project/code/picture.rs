@@ -103,7 +103,7 @@ fn read(bytes: &[u8]) -> Option<Picture> {
 	}
 	let mut pixels = image.into_rgba8();
 	// The order the graphics card wants.
-	for pixel in pixels.chunks_exact_mut(4) {
+	for pixel in pixels.as_chunks_mut::<4>().0 {
 		pixel.swap(0, 2);
 	}
 	Some(Picture {

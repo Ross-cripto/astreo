@@ -1,3 +1,4 @@
+use crate::testing::heard;
 use std::fs;
 
 use async_channel::Receiver;
@@ -19,16 +20,14 @@ impl Open {
 		Self { engine, updates }
 	}
 
+	#[track_caller]
 	fn until<T>(&self, mut wanted: impl FnMut(Update) -> Option<T>) -> T {
-		loop {
-			let update = self.updates.recv_blocking().expect("the engine is there");
+		heard(&self.updates, |update| {
 			if let Update::Failed(failure) = &update {
 				panic!("{failure:?}");
 			}
-			if let Some(found) = wanted(update) {
-				return found;
-			}
-		}
+			wanted(update)
+		})
 	}
 
 	fn add(&self, path: &Path) -> ProjectId {

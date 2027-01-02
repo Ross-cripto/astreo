@@ -45,4 +45,4 @@ The earlier Astreo, a review app for macOS, is in the [`mac`](https://github.com
 
 ## License
 
-[GPL-3.0](LICENSE). The fonts keep their own, beside them in `crates/app/fonts`.
+[GPL-3.0](LICENSE). The fonts keep their own, beside them in `crates/ui/assets/fonts`.

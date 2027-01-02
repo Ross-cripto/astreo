@@ -4,7 +4,7 @@ use std::{
 	path::{Path, PathBuf},
 	sync::Arc,
 	thread,
-	time::{Instant, SystemTime},
+	time::Instant,
 };
 
 use async_channel::{Receiver, Sender, WeakSender};
@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
-	Computer, Conversation, Desk, DeviceId, Entry, Failure, GitError, Need, Place, ProjectId,
-	QuestionId, Reach, Reached, Review, ReviewCommand, ReviewData, Service, Settings, Start,
-	StoreError, Task, TaskDraft, TaskId, TaskState, World, Writer, Written,
+	Computer, Conversation, Desk, DeviceId, Failure, GitError, Place, ProjectId, QuestionId, Reach,
+	Reached, Review, ReviewCommand, ReviewData, Service, Settings, Start, StoreError, TaskDraft,
+	TaskId, World, Writer, Written,
 	agent::Mode,
 	agents::proof::Proofs,
 	board::BoardState,
@@ -34,6 +34,7 @@ use crate::{
 	pulls::{PullCommand, Pulls},
 	reach::{self, AtHand, Beside, Dropped, ProjectFile},
 	store::{Ids, Store},
+	tasks::Closed,
 	terminal::{Session, TerminalCommand},
 	usage::{AccountUse, Accounts, Usage},
 	web::{Web, WebCommand, Webs},
@@ -453,6 +454,9 @@ impl Engine {
 	}
 }
 
+/// What is said of a job that panicked, where the reason of a failure has to be told.
+pub(crate) const PANICKED: &str = "the job that did it stopped";
+
 /// All there is when the engine starts.
 #[derive(Clone, Debug, Default)]
 pub struct Data {
@@ -498,7 +502,7 @@ pub(crate) struct State {
 	pub(crate) clients: Clients,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
-	closed: HashMap<TaskId, Closed>,
+	pub(crate) closed: HashMap<TaskId, Closed>,
 	/// Where the project that was removed was, and since when it is.
 	pub(crate) removed: Option<(usize, Instant)>,
 	pub(crate) bots: Bots,
@@ -540,13 +544,6 @@ impl Back {
 			.upgrade()
 			.is_some_and(|inbox| inbox.try_send(message).is_ok())
 	}
-}
-
-/// A task that was just closed, and where it was.
-struct Closed {
-	project: ProjectId,
-	position: usize,
-	task: Arc<Task>,
 }
 
 impl State {
@@ -670,6 +667,18 @@ impl State {
 		work: impl FnOnce() -> T + Send + 'static,
 		apply: impl FnOnce(&mut State, T) + Send + 'static,
 	) {
+		self.work_or(name, work, apply, |_| {});
+	}
+
+	/// Like [`Self::work`], for a job that something waits for: `lost` runs instead of `apply` when it
+	/// panics, so that the person can ask for it again.
+	pub(crate) fn work_or<T: Send + 'static>(
+		&self,
+		name: &str,
+		work: impl FnOnce() -> T + Send + 'static,
+		apply: impl FnOnce(&mut State, T) + Send + 'static,
+		lost: impl FnOnce(&mut State) + Send + 'static,
+	) {
 		let back = self.back();
 		thread::Builder::new()
 			.name(name.into())
@@ -677,7 +686,10 @@ impl State {
 				// What waits for it has to know that it is not going to come.
 				match panic::catch_unwind(AssertUnwindSafe(work)) {
 					Ok(found) => back.apply(move |state| apply(state, found)),
-					Err(_) => back.apply(|state| state.tell(Update::Failed(Failure::Job))),
+					Err(_) => back.apply(|state| {
+						state.tell(Update::Failed(Failure::Job));
+						lost(state);
+					}),
 				}
 			})
 			.expect("the system can start a thread");
@@ -805,149 +817,6 @@ impl State {
 		}
 	}
 
-	pub(crate) fn close(&mut self, id: TaskId, how: Closing) {
-		self.forget_web(id);
-		self.leave_place(id);
-		self.leave_pull(id);
-		// While it is still among the open ones, which say where its branch is.
-		self.note_commits(id);
-		for known in &mut self.data.world.projects {
-			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
-				let task = Arc::make_mut(known).tasks.remove(position);
-				let project = known.id;
-				self.keep_closed(&task);
-				let closed = Closed {
-					project,
-					position,
-					task: task.clone(),
-				};
-				self.closed.insert(id, closed);
-				self.tell_world();
-				self.note_closing(&task, how);
-				return;
-			}
-		}
-	}
-
-	fn undo_close(&mut self, id: TaskId) {
-		let Some(Closed {
-			project,
-			position,
-			task,
-		}) = self.closed.remove(&id)
-		else {
-			return;
-		};
-		// It may have come back from the list of the closed ones.
-		if self.data.world.task(id).is_some() {
-			return;
-		}
-		let projects = &mut self.data.world.projects;
-		if let Some(project) = projects.iter_mut().find(|known| known.id == project) {
-			let tasks = &mut Arc::make_mut(project).tasks;
-			tasks.insert(position.min(tasks.len()), task);
-			self.forget_kept(id);
-			self.tell_world();
-			self.refresh_page();
-			self.follow_pull(id);
-		}
-	}
-
-	/// The closed tasks of a project that is gone have nowhere to come back to.
-	pub(crate) fn take_closed(&mut self, project: ProjectId) -> Vec<TaskId> {
-		let closed = self
-			.closed
-			.extract_if(|_, closed| closed.project == project);
-		closed.map(|(task, _)| task).collect()
-	}
-
-	pub(crate) fn say(&mut self, task: TaskId, text: Written) {
-		let text = text.trimmed();
-		if text.is_empty() || !self.load_conversation(task) {
-			return;
-		}
-		if self.say_to_called(task, &text) {
-			return;
-		}
-		self.note_changes_asked(task);
-		if self.say_at_work(task, &text) {
-			return;
-		}
-		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());
-		let said = Entry::Person { text: text.clone() };
-		conversation.entries.push(Arc::new(said));
-		self.tell_conversation(task);
-		self.start_agent(task, text);
-	}
-
-	fn answer(&mut self, task: TaskId, question: QuestionId, text: String) {
-		self.load_conversation(task);
-		if self.answer_at_work(task, question, &text) {
-			return;
-		}
-		let Some(conversation) = self.data.conversations.get_mut(&task) else {
-			return;
-		};
-		// A question is answered once, however many places it was shown in.
-		let answered = |entry: &Arc<Entry>| matches!(&**entry, Entry::Question(asked) if asked.id == question && asked.answer.is_some());
-		if conversation.entries.iter().any(answered) {
-			return;
-		}
-		let conversation = Arc::make_mut(conversation);
-		for entry in &mut conversation.entries {
-			if let Entry::Question(asked) = &**entry
-				&& asked.id == question
-			{
-				let asked = crate::Question {
-					answer: Some(text.clone()),
-					..asked.clone()
-				};
-				*entry = Arc::new(Entry::Question(asked));
-			}
-		}
-		self.tell_conversation(task);
-		self.change_task(task, |task| {
-			if let TaskState::Waiting(Need::Answer | Need::Review { question: true }) = task.state {
-				task.state = TaskState::Waiting(Need::Review { question: false });
-				task.changed_at = SystemTime::now();
-			}
-		});
-		self.start_agent_with(task, question, text);
-	}
-
-	fn mark_read(&mut self, task: TaskId, path: &str, read: bool) {
-		let Some(changes) = self.data.changes.get_mut(&task) else {
-			return;
-		};
-		if let Some(file) = Arc::make_mut(changes)
-			.files
-			.iter_mut()
-			.find(|file| file.path == path)
-		{
-			Arc::make_mut(file).read = read;
-			self.save_mark(task, path, read);
-			self.tick(task, path, read);
-			self.tell_changes(task);
-		}
-	}
-
-	pub(crate) fn change_task(&mut self, id: TaskId, change: impl FnOnce(&mut Task)) {
-		for project in &mut self.data.world.projects {
-			if let Some(position) = project.tasks.iter().position(|task| task.id == id) {
-				change(Arc::make_mut(&mut Arc::make_mut(project).tasks[position]));
-				self.tell_world();
-				return;
-			}
-		}
-	}
-
-	fn rename_task(&mut self, id: TaskId, name: &str) {
-		let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-		if !name.is_empty() {
-			self.change_task(id, |task| task.title = name);
-		}
-	}
-
 	pub(crate) fn tell_world(&self) {
 		self.tell(Update::World(Arc::new(self.data.world.clone())));
 	}
@@ -970,11 +839,13 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
-	use super::*;
-	use crate::{Agent, Look, Origin, Project, ProjectId};
+pub(crate) mod tests {
+	use std::time::SystemTime;
 
-	fn engine() -> (Engine, Receiver<Update>) {
+	use super::*;
+	use crate::{Agent, Look, Origin, Project, ProjectId, Task, TaskState};
+
+	pub(crate) fn engine() -> (Engine, Receiver<Update>) {
 		let task = |id, title: &str| {
 			Arc::new(Task {
 				id: TaskId(id),
@@ -1006,7 +877,7 @@ mod tests {
 		})
 	}
 
-	fn next_titles(updates: &Receiver<Update>) -> Vec<String> {
+	pub(crate) fn next_titles(updates: &Receiver<Update>) -> Vec<String> {
 		loop {
 			match updates.recv_blocking() {
 				Ok(Update::World(world)) => {
@@ -1019,29 +890,23 @@ mod tests {
 	}
 
 	#[test]
-	fn a_task_is_never_left_without_a_name() {
+	fn a_job_that_panics_is_told_and_what_waited_for_it_is_put_back() {
 		let (engine, updates) = engine();
-		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
-		for name in ["  ", " first \n of  all "] {
-			engine.send(Command::RenameTask {
-				task: TaskId(1),
-				name: name.into(),
-			});
-		}
-		assert_eq!(next_titles(&updates), ["first of all", "two", "three"]);
-	}
-
-	#[test]
-	fn a_closed_task_comes_back_to_its_place() {
-		let (engine, updates) = engine();
-		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
-		engine.send(Command::CloseTask(TaskId(2)));
-		assert_eq!(next_titles(&updates), ["one", "three"]);
-		// Somebody else closes another one before the first is undone.
-		engine.send(Command::CloseTask(TaskId(3)));
-		assert_eq!(next_titles(&updates), ["one"]);
-		engine.send(Command::UndoClose(TaskId(2)));
-		assert_eq!(next_titles(&updates), ["one", "two"]);
+		next_titles(&updates);
+		let start = Message::Apply(Box::new(|state| {
+			state.work_or(
+				"test",
+				|| panic!("as a job with a mistake"),
+				|_, ()| {},
+				|state| state.change_task(TaskId(1), |task| task.title = "put back".into()),
+			);
+		}));
+		engine.inbox.try_send(start).unwrap();
+		assert!(matches!(
+			updates.recv_blocking().unwrap(),
+			Update::Failed(Failure::Job)
+		));
+		assert_eq!(next_titles(&updates), ["put back", "two", "three"]);
 	}
 
 	#[test]
@@ -1065,24 +930,5 @@ mod tests {
 		next_titles(&updates);
 		drop(engine);
 		assert!(updates.recv_blocking().is_err());
-	}
-
-	#[test]
-	fn what_the_person_says_is_in_the_conversation() {
-		let (engine, updates) = engine();
-		next_titles(&updates);
-		engine.send(Command::Say {
-			task: TaskId(1),
-			text: "hello".into(),
-		});
-		let Ok(Update::Conversation(TaskId(1), conversation)) = updates.recv_blocking() else {
-			panic!("expected the conversation");
-		};
-		assert_eq!(
-			*conversation.entries[0],
-			Entry::Person {
-				text: "hello".into()
-			}
-		);
 	}
 }

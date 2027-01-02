@@ -14,7 +14,7 @@ Two things decide every doubt: it looks and works **exactly** as designed, and i
 ## The engine
 - One thread owns the state (`State` in `engine.rs`). The window sends `Command`s and gets `Update`s: whole pictures, behind `Arc`, that never change once sent.
 - Each part is a folder or a file of its own (`store`, `git`, `sandbox`, `agent`…) with its own types and tests. What it does with the state is an `impl State` in that file; `engine.rs` only gets the lines that call it.
-- The engine's thread never waits for a disk, a process or the network: `State::work` for one thing, `State::back` for something that keeps telling.
+- The engine's thread never waits for a disk, a process or the network: `State::work` for one thing (`work_or` when something waits for it, to put that back if the job panics), `State::back` for something that keeps telling.
 - A program that runs to its end goes through `computer::run`, with its time limit; every program is started with `apart()` or after `prepare_to_fork()`, and a test says so.
 - A file that has to be there whole goes through `replace`, `Private` or `Shared`; what is written in a folder that an agent can write may have to be made outside of it.
 - A task at work is in `desk/`: what is said to it makes its copy (`git`), raises its wall (`sandbox`) and starts its agent (`agent`) inside. Everything a task runs goes inside that wall, and nothing runs on after the task or the app is closed (`Engine::close`).
@@ -40,6 +40,7 @@ Two things decide every doubt: it looks and works **exactly** as designed, and i
 - Check what you touch: `cargo check -p <crate>`, `cargo test -p astreo-engine --features sample <filter>`
 - Format your crate only: `cargo fmt -p <crate>`. Never `cargo fmt --all`: it would rewrite `vendor`.
 - Try an agent for real without the window: `cargo run -p astreo-engine --example work -- <empty folder> <project> <what to do>`
+- A test waits with what `testing.rs` of its crate has (`eventually`, `heard`, `Patience`; `until` in the app), which gives up at the same limit everywhere. Never a limit or a loop of its own.
 - GitHub builds and tests every push to `main` on macOS and Linux (`.github/workflows/check.yml`).
 - Open it with the data of the drawings: `cargo run -p astreo --features sample -- --sample`
 

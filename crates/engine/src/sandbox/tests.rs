@@ -1,5 +1,6 @@
 //! Tries to get out of a real wall, and ordinary work that has to run in it.
 
+use crate::testing::eventually;
 use std::{
 	fs,
 	io::{Read, Write},
@@ -266,8 +267,8 @@ fn it_commits_in_its_branch() {
 	let project = scene.root.join("project");
 	let wall = scene.raise();
 	works(&scene, &wall, "git status; git log --oneline; git diff");
-	assert_eq!(wall.can_commit(), cfg!(target_os = "macos"));
-	if !wall.can_commit() {
+	// In a worktree on Linux it can't: to add objects it would also be able to remove them.
+	if !cfg!(target_os = "macos") {
 		return all_fail(&scene, &wall, &["git commit --allow-empty -m x"]);
 	}
 	works(
@@ -376,7 +377,6 @@ fn it_commits_in_a_repository_of_its_own() {
 	wall.copy = copy.clone();
 	wall.readable = vec![project.join(".git/objects")];
 	let wall = Enclosure::raise(wall).unwrap();
-	assert!(wall.can_commit());
 	works(
 		&scene,
 		&wall,
@@ -635,17 +635,6 @@ fn programs_use_a_key_and_never_have_it() {
 	);
 }
 
-pub(super) fn wait_for<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
-	let limit = Instant::now() + Duration::from_secs(20);
-	loop {
-		if let Some(answer) = ask() {
-			return answer;
-		}
-		assert!(Instant::now() < limit, "{what}");
-		thread::sleep(Duration::from_millis(20));
-	}
-}
-
 #[test]
 fn nothing_inside_is_of_the_group_of_astreo() {
 	use rustix::process::{Pid, getpgid};
@@ -679,7 +668,7 @@ fn everything_ends_with_the_wall() {
 		.spawn()
 		.unwrap();
 	let files = ["plain", "deaf", "session", "main"].map(|name| scene.root.join("copy").join(name));
-	wait_for("they start", || {
+	eventually("they start", || {
 		files.iter().all(|file| file.exists()).then_some(())
 	});
 
@@ -1215,7 +1204,7 @@ Server((sys.argv[1], int(sys.argv[2])), SimpleHTTPRequestHandler).serve_forever(
 			serve("::", of_person),
 		];
 		for port in [own, own_6, kept, of_person] {
-			wait_for("it listens", || wall.reach(port).ok());
+			eventually("it listens", || wall.reach(port).ok());
 		}
 		// In the port of the last one, in another address, to be taken for it.
 		let service = Service(TcpListener::bind(("127.0.0.1", of_person)).unwrap());

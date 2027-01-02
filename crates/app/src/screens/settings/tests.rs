@@ -1,3 +1,4 @@
+use crate::testing::PATIENCE;
 use std::{
 	sync::Arc,
 	time::{Duration, Instant, SystemTime},
@@ -77,7 +78,7 @@ fn open(page: SettingsPage, cx: &mut TestAppContext) -> Desk<'_> {
 impl Desk<'_> {
 	/// What the engine tells until it has nothing more to say.
 	fn hear(&mut self) {
-		let end = Instant::now() + Duration::from_secs(5);
+		let end = Instant::now() + PATIENCE;
 		let mut quiet = 0;
 		while quiet < 4 && Instant::now() < end {
 			let Ok(update) = self.updates.try_recv() else {

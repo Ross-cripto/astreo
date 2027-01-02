@@ -1,11 +1,17 @@
 use std::{
 	fs, io,
 	path::{Path, PathBuf},
-	process::{Command, Stdio},
+	process::Command,
+	time::Duration,
 };
 
 use super::ReleaseError;
-use crate::computer::Apart;
+use crate::computer::run;
+
+/// How long a copy can take to say its version: the first time, macOS looks at all of it.
+const VERSION: Duration = Duration::from_secs(60);
+
+const UNPACKING: Duration = Duration::from_secs(5 * 60);
 
 /// A copy of Astreo that may replace itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,13 +63,8 @@ impl Installed {
 			Self::App(bundle) => bundle.join("Contents/MacOS/astreo"),
 			Self::Program(program) => program.clone(),
 		};
-		let said = Command::new(program)
-			.arg("--version")
-			.stdin(Stdio::null())
-			.stderr(Stdio::null())
-			.apart()
-			.output()
-			.ok()?;
+		let mut command = Command::new(program);
+		let said = run(command.arg("--version"), None, VERSION).ok()?;
 		Some(String::from_utf8(said.stdout).ok()?.trim().to_owned())
 			.filter(|version| super::numbers(version).is_some())
 	}
@@ -78,16 +79,9 @@ impl Installed {
 		let unpacked = folder.join("unpacked");
 		fs::create_dir(&unpacked)?;
 		// The archive is the signed one, so what is in it is ours.
-		let tar = Command::new("tar")
-			.arg("-xzf")
-			.arg(archive)
-			.arg("-C")
-			.arg(&unpacked)
-			.stdin(Stdio::null())
-			.stderr(Stdio::null())
-			.apart()
-			.status()?;
-		if !tar.success() {
+		let mut tar = Command::new("tar");
+		tar.arg("-xzf").arg(archive).arg("-C").arg(&unpacked);
+		if !run(&mut tar, None, UNPACKING)?.status.success() {
 			return Err(ReleaseError::Unexpected);
 		}
 		settle(&unpacked)?;

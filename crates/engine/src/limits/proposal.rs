@@ -1,3 +1,4 @@
+use crate::unseen::hides_or_joins;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -267,16 +268,7 @@ impl NewScript {
 
 /// What is not seen in a text, or makes it look like another one.
 pub(super) fn is_hidden(c: char) -> bool {
-	c.is_control() && c != '\t'
-		|| matches!(
-			c,
-			'\u{ad}'
-				| '\u{61c}' | '\u{180e}'
-				| '\u{200b}'..='\u{200f}'
-				| '\u{2028}'..='\u{202e}'
-				| '\u{2060}'..='\u{206f}'
-				| '\u{feff}'
-		)
+	c.is_control() && c != '\t' || hides_or_joins(c) || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 impl Problem {

@@ -1,6 +1,8 @@
 //! A task in a project of others, whose author knows how all of this is made. The agent is at the side
 //! of its sign-in and runs nothing; the rest runs where there is nothing to take.
 
+use super::visits::wait;
+use crate::testing::PATIENCE;
 use std::{
 	fs,
 	io::{BufRead, BufReader, Write},
@@ -161,7 +163,7 @@ fn what_runs_is_never_at_the_side_of_the_sign_in() {
 	let (_, shell) = trial.until_open(2);
 	shell
 		.terminal
-		.text(&format!("cat {data}/account/sign-in; echo fi\"\"n\n"));
+		.text(format!("cat {data}/account/sign-in; echo fi\"\"n\n"));
 	let screen = text(&until_shown(&shell, |_, text| text.contains("fin")));
 	assert!(!screen.contains("the-sign-in"), "{screen}");
 
@@ -290,18 +292,10 @@ fn nothing_stays_alive_after_its_command() {
 	let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
 	writeln!(hands.0.get_mut(), "{call}").unwrap();
 	let began = trial.copy().join("began");
-	wait(|| began.exists());
+	wait("it to begin", || began.exists());
 	assert!(is_running(&mark));
 	drop(hands);
-	wait(|| !is_running(&mark));
-}
-
-fn wait(is_it: impl Fn() -> bool) {
-	let start = std::time::Instant::now();
-	while !is_it() {
-		assert!(start.elapsed() < Duration::from_secs(20));
-		std::thread::sleep(Duration::from_millis(5));
-	}
+	wait("it to be stopped", || !is_running(&mark));
 }
 
 /// The oldest trick: what is installed runs, before anybody has read it.
@@ -429,7 +423,7 @@ fn only_the_main_branch_is_offered() {
 		if let Ok(Update::Bases(_, found)) = trial.updates.try_recv() {
 			break found.unwrap();
 		}
-		assert!(start.elapsed() < Duration::from_secs(20));
+		assert!(start.elapsed() < PATIENCE, "the bases did not come");
 		std::thread::sleep(Duration::from_millis(5));
 	};
 	assert_eq!(found.default.as_deref(), Some("main"));
@@ -478,14 +472,15 @@ fn no_other_place_starts_programs() {
 		("desk/visit.rs", 2),
 		("web/serve.rs", 1),
 		// The agent in its wall, and what judges it.
-		("desk/mod.rs", 3),
+		("desk/start.rs", 2),
+		("desk/wall.rs", 1),
 		// The same of a bot, and what it runs of a project, in a box apart that has no account.
 		// Git and `gh` from outside, that run nothing of the project: see `git::run`.
 		("forge/github.rs", 3),
 		("forge/push.rs", 2),
 		("git/begin.rs", 1),
 		("git/commit.rs", 2),
-		("git/copies.rs", 4),
+		("git/copies.rs", 3),
 		("git/files.rs", 2),
 		("git/leaving.rs", 2),
 		("git/live.rs", 1),

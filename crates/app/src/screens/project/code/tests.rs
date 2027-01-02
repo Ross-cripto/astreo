@@ -1,4 +1,5 @@
-use std::time::{Duration, Instant, SystemTime};
+use crate::testing::until;
+use std::time::SystemTime;
 
 use astreo_engine::{Engine, TaskId, sample};
 use gpui::{Entity, Focusable, TestAppContext, VisualTestContext};
@@ -19,32 +20,17 @@ fn open(cx: &mut TestAppContext) -> (Entity<CodeScreen>, &mut VisualTestContext)
 	});
 	let (workspace, cx) =
 		cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
-	until(cx, |cx| {
+	until(cx, "the tree of the project", |cx| {
 		state.read_with(cx, |state, _| !state.world.projects.is_empty())
 	});
 	state.update(cx, |state, cx| state.open(HERE, cx));
 	cx.run_until_parked();
 	let screen: Entity<CodeScreen> =
 		workspace.read_with(cx, |workspace, _| workspace.screen(HERE).unwrap());
-	until(cx, |cx| {
+	until(cx, "the file", |cx| {
 		screen.read_with(cx, |screen, _| screen.file().is_some())
 	});
 	(screen, cx)
-}
-
-fn until(cx: &mut VisualTestContext, is_so: impl Fn(&mut VisualTestContext) -> bool) {
-	let start = Instant::now();
-	loop {
-		cx.run_until_parked();
-		if is_so(cx) {
-			return;
-		}
-		assert!(
-			start.elapsed() < Duration::from_secs(5),
-			"it never happened"
-		);
-		std::thread::sleep(Duration::from_millis(2));
-	}
 }
 
 fn paths(screen: &Entity<CodeScreen>, cx: &VisualTestContext) -> Vec<String> {
@@ -94,7 +80,9 @@ fn what_is_asked_about_some_lines_goes_to_the_task(cx: &mut TestAppContext) {
 		});
 	});
 	let file = screen.read_with(cx, |screen, _| screen.file().unwrap().clone());
-	until(cx, |cx| file.read_with(cx, |file, _| file.has_lines()));
+	until(cx, "the lines of the file", |cx| {
+		file.read_with(cx, |file, _| file.has_lines())
+	});
 	let code = file.read_with(cx, |file, _| file.code().clone());
 	cx.update(|window, cx| {
 		window.focus(&code.focus_handle(cx), cx);
@@ -108,7 +96,7 @@ fn what_is_asked_about_some_lines_goes_to_the_task(cx: &mut TestAppContext) {
 		state.read_with(cx, |state, _| format!("{:?}", state.conversation(task)))
 	};
 	cx.run_until_parked();
-	until(cx, |cx| {
+	until(cx, "the other file", |cx| {
 		said(sample::PDF, cx)
 			.contains(r#"Lines { path: "src/receta/Pasos.tsx", first: 5, last: 11 }"#)
 	});
@@ -125,10 +113,10 @@ fn the_history_is_read_with_the_arrows(cx: &mut TestAppContext) {
 	let title = |cx: &mut VisualTestContext| {
 		commit.read_with(cx, |commit, _| commit.title().unwrap_or_default())
 	};
-	until(cx, |cx| !title(cx).is_empty());
+	until(cx, "a title", |cx| !title(cx).is_empty());
 	let first = title(cx);
 	cx.simulate_keystrokes("down");
-	until(cx, |cx| title(cx) != first);
+	until(cx, "another title", |cx| title(cx) != first);
 	cx.simulate_keystrokes("up up");
-	until(cx, |cx| title(cx) == first);
+	until(cx, "the first title again", |cx| title(cx) == first);
 }

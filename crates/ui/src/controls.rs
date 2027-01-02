@@ -14,7 +14,6 @@ pub enum Tone {
 	Good,
 	Warning,
 	Bad,
-	Accent,
 }
 
 impl Tone {
@@ -26,7 +25,6 @@ impl Tone {
 			Self::Good => (theme.ok_soft, theme.ok_ink),
 			Self::Warning => (theme.warn_soft, theme.warn_ink),
 			Self::Bad => (theme.bad_soft, theme.bad_ink),
-			Self::Accent => (theme.accent_soft, theme.accent_ink),
 		}
 	}
 }

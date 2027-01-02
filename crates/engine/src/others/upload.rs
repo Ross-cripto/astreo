@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	GitError, Origin, ProjectId, Repository, StoreError,
+	engine::PANICKED,
 	engine::{Back, State},
 	forge::{self, GitHub, Slug, is_at},
 	limits::{Harness, Place},
@@ -162,7 +163,7 @@ impl State {
 			harness: self.harness(project),
 			back: self.back(),
 		};
-		self.work(
+		self.work_or(
 			"upload a project",
 			move || send(&job),
 			move |state, sent| {
@@ -171,6 +172,12 @@ impl State {
 						Ok(()) => UploadStage::Done,
 						Err(trouble) => UploadStage::Failed(trouble),
 					};
+				});
+			},
+			move |state| {
+				state.change_upload(project, |upload| {
+					upload.stage =
+						UploadStage::Failed(UploadTrouble::Git(GitError::Failed(PANICKED.into())));
 				});
 			},
 		);

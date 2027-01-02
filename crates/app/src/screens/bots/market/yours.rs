@@ -604,7 +604,7 @@ fn differences(places: &[Arc<Found>], cx: &App) -> Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
-	use std::time::{Duration, Instant};
+	use crate::testing::until;
 
 	use astreo_engine::{Data, Engine, sample};
 	use gpui::{KeyUpEvent, Keystroke, TestAppContext};
@@ -627,7 +627,6 @@ mod tests {
 		let (market, cx) = cx.add_window_view(|window, cx| {
 			MarketScreen::new(MarketPage::Yours, of_window, window, cx)
 		});
-		let start = Instant::now();
 		let allowed = |cx: &mut gpui::VisualTestContext| {
 			cx.run_until_parked();
 			state.read_with(cx, |state, _| {
@@ -635,10 +634,7 @@ mod tests {
 				installed.map(|it| it.allowed).collect::<Vec<_>>()
 			})
 		};
-		while allowed(cx).is_empty() {
-			assert!(start.elapsed() < Duration::from_secs(5), "nothing came");
-			std::thread::sleep(Duration::from_millis(2));
-		}
+		until(cx, "the agents", |cx| !allowed(cx).is_empty());
 		cx.update(|window, cx| window.focus_next(cx));
 		cx.simulate_keystrokes("enter");
 		let keystroke = Keystroke::parse("enter").unwrap();
@@ -647,10 +643,7 @@ mod tests {
 
 		market.update_in(cx, |market, window, cx| market.focus.focus(window, cx));
 		cx.simulate_keystrokes("enter");
-		while !allowed(cx).contains(&true) {
-			assert!(start.elapsed() < Duration::from_secs(5), "no yes came");
-			std::thread::sleep(Duration::from_millis(2));
-		}
+		until(cx, "the yes", |cx| allowed(cx).contains(&true));
 		assert_eq!(allowed(cx), [false, true]);
 	}
 }

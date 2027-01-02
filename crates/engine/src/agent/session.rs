@@ -876,10 +876,10 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	fn hear_failure(&mut self, expected: Expected, failure: &Failure) {
 		let mut said = None;
 		if matches!(expected, Expected::End) {
-			let error = Some(&*failure.message).filter(|_| !codex::fails_without_a_word(failure));
+			let error = (!codex::fails_without_a_word(failure)).then_some(&*failure.message);
 			if let Some((text, alone)) = self.story.take_back(error) {
 				self.progress &= !alone;
-				said = Some(text).filter(|_| error.is_none());
+				said = error.is_none().then_some(text);
 			}
 		}
 		let trouble = || Trouble::from_failure(failure, said.as_deref());

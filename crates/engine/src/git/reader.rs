@@ -4,7 +4,7 @@ use std::{
 	collections::{BTreeMap, HashMap, HashSet},
 	ffi::OsStr,
 	ops::Range,
-	path::{Component, Path},
+	path::Path,
 	sync::{Arc, Mutex, PoisonError},
 	thread,
 	time::{SystemTime, UNIX_EPOCH},
@@ -132,30 +132,6 @@ impl Repository {
 		reader.find_base()?;
 		Ok(reader.base)
 	}
-
-	/// A file of a copy with all its lines, also when it did not change.
-	pub fn file(&self, copy: &WorkCopy, path: &str) -> Result<FileChange, GitError> {
-		let mut reader = Reader::new(self.tree(copy)?, Ticks::new());
-		reader.find_base()?;
-		let name = Name::from(path);
-		// Git refuses a path out of the copy, and it is the same answer as for one that is not there.
-		if !is_inside(&name) {
-			return Err(GitError::Gone);
-		}
-		if different(&reader.tree.git, &reader.base, std::slice::from_ref(&name))?.is_empty() {
-			return reader.same(name).ok_or(GitError::Gone);
-		}
-		reader.read_all()?;
-		reader.open(path, 0..usize::MAX)?;
-		let mut files = reader.changes().files.into_iter();
-		let change = files.find(|change| change.path == path);
-		change.map(Arc::unwrap_or_clone).ok_or(GitError::Gone)
-	}
-}
-
-fn is_inside(name: &OsStr) -> bool {
-	let mut parts = Path::new(name).components();
-	parts.all(|part| matches!(part, Component::Normal(_)))
 }
 
 impl File {
@@ -468,24 +444,6 @@ impl Reader {
 			*old = Some(object.into());
 		}
 		Ok(())
-	}
-
-	/// All the lines of a file that did not change.
-	fn same(&self, name: Name) -> Option<FileChange> {
-		let mut job = Job {
-			source: Source {
-				old: Some(String::new()),
-				from: None,
-				now: look(&self.tree.root, &name),
-				open: std::iter::once(0..usize::MAX).collect(),
-				only_name: false,
-			},
-			before: None,
-			kept: None,
-			old: Some(read(&self.tree.root, &name)?),
-			name,
-		};
-		work(&self.tree.root, &mut job).change
 	}
 }
 

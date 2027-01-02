@@ -1,6 +1,7 @@
 //! The bots as they are in the app, with an agent that does what each test wrote for it. It is a
 //! program of its own that speaks as the real ones do and uses the same tools.
 
+use crate::testing::{PATIENCE, Patience};
 use std::{
 	collections::HashMap,
 	env, fs,
@@ -392,7 +393,7 @@ impl App {
 		let (answer, answered) = mpsc::channel();
 		let apply = Message::Apply(Box::new(move |state| answer.send(ask(state)).unwrap()));
 		self.engine.inbox.try_send(apply).unwrap();
-		answered.recv_timeout(Duration::from_secs(10)).unwrap()
+		answered.recv_timeout(PATIENCE).unwrap()
 	}
 
 	/// What the person lets a bot do, as it is when they said yes.
@@ -409,7 +410,7 @@ impl App {
 
 	#[track_caller]
 	fn until(&mut self, what: &str, seen: impl Fn(&Self) -> bool) {
-		let limit = Instant::now() + Duration::from_secs(60);
+		let patience = Patience::new();
 		loop {
 			// All that there is, so that what is looked at is how things are.
 			while let Ok(update) = self.updates.try_recv() {
@@ -427,10 +428,11 @@ impl App {
 			if seen(self) {
 				return;
 			}
-			if Instant::now() > limit {
-				panic!("never: {what}\n{:?}\n{:?}", self.pieces(), self.answers());
-			}
-			thread::sleep(Duration::from_millis(2));
+			patience.rest(format_args!(
+				"{what}\n{:?}\n{:?}",
+				self.pieces(),
+				self.answers()
+			));
 		}
 	}
 

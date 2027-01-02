@@ -232,10 +232,8 @@ impl TalkView {
 
 #[cfg(test)]
 pub(super) mod tests {
-	use std::{
-		sync::Arc,
-		time::{Duration, Instant, SystemTime},
-	};
+	use crate::testing::until;
+	use std::{sync::Arc, time::SystemTime};
 
 	use astreo_engine::{
 		BotState, Data, Engine, Update,
@@ -270,17 +268,15 @@ pub(super) mod tests {
 	impl Desk<'_> {
 		#[track_caller]
 		pub fn hear_until(&mut self, is_so: impl Fn(&AppState) -> bool) {
-			let end = Instant::now() + Duration::from_secs(10);
-			while !self.state.read_with(self.cx, |state, _| is_so(state)) {
-				assert!(Instant::now() < end, "it never happened");
-				match self.updates.try_recv() {
-					Ok(update) => self
-						.state
-						.update(self.cx, |state, cx| state.apply(update, cx)),
-					Err(_) => std::thread::sleep(Duration::from_millis(1)),
+			until(self.cx, "what the engine tells", |cx| {
+				if self.state.read_with(cx, |state, _| is_so(state)) {
+					return true;
 				}
-			}
-			self.cx.run_until_parked();
+				if let Ok(update) = self.updates.try_recv() {
+					self.state.update(cx, |state, cx| state.apply(update, cx));
+				}
+				false
+			});
 		}
 	}
 

@@ -1,6 +1,7 @@
 mod hostile;
 mod kept;
 
+use crate::testing::heard;
 use std::time::SystemTime;
 
 use async_channel::Receiver;
@@ -57,14 +58,12 @@ fn file(path: &str) -> CodeCommand {
 }
 
 /// The first answer that `pick` takes.
+#[track_caller]
 fn wait<T>(updates: &Receiver<Update>, mut pick: impl FnMut(CodeUpdate) -> Option<T>) -> T {
-	loop {
-		if let Update::Code(_, update) = updates.recv_blocking().unwrap()
-			&& let Some(found) = pick(update)
-		{
-			return found;
-		}
-	}
+	heard(updates, |update| match update {
+		Update::Code(_, update) => pick(update),
+		_ => None,
+	})
 }
 
 fn files_with_marks(updates: &Receiver<Update>, count: usize) -> Arc<CodeFiles> {

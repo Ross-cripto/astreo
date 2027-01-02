@@ -83,10 +83,8 @@ impl Talk {
 
 #[cfg(test)]
 mod tests {
-	use std::{
-		sync::Arc,
-		time::{Duration, Instant, SystemTime},
-	};
+	use crate::testing::until;
+	use std::{sync::Arc, time::SystemTime};
 
 	use astreo_engine::{Engine, Entry, Harnesses, ProjectId, Update, sample};
 	use gpui::{Modifiers, TestAppContext};
@@ -107,19 +105,13 @@ mod tests {
 		let none = Harnesses::default();
 		let of_window = state.clone();
 		let (_, cx) = cx.add_window_view(|window, cx| Talk::new(project, of_window, window, cx));
-		let start = Instant::now();
 		let has_come = |state: &crate::AppState| {
 			let harness = state.harnesses.of(project);
 			harness.is_ok_and(|harness| harness.guardrails.len() > 3)
 		};
-		loop {
-			cx.run_until_parked();
-			if state.read_with(cx, |state, _| has_come(state)) {
-				break;
-			}
-			assert!(start.elapsed() < Duration::from_secs(5), "no harness came");
-			std::thread::sleep(Duration::from_millis(2));
-		}
+		until(cx, "the harness", |cx| {
+			state.read_with(cx, |state, _| has_come(state))
+		});
 		assert!(cx.debug_bounds("fear-0").is_none(), "there are guardrails");
 		state.update(cx, |state, cx| {
 			state.apply(Update::Harnesses(Arc::new(none)), cx);
@@ -127,21 +119,16 @@ mod tests {
 		cx.run_until_parked();
 		let fear = cx.debug_bounds("fear-1").expect("there are none now");
 		cx.simulate_click(fear.center(), Modifiers::none());
-		let start = Instant::now();
-		loop {
-			cx.run_until_parked();
+		until(cx, "what is said", |cx| {
 			let talk = state.read_with(cx, |state, _| state.harness_talk(project));
-			if let Some(entry) = talk.entries.first() {
-				let Entry::Person { text } = &**entry else {
-					panic!("{entry:?}");
-				};
-				let said = cx.update(|_, cx| text::not_on_phones(cx));
-				assert_eq!(text.as_text(), Some(said));
-				break;
-			}
-			assert!(start.elapsed() < Duration::from_secs(5), "it was not said");
-			std::thread::sleep(Duration::from_millis(2));
-		}
+			!talk.entries.is_empty()
+		});
+		let talk = state.read_with(cx, |state, _| state.harness_talk(project));
+		let Entry::Person { text } = &*talk.entries[0] else {
+			panic!("{:?}", talk.entries);
+		};
+		let said = cx.update(|_, cx| text::not_on_phones(cx));
+		assert_eq!(text.as_text(), Some(said));
 		assert!(cx.debug_bounds("fear-0").is_none(), "something was said");
 	}
 }

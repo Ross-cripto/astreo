@@ -227,39 +227,6 @@ impl Repository {
 		Ok(self.trees()?.iter().map(Tree::copy).collect())
 	}
 
-	/// Deletes a copy and its branch. It says no when something in it is nowhere else, unless `force`.
-	pub fn remove(&self, copy: &WorkCopy, force: bool) -> Result<(), GitError> {
-		self.check_place(&copy.root)?;
-		let mut tree = self.find(copy)?;
-		if tree.is_none() && copy.root.join(".git").is_file() {
-			self.recover(copy)?;
-			tree = self.find(copy)?;
-		}
-		if !force {
-			let files = match &tree {
-				Some(tree) if copy.root.is_dir() => tree.files_without_commit()?,
-				_ => 0,
-			};
-			let head = match &tree {
-				Some(tree) => {
-					self.git_of(tree)
-						.ask(["rev-parse", "-q", "--verify", "HEAD^{commit}"])?
-				}
-				None => None,
-			};
-			let commits = self.only_here(copy, head)?;
-			if files + commits > 0 {
-				return Err(GitError::OnlyHere { files, commits });
-			}
-		}
-		self.delete(&copy.root, tree.as_ref().map(|tree| tree.own.as_path()))?;
-		self.forget_snapshots(&copy.branch)?;
-		self.forget_sent(&copy.branch)?;
-		// It stays when the person has it in another folder.
-		self.git.ask(["branch", "--quiet", "-D", &copy.branch])?;
-		Ok(())
-	}
-
 	/// Deletes the folder of a copy nobody is using. [`Self::recover`] brings it back as it was, without
 	/// what git ignores. It says no when there is something else that would not come back, or when it is
 	/// not `unused` at the last moment.
@@ -272,7 +239,7 @@ impl Repository {
 		let index = tree.index_to_snapshot()?;
 		let files = index.left.len() + tree.inner_repositories(&index)?;
 		if files > 0 {
-			return Err(GitError::OnlyHere { files, commits: 0 });
+			return Err(GitError::OnlyHere { files });
 		}
 		self.keep(&tree, &index)?;
 		drop(index);
@@ -480,11 +447,6 @@ impl Repository {
 			.join(own.file_name().unwrap_or_default())
 	}
 
-	/// Git in a copy whose folder can be missing.
-	fn git_of(&self, tree: &Tree) -> Git {
-		Git::of_copy(&tree.root, &self.common, &tree.own).in_folder(&self.common)
-	}
-
 	/// Notes what a new copy is, next to what git knows of it.
 	fn register(&self, root: &Path, origin: Origin) -> Result<Tree, GitError> {
 		let own = self.own_folder(root)?;
@@ -516,47 +478,6 @@ impl Repository {
 		} else {
 			Err(GitError::Gone)
 		}
-	}
-
-	/// How many commits of a copy are in no other branch, tag or server. Those that reached another
-	/// branch as one commit, as servers do when they close a pull request, do not count.
-	fn only_here(&self, copy: &WorkCopy, head: Option<String>) -> Result<usize, GitError> {
-		let name = format!("refs/heads/{}", copy.branch);
-		let tips: Vec<_> = self.commit(&name)?.into_iter().chain(head).collect();
-		if tips.is_empty() {
-			return Ok(0);
-		}
-		let exclude = format!("--exclude={name}");
-		let mut command = self.git.command(["rev-list", "--count"])?;
-		command.args(&tips).args([
-			"--not",
-			&exclude,
-			"--glob=refs/heads",
-			"--remotes",
-			"--tags",
-		]);
-		let count = self.git.finish(command, &[])?;
-		let count = String::from_utf8_lossy(&count).trim().parse().unwrap_or(0);
-		if count == 0 {
-			return Ok(0);
-		}
-		let onto = match &copy.onto {
-			Some(branch) => self.newest(branch)?,
-			None => None,
-		};
-		let onto = match onto {
-			Some(commit) => commit,
-			None => self.start(Start::DefaultBranch)?.0,
-		};
-		for tip in tips {
-			// Only since git 2.38. Without it, all of them count.
-			let merged = self.git.ask(["merge-tree", "--write-tree", &onto, &tip])?;
-			let same = self.git.ask(["rev-parse", &format!("{onto}^{{tree}}")])?;
-			if merged.is_none() || merged != same {
-				return Ok(count);
-			}
-		}
-		Ok(0)
 	}
 
 	/// Takes the folder away at once and then deletes it, which takes long when it has libraries.

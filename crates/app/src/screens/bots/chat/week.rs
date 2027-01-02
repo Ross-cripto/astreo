@@ -296,7 +296,8 @@ impl Render for Week {
 
 #[cfg(test)]
 mod tests {
-	use std::time::{Duration, Instant, SystemTime};
+	use crate::testing::until;
+	use std::time::SystemTime;
 
 	use astreo_engine::{
 		Engine,
@@ -323,12 +324,7 @@ mod tests {
 		});
 		let of_window = state.clone();
 		let (_, cx) = cx.add_window_view(|window, cx| Jobs::new(bot, of_window, window, cx));
-		let start = Instant::now();
-		while cx.debug_bounds("give").is_none() {
-			assert!(start.elapsed() < Duration::from_secs(5), "no bot came");
-			std::thread::sleep(Duration::from_millis(2));
-			cx.run_until_parked();
-		}
+		until(cx, "the bot", |cx| cx.debug_bounds("give").is_some());
 		// Friday is chosen from the start, and a day chosen twice is not.
 		for day in ["day-0", "day-2", "day-2"] {
 			click(day, cx);
@@ -338,15 +334,13 @@ mod tests {
 		cx.simulate_keystrokes("enter");
 		let days = [Day::Monday, Day::Friday].into_iter().collect();
 		let given = Schedule::Days { days, at: MORNING };
-		loop {
-			cx.run_until_parked();
-			let inside = state.read_with(cx, |state, _| state.inside(bot));
-			if let [job] = &inside.jobs[..] {
-				assert_eq!(job.when, given);
-				break;
-			}
-			assert!(start.elapsed() < Duration::from_secs(5), "no task came");
-			std::thread::sleep(Duration::from_millis(2));
-		}
+		until(cx, "the job", |cx| {
+			state.read_with(cx, |state, _| !state.inside(bot).jobs.is_empty())
+		});
+		let inside = state.read_with(cx, |state, _| state.inside(bot));
+		let [job] = &inside.jobs[..] else {
+			panic!("{:?}", inside.jobs);
+		};
+		assert_eq!(job.when, given);
 	}
 }

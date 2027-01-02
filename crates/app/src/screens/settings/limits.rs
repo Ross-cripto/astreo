@@ -926,7 +926,8 @@ impl Render for LimitsPage {
 
 #[cfg(test)]
 mod tests {
-	use std::time::{Duration, Instant, SystemTime};
+	use crate::testing::until;
+	use std::time::SystemTime;
 
 	use astreo_engine::{Engine, sample};
 	use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
@@ -944,28 +945,15 @@ mod tests {
 		});
 		let (_, cx) = cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
 		cx.simulate_resize(size(px(1440.), px(900.)));
-		until(cx, |cx| {
+		until(cx, "the use of the week", |cx| {
 			state.read_with(cx, |state, _| !state.accounts.is_empty())
 		});
 		let page = Layer::Settings(SettingsPage::Limits);
 		state.update(cx, |state, cx| state.show_layer(Some(page), cx));
-		until(cx, |cx| {
+		until(cx, "the line of the task", |cx| {
 			state.read_with(cx, |state, _| state.usage(Period::Week).is_some())
 		});
 		(state, cx)
-	}
-
-	fn until(cx: &mut VisualTestContext, is_so: impl Fn(&mut VisualTestContext) -> bool) {
-		let start = Instant::now();
-		loop {
-			cx.run_until_parked();
-			if is_so(cx) {
-				return;
-			}
-			let waited = start.elapsed();
-			assert!(waited < Duration::from_secs(5), "it never happened");
-			std::thread::sleep(Duration::from_millis(2));
-		}
 	}
 
 	/// On the label of a handle, over its stick.
@@ -1000,12 +988,14 @@ mod tests {
 		cx.run_until_parked();
 		assert_eq!(week(cx), WeekCaps { warn: 80, stop: 95 });
 		release(point(from.x - px(45. * hundredth), from.y), cx);
-		until(cx, |cx| week(cx) == WeekCaps { warn: 48, stop: 50 });
+		until(cx, "the caps of the week dragged", |cx| {
+			week(cx) == WeekCaps { warn: 48, stop: 50 }
+		});
 		// Out of the window it goes as far as there is.
 		let from = handle("stops-0", cx);
 		drag(from, 2000., cx);
 		release(point(from.x + px(2000.), from.y), cx);
-		until(cx, |cx| {
+		until(cx, "the use of the week drawn", |cx| {
 			week(cx)
 				== WeekCaps {
 					warn: 48,
@@ -1024,16 +1014,22 @@ mod tests {
 		cx.simulate_click(at, Modifiers::none());
 		// Faster than the engine answers.
 		cx.simulate_keystrokes("left left left pagedown");
-		until(cx, |cx| caps(cx).week(Agent::Claude).warn == 67);
+		until(cx, "the warning typed", |cx| {
+			caps(cx).week(Agent::Claude).warn == 67
+		});
 		let at = handle("tokens", cx);
 		cx.simulate_click(at, Modifiers::none());
 		cx.simulate_keystrokes("right");
-		until(cx, |cx| caps(cx).task_tokens == Some(5_500_000));
+		until(cx, "the tokens typed", |cx| {
+			caps(cx).task_tokens == Some(5_500_000)
+		});
 		cx.simulate_keystrokes("end");
-		until(cx, |cx| caps(cx).task_tokens.is_none());
+		until(cx, "no cap of tokens", |cx| caps(cx).task_tokens.is_none());
 		// The first step back is under all it can be.
 		cx.simulate_keystrokes("left");
-		until(cx, |cx| caps(cx).task_tokens == Some(9_500_000));
+		until(cx, "the tokens asked again", |cx| {
+			caps(cx).task_tokens == Some(9_500_000)
+		});
 		assert_eq!(caps(cx).week(Agent::Codex), WeekCaps { warn: 80, stop: 95 });
 	}
 
