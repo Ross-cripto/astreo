@@ -28,6 +28,8 @@ pub struct Line<'a> {
 	pub pull: &'a Pull,
 	/// The agent is writing in the copy.
 	pub at_work: bool,
+	/// It goes to a project of others, who are the ones that merge it.
+	pub of_others: bool,
 }
 
 /// None when there is nothing to send and no pull request.
@@ -38,6 +40,7 @@ pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App)
 		ready,
 		pull,
 		at_work,
+		of_others,
 	} = *line;
 	let trouble = pull
 		.trouble
@@ -70,7 +73,8 @@ pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App)
 	}
 
 	let read = pull.opened.as_ref().and_then(|it| it.read.as_deref());
-	let waits = read.map(Waits::of).unwrap_or_default();
+	let mut waits = read.map(Waits::of).unwrap_or_default();
+	waits.mergeable &= !of_others;
 	let is_open = pull
 		.opened
 		.as_ref()
@@ -119,6 +123,8 @@ pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App)
 		.gap(px(6.));
 	if let Some(step) = pull.step {
 		let doing = match step {
+			PullStep::Preparing => text::preparing(cx),
+			PullStep::Copying => text::copying(cx),
 			PullStep::Committing => text::committing(cx),
 			PullStep::Pushing => text::pushing(cx),
 			PullStep::Opening => text::opening(cx),
@@ -131,7 +137,7 @@ pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App)
 	let mend = read
 		.filter(|_| is_open && !at_work && waits.for_agent())
 		.map(|read| {
-			let told = text::to_mend(read, cx);
+			let told = text::to_mend(read, of_others, cx);
 			let state = state.clone();
 			// Only one button of the line stands out.
 			let kind = if send {
@@ -166,7 +172,7 @@ fn action(id: &'static str, label: &'static str, kind: ButtonKind) -> Button {
 	button(id, label).kind(kind).height(28.)
 }
 
-fn fact(id: &'static str, cx: &App) -> Stateful<Div> {
+pub fn fact(id: &'static str, cx: &App) -> Stateful<Div> {
 	let hover = cx.theme().fill_1;
 	div()
 		.id(id)
@@ -182,7 +188,7 @@ fn fact(id: &'static str, cx: &App) -> Stateful<Div> {
 }
 
 /// What is known goes to where it is read.
-fn leads(fact: Stateful<Div>, chat: &Entity<Chat>, to: fn() -> ChatEvent) -> Stateful<Div> {
+pub fn leads(fact: Stateful<Div>, chat: &Entity<Chat>, to: fn() -> ChatEvent) -> Stateful<Div> {
 	let chat = chat.clone();
 	fact.role(Role::Button)
 		.tab_index(0)
@@ -314,7 +320,13 @@ fn checks(read: &PullRequest, waits: &Waits, cx: &App) -> Option<((IconName, Hsl
 	}
 }
 
-fn troubled(said: Said, reading: bool, task: TaskId, state: &Entity<AppState>, cx: &App) -> Div {
+pub fn troubled(
+	said: Said,
+	reading: bool,
+	task: TaskId,
+	state: &Entity<AppState>,
+	cx: &App,
+) -> Div {
 	let theme = cx.theme();
 	let Said { what, detail, fix } = said;
 	let fix = fix.map(|(label, fix)| {

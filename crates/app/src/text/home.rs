@@ -21,11 +21,15 @@ texts! {
 
 	new_project = "New project" / "Proyecto nuevo";
 	write_to(name: &str) = "Write to {name}" / "Escribe a {name}";
+	did_copy = "Made the copy in your account" / "Hizo la copia en tu cuenta";
+	did_bring = "Brought it to this computer, inside a box" / "La bajó al PC, dentro de una caja";
+	did_read = "Read how they ask for changes" / "Leyó cómo piden ellos los cambios";
 	steps[count] = "1 step" | "{count} steps" / "1 paso" | "{count} pasos";
 	yours = "Yours" / "Tuyo";
 	of_others = "Of others" / "De otros";
 	boxed = "Boxed" / "En caja";
 	empty_ready = "Empty, ready to start" / "Vacío, listo para empezar";
+	nothing_sent_yet = "Nothing is sent to them without your yes" / "Nada se les envía sin tu sí";
 	nothing_sent = "A copy in your account. Nothing is sent to them without your yes" / "Una copia en tu cuenta. Nada se les envía sin tu sí";
 	change = "Change" / "Cambiar";
 	unpin = "Take off the sidebar" / "Quitar de la barra";

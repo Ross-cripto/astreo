@@ -33,6 +33,8 @@ pub(super) struct Inside<'a> {
 	pub direct: &'a str,
 	/// The ports that the task can use for anything.
 	pub ports: &'a [u16],
+	/// git runs nothing that the repository or a folder in it says.
+	pub plain_git: bool,
 }
 
 pub(super) fn build(
@@ -116,13 +118,22 @@ pub(super) fn build(
 	);
 
 	// What git can't do from here: clean the shared repository, sign, or ask for a password.
-	let git = [
+	let mut git = vec![
 		("gc.auto", "0"),
 		("maintenance.auto", "false"),
 		("commit.gpgSign", "false"),
 		("tag.gpgSign", "false"),
 		("credential.helper", ""),
 	];
+	if inside.plain_git {
+		git.extend([
+			("core.hooksPath", "/dev/null"),
+			("core.fsmonitor", "false"),
+			// It would ask the repository that each one has, with the settings that are in it.
+			("diff.ignoreSubmodules", "all"),
+			("submodule.recurse", "false"),
+		]);
+	}
 	set("GIT_TERMINAL_PROMPT", &"0");
 	set("GIT_CONFIG_COUNT", &git.len().to_string());
 	for (index, (name, value)) in git.iter().enumerate() {
@@ -146,6 +157,7 @@ mod tests {
 			proxy: 4000,
 			direct: "",
 			ports: &[1, 2],
+			plain_git: false,
 		};
 		// A person whose every variable is a secret, except the two that they set for themselves.
 		let out = build(&inside, |name| {

@@ -137,6 +137,14 @@ impl Agent {
 	pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Cursor];
 }
 
+impl Origin {
+	/// Whether an agent can work in its projects. Codex reads and writes through its shell, and where the
+	/// code is of others there is none at the side of its sign-in.
+	pub fn takes(self, agent: Agent) -> bool {
+		self == Self::Own || agent == Agent::Claude
+	}
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
 	pub id: TaskId,

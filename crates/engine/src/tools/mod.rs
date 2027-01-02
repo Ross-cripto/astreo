@@ -103,6 +103,10 @@ fn cut(mut text: String, most: usize) -> String {
 /// How the agents call the tools of this server: `mcp__astreo__` and the name.
 pub(crate) const NAME: &str = "astreo";
 
+/// How Claude names the one that runs a command in the other box of a project of others, which is the
+/// only one that a [`Judge`](crate::agent::Judge) hears of.
+pub(crate) const RUN: &str = "mcp__astreo__run";
+
 /// How long an agent waits for any of them. Each has its own time, counted on this side.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(60 * 60);
 

@@ -23,6 +23,7 @@ fn gh(output: &str, errors: &str, code: i32) -> (GitHub, Folder) {
 	);
 	let github = GitHub {
 		gh: Some(vec!["sh".into(), folder.path().join("gh").into()]),
+		..GitHub::default()
 	};
 	(github, folder)
 }
@@ -121,7 +122,10 @@ fn each_refusal_has_its_name() {
 		let (github, _folder) = gh("", said, code);
 		assert_eq!(github.account(), Err(expected), "{said}");
 	}
-	let missing = GitHub { gh: None };
+	let missing = GitHub {
+		gh: None,
+		..GitHub::default()
+	};
 	assert_eq!(missing.account(), Err(Error::NotInstalled));
 }
 

@@ -43,6 +43,8 @@ texts! {
 	no_download(agent: &str) = "There is no connection to prepare {agent}" / "No hay conexión para preparar {agent}";
 	not_prepared(agent: &str) = "{agent} could not be prepared" / "No se pudo preparar {agent}";
 
+	needs_shell(agent: &str) = "{agent} doesn't work in projects of others" / "{agent} no trabaja en proyectos de otros";
+
 	no_wall = "The task can't be closed in" / "No se puede aislar la tarea";
 	no_wall_bot = "It can't be closed in" / "No se puede aislar";
 	no_wall_tool(tool: &str) = "{tool} has to be installed to close tasks in" / "Falta instalar {tool} para aislar las tareas";
@@ -140,6 +142,10 @@ pub fn say_halt(halt: &Halt, agent: &str, now: SystemTime, cx: &App) -> Said {
 		Halt::Adapter(AdapterError::Altered | AdapterError::NoNode) => {
 			said(&not_prepared(agent, cx))
 		}
+		Halt::NeedsShell => Said {
+			again: None,
+			..said(&needs_shell(agent, cx))
+		},
 		Halt::Wall(error) => match error {
 			WallError::ToolMissing(tool) => said(&no_wall_tool(tool, cx)),
 			WallError::Rejected(detail) => said(no_wall(cx)).detail(detail),

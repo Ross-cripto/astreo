@@ -95,7 +95,10 @@ impl Focusable for ChangesView {
 impl ChangesView {
 	pub fn new(task: TaskId, state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
 		let subscription = cx.subscribe(&state, move |this, _, event, cx| match event {
-			Changed::Conversation(id) | Changed::Changes(id) | Changed::Review(id)
+			Changed::Conversation(id)
+			| Changed::Changes(id)
+			| Changed::Review(id)
+			| Changed::Pull(id)
 				if *id == task =>
 			{
 				this.load(cx);
@@ -140,10 +143,10 @@ impl ChangesView {
 
 	fn load(&mut self, cx: &mut Context<Self>) {
 		let state = self.state.read(cx);
-		let changes = state.changes(self.task);
+		let changes = self.to_read(state);
 		self.question = state.conversation(self.task).open_question().cloned();
 		self.review = state.review(self.task);
-		if !Arc::ptr_eq(&changes, &self.changes) {
+		if !Arc::ptr_eq(&changes, &self.changes) && changes != self.changes {
 			// The rows are others.
 			(self.pointed, self.picked) = (None, None);
 			if let Some(writing) = &mut self.writing {
@@ -161,6 +164,24 @@ impl ChangesView {
 		} else {
 			self.lay_out(cx);
 		}
+	}
+
+	/// What the task changed. While the person decides what goes to a project of others, what goes.
+	fn to_read(&self, state: &AppState) -> Arc<Changes> {
+		let all = state.changes(self.task);
+		let Some(offer) = &state.pull(self.task).offer else {
+			return all;
+		};
+		let mut leaving = offer.changes().clone();
+		for at in 0..leaving.files.len() {
+			let file = &leaving.files[at];
+			let known = all.files.iter().find(|known| known.path == file.path);
+			if known.is_some_and(|known| known.read && known.version == file.version) {
+				let files = &mut Arc::make_mut(&mut leaving).files;
+				Arc::make_mut(&mut files[at]).read = true;
+			}
+		}
+		leaving
 	}
 
 	fn is_split(&self) -> bool {

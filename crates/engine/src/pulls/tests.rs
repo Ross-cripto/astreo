@@ -1,6 +1,8 @@
 //! From a task to its pull request and to the day it closes, with a bare repository in the place
 //! of GitHub and a script in the place of `gh`.
 
+mod others;
+
 use std::{
 	fs,
 	path::PathBuf,

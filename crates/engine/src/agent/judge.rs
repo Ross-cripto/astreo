@@ -11,6 +11,7 @@ use super::{live::Mode, settings::JUDGED};
 use crate::{
 	Agent,
 	limits::{Attempt, Hit},
+	tools,
 };
 
 /// Who decides about each thing that the agent is about to do, before it does it.
@@ -25,6 +26,10 @@ pub enum Action {
 	Try(Attempt),
 	/// Searches the web, which its maker does for it.
 	Search(String),
+	/// Runs a command in the box where the code of others is.
+	Apart(String),
+	/// Nobody knows what it does.
+	Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,8 +54,11 @@ impl Judge {
 
 	/// What is not understood is never let through.
 	pub(super) fn rule(&self, asked: &Wanted, mode: Mode) -> Ruling {
-		let (actions, known) = asked.read();
-		let mut ruling = if known { Ruling::Go } else { Ruling::Ask(None) };
+		let (mut actions, known) = asked.read();
+		if !known {
+			actions.push(Action::Unknown);
+		}
+		let mut ruling = Ruling::Go;
 		for action in &actions {
 			match self.about(action, mode) {
 				stop @ Ruling::Stop { .. } => return stop,
@@ -98,12 +106,16 @@ impl Wanted<'_> {
 
 	fn read_claude(&self) -> Option<Action> {
 		let fields = &self.call.fields;
+		let input = fields.raw_input.as_ref();
+		let word = |key: &str| input?[key].as_str().map(str::to_owned);
+		if self.tool == tools::RUN {
+			return word("command").map(Action::Apart);
+		}
 		// A tool of others can have an input with the same words and do anything with it.
 		if !self.tool.is_empty() && !JUDGED.contains(&self.tool) {
 			return None;
 		}
-		let input = fields.raw_input.as_ref()?;
-		let word = |key: &str| input[key].as_str().map(str::to_owned);
+		let input = input?;
 		if let Some(line) = word("command") {
 			return Some(Action::Try(Attempt::Run(line)));
 		}
@@ -119,7 +131,11 @@ impl Wanted<'_> {
 		}
 		if ["Glob", "Grep"].contains(&self.tool) {
 			let place = word("path").unwrap_or_else(|| ".".into());
-			return Some(Action::Try(Attempt::Read(place)));
+			let pattern = word("pattern").filter(|_| self.tool == "Glob");
+			return Some(Action::Try(Attempt::Read(match pattern {
+				Some(pattern) => looked_at(place, &pattern),
+				None => place,
+			})));
 		}
 		if let Some(url) = word("url") {
 			return Some(Action::Try(Attempt::Reach { url, sends: false }));
@@ -178,6 +194,18 @@ impl Wanted<'_> {
 		}
 		let place = place.replace('\'', r"'\''");
 		(format!("cd '{place}' && {line}"), true)
+	}
+}
+
+/// Where files are looked for by their name: the pattern can lead out of the place that is said.
+fn looked_at(place: String, pattern: &str) -> String {
+	if !pattern.starts_with(['/', '~', '{']) && !pattern.contains("..") {
+		place
+	} else if pattern.contains(['~', '{']) {
+		// Anywhere.
+		"/".into()
+	} else {
+		Path::new(&place).join(pattern).to_string_lossy().into()
 	}
 }
 
@@ -269,13 +297,21 @@ mod tests {
 		let line = json!({ "command": "ls" });
 		assert_eq!(ask("Bash", line.clone()), (vec![run("ls")], true));
 		assert_eq!(ask("Monitor", line.clone()), (vec![run("ls")], true));
-		assert_eq!(ask("mcp__other__run", line), (Vec::new(), false));
+		assert_eq!(ask("mcp__other__run", line.clone()), (Vec::new(), false));
+		let apart = Action::Apart("ls".into());
+		assert_eq!(ask("mcp__astreo__run", line), (vec![apart], true));
 		assert_eq!(
 			ask("Skill", json!({ "skill": "tests" })),
 			(Vec::new(), true)
 		);
 		let all = Action::Try(Attempt::Read(".".into()));
 		assert_eq!(ask("Grep", json!({ "pattern": "key" })), (vec![all], true));
+		let outside = Action::Try(Attempt::Read("/home/ada/**".into()));
+		let looks = json!({ "pattern": "/home/ada/**", "path": "src" });
+		assert_eq!(ask("Glob", looks), (vec![outside], true));
+		let anywhere = Action::Try(Attempt::Read("/".into()));
+		let looks = json!({ "pattern": "{/home,/etc}/**" });
+		assert_eq!(ask("Glob", looks), (vec![anywhere], true));
 	}
 
 	#[test]
@@ -284,6 +320,7 @@ mod tests {
 			Action::Try(Attempt::Write(file)) if file == "/work/key" => {
 				Ruling::Stop { why: "no".into() }
 			}
+			Action::Unknown => Ruling::Ask(None),
 			_ => Ruling::Go,
 		});
 		let patch = |files: &[&str]| {

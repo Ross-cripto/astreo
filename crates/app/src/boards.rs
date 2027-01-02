@@ -171,6 +171,12 @@ fn pull_request() -> Vec<Board> {
 			let now = workspace.read(cx).state().read(cx).now;
 			with_pull(workspace, sample::pulls::merged(now), cx)
 		}),
+		board("PrDeOtros", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::offered(), cx)
+		}),
+		board("PrDeOtrosCambiado", |workspace, _, cx| {
+			with_pull(workspace, sample::pulls::offered_again(), cx)
+		}),
 		board("PrCerrado", |workspace, _, cx| {
 			with_pull(workspace, sample::pulls::closed(), cx)
 		}),

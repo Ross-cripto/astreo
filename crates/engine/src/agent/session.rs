@@ -524,9 +524,12 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			params["sessionId"] = session.into();
 		}
 		if self.start.agent != Agent::Codex
-			&& let Some(meta) =
-				claude_meta(self.start.boxed, self.start.judge.is_some(), self.path())
-		{
+			&& let Some(meta) = claude_meta(
+				self.start.boxed,
+				self.start.judge.is_some(),
+				self.start.strange,
+				self.path(),
+			) {
 			params["_meta"] = meta.into();
 		}
 		if let Some(text) = &self.start.instructions {
@@ -997,7 +1000,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				.map(
 					|judge| match self.start.tools.is_some() && tools::is_own(wanted.tool) {
 						// What they do is looked at where it is done, and no other server can have the name.
-						true => Ruling::Go,
+						true if wanted.tool != tools::RUN => Ruling::Go,
+						true => judge.rule(&wanted, self.start.mode),
 						false => judge.rule(&wanted, self.start.mode),
 					},
 				);

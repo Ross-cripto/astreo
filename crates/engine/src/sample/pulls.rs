@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::SystemTime};
 
 use crate::{
-	GitError, Opened, Pull, PullStep, Trouble,
+	GitError, Offer, Opened, Pull, PullStep, Trouble,
 	forge::{self, Check, CheckState, Comment, Decision, Merging, PullRequest},
 };
 
@@ -60,6 +60,26 @@ pub fn stopped() -> Pull {
 	Pull {
 		trouble: Some(Trouble::Git(GitError::NoIdentity)),
 		..Pull::default()
+	}
+}
+
+/// All that would go to a project of others, before the yes.
+pub fn offered() -> Pull {
+	let body = "The hour that is repeated in October was counted twice.\n\nChecked with the tests of \
+	            the project and with two new ones.\n\nAn AI agent wrote this change.";
+	let changes = Arc::new(super::changes());
+	let offer = Offer::drawn(changes, "Count the repeated hour once", body);
+	Pull {
+		offer: Some(Arc::new(offer)),
+		..Pull::default()
+	}
+}
+
+/// The same, that is not what they saw any more.
+pub fn offered_again() -> Pull {
+	Pull {
+		trouble: Some(Trouble::Changed),
+		..offered()
 	}
 }
 

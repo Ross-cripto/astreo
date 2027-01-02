@@ -6,14 +6,20 @@ use std::{
 	path::{Path, PathBuf},
 	process::Command,
 	sync::Arc,
+	thread,
 };
 
-use super::{Halt, shell};
+use super::{
+	Halt,
+	apart::{self, Walls},
+	shell,
+};
 use crate::{
 	Agent, GitError, Repository, Start, TaskId, WorkCopy,
 	agent::{self, Account},
 	keys::TaskKeys,
-	sandbox::{Enclosure, HostRule, Wall, WallError},
+	sandbox::{Enclosure, HostRule, Wall, WallError, Who},
+	tools::Door,
 };
 
 /// Where the things of a task are, in the folder of Astreo.
@@ -23,6 +29,8 @@ pub(crate) struct Folders {
 	pub copies: PathBuf,
 	/// Only of this task: its home inside the wall.
 	pub private: PathBuf,
+	/// The same for the code of others, which is never where its agent is.
+	pub apart: PathBuf,
 	/// The folder of Astreo, where the adapters and the accounts of the agents go.
 	data: PathBuf,
 	/// How the shells of the terminals begin.
@@ -31,11 +39,15 @@ pub(crate) struct Folders {
 	pub scripts: PathBuf,
 }
 
+/// In the folder of Astreo, the homes of the boxes where the code of others runs.
+pub(crate) const APART: &str = "apart";
+
 impl Folders {
 	pub fn new(data: PathBuf, task: TaskId) -> Self {
 		Self {
 			copies: data.join("copies"),
 			private: data.join("tasks").join(task.0.to_string()),
+			apart: data.join(APART).join(task.0.to_string()),
 			shells: data.join("shells"),
 			scripts: data.join("checks").join(task.0.to_string()),
 			data,
@@ -54,6 +66,10 @@ pub(crate) struct Job {
 	pub folders: Folders,
 	/// Those of its project, for its wall.
 	pub keys: Option<Arc<TaskKeys>>,
+	/// Its project is of others.
+	pub others: bool,
+	/// Where the code of others can bring packages from.
+	pub packages: Vec<HostRule>,
 }
 
 /// An agent ready to start: what gives its command once the wall is at hand.
@@ -81,8 +97,21 @@ pub(super) fn copy(
 	repository.create(title, base)
 }
 
-/// Puts the wall up around the copy, with the place of its agent ready inside.
-pub(crate) fn raise(job: &Job) -> Result<Enclosure, Halt> {
+/// Puts up around the copy what it needs: one wall, or two when its code is of others.
+pub(crate) fn raise(job: &Job) -> Result<Walls, Halt> {
+	if !job.others {
+		return raise_agent(job).map(Walls::one);
+	}
+	thread::scope(|scope| {
+		let code = scope.spawn(|| apart::raise(job));
+		let agent = raise_agent(job)?;
+		let code = code.join().unwrap_or(Err(Halt::Wall(WallError::Leaks)))?;
+		Ok(Walls::two(agent, code))
+	})
+}
+
+/// Puts a wall up around the copy, with the place of its agent ready inside.
+fn raise_agent(job: &Job) -> Result<Enclosure, Halt> {
 	let account = Account::of(job.agent, &job.folders.data);
 	let adapters = job.folders.data.join("adapters");
 	private_folder(&adapters).map_err(|error| Halt::Wall(error.into()))?;
@@ -90,8 +119,12 @@ pub(crate) fn raise(job: &Job) -> Result<Enclosure, Halt> {
 	let mut wall = wall(job, &account.folder)?;
 	wall.sealed = sealed;
 	#[cfg(target_os = "macos")]
-	give_tools(&job.folders);
-	wall.hosts = hosts(job.agent);
+	give_tools(&job.folders, &job.folders.private);
+	wall.hosts = if job.others {
+		own_hosts(job.agent)
+	} else {
+		hosts(job.agent)
+	};
 	wall.readable.push(adapters);
 	let (name, folder) = account.variable();
 	wall.environment.push((name.into(), folder.into()));
@@ -126,8 +159,8 @@ pub(crate) fn find_tools(data: &Path) {
 
 /// A copy for the task. What the task writes never comes back, because it says what programs to run.
 #[cfg(target_os = "macos")]
-fn give_tools(folders: &Folders) {
-	let own = folders.private.join(TOOLS);
+pub(super) fn give_tools(folders: &Folders, private: &Path) {
+	let own = private.join(TOOLS);
 	// A link that leads nowhere is there too, and nothing is written through it.
 	if own.symlink_metadata().is_err() {
 		_ = fs::copy(folders.data.join(TOOLS), own);
@@ -156,6 +189,13 @@ pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 	wall.writable = vec![account.to_owned()];
 	wall.readable = vec![job.folders.shells.clone(), job.folders.scripts.clone()];
 	wall.path = agent::person_path();
+	if job.others {
+		wall.who = Who::Reader;
+		// How its agent reaches the tool that runs things in the other box.
+		let door = Door::program().map_err(|error| Halt::Wall(error.into()))?;
+		wall.readable.push(door);
+		return Ok(wall);
+	}
 	wall.keys = job.keys.clone().map(|keys| keys as _);
 	if let Some((name, email)) = crate::git::identity(&job.copy.root) {
 		wall.environment = [

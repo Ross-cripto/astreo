@@ -125,7 +125,7 @@ pub(super) fn judge(searches: bool) -> Judge {
 		Action::Search(_) => Ruling::Stop {
 			why: "The person does not let agents search the web.".into(),
 		},
-		Action::Try(_) => Ruling::Stop {
+		Action::Try(_) | Action::Apart(_) | Action::Unknown => Ruling::Stop {
 			why: "Bots only use the tools of Astreo.".into(),
 		},
 	})

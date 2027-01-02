@@ -220,17 +220,17 @@ impl Keys {
 		open::attend(self, host, keys, first, client, server)
 	}
 
-	/// Notes what the task asks for in the address that only the wall answers, `/keys/NAME/HOST`.
-	pub(super) fn ask(&self, path: &str) -> Result<&'static str, &'static str> {
+	/// Notes what the task asks for in the address that only the wall answers, `/keys/NAME/HOST`. `None` when
+	/// it has nobody to ask.
+	pub(super) fn ask(&self, path: &str) -> Option<Result<&'static str, &'static str>> {
+		let ring = self.ring.as_ref()?;
 		let asked = path
 			.strip_prefix("/keys/")
 			.and_then(|asked| asked.split_once('/'));
-		let (name, host) = asked.ok_or("to ask for a key, GET /keys/NAME/HOST.")?;
-		let ring = self
-			.ring
-			.as_ref()
-			.ok_or("there is nobody to ask for a key.")?;
-		ring.ask(name, host)
+		Some(match asked {
+			Some((name, host)) => ring.ask(name, host),
+			None => Err("to ask for a key, GET /keys/NAME/HOST."),
+		})
 	}
 
 	fn write_variables(&self, keys: &[WallKey]) -> io::Result<()> {

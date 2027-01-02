@@ -4,7 +4,7 @@
 //! could add rules of its own.
 
 use std::{
-	collections::BTreeSet,
+	collections::{BTreeSet, HashSet},
 	ffi::{CString, OsString, c_char, c_int, c_void},
 	fs, io,
 	net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
@@ -17,8 +17,9 @@ use std::{
 };
 
 use super::{
-	Places, WallError,
+	Places, WallError, Who,
 	git::{Repository, Worktree},
+	limits::Usage,
 	proxy::OwnServer,
 	unique,
 };
@@ -236,24 +237,118 @@ pub(super) struct System {
 
 impl System {
 	pub(super) fn command(&self, program: &Path, _: &Places) -> Command {
-		let mut command = self.behind_the_wall();
-		command.arg(program);
-		// SAFETY: it runs between `fork` and `exec`, and only makes calls to the system.
-		unsafe { command.pre_exec(leave_the_app) };
-		command
+		start(&self.profile, program)
+	}
+
+	pub(super) fn errand(&self, program: &Path, _: &Places) -> (Command, Errand) {
+		let members = Members::new();
+		let mut profile = self.profile.clone();
+		profile
+			.values
+			.push(("ERRAND".into(), (&members.name).into()));
+		profile.add("(allow mach-lookup (global-name (param \"ERRAND\")))");
+		(start(&profile, program), Errand(members))
+	}
+
+	pub(super) fn crowd(&self) -> Crowd {
+		Crowd(self.members.clone())
 	}
 
 	fn behind_the_wall(&self) -> Command {
+		self.profile.put_on()
+	}
+}
+
+fn start(profile: &Profile, program: &Path) -> Command {
+	let mut command = profile.put_on();
+	command.arg(program);
+	// SAFETY: it runs between `fork` and `exec`, and only makes calls to the system.
+	unsafe { command.pre_exec(leave_the_app) };
+	command
+}
+
+/// The processes of one program and of all that it started, which have a mark of their own besides that
+/// of the wall.
+pub(super) struct Errand(Members);
+
+impl Drop for Errand {
+	fn drop(&mut self) {
+		self.0.kill();
+	}
+}
+
+/// All that is inside, for who only counts it and ends it.
+pub(super) struct Crowd(Arc<Members>);
+
+impl Crowd {
+	pub(super) fn usage(&self) -> Usage {
+		let inside = every_process()
+			.into_iter()
+			.filter(|process| self.0.is_inside(*process));
+		inside.fold(Usage::default(), |so_far, process| Usage {
+			processes: so_far.processes + 1,
+			memory: so_far.memory + memory_of(process),
+		})
+	}
+
+	pub(super) fn end(&self) {
+		self.0.kill();
+	}
+}
+
+/// What the system says that a process costs, with what is compressed and what went to the disk.
+fn memory_of(process: libc::pid_t) -> u64 {
+	// SAFETY: a list of bytes is a valid value for it, and the system writes at most its size.
+	unsafe {
+		let mut about: libc::rusage_info_v2 = std::mem::zeroed();
+		let read = libc::proc_pid_rusage(
+			process,
+			libc::RUSAGE_INFO_V2,
+			(&raw mut about).cast::<libc::rusage_info_t>(),
+		);
+		if read == 0 {
+			about.ri_phys_footprint
+		} else {
+			0
+		}
+	}
+}
+
+/// The memory of this computer.
+pub(super) fn memory() -> u64 {
+	let mut memory = 0_u64;
+	let mut size = size_of_val(&memory);
+	// SAFETY: it writes at most `size` bytes, which is what the number takes.
+	unsafe {
+		libc::sysctlbyname(
+			c"hw.memsize".as_ptr(),
+			(&raw mut memory).cast(),
+			&mut size,
+			std::ptr::null_mut(),
+			0,
+		);
+	}
+	memory
+}
+
+pub(super) fn processes_of_the_person() -> u64 {
+	every_process().len() as u64
+}
+
+impl Profile {
+	fn put_on(&self) -> Command {
 		let mut command = Command::new(SANDBOX_EXEC);
-		command.arg("-p").arg(&self.profile.text);
-		for (name, value) in &self.profile.values {
+		command.arg("-p").arg(&self.text);
+		for (name, value) in &self.values {
 			let mut definition = OsString::from(format!("{name}="));
 			definition.push(value);
 			command.arg("-D").arg(definition);
 		}
 		command
 	}
+}
 
+impl System {
 	/// Tries to read from inside something that is outside.
 	pub(super) fn check(&self) -> Result<(), WallError> {
 		let outside = self.tools.with_file_name("outside");
@@ -381,6 +476,7 @@ fn leave_the_app() -> io::Result<()> {
 	Ok(())
 }
 
+#[derive(Clone)]
 struct Profile {
 	text: String,
 	values: Vec<(String, OsString)>,
@@ -462,7 +558,13 @@ impl Profile {
 			Repository::None => profile
 				.add(r#"(deny file-write* (subpath (string-append (param "COPY") "/.git")))"#),
 			Repository::Whole => profile.add(OWN_REPOSITORY),
+			Repository::Worktree(worktree) if places.who.of_others() => {
+				profile.show_worktree(worktree);
+			}
 			Repository::Worktree(worktree) => profile.open_worktree(worktree),
+		}
+		if places.who == Who::Reader {
+			profile.add(FOLLOWS_NOTHING);
 		}
 		profile
 	}
@@ -476,6 +578,13 @@ impl Profile {
 		let name = format!("P{}", self.values.len());
 		self.values.push((name.clone(), path.into()));
 		format!("(param \"{name}\")")
+	}
+
+	/// What is in the repository can only be read.
+	fn show_worktree(&mut self, worktree: &Worktree) {
+		self.values
+			.push(("COMMON".into(), worktree.common.clone().into()));
+		self.add(SHUT_WORKTREE);
 	}
 
 	fn open_worktree(&mut self, worktree: &Worktree) {
@@ -532,6 +641,21 @@ const WORKTREE: &str = r#"
 	(object "[0-9a-f][0-9a-f]") (object "[0-9a-f][0-9a-f]/[0-9a-f]+") (object "pack/pack-[0-9a-f]+\.[a-z]+")))
 (allow file-write-times (object ".*"))
 (allow file-write* (require-any (object "[0-9a-f][0-9a-f]/tmp_obj_[^/]+") (object "pack/tmp_[^/]+")))
+"#;
+
+/// git outside trusts all of it: nothing that code of others leaves can be there.
+const SHUT_WORKTREE: &str = r#"
+(allow file-read* file-test-existence (subpath (param "COMMON")))
+(allow file-read-metadata (path-ancestors (param "COMMON")))
+(deny file-write* file-link (require-any
+	(subpath (param "COMMON")) (subpath (string-append (param "COPY") "/.git"))))
+"#;
+
+/// Without this right the system doesn't go through a link either. And what is in the copy is to be read,
+/// not to run.
+const FOLLOWS_NOTHING: &str = r#"
+(deny file-read-metadata file-read-data (require-all (subpath (param "COPY")) (vnode-type SYMLINK)))
+(deny process-exec* file-map-executable (subpath (param "COPY")))
 "#;
 
 /// The folder of the tools that `git` and `cc` are, if the person chose Xcode and not the small ones.
@@ -624,20 +748,36 @@ impl Members {
 	}
 
 	fn kill(&self) {
-		let limit = Instant::now() + Duration::from_secs(5);
-		let mut empty = 0;
+		let alive = || {
+			every_process().into_iter().filter(|process| {
+				(self.is_inside(*process) || self.is_entering(*process)) && !is_dead(*process)
+			})
+		};
+		// SAFETY: a call with numbers.
+		let send = |process, signal| unsafe { libc::kill(process, signal) };
+		let limit = || Instant::now() + Duration::from_secs(5);
+		// Stopped first: those that multiply do it as fast as they are ended, and each one that ends makes
+		// room for another.
+		let (until, mut stopped) = (limit(), HashSet::new());
+		let mut quiet = 0;
 		// Twice, because while the list is being made one can leave another behind.
-		while empty < 2 && Instant::now() < limit {
-			empty += 1;
-			for process in every_process() {
-				let ours = self.is_inside(process) || self.is_entering(process);
-				if ours && !is_dead(process) {
-					// SAFETY: a call with numbers.
-					unsafe { libc::kill(process, libc::SIGKILL) };
-					empty = 0;
+		while quiet < 2 && Instant::now() < until {
+			quiet += 1;
+			for process in alive() {
+				if stopped.insert(process) {
+					send(process, libc::SIGSTOP);
+					quiet = 0;
 				}
 			}
-			if empty == 0 {
+		}
+		let (until, mut quiet) = (limit(), 0);
+		while quiet < 2 && Instant::now() < until {
+			quiet += 1;
+			for process in alive() {
+				send(process, libc::SIGKILL);
+				quiet = 0;
+			}
+			if quiet == 0 {
 				thread::sleep(Duration::from_millis(2));
 			}
 		}

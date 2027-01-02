@@ -28,7 +28,7 @@ pub(super) struct Snapshot {
 }
 
 /// How to have a patch with nothing around what changed.
-const ONLY_ADDED: [&str; 7] = [
+pub(super) const ONLY_ADDED: [&str; 7] = [
 	"--patch",
 	"--unified=0",
 	"--no-color",
@@ -39,7 +39,7 @@ const ONLY_ADDED: [&str; 7] = [
 ];
 
 /// The lines that a patch adds, by file.
-fn added(patch: &[u8]) -> Vec<(String, String)> {
+pub(super) fn added(patch: &[u8]) -> Vec<(String, String)> {
 	let mut files: Vec<(String, String)> = Vec::new();
 	let mut in_header = true;
 	for line in patch.split(|byte| *byte == b'\n') {
@@ -229,8 +229,12 @@ impl Tree {
 	}
 
 	/// An index apart with all that is in the folder.
-	fn index_to_snapshot(&self) -> Result<Git, GitError> {
-		let index = self.own_index()?;
+	pub(super) fn index_to_snapshot(&self) -> Result<Git, GitError> {
+		self.index_named(INDEX)
+	}
+
+	pub(super) fn index_named(&self, name: &str) -> Result<Git, GitError> {
+		let index = self.own_index(name)?;
 		let git = self.git.with_index(&index);
 		// A file can go away between git reading its name and the file.
 		self.stage(&git, LARGEST_NEW_FILE)
@@ -239,9 +243,9 @@ impl Tree {
 	}
 
 	/// A copy of the index of the agent's git, which has what git knows of each file.
-	fn own_index(&self) -> Result<PathBuf, GitError> {
+	fn own_index(&self, name: &str) -> Result<PathBuf, GitError> {
 		let failed = |error: io::Error| GitError::Failed(error.to_string());
-		let index = self.own.join(INDEX);
+		let index = self.own.join(name);
 		// Not `fs::copy`: in macOS it tells those who watch the first file that it changed, and we do.
 		let theirs = self.own.join("index");
 		match fs::read(&theirs) {

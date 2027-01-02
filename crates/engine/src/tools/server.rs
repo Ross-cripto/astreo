@@ -182,6 +182,8 @@ impl Shared {
 
 	fn forget(&self, line: &Arc<Line>) {
 		line.close();
+		// Nobody is there to hear it, so whoever does it can stop.
+		lock(&line.waiting).clear();
 		lock(&self.lines).retain(|other| !Arc::ptr_eq(other, line));
 	}
 

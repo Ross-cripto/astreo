@@ -443,7 +443,8 @@ impl Visit {
 			Target::Address(host, port) => return Err(refused(host, port, Why::Address)),
 			Target::Loopback(host, port) => (self.connect_own(host, port)?, true),
 			Target::Name(host, _) if host == OWN_NAME => {
-				let (status, text) = match self.shared.keys.ask(&path) {
+				let said = self.shared.keys.ask(&path);
+				let (status, text) = match said.ok_or(No::Unreachable(host))? {
 					Ok(text) => ("202 Accepted", text),
 					Err(text) => ("400 Bad Request", text),
 				};

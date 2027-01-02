@@ -9,6 +9,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use super::Who;
+
 #[derive(Debug, Default)]
 pub(super) struct Toolchains {
 	/// Files and folders to read, by their real path, none inside another.
@@ -26,8 +28,22 @@ const TOOLS: &[&str] = &[
 	"gradle", "kotlin", "scala", "sbt", "dotnet", "php", "composer", "perl", "elixir", "erl",
 	"ghc", "cabal", "stack", "swift", "zig", "dart", "flutter", "lua", "luajit", "julia", "R",
 	"ocaml", "opam", "clang", "gcc", "cmake", "make", "ninja", "meson", "bazel", "just", "git",
-	"rg", "fd", "jq", "claude", "codex",
+	"rg", "fd", "jq",
 ];
+
+const AGENTS: &[&str] = &["claude", "codex"];
+
+/// What an agent of a project of others has: with no shell, the rest would be there only for who finds a
+/// way to have one.
+const OF_A_READER: &[&str] = &["node", "git", "rg"];
+
+fn tools(who: Who) -> Vec<&'static str> {
+	match who {
+		Who::Task => [TOOLS, AGENTS].concat(),
+		Who::Reader => [OF_A_READER, AGENTS].concat(),
+		Who::Stranger(_) => TOOLS.to_vec(),
+	}
+}
 
 /// What an installation has. `var`, the rest of `etc` and what isn't here stay out: in the folder of
 /// Homebrew they are the person's databases and the keys of their services.
@@ -74,7 +90,9 @@ pub(super) fn find(
 	path: &OsStr,
 	home: &Path,
 	variable: impl Fn(&str) -> Option<OsString>,
+	who: Who,
 ) -> Toolchains {
+	let wanted = tools(who);
 	let mut found = Toolchains::default();
 	let mut readable = BTreeSet::new();
 	for folder in std::env::split_paths(path).filter(|folder| folder.is_absolute()) {
@@ -84,7 +102,7 @@ pub(super) fn find(
 		if is_system(&folder) || found.path.contains(&folder) {
 			continue;
 		}
-		let tools: Vec<_> = TOOLS
+		let tools: Vec<_> = wanted
 			.iter()
 			.map(|tool| folder.join(tool))
 			.filter(|tool| tool.is_file())
@@ -244,7 +262,7 @@ mod tests {
 	fn opened(home: &Path, path: &[&str]) -> (Vec<String>, Toolchains) {
 		let home = home.canonicalize().unwrap();
 		let path = std::env::join_paths(path.iter().map(|folder| home.join(folder))).unwrap();
-		let found = find(&path, &home, |_| None);
+		let found = find(&path, &home, |_| None, Who::Task);
 		let shown = |place: &PathBuf| {
 			place
 				.strip_prefix(&home)
