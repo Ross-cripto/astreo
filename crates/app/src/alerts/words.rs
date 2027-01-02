@@ -9,6 +9,24 @@ pub struct Sentence {
 	pub whole: bool,
 }
 
+/// What an agent asks leave for, like a command, letter by letter: a mark of writing in it is part of
+/// what would run. It is whole only if it is shown as it came.
+pub fn permission(said: &str) -> Sentence {
+	let said = said.trim();
+	let text: String = said
+		.chars()
+		.take(ROOM * 3)
+		.map(|it| match it {
+			it if hidden(it) => '\u{fffd}',
+			it if it.is_control() || it.is_whitespace() => ' ',
+			it => it,
+		})
+		.collect();
+	// The engine puts that sign where it cut a long one.
+	let whole = text == said && text.chars().count() <= ROOM && !text.ends_with('…');
+	Sentence { text, whole }
+}
+
 /// Without marks of writing, line breaks nor characters that change how the rest is read. Of what
 /// is too long, the question it ends with says the most.
 pub fn sentence(said: &str) -> Sentence {
@@ -67,7 +85,7 @@ fn unmarked(line: &str) -> &str {
 
 /// Characters that are not seen, among them those that turn the reading around.
 fn hidden(it: char) -> bool {
-	matches!(it, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+	matches!(it, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
 /// The last sentence that asks, if there is one.
@@ -103,6 +121,34 @@ mod tests {
 			!sentence.whole,
 			"nobody should say yes to what is not all there"
 		);
+	}
+
+	#[test]
+	fn a_command_is_shown_as_it_would_run() {
+		for said in [
+			"rm -rf build/*",
+			"echo `whoami` > __init__.py",
+			"# x [a](b) **",
+		] {
+			let asked = permission(said);
+			assert_eq!((asked.text.as_str(), asked.whole), (said, true));
+		}
+	}
+
+	#[test]
+	fn nobody_says_yes_to_a_command_that_is_not_shown_as_it_is() {
+		let long = "a".repeat(ROOM + 1);
+		for said in [
+			"ls\nrm -rf ~",
+			"ls\trm",
+			"ls \u{202e}fr- mr",
+			"ls…",
+			"rm -rf a\u{200b}b",
+			&long,
+		] {
+			assert!(!permission(said).whole, "{said:?}");
+		}
+		assert_eq!(permission("ls\nrm -rf ~").text, "ls rm -rf ~");
 	}
 
 	#[test]

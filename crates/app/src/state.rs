@@ -35,6 +35,11 @@ use crate::{
 /// [`Changed`] that touches what it shows.
 pub struct AppState {
 	engine: Engine,
+	/// The engine was asked to end.
+	closing: bool,
+	/// What was asked of the engine, for the tests of what is pressed.
+	#[cfg(test)]
+	pub(crate) sent: std::cell::RefCell<Vec<Command>>,
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
@@ -318,6 +323,9 @@ impl AppState {
 		cx.on_app_quit(|state, _| state.engine.close()).detach();
 		Self {
 			engine,
+			closing: false,
+			#[cfg(test)]
+			sent: Default::default(),
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
@@ -706,6 +714,8 @@ impl AppState {
 	}
 
 	pub fn send(&self, command: Command) {
+		#[cfg(test)]
+		self.sent.borrow_mut().push(command.clone());
 		self.engine.send(command);
 	}
 
