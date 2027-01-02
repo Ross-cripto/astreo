@@ -17,3 +17,8 @@ pub(super) fn of_session(leader: libc::pid_t) -> Vec<libc::pid_t> {
 		.filter(|&pid| pid > 1 && unsafe { libc::getsid(pid) } == leader)
 		.collect()
 }
+
+/// Whether it is bubblewrap, which stays around what it starts.
+pub(super) fn is_wall(process: libc::pid_t) -> bool {
+	std::fs::read(format!("/proc/{process}/comm")).is_ok_and(|name| name == b"bwrap\n")
+}

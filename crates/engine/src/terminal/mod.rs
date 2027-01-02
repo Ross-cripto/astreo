@@ -249,6 +249,11 @@ impl Terminal {
 		self.act(Act::Colors(foreground, background));
 	}
 
+	/// Whether its shell started something that goes on, in front or behind.
+	pub(crate) fn is_at_it(&self) -> bool {
+		matches!(&self.way, Way::Here { process, .. } if pty::started_something(*process))
+	}
+
 	/// Ends everything it started, which has a moment to leave by itself. The screens end too. The
 	/// same happens when this is dropped.
 	pub fn close(&self) {

@@ -171,6 +171,19 @@ impl State {
 		);
 	}
 
+	/// Whether something that was started in a terminal, of a task or of a project, goes on.
+	pub(crate) fn runs_in_a_terminal(&self) -> bool {
+		let tasks = self.places.of.values().flat_map(|place| &place.terminals);
+		let projects = self.places.projects.values();
+		tasks
+			.chain(projects.flat_map(|place| &place.terminals))
+			.any(|held| match &held.shown.stage {
+				Stage::Opening => true,
+				Stage::Open(opened) => opened.terminal.is_at_it(),
+				Stage::Failed(_) => false,
+			})
+	}
+
 	/// Those where something runs, or ran.
 	pub(crate) fn terminals_of(&self, task: TaskId) -> Vec<Arc<Terminal>> {
 		let place = self.places.of.get(&task);
