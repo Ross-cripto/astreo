@@ -19,7 +19,7 @@ use super::{
 use crate::{
 	Screen, look,
 	projects::told_apart,
-	text::{home, sidebar as text},
+	text::{home, settings as words, sidebar as text},
 };
 
 /// How near an edge of the list a dragged project makes it scroll.
@@ -260,6 +260,13 @@ impl Sidebar {
 			));
 		}
 		items.push(menu_item(text::rename(cx), act(Self::rename)).note("F2"));
+		items.push(menu_item(
+			words::permissions(cx),
+			act(|this, id, _, cx| {
+				this.state
+					.update(cx, |state, cx| state.open_permissions(id, cx));
+			}),
+		));
 		if can_go(true) {
 			let up = act(|this, id, _, cx| this.move_one(id, true, cx));
 			items.push(menu_item(text::move_up(cx), up).note(alt("↑")));

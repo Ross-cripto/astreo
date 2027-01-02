@@ -9,27 +9,52 @@ use crate::{
 };
 
 #[test]
-fn the_stricter_of_the_two_holds() {
-	let all = Permissions {
-		plan: vec![Delicate::Payments],
-		many_files: false,
-		files: 3,
-		opens_pull: true,
-		..Permissions::default()
+fn a_project_keeps_only_what_it_wants_otherwise() {
+	let all = Permissions::default();
+	let mut own = OwnPermissions::default();
+	let change = |own: &mut OwnPermissions, change: fn(&mut Permissions)| {
+		let was = own.over(&all);
+		let mut to = was.clone();
+		change(&mut to);
+		own.change(&was, &to, &all);
 	};
-	let own = Permissions {
-		plan: vec![Delicate::Data],
-		files: 20,
-		starts_web: false,
-		opens_pull: true,
-		..Permissions::default()
+	change(&mut own, |it| it.opens_pull = true);
+	change(&mut own, |it| it.ask_for(Delicate::Library, false));
+	change(&mut own, |it| it.files = 3);
+	let holds = own.over(&all);
+	assert!(holds.opens_pull && !holds.asks_for(Delicate::Library));
+	assert_eq!(holds.plan_rule().files, Some(3));
+
+	// The rest goes on as in all.
+	let later = Permissions {
+		searches: false,
+		plan: vec![Delicate::Data, Delicate::Library],
+		..all.clone()
 	};
-	let both = all.and(&own);
-	assert_eq!(both, own.and(&all));
-	assert_eq!(both.plan, [Delicate::Data, Delicate::Payments]);
-	assert_eq!(both.plan_rule().files, Some(20));
-	assert!(both.opens_pull && both.searches && !both.starts_web);
-	assert!(!all.and(&Permissions::strictest()).opens_pull);
+	let holds = own.over(&later);
+	assert!(!holds.searches);
+	assert_eq!(holds.plan, [Delicate::Data]);
+
+	change(&mut own, |it| it.opens_pull = false);
+	change(&mut own, |it| it.ask_for(Delicate::Library, true));
+	change(&mut own, |it| it.files = 10);
+	assert!(own.is_empty());
+}
+
+#[test]
+fn two_changes_of_a_project_made_at_once_are_both_kept() {
+	let all = Permissions::default();
+	let mut own = OwnPermissions::default();
+	for change in [
+		|it: &mut Permissions| it.searches = false,
+		|it: &mut Permissions| it.ask_for(Delicate::Data, false),
+	] {
+		let mut to = all.clone();
+		change(&mut to);
+		own.change(&all, &to, &all);
+	}
+	let holds = own.over(&all);
+	assert!(!holds.searches && !holds.asks_for(Delicate::Data));
 }
 
 #[test]

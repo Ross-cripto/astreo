@@ -399,6 +399,13 @@ fn settings() -> Vec<Board> {
 		board("AjustesAtajos", |workspace, _, cx| {
 			open_settings(SettingsPage::Keys, workspace, cx);
 		}),
+		board("AjustesDeProyecto", |workspace, _, cx| {
+			let state = workspace.read(cx).state().clone();
+			state.update(cx, |state, cx| {
+				let project = state.world.projects[0].id;
+				state.open_permissions(project, cx);
+			});
+		}),
 		board("Ajustes", |workspace, _, cx| {
 			open_settings(SettingsPage::Permissions, workspace, cx);
 		}),

@@ -2,14 +2,14 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
 
-use super::Permissions;
+use super::OwnPermissions;
 use crate::{ProjectId, StoreError};
 
 /// One that can't be read stays as an error, so that nobody takes it for a project with nothing of its
 /// own.
 pub(super) fn read(
 	db: &Connection,
-) -> Result<HashMap<ProjectId, Result<Permissions, StoreError>>, StoreError> {
+) -> Result<HashMap<ProjectId, Result<OwnPermissions, StoreError>>, StoreError> {
 	let mut query = db.prepare("SELECT project, content FROM permissions")?;
 	let rows = query.query_map([], |row| {
 		let content: String = row.get(1)?;
@@ -24,7 +24,7 @@ pub(super) fn read(
 pub(super) fn write(
 	db: &Connection,
 	project: ProjectId,
-	own: Option<&Permissions>,
+	own: Option<&OwnPermissions>,
 ) -> Result<(), StoreError> {
 	match own {
 		Some(own) => db.execute(
