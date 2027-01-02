@@ -15,8 +15,6 @@ use crate::{
 	text::{settings as words, task as text},
 };
 
-const LINE: &str = "remembered";
-
 pub(super) fn remembered(
 	index: usize,
 	line: LineId,
@@ -49,7 +47,7 @@ pub(super) fn remembered(
 				.on_click(answers(proposal, true, state)),
 		],
 		Fate::Kept(Some(change)) => {
-			let undo = button("undo", IconName::Undo, words::undo(cx));
+			let undo = button("undo", IconName::Undo, words::undo(cx)).color(theme.text_3);
 			let before = before(memory, change);
 			let undo = undo.when_some(before, |undo, before| {
 				undo.note(words::said_before(&before, cx))
@@ -62,19 +60,9 @@ pub(super) fn remembered(
 		Fate::Waits(_) => text::wants_to_remember(cx),
 		_ => words::remembers(cx),
 	};
-	let waits = matches!(fate, Fate::Waits(_));
-	let buttons = (!buttons.is_empty()).then(|| {
-		div()
-			.flex_none()
-			.flex()
-			.my(px(-2.))
-			.when(!waits, |it| {
-				it.opacity(0.).group_hover(LINE, |it| it.opacity(1.))
-			})
-			.children(buttons)
-	});
+	let buttons =
+		(!buttons.is_empty()).then(|| div().flex_none().flex().my(px(-2.)).children(buttons));
 	div()
-		.group(LINE)
 		.flex()
 		.items_start()
 		.gap(px(6.))
