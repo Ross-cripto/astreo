@@ -448,6 +448,11 @@ pub(super) struct AddProject {
 pub(super) struct NewProject {
 	/// What it is called, in one to three words. It is also the name of its folder.
 	pub name: String,
+	/// What could be done first in it, from what the person told you and in their language: up to three,
+	/// each in three to eight words, the first one a first version that can be seen. They are shown to the
+	/// person to choose from, and none of them is begun by itself.
+	#[serde(default)]
+	pub first_steps: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

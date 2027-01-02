@@ -6,6 +6,7 @@
 mod blame;
 pub(crate) mod cli;
 mod content;
+mod first_steps;
 mod history;
 mod lines;
 mod makeup;

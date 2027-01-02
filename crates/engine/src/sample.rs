@@ -38,7 +38,7 @@ pub use plan::plan;
 pub use project_code::{BRANCH, OPEN, bars, blame, code, content, marks, tree};
 pub use project_history::history;
 pub use project_summary::{new_project, summary, summary_of};
-pub use project_tasks::{pull_request, tasks_page};
+pub use project_tasks::{first_tasks_page, pull_request, tasks_page};
 pub use reach::{calling, looking_for};
 pub use review::{BIZUM, note, review, review_of};
 pub use settings::{computer, settings};

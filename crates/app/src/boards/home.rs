@@ -9,7 +9,7 @@ use gpui::{AnyView, App, AppContext, Context, Div, Entity, Render, Window, div, 
 use super::{Board, board};
 use crate::{
 	AppState, ProjectPage, Screen, Workspace,
-	screens::{bots::chat::BotScreen, project::tasks::ProjectTasksScreen},
+	screens::bots::chat::BotScreen,
 	sidebar::{Filter, Sidebar},
 };
 
@@ -52,7 +52,7 @@ pub fn boards() -> Vec<Board> {
 	]
 }
 
-fn empty_project(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
+fn empty_project(workspace: &Entity<Workspace>, _: &mut Window, cx: &mut App) {
 	let screen = Screen::Project(sample::ADDED, ProjectPage::Tasks);
 	let state = workspace.read(cx).state().clone();
 	state.update(cx, |state, cx| {
@@ -64,22 +64,8 @@ fn empty_project(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut Ap
 			..Bases::default()
 		};
 		state.apply(Update::Bases(sample::ADDED, Ok(bases)), cx);
-	});
-	// The workspace makes the view once it hears that the screen is another.
-	let workspace = workspace.clone();
-	window.defer(cx, move |_, cx| {
-		let ideas = [
-			"Una primera versión, para verla ya",
-			"Apuntar un riego con un toque",
-			"Avisarme cuando toque regar",
-		];
-		let tasks = workspace.read(cx).screen::<ProjectTasksScreen>(screen);
-		if let Some(tasks) = tasks {
-			let empty = tasks.read(cx).empty().clone();
-			empty.update(cx, |empty, cx| {
-				empty.set_ideas(ideas.map(Into::into).into(), cx);
-			});
-		}
+		let page = Arc::new(sample::first_tasks_page());
+		state.apply(Update::TasksPage(sample::ADDED, page), cx);
 	});
 }
 
