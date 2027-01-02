@@ -1145,6 +1145,31 @@ for address in ['127.0.0.1', '::1', '0.0.0.0', '::']:
 		assert_eq!(listens(free), "yes\n".repeat(4));
 	}
 
+	/// As nginx does: who listened first is gone when somebody comes.
+	#[test]
+	fn a_server_that_went_to_the_background_is_still_of_the_task() {
+		let scene = Scene::new();
+		let wall = scene.raise();
+		let port = wall.ports()[0];
+		let script = "
+import os, sys
+from http.server import *
+server = HTTPServer(('127.0.0.1', int(sys.argv[1])), SimpleHTTPRequestHandler)
+if os.fork() == 0:
+	server.serve_forever()";
+		let arguments = ["-c", script, &port.to_string()];
+		let mut command = wall.command("/usr/bin/python3", arguments).unwrap();
+		command.stdout(Stdio::null()).stderr(Stdio::null());
+		assert!(command.status().unwrap().success());
+		assert_eq!(wall.servers(), [port]);
+		for _ in 0..3 {
+			assert_eq!(
+				curl(&scene, &wall, &format!("http://localhost:{port}/a.txt")),
+				(true, "one\n".into())
+			);
+		}
+	}
+
 	#[test]
 	fn it_reaches_its_own_servers_and_not_those_of_the_person() {
 		let scene = Scene::new();

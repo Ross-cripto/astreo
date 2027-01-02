@@ -18,6 +18,7 @@ use super::{
 use crate::{
 	Agent, GitError, Repository, Start, TaskId, WorkCopy,
 	agent::{self, Account},
+	computer::Apart,
 	keys::TaskKeys,
 	sandbox::{Enclosure, HostRule, Wall, WallError, Who},
 	tools::Door,
@@ -165,6 +166,7 @@ pub(crate) fn find_tools(data: &Path) {
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
 			.stderr(Stdio::null())
+			.apart()
 			.status();
 	}
 	// Without it, each task finds its own.
