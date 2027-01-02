@@ -24,7 +24,7 @@ texts! {
 	devices = "Devices" / "Dispositivos";
 	agents_group = "Agents" / "Agentes";
 	two(one: &str, other: &str) = "{one} and {other}" / "{one} y {other}";
-	computer_and_devices = "Computer and devices" / "Equipo y dispositivos";
+	computer_and_devices = "Computer and devices" / "PC y dispositivos";
 }
 
 texts! {
@@ -177,7 +177,7 @@ texts! {
 	delete_closed = "Delete them, and what git ignores in them, like .env" / "Borrarlas, y lo que git ignora en ellas, como .env";
 	deleting = "Deleting" / "Borrando";
 	power = "Power" / "Encendido";
-	start_with_computer = "Start with the computer" / "Arrancar con el equipo";
+	start_with_computer = "Start with the computer" / "Arrancar con el PC";
 	keep_awake = "Don't sleep while they work" / "Que no se duerma mientras trabajan";
 
 	connected = "Connected" / "Conectado";

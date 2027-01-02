@@ -93,7 +93,7 @@ texts! {
 	files_unread[count] = "1 file could not be read" | "{count} files could not be read" / "1 archivo no se pudo leer" | "{count} archivos no se pudieron leer";
 	looking = "Looking…" / "Mirando…";
 	none_there = "There are no agents in those folders" / "No hay agentes en esas carpetas";
-	no_tools = "Claude Code, Codex and Cursor are not on this computer" / "En este equipo no están Claude Code, Codex ni Cursor";
+	no_tools = "Claude Code, Codex and Cursor are not on this computer" / "En este PC no están Claude Code, Codex ni Cursor";
 
 	bring_them_question = "Shall I bring your agents?" / "¿Traigo tus agentes?";
 	only_read = "I only read them." / "Solo los leo.";
