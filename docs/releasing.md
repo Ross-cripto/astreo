@@ -10,8 +10,11 @@ own computer, and keep it where you keep your passwords:
 
 ```sh
 brew install minisign            # or your system's package manager
-minisign -G -p astreo.pub -s astreo.key
+minisign -G -E -p astreo.pub -s astreo.key
 ```
+
+`-E` asks for an Ed25519 key, which is the one Astreo checks. Minisign 2 makes another kind without
+it, and older versions make this one and have no `-E`.
 
 1. Add the second line of `astreo.pub` (it starts with `RW`) to `packaging/update.pub`, under the
    comments, and commit it. It is public. Until it is there, Astreo never looks for updates.
