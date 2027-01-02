@@ -9,6 +9,7 @@ mod apart;
 mod awake;
 mod copies;
 mod load;
+mod run;
 mod startup;
 
 use std::{
@@ -25,6 +26,7 @@ pub(crate) use accounts::SigningIn;
 pub(crate) use apart::{Apart, leave_no_memory, leave_open_files, prepare_to_fork};
 pub(crate) use awake::Awake;
 pub(crate) use load::Meter;
+pub(crate) use run::{run, run_until_stopped, watched};
 pub use startup::{BY_ITSELF, WITHOUT_WINDOW, set_up_service};
 
 /// What is known of this computer. What is not known yet is not there.

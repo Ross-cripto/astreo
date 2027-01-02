@@ -11,13 +11,13 @@ use crate::{
 	Conversation, GitError, Need, ProjectId, Repository, StoreError, TaskId, TaskState, Ticks,
 	WorkCopy,
 	agents::proof::files_of,
+	computer::run,
 	engine::{Back, State},
 	forge::{self, GitHub, NewPullRequest},
 	git,
 	git::run::Git,
 	limits::{Act, Attempt, Harness, Place, secret},
 	others,
-	project::cli::run,
 };
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -469,7 +469,7 @@ fn fetch_branch(folder: &Path, remote: &str, branch: &str) {
 		remote,
 		branch,
 	]);
-	if let Ok(command) = command {
-		run(command, None, FETCH_TIMEOUT).ok();
+	if let Ok(mut command) = command {
+		run(&mut command, None, FETCH_TIMEOUT).ok();
 	}
 }

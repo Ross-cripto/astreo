@@ -21,9 +21,11 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use super::{
 	codex,
 	find::{ANSWER, path_with},
-	run::run,
 };
-use crate::{Agent, computer::Apart};
+use crate::{
+	Agent,
+	computer::{Apart, run},
+};
 
 /// How long the person has to finish in their browser.
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
@@ -165,7 +167,7 @@ impl Account {
 			.args(steps)
 			.env("PATH", path_with(program.parent()))
 			.envs([self.variable()]);
-		run(&mut command, ANSWER).is_ok_and(|output| output.status.success())
+		run(&mut command, None, ANSWER).is_ok_and(|output| output.status.success())
 	}
 }
 
@@ -250,11 +252,11 @@ pub(crate) fn wait(mut child: Child, stop: &AtomicBool, patience: Duration) -> i
 		}
 		if stop.load(Ordering::Relaxed) || Instant::now() > end {
 			// With the programs it started, or its page would stay open for an answer.
-			if let Some(group) = Pid::from_raw(child.id() as i32) {
-				_ = kill_process_group(group, Signal::TERM);
-			}
+			let group = Pid::from_child(&child);
+			_ = kill_process_group(group, Signal::TERM);
 			thread::sleep(LOOKS);
-			child.kill()?;
+			// What did not listen goes all the same.
+			_ = kill_process_group(group, Signal::KILL);
 			child.wait()?;
 			return Ok(false);
 		}

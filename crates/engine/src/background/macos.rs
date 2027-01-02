@@ -1,6 +1,6 @@
 use std::{fs, path::Path, process::Command, time::Duration};
 
-use crate::project::cli;
+use crate::computer::run;
 
 const MOST_TIME: Duration = Duration::from_secs(30);
 
@@ -19,9 +19,9 @@ pub(super) fn to_jpeg(path: &Path, temporary: &Path, longest: u32) -> Option<Vec
 		.arg(&path)
 		.arg("--out")
 		.arg(temporary);
-	let done = cli::run(command, None, MOST_TIME);
+	let done = run(&mut command, None, MOST_TIME);
 	let bytes = done
-		.is_ok_and(|output| output.code == Some(0))
+		.is_ok_and(|output| output.status.success())
 		.then(|| fs::read(temporary).ok())
 		.flatten();
 	fs::remove_file(temporary).ok();

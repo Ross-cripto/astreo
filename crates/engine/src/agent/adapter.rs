@@ -11,11 +11,11 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha512};
 
-use super::{
-	find::{Installed, numbers, path_with, places, version},
-	run::run,
+use super::find::{Installed, numbers, path_with, places, version};
+use crate::{
+	Agent,
+	computer::{Apart, run},
 };
-use crate::{Agent, computer::Apart};
 
 /// The program between Astreo and an agent: it makes the agent speak the Agent Client Protocol.
 ///
@@ -327,7 +327,7 @@ fn download(url: &str, to: &Path) -> Result<(), AdapterError> {
 	.arg("--output")
 	.arg(to)
 	.arg(url);
-	match run(&mut curl, Duration::from_secs(15 * 60)) {
+	match run(&mut curl, None, Duration::from_secs(15 * 60)) {
 		Ok(output) if output.status.success() => Ok(()),
 		_ => Err(AdapterError::NotDownloaded),
 	}
@@ -341,7 +341,7 @@ fn unpack(archive: &Path, into: &Path) -> Result<(), AdapterError> {
 		.arg("-C")
 		.arg(into)
 		.arg("--strip-components=1");
-	let unpacked = run(&mut tar, Duration::from_secs(120))?;
+	let unpacked = run(&mut tar, None, Duration::from_secs(120))?;
 	fs::remove_file(archive)?;
 	if unpacked.status.success() {
 		Ok(())

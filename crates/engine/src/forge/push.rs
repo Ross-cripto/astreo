@@ -5,11 +5,9 @@ use std::{path::Path, process::Command, time::Duration};
 use super::{Error, GitHub, Repository, Slug, github::HOST, remote};
 use crate::{
 	GitError,
+	computer::run,
 	git::run::Git,
-	project::{
-		self,
-		cli::{RunError, git, run},
-	},
+	project::{self, cli::git},
 };
 
 const PUSH_TIMEOUT: Duration = Duration::from_secs(180);
@@ -91,7 +89,7 @@ fn ssh_alias_of_github(host: &str) -> bool {
 	}
 	let mut command = Command::new("ssh");
 	command.args(["-G", "--", host]);
-	run(command, None, Duration::from_secs(5)).is_ok_and(|output| {
+	run(&mut command, None, Duration::from_secs(5)).is_ok_and(|output| {
 		String::from_utf8_lossy(&output.stdout)
 			.lines()
 			.filter_map(|line| line.strip_prefix("hostname "))
@@ -239,25 +237,21 @@ pub(super) fn push(
 		"--no-recurse-submodules",
 	]);
 	arguments.extend(["--end-of-options", to, reference]);
-	let command = Git::going_out(folder)
+	let mut command = Git::going_out(folder)
 		.command(arguments)
 		.map_err(|error| match error {
 			GitError::NoGit => Error::NoGit,
 			GitError::NotARepository | GitError::Gone => Error::NoRemote,
 			error => Error::Failed(format!("{error:?}")),
 		})?;
-	let output = run(command, None, PUSH_TIMEOUT).map_err(|error| match error {
-		RunError::NotFound => Error::NoGit,
-		RunError::TimedOut => Error::TimedOut,
-		RunError::Io(detail) => Error::Failed(detail),
-	})?;
-	if output.code == Some(0) {
+	let output = run(&mut command, None, PUSH_TIMEOUT).map_err(|error| of_git(error.into()))?;
+	if output.status.success() {
 		return Ok(());
 	}
 	let said = format!(
 		"{}\n{}",
 		String::from_utf8_lossy(&output.stdout),
-		output.stderr
+		String::from_utf8_lossy(&output.stderr)
 	);
 	Err(why_rejected(&said, branch))
 }

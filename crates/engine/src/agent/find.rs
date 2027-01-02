@@ -10,8 +10,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{account::Account, run::run};
-use crate::Agent;
+use super::account::Account;
+use crate::{Agent, computer::run};
 
 /// An agent of this computer that Astreo can work with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,7 +185,7 @@ fn is_program(path: &Path) -> bool {
 
 /// What `--version` says, without the name of the program.
 pub(super) fn version(program: &Path) -> Option<String> {
-	let output = run(ask(program).arg("--version"), ANSWER).ok()?;
+	let output = run(ask(program).arg("--version"), None, ANSWER).ok()?;
 	let text = String::from_utf8_lossy(&output.stdout);
 	let version = text
 		.split_whitespace()
@@ -231,7 +231,7 @@ impl Account {
 			Agent::Cursor => return SignIn::Unknown,
 		};
 		let mut command = ask(program);
-		let Ok(output) = run(command.args(steps).envs([self.variable()]), ANSWER) else {
+		let Ok(output) = run(command.args(steps).envs([self.variable()]), None, ANSWER) else {
 			return SignIn::Unknown;
 		};
 		// Claude says the person's email too, and Codex can print a piece of the key: only what is
