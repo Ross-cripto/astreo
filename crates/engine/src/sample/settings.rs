@@ -40,6 +40,7 @@ pub fn computer(now: SystemTime) -> Computer {
 		name: name.into(),
 	};
 	Computer {
+		updates_itself: true,
 		version: "0.4".into(),
 		accounts: vec![
 			account(Service::Claude, Some("max")),

@@ -46,6 +46,9 @@ pub struct Computer {
 	/// Whether Astreo opens with the computer. There is none when it can't, such as when it is not
 	/// installed.
 	pub starts: Option<bool>,
+	/// Whether Astreo brings its newer versions there, by itself or when asked.
+	#[serde(default)]
+	pub updates_itself: bool,
 	/// The other machines of the person.
 	pub devices: Vec<Device>,
 }

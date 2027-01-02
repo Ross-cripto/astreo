@@ -28,6 +28,8 @@ pub struct Settings {
 	pub sound: bool,
 	/// The computer does not go to sleep while an agent works.
 	pub keep_awake: bool,
+	/// Newer versions of Astreo are brought without asking.
+	pub update_alone: bool,
 	/// The keys the person changed: the name of an action and its keys.
 	pub keys: BTreeMap<String, String>,
 	pub tasks_at_once: crate::TasksAtOnce,
@@ -86,6 +88,7 @@ impl Default for Settings {
 			quiet: Quiet::default(),
 			sound: false,
 			keep_awake: true,
+			update_alone: true,
 			keys: BTreeMap::new(),
 			tasks_at_once: Default::default(),
 			permissions: Permissions::default(),

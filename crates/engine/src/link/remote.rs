@@ -51,6 +51,7 @@ use crate::{
 	engine::Message,
 	notices::NoticeCommand,
 	reach::{CopyFailure, Dropped, Reach, Reached},
+	release::Order,
 	terminal::{
 		Act as TerminalAct, Far as FarTerminal, Opened, Screen, Session, Size, Stage, Terminal,
 	},
@@ -420,7 +421,7 @@ fn road(command: &Command) -> Road {
 		Command::TakePhoto(_) => Road::Bring,
 		Command::MeasureComputer | Command::CheckFolders => Road::Now,
 		Command::Connect(_) | Command::SignIn(_) => Road::OnlyThere,
-		Command::WatchReleases(_) => Road::Here,
+		Command::WatchReleases(_) | Command::UpdateNow => Road::Here,
 		// Their folders are of the other computer: they were chosen with `Engine::far_folders`.
 		Command::AddProject { .. }
 		| Command::AddProjects(_)
@@ -497,6 +498,9 @@ enum Way {
 
 struct Remote {
 	way: Way,
+	/// This computer's copy of Astreo follows what the person chose in the other one.
+	alone: Cell<Option<bool>>,
+	releases: RefCell<Option<mpsc::Sender<Order>>>,
 	run: u64,
 	updates: Sender<Update>,
 	line: Arc<Line>,
@@ -552,6 +556,8 @@ impl Remote {
 	fn new(there: There, way: Way, updates: Sender<Update>) -> Self {
 		Self {
 			way,
+			alone: Cell::default(),
+			releases: RefCell::default(),
 			run: new_run(),
 			updates,
 			line: Arc::default(),
@@ -642,6 +648,12 @@ impl Remote {
 			self.line.cut();
 			self.tell_how(Connection::TakenOut);
 		});
+	}
+
+	fn order_releases(&self, order: Order) {
+		if let Some(releases) = &*self.releases.borrow() {
+			releases.send(order).ok();
+		}
 	}
 
 	fn tell(&self, update: Update) {
@@ -865,12 +877,17 @@ impl Remote {
 			}
 			Road::OnlyThere => return self.tell(Update::Failed(Failure::OnlyThere)),
 			Road::Here => {
-				if let Command::WatchReleases(releases) = command {
-					let updates = self.updates.clone();
-					releases.watch(move |version| match version {
-						Some(version) => updates.try_send(Update::Release(version)).is_ok(),
-						None => !updates.is_closed(),
-					});
+				match command {
+					Command::WatchReleases(releases) => {
+						let updates = self.updates.clone();
+						let orders = releases.watch(self.alone.get(), move |update| match update {
+							Some(update) => updates.try_send(update).is_ok(),
+							None => !updates.is_closed(),
+						});
+						*self.releases.borrow_mut() = Some(orders);
+					}
+					Command::UpdateNow => self.order_releases(Order::Now),
+					_ => {}
 				}
 				return;
 			}
@@ -1004,8 +1021,14 @@ impl Remote {
 		match news {
 			News::Plain(Update::Place(_) | Update::Drafts(_)) if self.greeted.get() => {}
 			// Its program is not this one.
-			News::Plain(Update::Release(_)) => {}
-			News::Plain(update) => self.tell(update),
+			News::Plain(Update::Release(_) | Update::Newer(_)) => {}
+			News::Plain(update) => {
+				if let Update::Settings(settings) = &update {
+					self.alone.set(Some(settings.update_alone));
+					self.order_releases(Order::Alone(settings.update_alone));
+				}
+				self.tell(update);
+			}
 			News::Conversation(of, change) => {
 				let mut conversations = self.conversations.borrow_mut();
 				let now = change.after(conversations.get(&of).map(|before| &**before))?;

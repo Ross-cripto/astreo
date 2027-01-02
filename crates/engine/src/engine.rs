@@ -220,6 +220,8 @@ pub enum Command {
 	/// asks for it.
 	#[serde(skip)]
 	WatchReleases(crate::release::Releases),
+	/// Brings the newer version that [`Update::Newer`] told of.
+	UpdateNow,
 	/// Put a copy of this photo behind the window.
 	TakePhoto(Dropped),
 	Terminal(TaskId, TerminalCommand),
@@ -279,6 +281,8 @@ pub enum Update {
 	Helping(ProjectId, bots::Helping),
 	/// A newer version is in place, and runs the next time Astreo starts.
 	Release(Arc<str>),
+	/// There is a newer version, which is not in place.
+	Newer(crate::release::Newer),
 	/// What interrupts the person now.
 	Inbox(Arc<Inbox>),
 	/// The keys of the projects, without what they say.
@@ -361,6 +365,7 @@ impl Engine {
 			clients: Clients::new(updates),
 			inbox: inbox.downgrade(),
 			closed: None,
+			releases: None,
 			bots: Bots::default(),
 			looks: Looks::default(),
 			pages: Pages::default(),
@@ -477,6 +482,8 @@ pub(crate) struct State {
 	pub(crate) accounts: Accounts,
 	pub(crate) keys: KeyState,
 	pub(crate) links: Links,
+	/// What gives orders to what watches for newer versions of Astreo, if something does.
+	pub(crate) releases: Option<std::sync::mpsc::Sender<crate::release::Order>>,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -732,6 +739,7 @@ impl State {
 			Command::StopOfHarness(project) => self.stop_of_harness(project),
 			Command::RetryOfHarness(project) => self.retry_of_harness(project),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
+			Command::UpdateNow => self.order_releases(crate::release::Order::Now),
 			Command::Terminal(task, command) => self.terminal_command(task, command),
 			Command::Notice(command) => self.notice_command(command),
 			Command::Key(command) => self.key_command(command),

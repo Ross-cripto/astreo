@@ -3,7 +3,7 @@
 use std::{collections::hash_map::Entry, sync::Arc, time::SystemTime};
 
 use super::{Settings, Store, StoreError, records};
-use crate::{TaskId, Update, desk::Kept, engine::State};
+use crate::{TaskId, Update, desk::Kept, engine::State, release::Order};
 
 impl State {
 	/// Writes down what changed since the last time. The engine calls it after each message.
@@ -218,6 +218,7 @@ impl State {
 		let days = self.settings.close_after_days;
 		self.settings = settings;
 		self.tell_settings();
+		self.order_releases(Order::Alone(self.settings.update_alone));
 		if self.settings.close_after_days != days {
 			self.close_all_due();
 			self.close_merged_when_due();
