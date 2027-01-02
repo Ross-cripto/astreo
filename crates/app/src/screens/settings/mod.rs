@@ -408,6 +408,7 @@ fn settings_of(page: SettingsPage, state: &Entity<AppState>, cx: &App) -> Vec<Sh
 		SettingsPage::Notices => notices::settings(state, cx),
 		SettingsPage::Keys => keys::settings(cx),
 		SettingsPage::Secrets => secrets::settings(state, cx),
+		SettingsPage::Memory => memory::settings(cx),
 		SettingsPage::Computer => computer::settings(state, cx),
 		SettingsPage::Limits => limits::settings(state, cx),
 		_ => Vec::new(),
@@ -434,7 +435,9 @@ fn open(
 			.new(|cx| permissions::PermissionsPage::new(state, cx))
 			.into(),
 		SettingsPage::Limits => cx.new(|cx| limits::LimitsPage::new(state, cx)).into(),
-		SettingsPage::Memory => cx.new(|cx| memory::MemoryPage::new(state, cx)).into(),
+		SettingsPage::Memory => cx
+			.new(|cx| memory::MemoryPage::new(state, window, cx))
+			.into(),
 		SettingsPage::Secrets => cx
 			.new(|cx| secrets::SecretsPage::new(state, window, cx))
 			.into(),
@@ -523,6 +526,7 @@ struct Page {
 	mark: Option<AnyElement>,
 	actions: SmallVec<[AnyElement; 2]>,
 	gap: f32,
+	fills: bool,
 	children: SmallVec<[AnyElement; 4]>,
 }
 
@@ -532,6 +536,7 @@ fn page(title: impl Into<SharedString>) -> Page {
 		mark: None,
 		actions: SmallVec::new(),
 		gap: 24.,
+		fills: false,
 		children: SmallVec::new(),
 	}
 }
@@ -553,6 +558,12 @@ impl Page {
 		self.gap = gap;
 		self
 	}
+
+	/// It is as tall as the dialog, for a page with something that scrolls inside.
+	fn fills(mut self) -> Self {
+		self.fills = true;
+		self
+	}
 }
 
 impl ParentElement for Page {
@@ -566,6 +577,7 @@ impl RenderOnce for Page {
 		div()
 			.flex()
 			.flex_col()
+			.when(self.fills, |page| page.h_full())
 			.child(
 				div()
 					.flex_none()
@@ -590,6 +602,7 @@ impl RenderOnce for Page {
 					.flex()
 					.flex_col()
 					.gap(px(self.gap))
+					.when(self.fills, |groups| groups.flex_1().min_h_0())
 					// So the last group does not end against the edge when the page scrolls.
 					.pb(px(28.))
 					.children(self.children),

@@ -11,6 +11,7 @@ pub(crate) mod panel;
 mod plan;
 mod preview;
 mod pull_request;
+mod remembered;
 mod terminal;
 mod write;
 
