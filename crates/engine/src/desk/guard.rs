@@ -10,7 +10,11 @@ use crate::{
 	Changes, GitError, ProjectId, WorkCopy,
 	agent::{Action, Judge, Mode, Ruling},
 	limits::{self, Act, Attempt, Harness, Hit, Place, path},
-	plan::Plan,
+	permissions::{
+		library,
+		web::{self, Starts},
+	},
+	plan::{Delicate, Plan},
 };
 
 const NO_LIMITS: &str = "Astreo could not read the limits of the person, so nothing can be done. End your turn and say so.";
@@ -28,8 +32,10 @@ pub(super) struct Rules {
 	/// Nothing when it could not be read: then nothing is done, because nobody knows what holds.
 	pub harness: Option<Harness>,
 	pub plan: Option<Arc<Plan>>,
-	/// It can look for things in the web without asking.
+	/// It can look for things in the web, and read its pages, without asking.
 	pub searches: bool,
+	/// The same to put the web of the project to work.
+	pub starts_web: bool,
 	/// The files of the task that have changed, from its copy.
 	changed: Vec<String>,
 	/// The ones it was let to change and that nobody has seen changed yet.
@@ -43,6 +49,19 @@ pub(super) struct Scene {
 	pub private: PathBuf,
 	/// Where it writes the plan that it shows before it starts.
 	pub plans: Option<PathBuf>,
+	/// A file of the copy as it was before the task, by its path from there.
+	pub before: Before,
+}
+
+pub(super) type Before = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// What takes a moment to find out, and is found out before the rules are looked at.
+#[derive(Default)]
+struct Seen {
+	/// What a commit would add, if it is one.
+	added: Option<Result<String, GitError>>,
+	/// The project has a library that it did not have before the task.
+	new_library: bool,
 }
 
 impl Scene {
@@ -62,7 +81,13 @@ impl Scene {
 			},
 			private: private.to_owned(),
 			plans: None,
+			before: Box::new(|_| None),
 		}
+	}
+
+	/// Looks at the files where the project says which libraries it uses, if the task changed them.
+	fn has_new_library(&self, lists: &[String]) -> bool {
+		library::in_copy(&self.place.copy, lists, &self.before)
 	}
 
 	pub fn plans_in(mut self, folder: Option<PathBuf>) -> Self {
@@ -92,10 +117,13 @@ impl Guard {
 				}
 				_ => None,
 			};
-			let (ruling, acted) = rules
-				.lock()
-				.unwrap_or_else(PoisonError::into_inner)
-				.rule(&scene, action, mode, added);
+			let held = || rules.lock().unwrap_or_else(PoisonError::into_inner);
+			let lists = held().lists(&scene.place, action);
+			let seen = Seen {
+				added,
+				new_library: scene.has_new_library(&lists),
+			};
+			let (ruling, acted) = held().rule(&scene, action, mode, seen);
 			if let Some(acted) = acted {
 				hit(acted);
 			}
@@ -125,12 +153,35 @@ impl Rules {
 		self.let_through.clear();
 	}
 
+	/// The files that say which libraries the project uses, if it matters now what they say: the task
+	/// changed them, and the agent is about to do something more than change them again.
+	fn lists(&self, place: &Place, action: &Action) -> Vec<String> {
+		let asks = self
+			.harness
+			.as_ref()
+			.is_some_and(|harness| harness.plan.touches.contains(&Delicate::Library));
+		let goes_on = match action {
+			Action::Try(Attempt::Run(line)) => !limits::only_looks(line, place),
+			Action::Try(attempt @ (Attempt::Write(_) | Attempt::Delete(_))) => {
+				writes(attempt, place)
+					.iter()
+					.any(|path| !library::is_list(path))
+			}
+			_ => false,
+		};
+		if !asks || !goes_on {
+			return Vec::new();
+		}
+		let all = self.changed.iter().chain(&self.let_through);
+		all.filter(|path| library::is_list(path)).cloned().collect()
+	}
+
 	fn rule(
 		&mut self,
 		scene: &Scene,
 		action: &Action,
 		mode: Mode,
-		added: Option<Result<String, GitError>>,
+		seen: Seen,
 	) -> (Ruling, Option<Hit>) {
 		let stop = |why: String| Ruling::Stop { why };
 		let Some(harness) = &self.harness else {
@@ -154,8 +205,13 @@ impl Rules {
 		{
 			return (stop(halt.for_agent(&scene.private)), None);
 		}
+		if seen.new_library
+			&& let Some(halt) = harness.plan.halts_for_library(self.plan.as_deref())
+		{
+			return (stop(halt.for_agent(&scene.private)), None);
+		}
 		let mut verdict = harness.judge(place, attempt);
-		match added {
+		match seen.added {
 			Some(Ok(text)) => {
 				let said = harness.judge(place, &Attempt::Say(text));
 				if said.act() > verdict.act() {
@@ -169,6 +225,7 @@ impl Rules {
 		let ruling = match verdict.act() {
 			Some(Act::Stop) => stop(verdict.for_agent().unwrap_or_else(|| NO_HIT.into())),
 			Some(Act::Ask) => Ruling::Ask(hit.clone()),
+			_ if self.asks_first(place, attempt) => Ruling::Ask(None),
 			Some(Act::Warn) | None if self.is_free(scene, attempt, mode) => Ruling::Go,
 			Some(Act::Warn) | None => Ruling::Ask(None),
 		};
@@ -178,6 +235,15 @@ impl Rules {
 		(ruling, hit)
 	}
 
+	/// The person wants to say yes to this each time, however much the agent does without asking.
+	fn asks_first(&self, place: &Place, attempt: &Attempt) -> bool {
+		match attempt {
+			Attempt::Reach { sends: false, .. } => !self.searches,
+			Attempt::Run(line) => !self.starts_web && web::starts(line, place) != Starts::Nothing,
+			_ => false,
+		}
+	}
+
 	/// The limits have nothing against it. Whether the person wants to be asked anyway.
 	fn is_free(&self, scene: &Scene, attempt: &Attempt, mode: Mode) -> bool {
 		if mode == Mode::Free {
@@ -185,7 +251,10 @@ impl Rules {
 		}
 		match attempt {
 			Attempt::Read(_) => true,
-			Attempt::Run(line) => limits::only_looks(line, &scene.place),
+			Attempt::Run(line) => {
+				limits::only_looks(line, &scene.place)
+					|| self.starts_web && web::starts(line, &scene.place) == Starts::Web
+			}
 			// What it hands in, such as a plan, is not a change of the project. Its home is not that:
 			// each shell it opens begins with what is there.
 			Attempt::Write(file) => {
@@ -214,6 +283,8 @@ fn writes(attempt: &Attempt, place: &Place) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+	use std::fs;
+
 	use super::*;
 	use crate::limits::{Deed, tests::Computer};
 
@@ -238,12 +309,18 @@ mod tests {
 					place,
 					private,
 					plans: None,
+					before: Box::new(|_| None),
 				},
 			}
 		}
 
 		fn rule(&mut self, action: Action, mode: Mode) -> Ruling {
-			self.rules.rule(&self.scene, &action, mode, None).0
+			let lists = self.rules.lists(&self.scene.place, &action);
+			let seen = Seen {
+				new_library: self.scene.has_new_library(&lists),
+				..Seen::default()
+			};
+			self.rules.rule(&self.scene, &action, mode, seen).0
 		}
 
 		fn run(&mut self, line: &str, mode: Mode) -> Ruling {
@@ -315,13 +392,135 @@ mod tests {
 	}
 
 	#[test]
+	fn reading_the_web_is_what_the_person_says() {
+		let mut trial = Trial::new();
+		let page = || {
+			Action::Try(Attempt::Reach {
+				url: "https://example.com/a".into(),
+				sends: false,
+			})
+		};
+		assert_eq!(trial.rule(page(), Mode::Free), Ruling::Ask(None));
+		trial.rules.searches = true;
+		assert_eq!(trial.rule(page(), Mode::Free), Ruling::Go);
+	}
+
+	#[test]
+	fn the_web_of_the_project_starts_when_the_person_lets_it() {
+		let mut trial = Trial::new();
+		let scripts = r#"{ "scripts": { "dev": "vite --port 3000", "look": "npm run dev", "test": "vitest" } }"#;
+		fs::write(trial.scene.place.copy.join("package.json"), scripts).unwrap();
+		for line in [
+			"npm run dev",
+			"npm run look",
+			"npx vite &",
+			"sleep 1; npm run dev",
+			"bash -c 'npm run dev'",
+		] {
+			assert_eq!(trial.run(line, Mode::Free), Ruling::Ask(None), "{line}");
+			trial.rules.starts_web = true;
+			assert_eq!(trial.run(line, Mode::Free), Ruling::Go, "{line}");
+			assert_eq!(trial.run(line, Mode::Careful), Ruling::Go, "{line}");
+			trial.rules.starts_web = false;
+		}
+		assert_eq!(trial.run("npm test", Mode::Free), Ruling::Go);
+		// What goes with it is asked for as always.
+		trial.rules.starts_web = true;
+		assert_eq!(
+			trial.run("npm run dev && npm test", Mode::Careful),
+			Ruling::Ask(None)
+		);
+	}
+
+	#[test]
+	fn a_new_library_needs_a_plan() {
+		let mut trial = Trial::new();
+		for line in [
+			"npm install zod",
+			"pnpm add -D zod",
+			"cargo add serde",
+			"pip install flask",
+		] {
+			assert!(stopped(&trial.run(line, Mode::Free)), "{line}");
+		}
+		for line in [
+			"npm install",
+			"npm ci",
+			"pip install -r requirements.txt",
+			"cargo build",
+		] {
+			assert_eq!(trial.run(line, Mode::Free), Ruling::Go, "{line}");
+		}
+		trial.rules.harness.as_mut().unwrap().plan.touches.clear();
+		assert_eq!(trial.run("npm install zod", Mode::Free), Ruling::Go);
+	}
+
+	#[test]
+	fn a_library_written_by_hand_stops_what_comes_next() {
+		let mut trial = Trial::new();
+		let list = trial.scene.place.copy.join("package.json");
+		let with = |names: &str| format!(r#"{{ "scripts": {{}}, "dependencies": {{ {names} }} }}"#);
+		let before = with(r#""react": "19.0.0""#);
+		trial.scene.before = Box::new(move |_| Some(before.clone()));
+
+		assert_eq!(trial.write("package.json", Mode::Free), Ruling::Go);
+		fs::write(&list, with(r#""react": "19.1.0""#)).unwrap();
+		assert_eq!(trial.write("src/a.ts", Mode::Free), Ruling::Go);
+
+		fs::write(&list, with(r#""react": "19.0.0", "zod": "4""#)).unwrap();
+		assert!(stopped(&trial.write("src/a.ts", Mode::Free)));
+		assert!(stopped(&trial.run("npm install", Mode::Free)));
+		assert_eq!(trial.run("git status", Mode::Free), Ruling::Go);
+		// It can take it out again.
+		assert_eq!(trial.write("package.json", Mode::Free), Ruling::Go);
+
+		let plan = Plan {
+			version: 1,
+			parts: Vec::new(),
+			leaves: String::new(),
+			proof: String::new(),
+			files: Vec::new(),
+			touches: vec![Delicate::Library],
+			state: crate::plan::PlanState::Approved,
+			comments: Vec::new(),
+		};
+		trial.rules.plan = Some(Arc::new(plan));
+		assert_eq!(trial.run("npm install", Mode::Free), Ruling::Go);
+	}
+
+	#[test]
+	fn each_thing_that_needs_a_plan_is_what_the_person_says() {
+		for (delicate, file) in [
+			(Delicate::Data, "db/schema.sql"),
+			(Delicate::Payments, "src/payments/card.ts"),
+			(Delicate::SignIn, "src/auth/session.ts"),
+		] {
+			let mut trial = Trial::new();
+			assert!(stopped(&trial.write(file, Mode::Free)), "{file}");
+			let plan = &mut trial.rules.harness.as_mut().unwrap().plan;
+			plan.touches.retain(|known| *known != delicate);
+			assert_eq!(trial.write(file, Mode::Free), Ruling::Go, "{file}");
+		}
+		let mut trial = Trial::new();
+		trial.rules.harness.as_mut().unwrap().plan.files = None;
+		for file in 0..30 {
+			assert_eq!(
+				trial.write(&format!("src/{file}.ts"), Mode::Free),
+				Ruling::Go
+			);
+		}
+	}
+
+	#[test]
 	fn a_key_does_not_go_in_a_commit() {
 		let mut trial = Trial::new();
 		let commit = Action::Try(Attempt::Run("git commit -am listo".into()));
 		let mut with = |added| {
-			trial
-				.rules
-				.rule(&trial.scene, &commit, Mode::Free, Some(added))
+			let seen = Seen {
+				added: Some(added),
+				..Seen::default()
+			};
+			trial.rules.rule(&trial.scene, &commit, Mode::Free, seen)
 		};
 		assert_eq!(with(Ok("const pages = 2".into())).0, Ruling::Go);
 		// In pieces, so that nobody takes this file for one with a key.
@@ -338,7 +537,8 @@ mod tests {
 		let free = (0..20)
 			.take_while(|n| trial.write(&format!("src/{n}.ts"), Mode::Free) == Ruling::Go)
 			.count();
-		assert_eq!(free, trial.rules.harness.as_ref().unwrap().plan.files - 1);
+		let most = trial.rules.harness.as_ref().unwrap().plan.files.unwrap();
+		assert_eq!(free, most - 1);
 		trial.rules.rest();
 		assert_eq!(trial.write("src/one.ts", Mode::Free), Ruling::Go);
 	}

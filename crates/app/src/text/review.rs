@@ -32,6 +32,7 @@ texts! {
 	warnings[count] = "1 warning" | "{count} warnings" / "1 aviso" | "{count} avisos";
 	skipped[count] = "1 skipped" | "{count} skipped" / "1 saltada" | "{count} saltadas";
 	ended_badly = "ended badly" / "terminó mal";
+	never_ended = "it did not end" / "no llegó a terminar";
 	only_a_part = "only a part" / "solo una parte";
 	see_output = "See the output" / "Ver la salida";
 	opened_files[count] = "1 file" | "{count} files" / "1 archivo" | "{count} archivos";
@@ -116,6 +117,7 @@ texts! {
 	touches_data = "Touches data" / "Toca datos";
 	touches_sign_in = "Touches the sign-in" / "Toca el acceso";
 	touches_payments = "Touches payments" / "Toca pagos";
+	touches_library = "Adds a library" / "Añade una librería";
 	proof = "Proof" / "Prueba";
 	comment_part(part: &str) = "Comment «{part}»" / "Comentar «{part}»";
 	plan_placeholder = "What would you change in the plan?" / "¿Qué cambiarías del plan?";
@@ -196,6 +198,7 @@ pub fn touches(delicate: Delicate, cx: &App) -> &'static str {
 		Delicate::Data => touches_data(cx),
 		Delicate::SignIn => touches_sign_in(cx),
 		Delicate::Payments => touches_payments(cx),
+		Delicate::Library => touches_library(cx),
 	}
 }
 

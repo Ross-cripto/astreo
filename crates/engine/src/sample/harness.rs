@@ -6,7 +6,7 @@ use std::{
 
 use super::{DAY, MINUTE, RECETARIO};
 use crate::{
-	BotShape, CodeText, Conversation, Entry, Harnesses,
+	BotShape, CodeText, Conversation, Entry, Harnesses, ProjectId,
 	audit::CheckKind,
 	limits::{
 		Act, Area, Check, Guardrail, GuardrailId, Harness, Limit, Name, PathUse, Reviewer, Scope,
@@ -39,8 +39,56 @@ fn split(mut harness: Harness) -> Harnesses {
 		.into_iter()
 		.partition(|guardrail| guardrail.scope == Scope::Everywhere);
 	harness.guardrails = everywhere;
-	Harnesses::new(Ok(harness), HashMap::from([(RECETARIO, Ok(own))]))
+	let mut all = HashMap::from([(RECETARIO, Ok(own))]);
+	all.extend(OTHERS.map(|(project, names)| {
+		let own = |(at, (area, name)): (usize, &(Area, &str))| Guardrail {
+			id: GuardrailId(format!("{}-{at}", project.0)),
+			area: *area,
+			name: Name::Own((*name).into()),
+			scope: Scope::Project(project),
+			check: Check::Limits(Vec::new()),
+			now: None,
+			show: None,
+			new: false,
+		};
+		(project, Ok(names.iter().enumerate().map(own).collect()))
+	}));
+	Harnesses::new(Ok(harness), all)
 }
+
+/// Of these only how many there are is in a drawing.
+const OTHERS: [(ProjectId, &[(Area, &str)]); 3] = [
+	(
+		ProjectId(2),
+		&[
+			(Area::Interface, "Los precios siempre con dos decimales"),
+			(Area::Interface, "Nada se sale en un móvil"),
+			(Area::Code, "Archivos de menos de 300 líneas"),
+			(Area::Code, "Sin librerías nuevas"),
+			(Area::Reading, "Funciones de menos de 40 líneas"),
+			(Area::Data, "Los pedidos no se borran"),
+			(Area::Data, "Los clientes no se tocan"),
+			(Area::Tests, "El pago se prueba entero"),
+			(Area::Security, "Ninguna tarjeta en los registros"),
+		],
+	),
+	(
+		ProjectId(3),
+		&[
+			(Area::Interface, "La semana empieza en lunes"),
+			(Area::Code, "Nada de código repetido"),
+			(Area::Data, "Las citas pasadas no se tocan"),
+			(Area::Tests, "Nada termina con pruebas en rojo"),
+		],
+	),
+	(
+		ProjectId(5),
+		&[
+			(Area::Code, "Sin librerías"),
+			(Area::Tests, "Cada función tiene su prueba"),
+		],
+	),
+];
 
 const FOUR_SIZES: &str = "Solo tu letra, en cuatro tamaños";
 

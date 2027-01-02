@@ -5,7 +5,7 @@ use crate::{
 	Changes, Entry, Need, NoteId, Row, StoreError, TaskId, TaskState, Ticks, Update,
 	audit::{Audit, Doubt, Fact, Facts, What},
 	engine::State,
-	limits::Hit,
+	limits::{Hit, Name},
 	plan::{Plan, PlanState},
 	reach::{Found, hand},
 	store::Store,
@@ -223,7 +223,13 @@ impl State {
 	fn audit(&self, task: TaskId) -> Option<Audit> {
 		let facts = &self.data.reviews.get(&task)?.facts;
 		let changes = self.data.changes.get(&task).cloned().unwrap_or_default();
-		(!facts.log.is_empty()).then(|| self.facts(task, facts).audit(&changes))
+		let mut facts = self.facts(task, facts);
+		// One that the person took out is not asked of anybody any more.
+		facts.log.retain(|fact| match &fact.what {
+			What::Looked(looked) => self.data.harnesses.has(&looked.guardrail),
+			_ => true,
+		});
+		(!facts.log.is_empty()).then(|| facts.audit(&changes))
 	}
 
 	/// How much of what a task did nobody has checked.
@@ -407,6 +413,10 @@ impl State {
 				Doubt::Said(note) | Doubt::Unproven(note) => Some(note.what.clone()),
 				Doubt::Old(proof) | Doubt::Failed(proof) => Some(proof.run.line.clone()),
 				Doubt::NothingRan => None,
+				Doubt::Guardrail(looked) => match &looked.name {
+					Name::Own(name) => Some(name.clone()),
+					Name::Starting(_) => Some(looked.run.line.clone()),
+				},
 			})
 			.collect();
 		self.add_fact(task, SystemTime::now(), What::AskedToCheck { key });
