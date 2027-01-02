@@ -483,6 +483,13 @@ impl AppState {
 		self.ready
 	}
 
+	/// Waits until the engine has answered all that it was asked, which comes the next time that the
+	/// app runs.
+	#[cfg(test)]
+	pub(crate) fn catch_up(&self) {
+		self.engine.catch_up();
+	}
+
 	pub fn send(&self, command: Command) {
 		#[cfg(test)]
 		self.sent.borrow_mut().push(command.clone());
