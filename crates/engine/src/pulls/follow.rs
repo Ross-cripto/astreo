@@ -86,10 +86,15 @@ impl State {
 		if self.data.world.task(task).is_none() {
 			return self.leave_pull(task);
 		}
-		let read = match told {
+		let mut read = match told {
 			Ok(read) => read,
 			Err(error) => return self.change_pull(task, |pull| pull.unread = Some(error)),
 		};
+		if let Some(answered) = record.answered {
+			let since = UNIX_EPOCH + Duration::from_secs(answered);
+			let is_new = |comment: &forge::Comment| comment.at.is_none_or(|at| at > since);
+			Arc::make_mut(&mut read).to_answer.retain(is_new);
+		}
 		record.merged = match read.state {
 			forge::State::Merged { at } => {
 				Some(at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs())
@@ -97,7 +102,13 @@ impl State {
 			_ => None,
 		};
 		record.closed = read.state == forge::State::Closed;
-		record.waits = Waits::of(&read).for_person();
+		let waits = Waits::of(&read);
+		record.waits = if self.is_of_others(task) {
+			// Merging it is not for the person to do.
+			waits.for_agent()
+		} else {
+			waits.for_person()
+		};
 		let merged = record.merged.is_some();
 		self.keep_record(task, record);
 		self.change_pull(task, |pull| {

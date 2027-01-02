@@ -774,8 +774,7 @@ impl State {
 		}
 		self.watch(task);
 		let others = self.is_of_others(task);
-		// Codex reads and writes through its shell, and there is none there.
-		if others && agent != Agent::Claude {
+		if others && !Origin::Others.takes(agent) {
 			return self.no_wall(task, Halt::NeedsShell);
 		}
 		let keys = (!others).then(|| Arc::new(self.task_keys(task, agent)));

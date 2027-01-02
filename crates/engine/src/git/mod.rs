@@ -21,6 +21,7 @@ use std::path::Path;
 pub use commit::BranchState;
 pub use copies::{Repository, Start, WorkCopy};
 pub(crate) use leaving::Leaving;
+pub use leaving::Unsaid;
 pub use live::Watching;
 pub use reader::Ticks;
 pub(crate) use words::pairs as alike;

@@ -40,22 +40,26 @@ comments(last:50){nodes{author{login __typename} body createdAt url isMinimized}
 pub struct GitHub {
 	/// The program and what goes before its arguments. None when there is no `gh`.
 	pub(super) gh: Option<Vec<OsString>>,
+	/// Where its repositories are.
+	pub(super) web: String,
 }
 
 impl Default for GitHub {
 	fn default() -> Self {
 		Self {
 			gh: find_program("gh").map(|path| vec![path.into_os_string()]),
+			web: format!("https://{HOST}"),
 		}
 	}
 }
 
 #[cfg(test)]
 impl GitHub {
-	/// With a script in the place of `gh`.
+	/// With a script in the place of `gh`, and the repositories in its folder.
 	pub(crate) fn fake(script: &Path) -> Self {
 		Self {
 			gh: Some(vec!["sh".into(), script.into()]),
+			web: format!("file://{}", script.parent().unwrap().display()),
 		}
 	}
 }
@@ -85,6 +89,7 @@ impl GitHub {
 	pub(crate) fn running(program: &[&Path]) -> Self {
 		Self {
 			gh: Some(program.iter().map(|part| part.into()).collect()),
+			..Self::default()
 		}
 	}
 
@@ -238,6 +243,16 @@ impl GitHub {
 	}
 
 	/// Every call to `gh` goes through here.
+	/// How a shell starts it.
+	pub(super) fn in_shell(&self) -> Result<String, Error> {
+		let gh = self.gh.as_deref().ok_or(Error::NotInstalled)?;
+		let quoted = |part: &OsString| {
+			let part = part.to_string_lossy().replace('\'', r"'\''");
+			format!("'{part}'")
+		};
+		Ok(gh.iter().map(quoted).collect::<Vec<_>>().join(" "))
+	}
+
 	pub(super) fn request(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Value, Refusal> {
 		let bare = |error| Refusal {
 			status: 0,

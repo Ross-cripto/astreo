@@ -4,6 +4,7 @@
 //! Merging is always the person's. Nothing here does it.
 
 mod follow;
+mod offer;
 mod send;
 #[cfg(test)]
 mod tests;
@@ -18,17 +19,31 @@ use std::{
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+pub use offer::Offer;
+pub(crate) use words::how_to_tell_others;
+
 use crate::{
 	GitError, Need, TaskId, TaskState, Update,
 	engine::State,
 	forge::{self, Decision, Merging, PullRequest, Slug, Verdict},
+	others::OfferId,
 };
 
 /// What the window asks about the pull request of a task.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PullCommand {
-	/// Commit what is not committed, push the branch and open the pull request if there is none.
+	/// Commit what is not committed, push the branch and open the pull request if there is none. In a
+	/// project of others nothing of that is done: it tells what would leave, in [`Pull::offer`].
 	Send(TaskId),
+	/// The yes of the person to an offer, with the words that they have in front. Only they can say it.
+	SendOffer {
+		task: TaskId,
+		offer: OfferId,
+		title: String,
+		body: String,
+	},
+	/// Their no.
+	LeaveOffer(TaskId),
 	/// Look at it again now, as after something that was in the way.
 	Refresh(TaskId),
 	/// Bring what the server has and say `text` to the agent.
@@ -46,6 +61,8 @@ pub struct Pull {
 	pub unread: Option<forge::Error>,
 	/// The copy has changes that are not in it.
 	pub unsent: bool,
+	/// What would leave to a project of others, until the person says.
+	pub offer: Option<Arc<Offer>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +76,10 @@ pub struct Opened {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PullStep {
+	/// Finding out what would leave, in a project of others.
+	Preparing,
+	/// Making the copy of the project in the account of the person.
+	Copying,
 	Committing,
 	Pushing,
 	Opening,
@@ -74,6 +95,14 @@ pub enum Trouble {
 	Secret {
 		file: String,
 	},
+	/// The folder of the person goes in `file`, with their name. Nothing was sent.
+	Private {
+		file: String,
+	},
+	/// The project of others does not take changes any more.
+	Closed,
+	/// What would leave is not what the person was told, so nothing did. There is another offer.
+	Changed,
 }
 
 /// What there is in a pull request that somebody has to do something about.
@@ -146,9 +175,29 @@ struct Record {
 	waits: bool,
 	/// The task already closed by itself, which it does only once.
 	closed_task: bool,
+	/// Of when is the last comment that the person had seen when they sent something to a project of
+	/// others, in seconds. That one and the ones before have their answer.
+	#[serde(default)]
+	answered: Option<u64>,
 }
 
 impl Record {
+	fn new(to: &Slug, opened: forge::Found, branch: &str, sent: String) -> Self {
+		Self {
+			owner: to.owner.clone(),
+			name: to.name.clone(),
+			number: opened.number,
+			url: opened.url,
+			branch: branch.to_owned(),
+			sent,
+			merged: None,
+			closed: false,
+			waits: false,
+			closed_task: false,
+			answered: None,
+		}
+	}
+
 	fn slug(&self) -> Slug {
 		Slug {
 			owner: self.owner.clone(),
@@ -195,6 +244,13 @@ impl State {
 	pub(crate) fn pull_command(&mut self, command: PullCommand) {
 		match command {
 			PullCommand::Send(task) => self.send_pull(task),
+			PullCommand::SendOffer {
+				task,
+				offer,
+				title,
+				body,
+			} => self.send_offer(task, offer, &title, &body),
+			PullCommand::LeaveOffer(task) => self.leave_offer(task),
 			PullCommand::Refresh(task) => self.refresh_pull(task),
 			PullCommand::Mend { task, text } => self.mend_pull(task, text),
 		}

@@ -25,6 +25,7 @@ use super::{
 };
 use crate::{
 	Changes,
+	others::words,
 	project::cli::{RunError, run},
 };
 
@@ -44,6 +45,32 @@ pub(crate) struct Leaving {
 	pub changes: Arc<Changes>,
 	/// The lines that it adds, by file.
 	pub adds: Vec<(String, String)>,
+	pub unsaid: Vec<(String, Unsaid)>,
+}
+
+/// What the lines of a file do not say when they are read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsaid {
+	/// It can be started as a program, and before it could not.
+	Program,
+	/// It is a link to what its only line says.
+	Link,
+	/// It has letters that are not drawn, or that change the order of the others.
+	Letters,
+}
+
+#[cfg(feature = "sample")]
+impl Leaving {
+	pub fn drawn(changes: Arc<Changes>, unsaid: Vec<(String, Unsaid)>) -> Self {
+		Self {
+			files: String::new(),
+			parents: Vec::new(),
+			sent: None,
+			adds: Vec::new(),
+			changes,
+			unsaid,
+		}
+	}
 }
 
 impl Repository {
@@ -81,7 +108,14 @@ impl Repository {
 		if adds.iter().any(|(_, text)| is_open(text)) {
 			return Err(GitError::Unresolved);
 		}
-		let changes = Arc::new(changes(git, before, &files)?);
+		let (changes, mut unsaid) = changes(git, before, &files)?;
+		let changes = Arc::new(changes);
+		let hides = |text: &str| {
+			let text = text.replace("\r\n", "\n");
+			words::clean(&text) != text
+		};
+		let hidden = adds.iter().filter(|(_, text)| hides(text));
+		unsaid.extend(hidden.map(|(file, _)| (file.clone(), Unsaid::Letters)));
 		let sent = match sent {
 			Some(sent) if has_all && git.files_of(&sent)? == files => Some(sent),
 			_ => None,
@@ -92,6 +126,7 @@ impl Repository {
 			sent,
 			changes,
 			adds,
+			unsaid,
 		})
 	}
 
@@ -257,7 +292,11 @@ impl Git {
 }
 
 /// What changes between two commits or trees, with its lines.
-fn changes(git: &Git, before: &str, after: &str) -> Result<Changes, GitError> {
+fn changes(
+	git: &Git,
+	before: &str,
+	after: &str,
+) -> Result<(Changes, Vec<(String, Unsaid)>), GitError> {
 	let said = git.run([
 		"diff-tree",
 		"-r",
@@ -272,10 +311,19 @@ fn changes(git: &Git, before: &str, after: &str) -> Result<Changes, GitError> {
 		.split(|byte| *byte == 0)
 		.filter(|part| !part.is_empty());
 	let mut files = Vec::new();
+	let mut unsaid = Vec::new();
 	// `:<old mode> <new mode> <old object> <new object> <what>` and the path.
 	while let (Some(about), Some(name)) = (parts.next(), parts.next()) {
 		let about = String::from_utf8_lossy(about);
-		let mut about = about.split(' ').skip(2);
+		let mut about = about.split(' ');
+		let was = about.next().unwrap_or_default().trim_start_matches(':');
+		let kind = match about.next() {
+			Some("100755") if was != "100755" => Some(Unsaid::Program),
+			Some("120000") => Some(Unsaid::Link),
+			_ => None,
+		};
+		let path = String::from_utf8_lossy(name).into_owned();
+		unsaid.extend(kind.map(|kind| (path, kind)));
 		let mut object = || {
 			let name = about.next().unwrap_or_default();
 			(!name.bytes().all(|digit| digit == b'0')).then(|| name.to_owned())
@@ -302,7 +350,7 @@ fn changes(git: &Git, before: &str, after: &str) -> Result<Changes, GitError> {
 				.push(Arc::new(between(name.clone(), old, new)));
 		}
 	}
-	Ok(changes)
+	Ok((changes, unsaid))
 }
 
 #[cfg(test)]

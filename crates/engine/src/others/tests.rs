@@ -20,10 +20,21 @@ use crate::{
 
 const GH: &str = r#"here=$(dirname "$0")
 printf '%s\n' "$*" >>"$here/asked"
+missing() { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
 case "$*" in
-	*"-X POST"*/forks*) cat >/dev/null; echo '{"full_name":"ada/trazos"}' ;;
+	*"-X POST"*/forks*) cat >/dev/null; echo > "$here/forked"; echo '{"full_name":"ada/trazos"}' ;;
+	*"-X POST"*/pulls*) cat >"$here/pull"; echo '{"number":31,"html_url":"https://github.com/Trazos/trazos/pull/31"}' ;;
+	*"-X POST"*/issues/31/comments*) cat >"$here/comment"; echo '{"html_url":"https://github.com/Trazos/trazos/pull/31#1"}' ;;
 	*"-X POST"*) exit 1 ;;
-	*repos/ada/trazos*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+	*repos/ada/trazos/branches/*)
+		branch=$(echo "$*" | sed 's,.*/branches/,,; s,%2F,/,g')
+		at=$(git --git-dir "$here/ada/trazos" rev-parse -q --verify "refs/heads/$branch") || missing
+		printf '{"protected":false,"commit":{"sha":"%s"}}' "$at" ;;
+	*repos/ada/trazos*)
+		[ -e "$here/forked" ] || missing
+		echo '{"full_name":"ada/trazos","default_branch":"main","private":false,"size":1,"parent":{"full_name":"Trazos/trazos"}}' ;;
+	*viewer*) cat "$here/status" ;;
+	*headRefName*) echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' ;;
 	*" user") echo '{"login":"ada","id":7,"name":"Ada","email":null}' ;;
 	*contents/CONTRIBUTING.md*) echo '{"content":"VXNlIGBnaXQgY29tbWl0IC1zYC4K"}' ;;
 	*trazos/contents/) echo '[{"type":"file","name":"CONTRIBUTING.md"}]' ;;
@@ -33,16 +44,16 @@ case "$*" in
 esac
 "#;
 
-struct Trial {
-	folder: Folder,
-	engine: Engine,
-	updates: Receiver<Update>,
-	world: Arc<World>,
+pub(crate) struct Trial {
+	pub folder: Folder,
+	pub engine: Engine,
+	pub updates: Receiver<Update>,
+	pub world: Arc<World>,
 	adding: Option<Arc<Adding>>,
 }
 
 impl Trial {
-	fn new(more: &str) -> Self {
+	pub fn new(more: &str) -> Self {
 		let folder = Folder::new();
 		folder.write("gh", GH);
 		let listing =
@@ -57,10 +68,17 @@ impl Trial {
 		] {
 			git_in(&theirs, args);
 		}
-		let address = "https://github.com/Trazos/trazos";
+		git_in(folder.path(), &["init", "-q", "--bare", "ada/trazos"]);
+		let instead = |place: &str, of: &str| {
+			let place = folder.path().join(place);
+			format!(
+				"[url \"{}\"]\n\tinsteadOf = https://github.com/{of}\n",
+				place.display()
+			)
+		};
 		folder.write(
 			"person.gitconfig",
-			format!("[url \"{}\"]\n\tinsteadOf = {address}\n", theirs.display()),
+			instead("theirs", "Trazos/trazos") + &instead("ada/trazos", "ada/trazos"),
 		);
 		let (engine, updates) = open(&folder);
 		Self {
@@ -124,7 +142,15 @@ impl Trial {
 		self.folder.path().join("data/others/trazos/trazos")
 	}
 
-	fn posted(&self) -> usize {
+	/// It is here, and there is no copy of it in the account of the person.
+	pub fn added() -> Self {
+		let mut trial = Self::new("");
+		trial.add(false);
+		trial.until("the project", |stage| matches!(stage, Stage::Added(_)));
+		trial
+	}
+
+	pub fn posted(&self) -> usize {
 		let asked = fs::read_to_string(self.folder.path().join("asked")).unwrap_or_default();
 		asked.matches("-X POST").count()
 	}
@@ -149,7 +175,7 @@ fn open(folder: &Folder) -> (Engine, Receiver<Update>) {
 	(engine, updates)
 }
 
-fn apply(engine: &Engine, change: impl FnOnce(&mut State) + Send + 'static) {
+pub(crate) fn apply(engine: &Engine, change: impl FnOnce(&mut State) + Send + 'static) {
 	let change = Message::Apply(Box::new(change));
 	engine.inbox.try_send(change).unwrap();
 }

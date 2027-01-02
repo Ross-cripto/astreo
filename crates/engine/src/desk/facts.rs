@@ -11,6 +11,7 @@ use crate::{
 	engine::State,
 	keys,
 	plan::{Plan, PlanRule, PlanState, Reason},
+	pulls::how_to_tell_others,
 };
 
 /// What is known of the files that an agent hands in.
@@ -36,7 +37,11 @@ impl State {
 		if self.is_of_others(task) {
 			let rules = self.theirs_of(task).map(|theirs| theirs.rules.for_agent());
 			let rules = rules.unwrap_or_default();
-			return format!("{plan}\n\n{audit}\n\n{}\n\n{rules}", apart::INSTRUCTIONS);
+			let tell = how_to_tell_others(private);
+			return format!(
+				"{plan}\n\n{audit}\n\n{}\n\n{rules}\n\n{tell}",
+				apart::INSTRUCTIONS
+			);
 		}
 		let memory = self.data.world.task(task).map_or_else(String::new, |task| {
 			remember::instructions(&self.data.bots.memory, task.project, private)

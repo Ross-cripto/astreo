@@ -200,12 +200,31 @@ impl GitHub {
 			owner: login.to_owned(),
 			name: slug.name.clone(),
 		};
-		match self.listing(&same_name) {
+		self.as_copy_of(slug, &same_name)
+	}
+
+	/// `copy` by the name that it has now, if it still is a copy of a project.
+	pub(crate) fn as_copy_of(&self, slug: &Slug, copy: &Slug) -> Result<Option<Slug>, Error> {
+		match self.listing(copy) {
 			Ok(found) => Ok((found.parent.as_ref())
 				.is_some_and(|parent| parent.is(slug))
 				.then_some(found.slug)),
 			Err(Error::NoPermission) => Ok(None),
 			Err(error) => Err(error),
+		}
+	}
+
+	/// The commit that a branch is at. None when there is no such branch.
+	pub(crate) fn head_of(&self, slug: &Slug, branch: &str) -> Result<Option<String>, Error> {
+		let endpoint = format!("repos/{slug}/branches/{}", encoded(branch));
+		match self.request(&["api", "--hostname", HOST, &endpoint], None) {
+			Ok(found) => {
+				let commit = text(&found["commit"], "sha")?;
+				let is_one = commit.len() >= 40 && commit.bytes().all(|it| it.is_ascii_hexdigit());
+				is_one.then_some(Some(commit)).ok_or_else(unexpected)
+			}
+			Err(Refusal { status: 404, .. }) => Ok(None),
+			Err(refusal) => Err(refusal.error),
 		}
 	}
 
@@ -223,21 +242,6 @@ impl GitHub {
 	pub(crate) fn comment(&self, slug: &Slug, number: u64, body: &str) -> Result<String, Error> {
 		let made = self.post(
 			&format!("repos/{slug}/issues/{number}/comments"),
-			&json!({ "body": body }),
-		)?;
-		text(&made, "html_url")
-	}
-
-	/// The same as an answer to what was said of some lines.
-	pub(crate) fn reply(
-		&self,
-		slug: &Slug,
-		number: u64,
-		to: u64,
-		body: &str,
-	) -> Result<String, Error> {
-		let made = self.post(
-			&format!("repos/{slug}/pulls/{number}/comments/{to}/replies"),
 			&json!({ "body": body }),
 		)?;
 		text(&made, "html_url")

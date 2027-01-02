@@ -3,7 +3,7 @@
 
 use std::{
 	path::{Path, PathBuf},
-	time::Duration,
+	time::{Duration, SystemTime},
 };
 
 use super::{PullStep, Record, Trouble, words};
@@ -14,27 +14,79 @@ use crate::{
 	git,
 	git::run::Git,
 	limits::{Act, Attempt, Harness, Place, secret},
+	others,
 	project::cli::run,
 };
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// All that sending needs, taken from the engine before it goes to a thread.
-struct Job {
-	task: TaskId,
-	project: PathBuf,
+pub(super) struct Job {
+	pub task: TaskId,
+	pub project: PathBuf,
 	data: PathBuf,
-	copy: WorkCopy,
-	title: String,
-	conversation: std::sync::Arc<Conversation>,
-	record: Option<Record>,
-	github: GitHub,
+	pub copy: WorkCopy,
+	pub title: String,
+	pub conversation: std::sync::Arc<Conversation>,
+	pub record: Option<Record>,
+	/// Of when is the last comment that waits for an answer.
+	pub seen: Option<SystemTime>,
+	pub github: GitHub,
 	of: ProjectId,
 	harness: Result<Harness, StoreError>,
 	back: Back,
 }
 
+impl Job {
+	pub fn repository(&self) -> Result<Repository, GitError> {
+		Repository::open(&self.project, &self.data.join("copies"))
+	}
+
+	/// Where the agent hands things in.
+	pub fn private(&self) -> PathBuf {
+		self.data.join("tasks").join(self.task.0.to_string())
+	}
+
+	pub fn step(&self, step: PullStep) {
+		let task = self.task;
+		self.back.apply(move |state| {
+			state.change_pull(task, |pull| pull.step = Some(step));
+		});
+	}
+}
+
 impl State {
+	/// None while its agent works, when the copy is half done.
+	pub(super) fn pull_job(&mut self, task: TaskId) -> Option<Job> {
+		let held = self.pulls.of.get(&task);
+		let record = held.and_then(|held| held.record.clone());
+		let read = held.and_then(|held| held.view.opened.as_ref()?.read.clone());
+		let seen = read.and_then(|read| read.to_answer.iter().filter_map(|it| it.at).max());
+		self.load_conversation(task);
+		let at = self.resting_copy(task)?;
+		let known = self.data.world.task(task)?;
+		let (title, of) = (known.title.clone(), known.project);
+		Some(Job {
+			task,
+			project: at.project,
+			data: at.data,
+			copy: at.copy,
+			title,
+			conversation: self
+				.data
+				.conversations
+				.get(&task)
+				.cloned()
+				.unwrap_or_default(),
+			record,
+			seen,
+			github: self.pulls.github.clone(),
+			of,
+			harness: self.harness(of),
+			back: self.back(),
+		})
+	}
+
 	pub(crate) fn send_pull(&mut self, task: TaskId) {
 		self.start_sending(task, false);
 	}
@@ -42,6 +94,10 @@ impl State {
 	/// The same without the person, who let it be done. False while it is not known whether there is
 	/// something to send, which is found out. One that they merged or closed is over.
 	pub(crate) fn send_alone(&mut self, task: TaskId) -> bool {
+		if self.is_of_others(task) {
+			// Nothing is sent there without a yes to what it is, whatever the settings say.
+			return true;
+		}
 		let held = self.pulls.of.get(&task);
 		let known = held.and_then(|held| Some((held.record.as_ref()?.is_open(), held.view.unsent)));
 		match known {
@@ -59,38 +115,16 @@ impl State {
 		if held.is_some_and(|held| held.view.step.is_some()) {
 			return;
 		}
-		let record = held.and_then(|held| held.record.clone());
-		self.load_conversation(task);
-		// While the agent works the copy is half done.
-		let Some(at) = self.resting_copy(task) else {
+		let Some(job) = self.pull_job(task) else {
 			return;
 		};
-		let Some((title, of)) = self
-			.data
-			.world
-			.task(task)
-			.map(|task| (task.title.clone(), task.project))
-		else {
+		if self.is_of_others(task) {
+			// Without knowing whose it is there is nowhere to send it.
+			if let Some(theirs) = self.theirs_of(task).cloned() {
+				self.offer_pull(job, theirs);
+			}
 			return;
-		};
-		let job = Job {
-			task,
-			project: at.project,
-			data: at.data,
-			copy: at.copy,
-			title,
-			conversation: self
-				.data
-				.conversations
-				.get(&task)
-				.cloned()
-				.unwrap_or_default(),
-			record,
-			github: self.pulls.github.clone(),
-			of,
-			harness: self.harness(of),
-			back: self.back(),
-		};
+		}
 		self.change_pull(task, |pull| {
 			pull.step = Some(PullStep::Committing);
 			pull.trouble = None;
@@ -111,7 +145,7 @@ impl State {
 		);
 	}
 
-	fn sent(&mut self, task: TaskId, done: Result<Record, Trouble>) {
+	pub(super) fn sent(&mut self, task: TaskId, done: Result<Record, Trouble>) {
 		let record = match done {
 			Ok(record) => record,
 			Err(trouble) => {
@@ -181,10 +215,24 @@ impl State {
 			pull.trouble = None;
 		});
 		let github = self.pulls.github.clone();
+		let theirs = (self.theirs_of(task)).map(|theirs| theirs.default_branch.clone());
+		let collides = self.pulls.of.get(&task).is_some_and(|held| {
+			let read = held.view.opened.as_ref().and_then(|it| it.read.as_ref());
+			read.is_some_and(|read| read.merging == forge::Merging::Conflicts)
+		});
 		self.work(
 			"fetch",
 			// The agent has no way to GitHub from behind its wall.
-			move || fetch(&github, &at.copy, base.as_deref()),
+			move || match theirs {
+				// Nor can it merge there, so what is new is put in its files.
+				Some(branch) if collides => {
+					others::refresh(&at.project, &branch);
+					_ = Repository::open(&at.project, &at.data.join("copies"))
+						.and_then(|repository| repository.catch_up(&at.copy, &branch));
+				}
+				Some(_) => {}
+				None => fetch(&github, &at.copy, base.as_deref()),
+			},
 			move |state, ()| {
 				state.change_pull(task, |pull| pull.step = None);
 				state.say(task, text.into());
@@ -211,10 +259,15 @@ impl State {
 		if let Some(held) = self.pulls.of.get_mut(&task) {
 			held.looking = Some(false);
 		}
+		let of_others = self.is_of_others(task);
 		self.work(
 			"unsent",
 			move || {
 				let repository = Repository::open(&at.project, &at.data.join("copies"))?;
+				if of_others {
+					// Its commits are made only to be sent, and the copy does not have them.
+					return repository.has_unsent(&at.copy);
+				}
 				let state = repository.state(&at.copy)?;
 				Ok::<_, GitError>(state.files > 0 || state.head != sent)
 			},
@@ -249,14 +302,7 @@ impl State {
 }
 
 fn send(job: &Job) -> Result<Record, Trouble> {
-	let step = |step| {
-		let task = job.task;
-		job.back.apply(move |state| {
-			state.change_pull(task, |pull| pull.step = Some(step));
-		});
-	};
-	let repository =
-		Repository::open(&job.project, &job.data.join("copies")).map_err(Trouble::Git)?;
+	let repository = job.repository().map_err(Trouble::Git)?;
 	let branch = &job.copy.branch;
 	let state = repository.state(&job.copy).map_err(Trouble::Git)?;
 	// The agent may have left the copy on another branch, or on none.
@@ -266,7 +312,7 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 	let written = words::write(
 		&job.title,
 		&job.conversation,
-		&job.data.join("tasks").join(job.task.0.to_string()),
+		&job.private(),
 		&job.copy.folder,
 	);
 	if state.files > 0 {
@@ -275,16 +321,16 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 		}
 		// Before it is in a commit, where it is harder to take away.
 		let text = repository.additions(&job.copy).map_err(Trouble::Git)?;
-		stay_secret(job, text)?;
+		stay_secret(job, &text)?;
 		repository
 			.commit_all(&job.copy, &written.title)
 			.map_err(Trouble::Git)?;
 	}
 	let head = repository.state(&job.copy).map_err(Trouble::Git)?.head;
 
-	stay_secret(job, repository.leaving(&job.copy).map_err(Trouble::Git)?)?;
+	stay_secret(job, &repository.leaving(&job.copy).map_err(Trouble::Git)?)?;
 
-	step(PullStep::Pushing);
+	job.step(PullStep::Pushing);
 	let github = &job.github;
 	let folder = &job.copy.folder;
 	let found = github
@@ -295,25 +341,13 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 		.push(folder, &found, branch, started_from.as_slice())
 		.map_err(Trouble::Forge)?;
 
-	step(PullStep::Opening);
-	let record = |owner: &str, name: &str, number, url: &str| Record {
-		owner: owner.to_owned(),
-		name: name.to_owned(),
-		number,
-		url: url.to_owned(),
-		branch: branch.clone(),
-		sent: head.clone(),
-		merged: None,
-		closed: false,
-		waits: false,
-		closed_task: false,
-	};
+	job.step(PullStep::Opening);
 	if let Some(known) = &job.record
 		&& known.is_open()
 		&& known.branch == *branch
 	{
 		return Ok(Record {
-			sent: head.clone(),
+			sent: head,
 			..known.clone()
 		});
 	}
@@ -332,16 +366,11 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 			)
 			.map_err(Trouble::Forge)?,
 	};
-	Ok(record(
-		&found.base.owner,
-		&found.base.name,
-		opened.number,
-		&opened.url,
-	))
+	Ok(Record::new(&found.base, opened, branch, head))
 }
 
 /// Stops what the limits of the person do not let out.
-fn stay_secret(job: &Job, files: Vec<(String, String)>) -> Result<(), Trouble> {
+pub(super) fn stay_secret(job: &Job, files: &[(String, String)]) -> Result<(), Trouble> {
 	let place = Place {
 		project: job.of,
 		copy: job.copy.root.clone(),
@@ -354,14 +383,14 @@ fn stay_secret(job: &Job, files: Vec<(String, String)>) -> Result<(), Trouble> {
 	for (file, text) in files {
 		let goes = match &job.harness {
 			Ok(harness) => !matches!(
-				harness.judge(&place, &Attempt::Say(text)).act(),
+				harness.judge(&place, &Attempt::Say(text.clone())).act(),
 				Some(Act::Stop | Act::Ask)
 			),
 			// Nobody knows what the person said of it.
-			Err(_) => secret::find(&text).is_empty(),
+			Err(_) => secret::find(text).is_empty(),
 		};
 		if !goes {
-			return Err(Trouble::Secret { file });
+			return Err(Trouble::Secret { file: file.clone() });
 		}
 	}
 	Ok(())

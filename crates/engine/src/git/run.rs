@@ -45,11 +45,9 @@ const KNOWN_FILTERS: &[&str] = &[
 /// run over them, and some of those ask a server that the project names.
 pub(crate) const STRANGERS: (&str, &str) = ("astreo.strangers", "true");
 
-const PROTOCOLS: &str = if cfg!(test) {
-	"https:ssh:file"
-} else {
-	"https:ssh"
-};
+/// A test never leaves this computer, whatever address it has by mistake. With `ssh` it is its own
+/// program that answers.
+const PROTOCOLS: &str = if cfg!(test) { "ssh:file" } else { "https:ssh" };
 
 /// Where programs are that a window does not find, because it was not opened from a terminal.
 const MORE_PROGRAMS: &str = "/opt/homebrew/bin:/usr/local/bin";

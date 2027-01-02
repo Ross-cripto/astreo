@@ -97,8 +97,18 @@ pub(crate) fn refresh(place: &Path, branch: &str) {
 	_ = arrive(place, branch, None, REFRESH);
 }
 
+/// Brings a commit of a branch of the copy of the person, where others can have added to it.
+pub(crate) fn take(place: &Path, fork: &Slug, branch: &str, commit: &str) -> Result<(), GitError> {
+	add_fork(place, fork)?;
+	let wanted = format!("+refs/heads/{branch}:refs/remotes/fork/{branch}");
+	let mut fetch = vec!["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
+	fetch.extend(["--end-of-options", "fork", &wanted]);
+	wait(Git::going_out(place).command(fetch)?, REFRESH)?;
+	weigh(&Git::new(place), commit, MOST_FILES, MOST_BYTES)
+}
+
 /// Notes where the copy of the person is, which is where what they send goes.
-pub(super) fn add_fork(place: &Path, fork: &Slug) -> Result<(), GitError> {
+pub(crate) fn add_fork(place: &Path, fork: &Slug) -> Result<(), GitError> {
 	let git = Git::new(place);
 	let url = format!("https://github.com/{fork}");
 	git.run(["config", "remote.fork.url", &url])?;
