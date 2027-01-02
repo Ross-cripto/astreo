@@ -712,36 +712,47 @@ fn what_cannot_be_read_of_what_is_let_through_closes_and_is_not_lost() {
 
 #[test]
 fn a_conversation_that_could_not_be_read_is_saved_again_once_it_can() {
-	let temp = Temp::new();
-	let open = Open::new(&temp.database());
-	let project = open.add(&temp.folder("app")).projects[0].id;
-	open.make_task(project, "t", Agent::Claude);
-	let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
-	let say = |open: &Open, text: &str| {
-		open.send(Command::Say {
-			task,
-			text: text.into(),
-		});
-	};
-	say(&open, "one");
-	open.close();
+	for is_read_first in [true, false] {
+		let temp = Temp::new();
+		let open = Open::new(&temp.database());
+		let project = open.add(&temp.folder("app")).projects[0].id;
+		open.make_task(project, "t", Agent::Claude);
+		let task = open.world(|world| world.tasks().count() == 1).projects[0].tasks[0].id;
+		let say = |open: &Open, text: &str| {
+			open.send(Command::Say {
+				task,
+				text: text.into(),
+			});
+		};
+		say(&open, "one");
+		open.close();
 
-	let open = Open::new(&temp.database());
-	let name = |from: &'static str, to: &'static str| {
-		open.run(move |state| {
-			let db = state.store.as_ref().unwrap().db();
-			db.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
-				.unwrap();
-		});
-	};
-	name("entries", "away");
-	open.send(Command::OpenTask(task));
-	open.failure();
-	name("away", "entries");
-	say(&open, "two");
-	assert_eq!(open.conversation(task).entries.len(), 2);
-	open.close();
-	assert_eq!(count(&temp.database(), "SELECT count(*) FROM entries"), 2);
+		let open = Open::new(&temp.database());
+		let name = |from: &'static str, to: &'static str| {
+			open.run(move |state| {
+				let db = state.store.as_ref().unwrap().db();
+				db.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+					.unwrap();
+			});
+		};
+		name("entries", "away");
+		open.send(Command::OpenTask(task));
+		open.failure();
+		if is_read_first {
+			name("away", "entries");
+			say(&open, "two");
+		} else {
+			open.run(move |state| {
+				let talk = state.data.conversations.entry(task).or_default();
+				let text = "two".into();
+				(Arc::make_mut(talk).entries).push(Arc::new(Entry::Agent { text }));
+			});
+			name("away", "entries");
+		}
+		assert_eq!(open.conversation(task).entries.len(), 2);
+		open.close();
+		assert_eq!(count(&temp.database(), "SELECT count(*) FROM entries"), 2);
+	}
 }
 
 #[test]
