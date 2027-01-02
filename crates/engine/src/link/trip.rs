@@ -417,7 +417,12 @@ fn a_window_of_this_computer_works_with_the_engine_that_has_none() {
 	assert!(Engine::beside(&socket).is_err());
 	// One that died left it there.
 	drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
-	assert!(Engine::beside(&socket).is_err());
+	// A program that another test starts at that moment has a copy of it until it runs.
+	let asked = Instant::now();
+	while Engine::beside(&socket).is_ok() {
+		assert!(asked.elapsed() < Duration::from_secs(5), "it still answers");
+		thread::sleep(Duration::from_millis(10));
+	}
 
 	let mut computer = open(folder.path());
 	computer.engine.let_windows_in(&socket).unwrap();

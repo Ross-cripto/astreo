@@ -1,7 +1,6 @@
 //! Files that the engine tells of by their path, which are in this computer or in the one it uses.
 
 use std::{
-	collections::HashSet,
 	hash::{Hash, Hasher},
 	io::{self, ErrorKind},
 	path::{Path, PathBuf},
@@ -16,7 +15,7 @@ use gpui::{App, Asset, Global, Image, ImageCacheError, ImageFormat, ImageSource}
 struct Far {
 	engine: Option<Engine>,
 	/// The pictures that did not arrive.
-	missed: HashSet<Kept>,
+	missed: Vec<Kept>,
 }
 
 impl Global for Far {}
@@ -25,7 +24,7 @@ impl Global for Far {}
 pub fn files_in(engine: Option<Engine>, cx: &mut App) {
 	cx.set_global(Far {
 		engine,
-		missed: HashSet::new(),
+		missed: Vec::new(),
 	});
 }
 
@@ -79,6 +78,8 @@ impl Asset for Brings {
 	type Source = Kept;
 	type Output = Option<Arc<Image>>;
 
+	// Not an `async fn`: that would hold the app too, which stays in the window's thread.
+	#[allow(clippy::manual_async_fn)]
 	fn load(
 		source: Kept,
 		_: &mut App,
@@ -102,7 +103,10 @@ pub fn picture(path: &Path, cx: &App) -> ImageSource {
 		if let Some(image) = window.use_asset::<Brings>(&kept, cx)? {
 			return image.use_render_image(window, cx).map(Ok);
 		}
-		cx.default_global::<Far>().missed.insert(kept.clone());
+		let missed = &mut cx.default_global::<Far>().missed;
+		if !missed.contains(&kept) {
+			missed.push(kept.clone());
+		}
 		Some(Err(ImageCacheError::Asset("it did not arrive".into())))
 	}))
 }

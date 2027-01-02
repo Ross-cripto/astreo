@@ -178,7 +178,7 @@ impl ConversationThere {
 			entries: Grown::since(before, &now.entries),
 			model: now.model.clone(),
 			context: now.context,
-			ready: now.ready.clone(),
+			ready: now.ready,
 		}
 	}
 

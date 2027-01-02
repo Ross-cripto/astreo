@@ -36,16 +36,17 @@ fn asked_with(given: impl Iterator<Item = String>) -> Option<Listen> {
 		.collect();
 	// An address that is not understood must not open the door in all of them.
 	let limited = given.iter().any(|argument| argument == LISTEN);
-	serves.then(|| match limited {
+	let listen = match limited {
 		true => Listen::Only(addresses),
 		false => Listen::Private,
-	})
+	};
+	serves.then_some(listen)
 }
 
 /// Runs until somebody stops it, and says how it ended.
 pub fn serve(listen: Listen) -> i32 {
 	let said = words::terminal(Language::of_the_system());
-	match run(listen, &said) {
+	match run(listen, said) {
 		Ok(()) => 0,
 		Err(why) => {
 			eprintln!("{why}");

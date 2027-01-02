@@ -139,14 +139,13 @@ impl Joining {
 		if chrome::is_drawing(cx) || crate::sampled() {
 			return;
 		}
-		let invitation = invitation.clone();
-		self.step = Step::Joins(invitation.clone());
+		let invitation = *invitation;
+		self.step = Step::Joins(invitation);
 		self.failure = None;
-		let asked = invitation.clone();
 		let joined = cx.background_spawn(async move {
 			let database = default_database().ok_or(PairFailure::Disk)?;
 			let folder = database.parent().ok_or(PairFailure::Disk)?;
-			join(folder, &asked).map(drop)
+			join(folder, &invitation).map(drop)
 		});
 		self.joins = cx.spawn_in(window, async move |this, cx| {
 			let joined = joined.await;

@@ -21,6 +21,8 @@ cargo run
 
 On macOS you also need the Xcode command line tools; on Linux, the [packages GPUI lists](https://gpui.rs/docs/platforms/linux/). Linux has not been tried yet.
 
+On a computer that is always on or has no screen, `astreo --serve` runs it without a window and prints the command that lets another of your computers work with its projects.
+
 ## Built with
 
 Rust and [GPUI](https://gpui.rs), the open source engine of the Zed editor (Apache-2.0), which opens the window and draws on the graphics card. What you see and what it does on top of that is Astreo's own.

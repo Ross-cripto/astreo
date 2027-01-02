@@ -133,7 +133,6 @@ fn hear(asked: Asked, cx: &mut App) {
 	};
 	let windows = cx.windows().into_iter();
 	for window in windows.filter_map(|window| window.downcast::<Workspace>()) {
-		let invitation = invitation.clone();
 		window
 			.update(cx, |workspace, _, cx| {
 				let state = workspace.state().clone();

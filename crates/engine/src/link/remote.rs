@@ -882,7 +882,7 @@ impl Remote {
 		looks.push((looking, command));
 		let is_task = |(it, _): &(Looking, _)| matches!(it, Looking::Task(_));
 		if looks.iter().filter(|it| is_task(it)).count() > TASKS_KEPT
-			&& let Some(oldest) = looks.iter().position(|it| is_task(it))
+			&& let Some(oldest) = looks.iter().position(is_task)
 		{
 			looks.remove(oldest);
 		}
