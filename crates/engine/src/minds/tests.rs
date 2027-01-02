@@ -25,7 +25,7 @@ use super::{
 use crate::{
 	Agent, BotId, BotState, Command, Conversation, Engine, Entry, ProjectId, Spender, Update,
 	Usage, WeekCaps, World,
-	bots::{Ability, BotCommand, Helping, Inside, Leave, Piece, Power, Snag, Talk, What},
+	bots::{Ability, BotCommand, Helping, Inside, Leave, Owner, Piece, Power, Snag, Talk, What},
 	engine::{Message, State},
 	project::Period,
 };
@@ -887,6 +887,49 @@ fn it_knows_another_day_what_was_said() {
 }
 
 #[test]
+fn it_is_told_the_truth_of_what_it_remembers() {
+	let mut app = App::new();
+	let remember = |with: Value| uses("remember", with);
+	app.does(json!([
+		[
+			say("Noted."),
+			remember(json!({ "text": "It leaves from Madrid" })),
+			remember(json!({ "text": "it leaves from Madrid." })),
+			remember(
+				json!({ "text": "It leaves from Lugo", "instead_of": "It leaves from Madrid" })
+			),
+			remember(json!({ "text": "No", "instead_of": "It leaves from Madrid" })),
+			remember(json!({ "text": "Short answers", "for_all": true })),
+		],
+		[
+			say("No."),
+			remember(json!({ "text": "It leaves from Lugo" }))
+		],
+	]));
+	app.ask("I leave from Madrid. No, from Lugo.");
+	let said = [
+		"Kept",
+		"already",
+		"Kept",
+		"not one of the lines",
+		"waits for the yes",
+	];
+	let answers = app.answers();
+	for (answer, said) in answers.iter().zip(said) {
+		assert!(answer.contains(said), "{answers:?}");
+	}
+	let memory = app.state(|state| state.data.bots.memory.clone());
+	let lines: Vec<_> = memory.lines.iter().map(|line| &*line.text).collect();
+	assert_eq!(lines, ["It leaves from Lugo"]);
+	assert_eq!(memory.waiting(Owner::Person).count(), 1);
+
+	app.bot(BotCommand::Forget(memory.lines[0].id));
+	app.ask("Forget it");
+	let answers = app.answers();
+	assert!(answers[5].contains("took it out"), "{answers:?}");
+}
+
+#[test]
 fn it_stops_at_once_and_hears_the_next_thing() {
 	let mut app = App::new();
 	app.does(json!([[say("Looking"), "hang"], [say("Here")]]));
@@ -949,7 +992,9 @@ fn one_that_answers_nothing_does_not_leave_the_person_waiting() {
 		project: SHOP,
 		text: "Hi".into(),
 	});
-	app.until("the reason", |app| matches!(app.helping, Helping::Stuck { .. }));
+	app.until("the reason", |app| {
+		matches!(app.helping, Helping::Stuck { .. })
+	});
 }
 
 #[test]

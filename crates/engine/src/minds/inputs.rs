@@ -262,8 +262,14 @@ pub(super) struct AskBot {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Remember {
-	/// One short sentence that will make sense another day.
+	/// One fact in one short sentence, in the language of the person, that will make sense another day.
 	pub text: String,
+	/// It is how the person likes things in everything, so all the bots and agents have to know it. The
+	/// person says yes to it first.
+	#[serde(default)]
+	pub for_all: bool,
+	/// The exact words of what you remember and this corrects. Never the same thing twice.
+	pub instead_of: Option<String>,
 }
 
 /// What a bot does by itself from time to time.

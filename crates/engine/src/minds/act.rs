@@ -32,10 +32,10 @@ use super::{
 use crate::{
 	JobId, ProjectId,
 	bots::{
-		BotCommand, Chart, Day, Figure, Finding, Heard, Hour, JobChange, Keeps, Measure, NewJob,
-		Picture, Piece, Point, Power, Row, Schedule, Tells, Verdict, View, Voice, Why,
+		BotCommand, Chart, Day, Figure, Finding, Heard, Hour, JobChange, Learnt, Measure, Memory,
+		NewJob, NotKept, Owner, Picture, Piece, Point, Power, Row, Schedule, Source, Tells,
+		Verdict, View, Voice, Why,
 	},
-	limits::secrets,
 	tools::Reply,
 };
 
@@ -73,6 +73,21 @@ impl From<Result<String, String>> for Done {
 			},
 			ends: false,
 		}
+	}
+}
+
+fn not_kept(why: NotKept) -> &'static str {
+	match why {
+		NotKept::Empty => "Say what to remember.",
+		NotKept::Known => "You remember it already, or it waits for the yes of the person.",
+		NotKept::NoRoom => {
+			"There is no room for more. Use `instead_of` to join it with a line that says something \
+			 close to it."
+		}
+		NotKept::Never => "The person does not want anything to be kept.",
+		NotKept::Gone => "`instead_of` is not one of the lines that you remember now.",
+		NotKept::Secret => "It looks like a password or a key, and those are never kept.",
+		NotKept::Refused => "The person took it out before. Do not try again.",
 	}
 }
 
@@ -587,17 +602,33 @@ impl Hands {
 		if text.is_empty() {
 			return Err("Say what to remember.".into());
 		}
-		if !secrets(&text).is_empty() {
-			return Err("It looks like a password or a key, and those are never kept.".into());
-		}
-		let keeps = self.voice.look(|state, _| state.data.bots.memory.keeps);
-		if keeps == Some(Keeps::Never) {
-			return Err("The person does not want anything to be kept.".into());
-		}
-		self.voice.tell(Heard::Remember(text));
-		Ok(match keeps {
-			Some(Keeps::Asks) => "The person is asked whether to keep it.",
-			_ => "Kept, and the person sees it.",
+		let (of_person, old) = (asked.for_all, asked.instead_of);
+		let said = text.clone();
+		let tried = self.voice.look(move |state, bot| {
+			let owner = match of_person {
+				true => Owner::Person,
+				false => Owner::Bot(bot),
+			};
+			let mut memory = Memory::clone(&state.data.bots.memory);
+			let line = match old {
+				Some(old) => Some(memory.says(owner, &old).ok_or(NotKept::Gone)?.id),
+				None => None,
+			};
+			let learnt = memory.learn(owner, line, &said, Source::Bot(bot), SystemTime::now())?;
+			Ok((line, learnt))
+		});
+		let (line, learnt) = match tried.ok_or("It could not be kept.")? {
+			Ok(tried) => tried,
+			Err(why) => return Err(not_kept(why).into()),
+		};
+		self.voice.tell(Heard::Remember {
+			text,
+			of_person,
+			line,
+		});
+		Ok(match learnt {
+			Learnt::Kept(_) => "Kept, and the person sees it.",
+			Learnt::Proposed(_) => "Not kept yet: it waits for the yes of the person, in Settings.",
 		}
 		.into())
 	}

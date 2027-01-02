@@ -134,7 +134,9 @@ impl TalkView {
 			let state = state.read(cx);
 			state.inside(bot).beside(&state.world)
 		};
-		let bring = cx.new(|cx| Bring::new(state.clone(), field.clone(), beside, window, cx).read_by(Some(bot)));
+		let bring = cx.new(|cx| {
+			Bring::new(state.clone(), field.clone(), beside, window, cx).read_by(Some(bot))
+		});
 		let subscriptions = [
 			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
 				if std::mem::take(&mut this.is_going) {

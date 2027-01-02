@@ -13,7 +13,7 @@ use super::{
 	find::{Installed, numbers, path_with, places, version},
 	run::run,
 };
-use crate::Agent;
+use crate::{Agent, computer::Apart};
 
 /// The program between Astreo and an agent: it makes the agent speak the Agent Client Protocol.
 ///
@@ -295,6 +295,7 @@ fn forget_older(adapters: &Path, name: &str) {
 /// of the computer.
 fn download(url: &str, to: &Path) -> Result<(), AdapterError> {
 	let mut curl = Command::new("curl");
+	curl.apart();
 	// `-q` first: the person's own settings for curl are for other things.
 	curl.args([
 		"-q",

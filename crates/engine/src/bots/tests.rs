@@ -604,7 +604,11 @@ fn all_of_it_is_there_the_next_day() {
 	open.send(helper());
 	open.mind([vec![
 		text("Anotado. "),
-		Heard::Remember("Sale de Madrid.".into()),
+		Heard::Remember {
+			text: "Sale de Madrid.".into(),
+			of_person: false,
+			line: None,
+		},
 		text("¿Algo más?"),
 	]]);
 	open.send(say("Salgo de Madrid"));

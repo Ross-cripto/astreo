@@ -8,7 +8,7 @@ use super::{
 	Ability, Browser, Go, Line, Measure, Piece, Power, Run, Schedule, Snag, Tells, Verdict, View,
 };
 use crate::{
-	Agent, BotId, JobId, Project, ProjectId, TaskId, Written,
+	Agent, BotId, JobId, LineId, Project, ProjectId, TaskId, Written,
 	agent::Quota,
 	engine::{Back, State},
 	reach::Source,
@@ -137,7 +137,14 @@ pub enum Heard {
 	/// What the task it is doing looks at is not as it should be.
 	WentBad,
 	/// It learnt something.
-	Remember(String),
+	Remember {
+		text: String,
+		/// It is how the person likes things, which is for all the bots and agents and not only for
+		/// this one.
+		of_person: bool,
+		/// The line that it corrects.
+		line: Option<LineId>,
+	},
 	/// The person asked it to do something from time to time.
 	NewJob(NewJob),
 	/// What it is called and what it is for, while the person is making it.

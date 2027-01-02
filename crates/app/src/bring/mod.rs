@@ -17,7 +17,8 @@ use std::{
 };
 
 use astreo_engine::{
-	AgentRequest, Bot, BotId, Brought, Changes, Command, Fate, ProjectId, Reach, TaskId, TaskState, Written,
+	AgentRequest, Bot, BotId, Brought, Changes, Command, Fate, ProjectId, Reach, TaskId, TaskState,
+	Written,
 	reach::{Beside, Dropped, Who, is_address},
 };
 use astreo_ui::{

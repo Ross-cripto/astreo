@@ -14,9 +14,9 @@ use crate::{
 	Span, TaskId, Token, World,
 	bots::{
 		Ability, Asked, Brings, Browser, Chart, Choices, Control, Day, Did, Figure, Finding,
-		Friend, Heard, Hour, Inside, Job, Kept, Leave, Measure, Memory, NewJob, Owner, Picture,
-		Piece, Point, Power, Ran, Request, Row, Run, Said, Schedule, Source, Steps, Talk, Tells,
-		View, What,
+		Friend, Heard, Hour, Inside, Job, Keeps, Kept, Leave, Measure, Memory, NewJob, Owner,
+		Picture, Piece, Point, Power, Ran, Request, Row, Run, Said, Schedule, Source, Steps, Talk,
+		Tells, View, What,
 	},
 };
 
@@ -247,9 +247,11 @@ pub fn lines() -> Vec<Vec<Heard>> {
 		bot: None,
 	});
 	let mut keeps = text("Hecho. ");
-	keeps.push(Heard::Remember(
-		"Te gusta que mire los registros por la mañana.".into(),
-	));
+	keeps.push(Heard::Remember {
+		text: "Te gusta que mire los registros por la mañana.".into(),
+		of_person: false,
+		line: None,
+	});
 	let mut asks = text("Ya van tres veces que me lo pides. ¿Lo hago yo cuando haga falta?");
 	asks.push(Heard::Wants {
 		title: "Abrir tareas sin preguntarte".into(),
@@ -1062,18 +1064,194 @@ fn today(clock: &Times) -> Vec<(BotId, Inside)> {
 }
 
 fn memory(clock: &Times) -> Memory {
+	const INGREDIENT: TaskId = TaskId(2);
+	const PHOTOS: TaskId = TaskId(3);
+	const BIZUM: TaskId = TaskId(4);
+	const CART: TaskId = TaskId(5);
+	const EVENTS: TaskId = TaskId(6);
+	const CLOCKS: TaskId = TaskId(7);
+	let person = Owner::Person;
+	let of = |project| Owner::Project(ProjectId(project));
+	let (recipes, shop, calendar, dates) = (of(1), of(2), of(3), of(5));
+	let (bot, task) = (Source::Bot, Source::Task);
 	let mut memory = Memory::default();
 	// The last one written comes first.
 	let lines = [
-		(COMPASS, "Prefieres salir el viernes por la tarde.", 0),
-		(COMPASS, "Sales de Madrid.", 12),
-		(WATCH, "Los lunes hay copia de seguridad a las 4:00.", 10),
-		(WATCH, "El pago tarda menos de 3 s en un día normal.", 9),
+		(person, "Respuestas cortas y en español", bot(HELPER), 27),
+		(person, "Un PR, una sola cosa", Source::Person, 22),
+		(
+			person,
+			"Por la mañana contesta desde el móvil",
+			bot(HELPER),
+			16,
+		),
+		(
+			person,
+			"Prefiere ver dos o tres opciones antes de decidir",
+			task(PDF),
+			13,
+		),
+		(
+			person,
+			"Nada de librerías nuevas si se puede hacer sin ellas",
+			task(PDF),
+			9,
+		),
+		(person, "Los textos de la web, de tú", task(INGREDIENT), 4),
+		(
+			person,
+			"Los viernes no se sube nada a la tienda",
+			bot(WATCH),
+			2,
+		),
+		(shop, "Los precios se guardan en céntimos", task(CART), 26),
+		(
+			shop,
+			"Las pruebas de pago van con la tarjeta de prueba",
+			task(BIZUM),
+			20,
+		),
+		(
+			shop,
+			"Bizum solo admite hasta 500 € por pedido",
+			task(BIZUM),
+			15,
+		),
+		(
+			shop,
+			"La app del móvil todavía usa el carrito viejo",
+			task(CART),
+			3,
+		),
+		(
+			recipes,
+			"Los ingredientes se guardan en gramos",
+			task(INGREDIENT),
+			25,
+		),
+		(
+			recipes,
+			"Las fotos se reducen a 1600 px al subirlas",
+			task(PHOTOS),
+			18,
+		),
+		(recipes, "El PDF se hace en el servidor", task(PDF), 1),
+		(
+			recipes,
+			"Las pruebas tardan 3 minutos: primero, solo las que toca",
+			task(PDF),
+			1,
+		),
+		(
+			calendar,
+			"Las citas se guardan en hora de Madrid",
+			task(EVENTS),
+			21,
+		),
+		(
+			calendar,
+			"Dos citas iguales son la misma si coinciden hora y nombre",
+			task(EVENTS),
+			0,
+		),
+		(
+			dates,
+			"Cada cambio lleva su prueba o no lo aceptan",
+			task(CLOCKS),
+			11,
+		),
+		(
+			dates,
+			"Los mensajes de los commits, en inglés",
+			task(CLOCKS),
+			11,
+		),
+		(
+			Owner::Bot(HELPER),
+			"El PC tiene Ubuntu y 32 GB de memoria",
+			bot(HELPER),
+			29,
+		),
+		(
+			Owner::Bot(HELPER),
+			"Docker funciona sin sudo",
+			bot(HELPER),
+			28,
+		),
+		(
+			Owner::Bot(HELPER),
+			"Cada web se abre en un puerto libre, a partir del 3000",
+			bot(HELPER),
+			19,
+		),
+		(
+			Owner::Bot(COMPASS),
+			"Prefieres salir el viernes por la tarde.",
+			bot(COMPASS),
+			0,
+		),
+		(Owner::Bot(COMPASS), "Sales de Madrid.", bot(COMPASS), 12),
+		(
+			Owner::Bot(WATCH),
+			"Los lunes hay copia de seguridad a las 4:00.",
+			bot(WATCH),
+			10,
+		),
+		(
+			Owner::Bot(WATCH),
+			"El pago tarda menos de 3 s en un día normal.",
+			bot(WATCH),
+			9,
+		),
+		(
+			Owner::Bot(SCOUT),
+			"Proyectos con respuesta en menos de una semana",
+			bot(SCOUT),
+			11,
+		),
+		(
+			Owner::Bot(SCOUT),
+			"Tareas que se entienden sin preguntar",
+			bot(SCOUT),
+			10,
+		),
 	];
-	for (bot, text, days) in lines {
-		let owner = Owner::Bot(bot);
+	for (owner, text, source, days) in lines {
 		let at = clock.at(-days, 8, 0);
-		memory.write(owner, None, text, Source::Bot(bot), at).ok();
+		memory.write(owner, None, text, source, at).ok();
+	}
+	memory.changes.clear();
+	memory.keeps = Keeps::Asks;
+	let friday = (memory.says(person, "Los viernes no se sube nada a la tienda")).map(|it| it.id);
+	let proposed = [
+		(
+			Owner::Bot(WATCH),
+			None,
+			"Avisa si un pago tarda más de 20 segundos",
+			bot(WATCH),
+		),
+		(
+			recipes,
+			None,
+			"Las hojas del PDF llevan 6 pasos como mucho",
+			task(PDF),
+		),
+		(
+			person,
+			None,
+			"Los botones, con icono y sin texto",
+			task(PDF),
+		),
+		(
+			person,
+			friday,
+			"Los viernes no se sube nada a ninguna web",
+			bot(HELPER),
+		),
+	];
+	for (owner, line, text, source) in proposed {
+		let at = clock.today(8, 0);
+		memory.learn(owner, line, text, source, at).ok();
 	}
 	memory
 }

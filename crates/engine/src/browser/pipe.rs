@@ -21,6 +21,8 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::computer::Apart;
+
 /// Where the browser reads what it is asked, and where it writes.
 const ASKED: i32 = 3;
 const TOLD: i32 = 4;
@@ -210,7 +212,8 @@ pub(super) fn start(mut command: Command) -> io::Result<(Child, Line, Ear)> {
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null())
-		.process_group(0);
+		.process_group(0)
+		.apart();
 	let (from, to) = (reads.as_raw_fd(), writes.as_raw_fd());
 	// SAFETY: only async-signal-safe calls between fork and exec, on descriptors open until then.
 	unsafe {

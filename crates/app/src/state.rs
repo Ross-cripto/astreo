@@ -878,9 +878,10 @@ impl AppState {
 	}
 
 	pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
-		let mut settings = (*self.settings).clone();
-		change(&mut settings);
-		self.send(Command::SetSettings(settings));
+		let was = self.settings.clone();
+		let mut to = (*was).clone();
+		change(&mut to);
+		self.send(Command::ChangeSettings { was, to });
 	}
 
 	pub fn forget_failure(&mut self, cx: &mut Context<Self>) {

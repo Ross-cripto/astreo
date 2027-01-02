@@ -69,9 +69,8 @@ impl Talk {
 		});
 		let beside = Beside::Project(project);
 		let helper = state.read(cx).helper();
-		let bring = cx.new(|cx| {
-			Bring::new(state.clone(), field.clone(), beside, window, cx).read_by(helper)
-		});
+		let bring = cx
+			.new(|cx| Bring::new(state.clone(), field.clone(), beside, window, cx).read_by(helper));
 		let subscriptions = [
 			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
 				if std::mem::take(&mut this.is_going) {
@@ -267,6 +266,7 @@ impl Talk {
 			| Entry::Files { .. }
 			| Entry::Work(_)
 			| Entry::Result { .. }
+			| Entry::Remembered { .. }
 			| Entry::Question(_) => div(),
 		}
 	}
