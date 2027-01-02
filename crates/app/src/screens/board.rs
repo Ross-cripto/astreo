@@ -243,10 +243,11 @@ impl BoardScreen {
 		if empty {
 			return top_bar(&self.state).child(title.ml(px(6.)));
 		}
-		let tab = |id: SharedString, on: bool| {
+		let tab = |id: SharedString, name: SharedString, on: bool| {
 			div()
 				.id(id)
 				.role(Role::Tab)
+				.aria_label(name)
 				.aria_selected(on)
 				.tab_index(0)
 				.flex_none()
@@ -276,7 +277,7 @@ impl BoardScreen {
 			.overflow_x_scroll()
 			.children(projects.map(|(id, name)| {
 				let key = id.map_or("all-projects".into(), |id| format!("project-{}", id.0));
-				tab(key.into(), self.project == id)
+				tab(key.into(), name.clone(), self.project == id)
 					.px(px(10.))
 					.child(name)
 					.on_click(cx.listener(move |this, _, _, cx| {
@@ -285,7 +286,7 @@ impl BoardScreen {
 					}))
 			}));
 		let view = |id: &'static str, glyph, name: &'static str, as_list: bool| {
-			tab(id.into(), self.as_list == as_list)
+			tab(id.into(), name.into(), self.as_list == as_list)
 				.px(px(8.))
 				.child(icon(glyph).size(13.))
 				.child(name)

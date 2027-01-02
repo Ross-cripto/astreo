@@ -576,6 +576,7 @@ impl Bring {
 			div()
 				.id(name)
 				.role(Role::Tab)
+				.aria_label(name)
 				.aria_selected(is_on)
 				.flex_none()
 				.h(px(26.))

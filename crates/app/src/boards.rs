@@ -964,3 +964,115 @@ pub fn open_sample_task(workspace: &Entity<Workspace>, cx: &mut App) {
 		Arc::make_mut(&mut state.settings).roles.writes.model = Some("opus".into());
 	});
 }
+
+#[cfg(all(test, feature = "sample"))]
+mod tests {
+	use std::{
+		collections::{BTreeSet, HashMap},
+		sync::{
+			Mutex,
+			atomic::{AtomicUsize, Ordering},
+		},
+		time::Duration,
+	};
+
+	use astreo_engine::Engine;
+	use gpui::TestAppContext;
+	use serde_json::Value;
+
+	use super::*;
+
+	/// What a screen reader is told of a board: each thing of the window, by its name in the tree.
+	fn told(board: &Board) -> HashMap<String, Value> {
+		let mut app = TestAppContext::single();
+		app.executor().allow_parking();
+		let day = board
+			.day
+			.or(NaiveDate::from_ymd_opt(2026, 12, 31))
+			.expect("a day");
+		let now = day.and_hms_opt(11, 0, 0).expect("an hour");
+		let now = SystemTime::from(now.and_local_timezone(Local).single().expect("a morning"));
+		let state = app.update(|cx| {
+			crate::prepare(cx);
+			cx.set_reduce_motion(true);
+			cx.set_global(Drawing);
+			let state = crate::start(Engine::start((board.data)(now)), cx);
+			state.update(cx, |state, cx| state.set_now(now, cx));
+			state
+		});
+		let (workspace, cx) = app.add_window_view(|window, cx| Workspace::new(state, window, cx));
+		let settle = |cx: &mut gpui::VisualTestContext| {
+			for _ in 0..10 {
+				cx.run_until_parked();
+				std::thread::sleep(Duration::from_millis(5));
+			}
+			cx.run_until_parked();
+		};
+		settle(cx);
+		cx.update(|_, cx| open_sample_task(&workspace, cx));
+		settle(cx);
+		cx.update(|window, cx| (board.set)(&workspace, window, cx));
+		cx.simulate_accessibility_activation();
+		settle(cx);
+		let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+		let mut tree: Value = serde_json::from_str(&tree.expect("there is a tree")).expect("JSON");
+		let nodes = tree["nodes"].take();
+		let Value::Object(nodes) = nodes else {
+			panic!("nothing is told of {}", board.name);
+		};
+		nodes.into_iter().collect()
+	}
+
+	/// What the systems call a control by: its own name, or for some of them what is inside.
+	fn is_named(node: &Value, all: &HashMap<String, Value>) -> bool {
+		const BY_WHAT_IS_INSIDE: [&str; 8] = [
+			"Button",
+			"CheckBox",
+			"DefaultButton",
+			"Link",
+			"MenuItem",
+			"MenuItemCheckBox",
+			"MenuItemRadio",
+			"RadioButton",
+		];
+		fn says_something(node: &Value, all: &HashMap<String, Value>) -> bool {
+			let said = [&node["aria"]["label"], &node["aria"]["value"]];
+			let inside = node["children"].as_array().into_iter().flatten();
+			said.iter()
+				.any(|said| said.as_str().is_some_and(|said| !said.trim().is_empty()))
+				|| inside
+					.filter_map(|id| all.get(id.as_str()?))
+					.any(|node| says_something(node, all))
+		}
+		let role = node["aria"]["role"].as_str().expect("a role");
+		let label = node["aria"]["label"].as_str().unwrap_or_default();
+		!label.trim().is_empty() || BY_WHAT_IS_INSIDE.contains(&role) && says_something(node, all)
+	}
+
+	#[test]
+	fn every_control_has_a_name() {
+		let boards = all();
+		let (next, nameless) = (AtomicUsize::new(0), Mutex::new(BTreeSet::new()));
+		let look = || {
+			while let Some(board) = boards.get(next.fetch_add(1, Ordering::Relaxed)) {
+				let nodes = told(board);
+				for node in nodes.values() {
+					let (aria, place) = (&node["aria"], &node["source_location"]);
+					// A group only stops the clicks that are not for what is behind.
+					let is_control = aria["on_action"].is_array() && aria["role"] != "Group";
+					if is_control && !is_named(node, &nodes) {
+						let said = format!("{} of {place}, as in {}", aria["role"], board.name);
+						nameless.lock().unwrap().insert(said);
+					}
+				}
+			}
+		};
+		std::thread::scope(|scope| {
+			for _ in 0..6 {
+				scope.spawn(look);
+			}
+		});
+		let nameless = nameless.into_inner().unwrap();
+		assert!(nameless.is_empty(), "{nameless:#?}");
+	}
+}
