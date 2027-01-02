@@ -3,7 +3,6 @@
 
 use std::{
 	fs,
-	os::unix::ffi::OsStrExt,
 	path::{Path, PathBuf},
 	sync::{
 		Mutex,
@@ -19,8 +18,9 @@ use super::{
 	place::Nest,
 };
 use crate::{
-	agent,
+	GitError, agent,
 	desk::{packages, private_folder},
+	git::alone,
 	limits::{Act, Attempt, Place},
 	permissions::web::{self, Starts},
 	project::cli::{self, RunError, git},
@@ -142,34 +142,18 @@ pub(super) fn run(
 /// A copy of the last commit without anything that could lead back to the project: what is tried in
 /// it can't change the one of the person. Gives where the objects it needs to read are.
 fn clone(folder: &Path, copy: &Path) -> Result<PathBuf, String> {
-	let failed = |_| "The project has no git, or no commits, so there is no clean copy to run in.";
 	_ = fs::remove_dir_all(copy);
-	let objects = git(folder, &["rev-parse", "--git-path", "objects"]).map_err(failed)?;
-	let objects = folder
-		.join(String::from_utf8_lossy(&objects).trim())
-		.canonicalize()
-		.map_err(|_| "The project has no git.")?;
-	let commit = git(folder, &["rev-parse", "--verify", "HEAD^{commit}"]).map_err(failed)?;
-	let commit = String::from_utf8_lossy(&commit).trim().to_owned();
-	let made = || -> Option<()> {
-		fs::create_dir_all(copy).ok()?;
-		git(copy, &["init", "--quiet", "--template="]).ok()?;
-		// It reads the objects where they are, and writes its own apart.
-		let own = copy.join(".git");
-		fs::create_dir_all(own.join("objects/info")).ok()?;
-		let mut lines = objects.as_os_str().as_bytes().to_vec();
-		lines.push(b'\n');
-		fs::write(own.join("objects/info/alternates"), lines).ok()?;
-		// Where the history that was brought begins, when it was not all of it.
-		if let Some(shallow) = objects.parent().map(|git| git.join("shallow")) {
-			_ = fs::copy(shallow, own.join("shallow"));
+	let (objects, commit) = alone(folder, copy).map_err(|error| match error {
+		GitError::NotARepository | GitError::NoCommits => {
+			"The project has no git, or no commits, so there is no clean copy to run in."
 		}
-		git(copy, &["reset", "--hard", "--quiet", &commit]).ok()?;
-		Some(())
-	};
-	made().ok_or("The copy of the project could not be made.")?;
+		_ => NO_COPY,
+	})?;
+	git(copy, &["reset", "--hard", "--quiet", &commit]).map_err(|_| NO_COPY)?;
 	Ok(objects)
 }
+
+const NO_COPY: &str = "The copy of the project could not be made.";
 
 /// How a command ended says more than how it began.
 fn end_of(text: &str) -> String {
