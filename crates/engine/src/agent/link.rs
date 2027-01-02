@@ -13,6 +13,8 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, wa
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::computer::Apart;
+
 /// What the agent sends.
 #[derive(Debug)]
 pub(super) enum Heard {
@@ -64,6 +66,7 @@ impl Link {
 			.stderr(Stdio::piped())
 			// A group of its own, to be able to stop everything it starts.
 			.process_group(0)
+			.apart()
 			.spawn()?;
 		let (out, lines) = channel();
 		let complaints = Arc::new(Mutex::new(String::new()));

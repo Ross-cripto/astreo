@@ -12,7 +12,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crate::computer::leave_no_memory;
+use crate::computer::{Apart, leave_no_memory};
 
 const TIME: Duration = Duration::from_secs(10);
 const MEMORY: u64 = 1 << 30;
@@ -33,7 +33,7 @@ pub(crate) fn draw_pdf(file: &Path, folder: &Path, side: u32, pages: u32) -> io:
 		.stdout(Stdio::null())
 		.stderr(Stdio::null());
 	limit(&mut command);
-	let mut child = command.spawn()?;
+	let mut child = command.apart().spawn()?;
 	let began = Instant::now();
 	loop {
 		if let Some(status) = child.try_wait()? {

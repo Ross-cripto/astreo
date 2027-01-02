@@ -30,14 +30,14 @@ fn curl(url: &str, limit: u64) -> Command {
 		.arg(limit.to_string())
 		.stdin(Stdio::null())
 		.stderr(Stdio::null())
-		.arg(url)
-		.apart();
+		.arg(url);
 	curl
 }
 
 pub(super) fn text(url: &str, limit: u64) -> Result<String, ReleaseError> {
 	let mut child = curl(url, limit)
 		.stdout(Stdio::piped())
+		.apart()
 		.spawn()
 		.map_err(|_| ReleaseError::Unreachable)?;
 	let mut text = Vec::new();
@@ -62,6 +62,7 @@ pub(super) fn file(url: &str, to: &Path, size: u64) -> Result<(), ReleaseError> 
 		.arg("--output")
 		.arg(to)
 		.stdout(Stdio::null())
+		.apart()
 		.status();
 	match status {
 		Ok(status) if status.success() => Ok(()),

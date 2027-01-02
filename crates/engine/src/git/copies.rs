@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::{GitError, run::Git, snapshots::Snapshot};
-use crate::untrusted;
+use crate::{Readers, replace, untrusted};
 
 /// What is kept of a copy, in a folder of ours in the repository, where no task writes.
 const ORIGIN: &str = "astreo.json";
@@ -656,7 +656,7 @@ impl Tree {
 				return Ok(false);
 			}
 			let text = [before, to.as_os_str().as_bytes(), b"\n"].concat();
-			untrusted::put(&path, &text).map(|()| true)
+			replace(&path, &text, Readers::Shared).map(|()| true)
 		};
 		let there = link(self.own.join("gitdir"), b"", &self.root.join(".git"));
 		let back = link(self.root.join(".git"), b"gitdir: ", &self.own);
@@ -710,7 +710,7 @@ impl Origin {
 		let text = serde_json::to_vec(self).map_err(|error| GitError::Failed(error.to_string()))?;
 		fs::create_dir_all(notes)?;
 		// Whole or not at all: for who reads half of it the copy is gone.
-		Ok(untrusted::put(&notes.join(ORIGIN), &text)?)
+		Ok(replace(&notes.join(ORIGIN), &text, Readers::Shared)?)
 	}
 }
 

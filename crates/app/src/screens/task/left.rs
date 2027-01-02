@@ -8,12 +8,11 @@ use std::{
 	time::Duration,
 };
 
-use astreo_engine::TaskId;
+use astreo_engine::{Readers, TaskId, replace};
 use gpui::{App, Global, Task};
 use serde::{Deserialize, Serialize};
 
 use super::panel::PanelView;
-use crate::place;
 
 const SETTLES: Duration = Duration::from_millis(500);
 /// The tasks that are kept: the last ones whose panel moved.
@@ -99,7 +98,7 @@ fn write(cx: &mut App) {
 		return;
 	};
 	// Losing it only means that they begin closed.
-	if let Err(error) = place::replace(file, &written) {
+	if let Err(error) = replace(file, &written, Readers::Private) {
 		eprintln!("astreo: how the panels were left was not kept: {error}");
 	}
 }

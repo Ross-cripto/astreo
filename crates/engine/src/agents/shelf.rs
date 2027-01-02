@@ -2,9 +2,8 @@
 //! uses.
 
 use std::{
-	fs,
-	io::{self, Write},
-	os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+	fs, io,
+	os::unix::fs::DirBuilderExt,
 	path::{Path, PathBuf},
 	sync::Arc,
 	thread,
@@ -18,7 +17,9 @@ use super::{
 	Agents, Found, Installed, Listing, Source, Specialist, SpecialistId, Title, When, catalog,
 	read::{self, Place},
 };
-use crate::{Agent, Look, ProjectId, StoreError, TaskId, Update, engine::State, keys::UNDO};
+use crate::{
+	Agent, Look, ProjectId, Readers, StoreError, TaskId, Update, engine::State, keys::UNDO,
+};
 
 /// What the window asks about agents.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -581,13 +582,7 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
 			.mode(0o700)
 			.create(folder)?;
 	}
-	fs::OpenOptions::new()
-		.write(true)
-		.create(true)
-		.truncate(true)
-		.mode(0o600)
-		.open(path)?
-		.write_all(text.as_bytes())
+	crate::replace(path, text.as_bytes(), Readers::Private)
 }
 
 #[cfg(test)]

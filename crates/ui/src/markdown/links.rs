@@ -95,6 +95,17 @@ pub(crate) fn web(address: &str) -> Option<Target> {
 	Some(Target::Web(String::from(url).into()))
 }
 
+/// A web address that an agent gives outside its messages, by the rule of its links: what to
+/// open and what to show of it before.
+pub fn web_link(address: &str) -> Option<(SharedString, String)> {
+	let target = web(address)?;
+	let shown = target.shown();
+	match target {
+		Target::Web(url) => Some((url, shown)),
+		Target::File { .. } => None,
+	}
+}
+
 /// `src/a.rs`, `src/a.rs:12`, `src/a.rs:12:3` or `src/a.rs#L12`.
 fn file(address: &str, needs_line: bool) -> Option<Target> {
 	if address.len() > LONGEST {
@@ -179,6 +190,15 @@ mod tests {
 			path: path.to_owned().into(),
 			line,
 		})
+	}
+
+	#[test]
+	fn a_link_outside_a_message_does_not_hide_where_it_goes() {
+		let host = format!("{}.evil.example", "bank.example.".repeat(10));
+		let (open, shown) = web_link(&format!("https://bank.example@{host}/pay")).unwrap();
+		assert_eq!(open, format!("https://{host}/pay"));
+		assert!(shown.starts_with('…') && shown.ends_with("evil.example…"));
+		assert_eq!(web_link("src/a.rs:1"), None);
 	}
 
 	#[test]

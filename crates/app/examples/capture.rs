@@ -10,12 +10,13 @@
 use std::{
 	path::Path,
 	sync::Arc,
-	time::{Duration, UNIX_EPOCH},
+	time::{Duration, SystemTime},
 };
 
 use astreo::{Workspace, boards};
 use astreo_engine::Engine;
 use astreo_ui::Appearance;
+use chrono::{Local, NaiveDate};
 use gpui::{AppContext, HeadlessAppContext, px, size};
 use image::{Rgba, RgbaImage};
 
@@ -69,14 +70,10 @@ fn capture(board: &boards::Board, english: bool) -> RgbaImage {
 	// The engine answers from its own thread.
 	cx.allow_parking();
 	// The drawings say «9:00» and «2 min», and the days of a month: it is always this moment in them.
-	let now = board
-		.day
-		.unwrap_or(jiff::civil::date(2026, 12, 31))
-		.at(11, 0, 0, 0)
-		.to_zoned_datetime(jiff::tz::TimeZone::system())
-		.unwrap()
-		.timestamp();
-	let now = UNIX_EPOCH + Duration::from_secs(now.as_second() as u64);
+	let day = board.day.or(NaiveDate::from_ymd_opt(2026, 12, 31));
+	let now = day.and_then(|day| day.and_hms_opt(11, 0, 0));
+	let now = now.and_then(|now| now.and_local_timezone(Local).single());
+	let now = SystemTime::from(now.expect("a morning like any other"));
 	let state = cx.update(|cx| {
 		astreo::prepare(cx);
 		if !english {

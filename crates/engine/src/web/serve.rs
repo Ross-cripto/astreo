@@ -20,6 +20,7 @@ use rustix::process::{
 use super::{Run, Served, WebStage, WebTrouble, ground::Ground, run};
 use crate::{
 	browser::{Browser, OpenError, Options},
+	computer::Apart,
 	sandbox::{Enclosure, WallError},
 };
 
@@ -540,7 +541,7 @@ impl Program {
 			.stdout(hears.try_clone()?)
 			.stderr(hears)
 			.process_group(0);
-		let child = command.spawn()?;
+		let child = command.apart().spawn()?;
 		// The command has the other end, and the pipe would never close.
 		drop(command);
 		let group = Pid::from_child(&child);

@@ -12,12 +12,7 @@ mod terminals;
 mod usage;
 mod your_turn;
 
-use std::{
-	cell::Cell,
-	path::Path,
-	sync::Arc,
-	time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{cell::Cell, path::Path, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
 	AgentRequest, BotId, BotShape, BotState, Called, Command, Data, Desk, ProjectId, Pull, Review,
@@ -28,11 +23,11 @@ use astreo_engine::{
 	web::{Run, Web, WebStage, WebTrouble},
 };
 use astreo_ui::{ActiveTheme, Appearance, ShownHint, TextExt};
+use chrono::{Local, NaiveDate, TimeZone};
 use gpui::{
 	AnyView, App, AppContext, Context, Entity, Focusable, Global, Render, WeakEntity, Window, div,
 	prelude::*, px,
 };
-use jiff::civil::{Date, date};
 
 use crate::{
 	Changed, Layer, Screen, SettingsPage, Workspace,
@@ -68,7 +63,7 @@ pub struct Board {
 	/// What there is in the app, at the time of the drawing.
 	pub data: fn(SystemTime) -> Data,
 	/// The day it is in the drawing, when it says one.
-	pub day: Option<Date>,
+	pub day: Option<NaiveDate>,
 	/// Leaves the window as it is in the drawing. It runs once what it opens has arrived.
 	pub set: fn(&Entity<Workspace>, &mut Window, &mut App),
 }
@@ -475,7 +470,7 @@ fn settings() -> Vec<Board> {
 
 fn code() -> Vec<Board> {
 	// A Thursday: what was done on Monday is of this week.
-	const DAY: Date = date(2026, 12, 31);
+	const DAY: NaiveDate = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
 	vec![
 		Board {
 			day: Some(DAY),
@@ -554,10 +549,8 @@ fn show_scene(
 	screen: fn(BotId) -> Screen,
 	cx: &mut App,
 ) {
-	let now = jiff::civil::date(2026, 12, 31).at(9, 40, 0, 0);
-	let now = now.to_zoned_datetime(jiff::tz::TimeZone::system());
-	let now = now.expect("a morning like any other").timestamp();
-	let now = UNIX_EPOCH + Duration::from_secs(now.as_second().unsigned_abs());
+	let now = Local.with_ymd_and_hms(2026, 12, 31, 9, 40, 0).single();
+	let now = SystemTime::from(now.expect("a morning like any other"));
 	show_scene_at(now, workspace, scene, screen, cx);
 }
 

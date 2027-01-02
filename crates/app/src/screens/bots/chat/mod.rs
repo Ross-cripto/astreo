@@ -2,6 +2,7 @@
 //! browser, its terminal and what it can do.
 
 mod agent;
+mod asks;
 mod browser;
 mod face;
 mod jobs;

@@ -14,11 +14,12 @@ use gpui::{
 	div, prelude::*, px, relative,
 };
 
-use super::{general::capitalised, page};
+use super::page;
+use crate::text::capital;
 use crate::{
 	AppState, Changed, ProjectPage, Screen, look,
 	screens::project::summary::{agent_color, groups::groups, heading, quiet, token_chart},
-	text::{project, settings as words, usage as text},
+	text::{project, settings as words, time, usage as text},
 };
 
 pub(super) const BUILT: bool = true;
@@ -145,7 +146,7 @@ impl UsagePage {
 				.min_w_0()
 				.truncate()
 				.text_color(theme.text_3)
-				.child(capitalised(plan))
+				.child(capital(plan))
 		});
 		let head = div()
 			.flex()
@@ -609,7 +610,7 @@ fn days_to_come(today: Day, cx: &App) -> impl Iterator<Item = SharedString> {
 		let day = today.iter_days().nth(far)?;
 		Some(match far {
 			0 => project::today(cx).into(),
-			_ => project::short_day(day, cx).into(),
+			_ => time::short_day(&day, cx).into(),
 		})
 	})
 }

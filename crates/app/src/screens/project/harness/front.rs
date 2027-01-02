@@ -15,7 +15,7 @@ use crate::{
 	AppState, Screen, look,
 	marks::{self, Mark},
 	state::Side,
-	text::{agents, common, harness as text},
+	text::{agents, harness as text, time},
 };
 
 /// How many show before the way in to all.
@@ -98,7 +98,7 @@ impl HarnessScreen {
 		let app = self.state.read(cx);
 		let ran = reviewer
 			.last_ran
-			.map(|at| note(common::ago(at, app.now, cx), cx));
+			.map(|at| note(time::ago(at, app.now, cx), cx));
 		let state = self.state.clone();
 		let name = agents::named(&reviewer.name, reviewer.included, cx);
 		div().child(

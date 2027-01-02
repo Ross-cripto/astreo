@@ -4,9 +4,8 @@ use std::time::SystemTime;
 
 use astreo_engine::{Concern, Escaped, Included, NotLooked, Specialist, Title, When, Witness};
 use gpui::App;
-use jiff::{Timestamp, tz::TimeZone};
 
-use super::{Language, common, language, texts};
+use super::{Language, language, texts, time};
 
 texts! {
 	agents = "Agents" / "Agentes";
@@ -93,7 +92,7 @@ texts! {
 	files_unread[count] = "1 file could not be read" | "{count} files could not be read" / "1 archivo no se pudo leer" | "{count} archivos no se pudieron leer";
 	looking = "Looking…" / "Mirando…";
 	none_there = "There are no agents in those folders" / "No hay agentes en esas carpetas";
-	no_tools = "Claude Code, Codex and Cursor are not on this computer" / "En este equipo no están Claude Code, Codex ni Cursor";
+	no_tools = "Claude Code, Codex and Cursor are not on this computer" / "En este PC no están Claude Code, Codex ni Cursor";
 
 	bring_them_question = "Shall I bring your agents?" / "¿Traigo tus agentes?";
 	only_read = "I only read them." / "Solo los leo.";
@@ -375,43 +374,14 @@ pub fn not_looked_because(why: NotLooked, cx: &App) -> &'static str {
 
 /// When a file was last changed: «hoy», «ayer», «lunes», «12 dic».
 pub fn changed(at: SystemTime, now: SystemTime, cx: &App) -> String {
-	let date = |time: SystemTime| {
-		let time = Timestamp::try_from(time).ok()?;
-		Some(time.to_zoned_datetime(TimeZone::system()).date())
-	};
-	let (Some(then), Some(today_is)) = (date(at), date(now)) else {
+	let (Some(then), Some(_)) = (time::local(at), time::local(now)) else {
 		return String::new();
 	};
-	let passed = today_is.since(then).map_or(0, |span| span.get_days());
-	match passed {
+	match time::days_between(at, now) {
 		..=0 => today(cx).into(),
-		1 => common::yesterday(cx).into(),
-		2..=3 => {
-			const ENGLISH: [&str; 7] = [
-				"Monday",
-				"Tuesday",
-				"Wednesday",
-				"Thursday",
-				"Friday",
-				"Saturday",
-				"Sunday",
-			];
-			const SPANISH: [&str; 7] = [
-				"lunes",
-				"martes",
-				"miércoles",
-				"jueves",
-				"viernes",
-				"sábado",
-				"domingo",
-			];
-			let day = then.weekday().to_monday_zero_offset() as usize;
-			match language(cx) {
-				Language::English => ENGLISH[day].into(),
-				Language::Spanish => SPANISH[day].into(),
-			}
-		}
-		_ => common::on(at, cx),
+		1 => time::yesterday(cx).into(),
+		2..=3 => time::weekday(&then, cx).into(),
+		_ => time::on(at, cx),
 	}
 }
 

@@ -13,7 +13,7 @@ use astreo_engine::{
 };
 use gpui::App;
 
-use super::{bots, common, project, texts, usage};
+use super::{bots, project, texts, time, usage};
 use crate::look::agent_name;
 
 texts! {
@@ -238,7 +238,7 @@ pub fn say_trouble(trouble: &Trouble, agent: &str, now: SystemTime, cx: &App) ->
 		Trouble::NoQuota { resets_at } => {
 			let at = resets_at.and_then(|at| u64::try_from(at).ok());
 			let at = at.map(|at| UNIX_EPOCH + Duration::from_secs(at));
-			let when = at.and_then(|at| common::when(at, now, cx));
+			let when = at.and_then(|at| time::when(at, now, cx));
 			let when = when.map(|(text, today)| match today {
 				true => returns(&text, cx),
 				false => returns_on(&text, cx),

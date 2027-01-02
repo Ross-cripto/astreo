@@ -16,7 +16,6 @@ mod link;
 mod live;
 mod outcome;
 mod quota;
-mod run;
 mod session;
 mod settings;
 mod story;
@@ -36,6 +35,5 @@ pub use live::{
 };
 pub(crate) use quota::{HOURS, WEEK};
 pub use quota::{Quota, Window};
-pub(crate) use run::run;
 pub use session::Session;
 pub use trouble::Trouble;

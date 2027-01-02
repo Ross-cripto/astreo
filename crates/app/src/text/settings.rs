@@ -1,8 +1,7 @@
 use astreo_engine::Device;
 use gpui::App;
-use jiff::{Timestamp, tz::TimeZone};
 
-use super::{Language, common, language, texts};
+use super::{Language, language, texts, time};
 
 texts! {
 	settings = "Settings" / "Ajustes";
@@ -20,11 +19,11 @@ texts! {
 	limits = "Limits" / "Límites";
 	memory = "Memory" / "Memoria";
 	secrets = "Keys" / "Claves";
-	computer = "This computer" / "Este equipo";
+	computer = "This computer" / "Este PC";
 	devices = "Devices" / "Dispositivos";
 	agents_group = "Agents" / "Agentes";
 	two(one: &str, other: &str) = "{one} and {other}" / "{one} y {other}";
-	computer_and_devices = "Computer and devices" / "Equipo y dispositivos";
+	computer_and_devices = "Computer and devices" / "PC y dispositivos";
 }
 
 texts! {
@@ -177,7 +176,7 @@ texts! {
 	delete_closed = "Delete them, and what git ignores in them, like .env" / "Borrarlas, y lo que git ignora en ellas, como .env";
 	deleting = "Deleting" / "Borrando";
 	power = "Power" / "Encendido";
-	start_with_computer = "Start with the computer" / "Arrancar con el equipo";
+	start_with_computer = "Start with the computer" / "Arrancar con el PC";
 	keep_awake = "Don't sleep while they work" / "Que no se duerma mientras trabajan";
 
 	connected = "Connected" / "Conectado";
@@ -285,17 +284,14 @@ pub fn last_seen(device: &Device, now: std::time::SystemTime, cx: &App) -> Optio
 	let at = device.last_seen?;
 	let seconds = now.duration_since(at).unwrap_or_default().as_secs();
 	Some(match seconds {
-		0..60 => common::now(cx).into(),
+		0..60 => time::now(cx).into(),
 		60..3600 => minutes_ago(seconds / 60, cx),
 		3600..86400 => hours_ago(seconds / 3600, cx),
-		_ => common::ago(at, now, cx),
+		_ => time::ago(at, now, cx),
 	})
 }
 
 /// «Desde el 30 dic».
 pub fn since_day(at: std::time::SystemTime, cx: &App) -> String {
-	let day = Timestamp::try_from(at)
-		.map(|at| common::day(&at.to_zoned_datetime(TimeZone::system()), cx))
-		.unwrap_or_default();
-	since(&day, cx)
+	since(&time::on(at, cx), cx)
 }

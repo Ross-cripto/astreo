@@ -11,8 +11,8 @@ use astreo_engine::{
 	sample,
 };
 use astreo_ui::Appearance;
+use chrono::NaiveDate;
 use gpui::{App, Entity, Window};
-use jiff::civil::date;
 
 use super::{Board, board, open_settings};
 use crate::{Layer, Screen, SettingsPage, Workspace};
@@ -22,7 +22,7 @@ pub fn boards() -> Vec<Board> {
 		board("AjustesUso", usage),
 		Board {
 			data: sample::nothing_spent,
-			day: Some(date(2027, 1, 1)),
+			day: NaiveDate::from_ymd_opt(2027, 1, 1),
 			..board("VacioUso", usage)
 		},
 		Board {

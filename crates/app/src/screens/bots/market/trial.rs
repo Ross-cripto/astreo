@@ -8,7 +8,10 @@ use astreo_ui::{
 };
 use gpui::{AnyElement, App, Context, Div, Window, div, prelude::*, px};
 
-use super::{HEADER, MarketScreen, heading, shot, took};
+use super::{
+	HEADER, MarketScreen,
+	detail::{heading, shot, took},
+};
 use crate::{look, screens::bots::acts, text::agents as words};
 
 impl MarketScreen {

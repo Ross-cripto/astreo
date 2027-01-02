@@ -12,6 +12,7 @@ use super::{
 	WelcomeScreen,
 	steps::{self, Order, Place, arrives, order, row, rows, spinner, step, step_button},
 };
+use crate::text::capital;
 use crate::{look::mark, text::welcome as text};
 
 /// The makers' own way to put each one in a computer, and to bring it up to date.
@@ -238,12 +239,4 @@ impl WelcomeScreen {
 				}
 			});
 	}
-}
-
-fn capital(word: &str) -> String {
-	let mut letters = word.chars();
-	letters
-		.next()
-		.map(|first| first.to_uppercase().chain(letters).collect())
-		.unwrap_or_default()
 }

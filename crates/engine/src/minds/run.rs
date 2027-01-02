@@ -2,7 +2,7 @@
 //! neither the account of the agent nor the bot's way to speak with Astreo.
 
 use std::{
-	fs,
+	fs, io,
 	path::{Path, PathBuf},
 	sync::{
 		Mutex,
@@ -17,12 +17,12 @@ use super::{
 	place::Nest,
 };
 use crate::{
-	GitError, agent,
+	GitError, agent, computer,
 	desk::{packages, private_folder},
 	git::alone,
 	limits::{Act, Attempt, Place},
 	permissions::web::{self, Starts},
-	project::cli::{self, RunError, git},
+	project::cli::git,
 	sandbox::{Enclosure, Wall},
 };
 
@@ -83,7 +83,7 @@ pub(super) fn run(
 	wall.hosts = packages(&ground.harness, &place);
 	wall.readable = vec![objects];
 	let wall = Enclosure::raise(wall).map_err(|error| failed(&format!("{error:?}")))?;
-	let command = wall
+	let mut command = wall
 		.command("/bin/sh", ["-c", line])
 		.map_err(|error| failed(&format!("{error:?}")))?;
 	let from = Instant::now();
@@ -101,7 +101,7 @@ pub(super) fn run(
 				}
 			}
 		});
-		let output = cli::run(command, None, TIME);
+		let output = computer::run(&mut command, None, TIME);
 		drop(running);
 		output
 	});
@@ -112,29 +112,31 @@ pub(super) fn run(
 	match output {
 		Ok(output) => {
 			let mut said = String::from_utf8_lossy(&output.stdout).into_owned();
-			if !output.stderr.trim().is_empty() {
+			let complaints = String::from_utf8_lossy(&output.stderr);
+			if !complaints.trim().is_empty() {
 				said.push('\n');
-				said.push_str(&output.stderr);
+				said.push_str(&complaints);
 			}
 			Ok(Ran {
-				good: output.code == Some(0),
+				good: output.status.success(),
 				seconds,
 				said: format!(
 					"It ended with {}.\n{}",
 					output
-						.code
+						.status
+						.code()
 						.map_or("a signal".into(), |code| code.to_string()),
 					end_of(&hide(said.trim()))
 				),
 			})
 		}
-		Err(RunError::TimedOut) => Ok(Ran {
+		Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(Ran {
 			good: false,
 			seconds,
 			said: format!("It was stopped after {} minutes.", TIME.as_secs() / 60),
 		}),
-		Err(RunError::NotFound) => Err(failed("there is no shell")),
-		Err(RunError::Io(detail)) => Err(failed(&detail)),
+		Err(error) if error.kind() == io::ErrorKind::NotFound => Err(failed("there is no shell")),
+		Err(error) => Err(failed(&error.to_string())),
 	}
 }
 

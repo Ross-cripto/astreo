@@ -25,7 +25,7 @@ use crate::{
 	chrome::panes,
 	look,
 	state::ProjectPage,
-	text::{common, project as text},
+	text::{project as text, time},
 };
 
 /// How many tasks have a bar of their own before the rest is added up.
@@ -117,7 +117,7 @@ impl SummaryScreen {
 		const MILLION: f32 = 1_000_000.;
 		let days = [0, 7, 14, 21, 30].map(|ahead| {
 			let name = match summary.to.iter_days().nth(ahead) {
-				Some(day) if ahead > 0 => text::short_day(day, cx),
+				Some(day) if ahead > 0 => time::short_day(&day, cx),
 				_ => text::today(cx).to_owned(),
 			};
 			SharedString::from(name)
@@ -540,9 +540,9 @@ fn results(summary: &Summary, cx: &App) -> Div {
 		(summary.finished > 0).then(|| text::without_changes(summary.finished_without_changes, cx));
 	let worked = summary.worked.as_secs();
 	let per_task = summary.worked_per_task.as_secs();
-	let per_task = (per_task > 0).then(|| text::per_task(&common::lasted(per_task, cx), cx));
+	let per_task = (per_task > 0).then(|| text::per_task(&time::lasted(per_task, cx), cx));
 	let hours = if worked > 0 {
-		common::lasted(worked, cx)
+		time::lasted(worked, cx)
 	} else {
 		"0".to_owned()
 	};

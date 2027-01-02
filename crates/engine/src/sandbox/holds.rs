@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::{Enclosure, Wall, WallError};
+use crate::computer::Apart;
 
 /// What was tried from inside a wall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +49,7 @@ fn try_in(data: &Path, folder: &Path) -> Result<Held, WallError> {
 	let arguments = arguments
 		.into_iter()
 		.chain([secret.as_os_str(), written.as_os_str()]);
-	let tried = wall.command("/bin/sh", arguments)?.output()?;
+	let tried = wall.command("/bin/sh", arguments)?.apart().output()?;
 	if !tried.status.success() {
 		return Err(io::Error::from(ErrorKind::Other).into());
 	}

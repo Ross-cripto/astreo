@@ -2,11 +2,12 @@
 //! next to the database: it is of this computer and of the window, not of what the person does.
 
 use std::{
-	fs, io,
+	fs,
 	path::{Path, PathBuf},
 	time::Duration,
 };
 
+use astreo_engine::{Readers, replace};
 use gpui::{
 	App, Bounds, Context, Global, Pixels, Task, Window, WindowBounds, WindowOptions, point, px,
 	size,
@@ -160,16 +161,9 @@ fn write(cx: &mut App) {
 		return;
 	};
 	// Losing it only means the window opens in the middle.
-	if let Err(error) = replace(&kept.file, &written) {
+	if let Err(error) = replace(&kept.file, &written, Readers::Private) {
 		eprintln!("astreo: the place of the window was not kept: {error}");
 	}
-}
-
-/// Never leaves half a file, also if the computer goes off.
-pub fn replace(file: &Path, written: &[u8]) -> io::Result<()> {
-	let fresh = file.with_extension("json.new");
-	fs::write(&fresh, written)?;
-	fs::rename(&fresh, file)
 }
 
 #[cfg(test)]
