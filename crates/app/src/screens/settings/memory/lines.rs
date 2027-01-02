@@ -24,7 +24,7 @@ const ROW: &str = "memory-line";
 const GLANCE: usize = 60;
 
 pub(super) struct Row {
-	line: Arc<Line>,
+	pub(super) line: Arc<Line>,
 	field: Entity<Field>,
 	/// What holds the row, to know when the keyboard is in it.
 	holder: FocusHandle,
@@ -35,6 +35,14 @@ pub(super) struct Row {
 	_subscription: Subscription,
 }
 
+impl Row {
+	/// It has words of the person that are not kept nor on their way.
+	fn is_writing(&self, cx: &App) -> bool {
+		let text = self.field.read(cx).text();
+		text != self.line.text && self.sent.as_ref() != Some(&text)
+	}
+}
+
 impl MemoryPage {
 	pub(super) fn follow_lines(
 		&mut self,
@@ -43,9 +51,12 @@ impl MemoryPage {
 		cx: &mut Context<Self>,
 	) {
 		let elsewhere = self.lines_in_news(memory);
+		// What somebody else says now of a line does not take from the person what they are writing.
+		let rows = self.rows.iter().filter(|row| row.is_writing(cx));
+		let writing: Vec<_> = rows.map(|row| row.line.id).collect();
 		let lines: Vec<_> = memory
 			.of(self.owner)
-			.filter(|line| !elsewhere.contains(&line.id))
+			.filter(|line| writing.contains(&line.id) || !elsewhere.contains(&line.id))
 			.cloned()
 			.collect();
 		let mut old = std::mem::take(&mut self.rows);
@@ -70,7 +81,8 @@ impl MemoryPage {
 				Some(place) => old.swap_remove(place),
 				None => self.row_of(line.clone(), window, cx),
 			};
-			if row.line.text != line.text || row.forgotten {
+			let changed = row.line.text != line.text || row.forgotten;
+			if changed && !writing.contains(&line.id) {
 				row.field
 					.update(cx, |field, cx| field.set_text(&line.text, window, cx));
 			}
@@ -119,7 +131,7 @@ impl MemoryPage {
 	}
 
 	/// Leaves the line as the person wrote it, or says why it can't be.
-	fn keep(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+	pub(super) fn keep(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
 		match self.keep_row(index, cx) {
 			Ok(()) => {
 				self.excuse(Some(self.rows[index].line.id), cx);
@@ -163,6 +175,7 @@ impl MemoryPage {
 		let rows = self.rows.iter().filter(|row| !row.forgotten);
 		let rows: usize = rows.map(|row| count(&row.line.text)).sum();
 		let news = memory.news(self.owner).filter_map(|it| it.after.as_ref());
+		let news = news.filter(|line| !self.rows.iter().any(|row| row.line.id == line.id));
 		rows + news.map(|line| count(&line.text)).sum::<usize>()
 	}
 
@@ -398,4 +411,53 @@ fn glance(text: &str) -> String {
 	}
 	let start: String = text.chars().take(GLANCE - 1).collect();
 	format!("{}…", start.trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::SystemTime;
+
+	use astreo_engine::{
+		Data, Engine, Update,
+		bots::{Owner, Source},
+	};
+	use gpui::TestAppContext;
+
+	use super::*;
+	use crate::AppState;
+
+	#[gpui::test]
+	fn what_is_being_written_stays_when_the_memory_changes(cx: &mut TestAppContext) {
+		cx.update(crate::prepare);
+		let (engine, _updates) = Engine::start(Data::default());
+		let state = cx.new(|cx| AppState::new(engine, cx));
+		let of_window = state.clone();
+		let (page, cx) = cx.add_window_view(|window, cx| MemoryPage::new(of_window, window, cx));
+		let (at, owner) = (SystemTime::now(), Owner::Person);
+		let mut memory = Memory::default();
+		let mut write = |line, text: &str, source| {
+			let id = memory.write(owner, line, text, source, at).unwrap();
+			let update = Update::Memory(Arc::new(memory.clone()));
+			(id, update)
+		};
+		let (read, _) = write(None, "Likes tea", Source::Person);
+		let (written, update) = write(None, "Lives by the sea", Source::Person);
+		state.update(cx, |state, cx| state.apply(update, cx));
+		cx.run_until_parked();
+		let field = |page: &MemoryPage, id| {
+			let row = page.rows.iter().find(|row| row.line.id == id);
+			row.unwrap().field.clone()
+		};
+		page.update_in(cx, |page, window, cx| {
+			field(page, written).update(cx, |field, cx| field.set_text("Lives in", window, cx));
+		});
+		write(Some(read), "Likes coffee", Source::Person);
+		let (_, update) = write(Some(written), "Lives by a river", Source::Person);
+		state.update(cx, |state, cx| state.apply(update, cx));
+		cx.run_until_parked();
+		page.read_with(cx, |page, cx| {
+			assert_eq!(field(page, read).read(cx).text(), "Likes coffee");
+			assert_eq!(field(page, written).read(cx).text(), "Lives in");
+		});
+	}
 }
