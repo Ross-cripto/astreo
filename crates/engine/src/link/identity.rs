@@ -1,13 +1,6 @@
 //! Who this computer is for the others: a key of its own, that never leaves it.
 
-use std::{
-	fmt, fs,
-	io::{self, Write},
-	os::unix::fs::{OpenOptionsExt, PermissionsExt},
-	path::Path,
-	str::FromStr,
-	sync::Arc,
-};
+use std::{fmt, fs, io, os::unix::fs::PermissionsExt, path::Path, str::FromStr, sync::Arc};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD, prelude::BASE64_URL_SAFE_NO_PAD};
 use rcgen::{CertificateParams, DistinguishedName, KeyPair};
@@ -17,6 +10,8 @@ use tokio_rustls::rustls::{
 	pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
 	server::ParsedCertificate,
 };
+
+use crate::{Readers, replace};
 
 const FILE: &str = "link.key";
 
@@ -89,7 +84,7 @@ impl Identity {
 				let pem = KeyPair::generate()
 					.map_err(io::Error::other)?
 					.serialize_pem();
-				write_private(&file, pem.as_bytes())?;
+				replace(&file, pem.as_bytes(), Readers::Private)?;
 				pem
 			}
 			Err(error) => return Err(error),
@@ -129,23 +124,6 @@ impl Identity {
 	pub(super) fn key(&self) -> PrivateKeyDer<'static> {
 		PrivateKeyDer::Pkcs8(self.key.clone_key())
 	}
-}
-
-/// Writes a file that only this person reads, whole or not at all.
-pub(crate) fn write_private(file: &Path, content: &[u8]) -> io::Result<()> {
-	let fresh = file.with_extension("new");
-	match fs::remove_file(&fresh) {
-		Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-		_ => {}
-	}
-	let mut writing = fs::OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.mode(0o600)
-		.open(&fresh)?;
-	writing.write_all(content)?;
-	writing.sync_all()?;
-	fs::rename(fresh, file)
 }
 
 #[cfg(test)]

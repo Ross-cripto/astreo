@@ -9,11 +9,13 @@ use std::{
 	fs, io,
 	path::Path,
 	process::Command,
-	sync::atomic::{AtomicU64, Ordering},
 };
 
 use super::bring::private_folder;
-use crate::sandbox::{Enclosure, WallError};
+use crate::{
+	Readers, replace,
+	sandbox::{Enclosure, WallError},
+};
 
 const FILES: [(&str, &str); 4] = [
 	(".zshrc", include_str!("shells/.zshrc")),
@@ -24,8 +26,6 @@ const FILES: [(&str, &str); 4] = [
 
 /// Leaves in `folder` how each shell begins.
 pub(super) fn write(folder: &Path) -> io::Result<()> {
-	static TIMES: AtomicU64 = AtomicU64::new(0);
-
 	private_folder(folder)?;
 	for (name, text) in FILES {
 		let file = folder.join(name);
@@ -33,11 +33,7 @@ pub(super) fn write(folder: &Path) -> io::Result<()> {
 		if fs::read(&file).is_ok_and(|known| known == text.as_bytes()) {
 			continue;
 		}
-		// The two walls of a task go up at once, and both write them the first time.
-		let time = TIMES.fetch_add(1, Ordering::Relaxed);
-		let fresh = folder.join(format!("{name}.{}.{time}.part", std::process::id()));
-		fs::write(&fresh, text)?;
-		fs::rename(&fresh, &file)?;
+		replace(&file, text.as_bytes(), Readers::Shared)?;
 	}
 	Ok(())
 }

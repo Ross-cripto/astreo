@@ -8,10 +8,11 @@ use tokio_rustls::{TlsConnector, client::TlsStream, rustls::pki_types::ServerNam
 
 use super::{
 	door::knock,
-	identity::{Identity, Print, write_private},
+	identity::{Identity, Print},
 	pair::{self, Between, Guest, Host, Invitation, PairError},
 	tls,
 };
+use crate::{Readers, replace};
 
 const SOON: Duration = Duration::from_secs(8);
 const FILE: &str = "home.json";
@@ -53,7 +54,8 @@ impl Home {
 	}
 
 	pub(crate) fn write(&self, folder: &Path) -> io::Result<()> {
-		write_private(&folder.join(FILE), &serde_json::to_vec(self)?)
+		let bytes = serde_json::to_vec(self)?;
+		replace(&folder.join(FILE), &bytes, Readers::Private)
 	}
 
 	/// This computer works with its own projects again.

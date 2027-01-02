@@ -58,6 +58,7 @@ mod untrusted;
 mod usage;
 pub mod web;
 mod welcome;
+mod whole;
 mod world;
 
 pub use agents::{
@@ -115,6 +116,7 @@ pub use usage::{
 	WeekCaps, add_up, runs_out,
 };
 pub use welcome::{Welcome, Writer, WriterState};
+pub use whole::{Readers, replace};
 pub use world::{
 	Agent, Bot, BotShape, BotState, Drawing, Look, Need, Origin, Project, Task, TaskState, World,
 };

@@ -4,10 +4,9 @@
 //! two looks. So nothing there is opened or written by its path alone.
 
 use std::{
-	fs::{self, File},
-	io::{self, ErrorKind, Read, Write},
+	fs::File,
+	io::{self, ErrorKind, Read},
 	path::{Component, Path},
-	sync::atomic::{AtomicU64, Ordering},
 };
 
 use rustix::fs::{Mode, OFlags, openat};
@@ -45,25 +44,12 @@ pub(crate) fn read(root: &Path, path: impl AsRef<Path>, most: u64) -> io::Result
 	Ok(bytes)
 }
 
-/// Leaves a file with these bytes, whatever was there: who reads it finds it whole, and a link in its
-/// place is taken away and not followed.
-pub(crate) fn put(place: &Path, bytes: &[u8]) -> io::Result<()> {
-	static TIMES: AtomicU64 = AtomicU64::new(0);
-	let time = TIMES.fetch_add(1, Ordering::Relaxed);
-	let mut fresh = place.as_os_str().to_owned();
-	fresh.push(format!(".{}.{time}", std::process::id()));
-	_ = fs::remove_file(&fresh);
-	File::create_new(&fresh)
-		.and_then(|mut file| file.write_all(bytes))
-		.and_then(|()| fs::rename(&fresh, place))
-		.inspect_err(|_| _ = fs::remove_file(&fresh))
-}
-
 #[cfg(test)]
 mod tests {
-	use std::os::unix::fs::symlink;
+	use std::{fs, os::unix::fs::symlink};
 
 	use super::*;
+	use crate::{Readers, replace};
 
 	#[test]
 	fn no_link_is_followed_nor_a_pipe_waited_for() {
@@ -94,7 +80,7 @@ mod tests {
 			assert!(read(&root, path, 100).is_err(), "{path}");
 		}
 
-		put(&root.join("link"), b"new").unwrap();
+		replace(&root.join("link"), b"new", Readers::Shared).unwrap();
 		assert_eq!(read(&root, "link", 100).unwrap(), b"new");
 		assert_eq!(
 			fs::read(home.path().join("out/private")).unwrap(),
