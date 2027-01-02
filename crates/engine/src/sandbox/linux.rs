@@ -5,7 +5,7 @@
 //! system kills all that is in its tree, and it ends by itself if the app does.
 
 use std::{
-	collections::{BTreeSet, HashMap},
+	collections::{BTreeSet, HashMap, HashSet},
 	ffi::{OsStr, OsString},
 	fs,
 	io::{self, BufRead, BufReader, IoSlice, IoSliceMut, Read},
@@ -619,18 +619,35 @@ impl Crowd {
 	}
 
 	pub(super) fn end(&self) {
-		// Again, because while the list is being made one can leave another behind.
-		for _ in 0..100 {
-			let mut empty = true;
-			for process in self.all() {
-				empty = false;
-				if let Some(process) = rustix::process::Pid::from_raw(process) {
-					// It may have ended by itself.
-					let _ = rustix::process::kill_process(process, rustix::process::Signal::KILL);
-				}
+		use rustix::process::{Pid, Signal, kill_process};
+		let send = |process, signal| {
+			if let Some(process) = Pid::from_raw(process) {
+				// It may have ended by itself.
+				let _ = kill_process(process, signal);
 			}
-			if empty {
+		};
+		// Stopped first: those that multiply do it as fast as they are ended, and each one that ends makes
+		// room for another. Again, because while the list is being made one can leave another behind.
+		let mut stopped = HashSet::new();
+		for _ in 0..100 {
+			let new: Vec<_> = self
+				.all()
+				.filter(|process| stopped.insert(*process))
+				.collect();
+			if new.is_empty() {
+				break;
+			}
+			for process in new {
+				send(process, Signal::STOP);
+			}
+		}
+		for _ in 0..100 {
+			let all: Vec<_> = self.all().collect();
+			if all.is_empty() {
 				return;
+			}
+			for process in all {
+				send(process, Signal::KILL);
 			}
 			thread::sleep(Duration::from_millis(5));
 		}

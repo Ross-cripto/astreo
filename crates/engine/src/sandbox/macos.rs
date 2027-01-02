@@ -4,7 +4,7 @@
 //! could add rules of its own.
 
 use std::{
-	collections::BTreeSet,
+	collections::{BTreeSet, HashSet},
 	ffi::{CString, OsString, c_char, c_int, c_void},
 	fs, io,
 	net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
@@ -767,20 +767,36 @@ impl Members {
 	}
 
 	fn kill(&self) {
-		let limit = Instant::now() + Duration::from_secs(5);
-		let mut empty = 0;
+		let alive = || {
+			every_process().into_iter().filter(|process| {
+				(self.is_inside(*process) || self.is_entering(*process)) && !is_dead(*process)
+			})
+		};
+		// SAFETY: a call with numbers.
+		let send = |process, signal| unsafe { libc::kill(process, signal) };
+		let limit = || Instant::now() + Duration::from_secs(5);
+		// Stopped first: those that multiply do it as fast as they are ended, and each one that ends makes
+		// room for another.
+		let (until, mut stopped) = (limit(), HashSet::new());
+		let mut quiet = 0;
 		// Twice, because while the list is being made one can leave another behind.
-		while empty < 2 && Instant::now() < limit {
-			empty += 1;
-			for process in every_process() {
-				let ours = self.is_inside(process) || self.is_entering(process);
-				if ours && !is_dead(process) {
-					// SAFETY: a call with numbers.
-					unsafe { libc::kill(process, libc::SIGKILL) };
-					empty = 0;
+		while quiet < 2 && Instant::now() < until {
+			quiet += 1;
+			for process in alive() {
+				if stopped.insert(process) {
+					send(process, libc::SIGSTOP);
+					quiet = 0;
 				}
 			}
-			if empty == 0 {
+		}
+		let (until, mut quiet) = (limit(), 0);
+		while quiet < 2 && Instant::now() < until {
+			quiet += 1;
+			for process in alive() {
+				send(process, libc::SIGKILL);
+				quiet = 0;
+			}
+			if quiet == 0 {
 				thread::sleep(Duration::from_millis(2));
 			}
 		}

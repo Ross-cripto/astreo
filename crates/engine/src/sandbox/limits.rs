@@ -20,6 +20,8 @@ use super::system::{self, Crowd};
 
 const GIB: u64 = 1 << 30;
 const PAUSE: Duration = Duration::from_millis(250);
+/// How long a program can take from when its command is made until it is there to be seen.
+const ARRIVES: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -77,11 +79,12 @@ impl Watch {
 			.name("wall limits".into())
 			.spawn(move || {
 				while starts.recv().is_ok() {
+					let mut last = Instant::now();
 					loop {
-						let left =
-							starts.recv_timeout(PAUSE) == Err(RecvTimeoutError::Disconnected);
-						if left {
-							return;
+						match starts.recv_timeout(PAUSE) {
+							Ok(()) => last = Instant::now(),
+							Err(RecvTimeoutError::Timeout) => {}
+							Err(RecvTimeoutError::Disconnected) => return,
 						}
 						let usage = crowd.usage();
 						let much = if usage.processes > limits.processes {
@@ -94,11 +97,12 @@ impl Watch {
 							None
 						};
 						if let Some(much) = much.filter(|_| usage.processes > 0) {
-							// Before, so that who waits for what ends already finds out why.
-							*noted.lock().unwrap_or_else(PoisonError::into_inner) =
-								Some((Instant::now(), much));
+							// Held until they are all gone: who waits for what ends finds out why, and starts
+							// nothing that would end with them.
+							let mut noted = noted.lock().unwrap_or_else(PoisonError::into_inner);
+							*noted = Some((Instant::now(), much));
 							crowd.end();
-						} else if usage.processes == 0 {
+						} else if usage.processes == 0 && last.elapsed() > ARRIVES {
 							break;
 						}
 					}

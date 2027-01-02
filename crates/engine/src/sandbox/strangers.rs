@@ -262,7 +262,9 @@ fn it_can_not_take_the_whole_computer() {
 	let wall = Enclosure::raise(wall).unwrap();
 	let ended = |script: &str| {
 		let start = Instant::now();
-		let output = run(&scene, &wall, script);
+		let (mut command, errand) = wall.errand("/bin/sh", ["-c", script]).unwrap();
+		let output = command.stdin(Stdio::null()).output().unwrap();
+		drop(errand);
 		assert!(start.elapsed() < Duration::from_secs(20), "{script}");
 		(wall.took_too_much(start), output)
 	};
