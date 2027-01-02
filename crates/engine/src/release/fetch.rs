@@ -8,6 +8,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use super::ReleaseError;
+use crate::computer::Apart;
 
 /// `curl` comes with macOS and with nearly every Linux, and knows the proxies and certificates of
 /// the computer. Only GET, no cookies, and a name that says nothing of who asks.
@@ -29,7 +30,8 @@ fn curl(url: &str, limit: u64) -> Command {
 		.arg(limit.to_string())
 		.stdin(Stdio::null())
 		.stderr(Stdio::null())
-		.arg(url);
+		.arg(url)
+		.apart();
 	curl
 }
 

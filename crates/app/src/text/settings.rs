@@ -131,6 +131,37 @@ texts! {
 }
 
 texts! {
+	when_it_keeps = "When it keeps" / "Cuándo guarda";
+	keeps_alone = "By itself" / "Guarda solo";
+	asks_me = "Asks me" / "Me pregunta";
+	never_keeps = "Never" / "No guarda";
+	whose = "Whose" / "De quién";
+	you = "You" / "Tú";
+	whats_new = "New" / "Nuevo";
+	and_more[count] = "1 more" | "{count} more" / "1 más" | "{count} más";
+	discard = "Discard" / "Descartar";
+	keep_it = "Keep" / "Guardar";
+	undo = "Undo" / "Deshacer";
+	said_before(text: &str) = "before: {text}" / "antes: {text}";
+	was_and_is(before: &str, after: &str) = "Before: {before}. Now: {after}" / "Antes: {before}. Ahora: {after}";
+	remembers = "Remembers" / "Recuerda";
+	letters_of(used: &str, total: &str) = "{used} of {total} letters" / "{used} de {total} letras";
+	share(part: u32) = "{part}%" / "{part} %";
+	nothing_yet = "Nothing yet" / "Nada todavía";
+	memory_line = "Memory" / "Recuerdo";
+	forgotten(text: &str) = "Forgotten: {text}" / "Olvidado: {text}";
+	to_conversation = "Go to the conversation" / "Ir a la conversación";
+	not_there = "it is not there any more" / "ya no está";
+	some_bot = "A bot" / "Un bot";
+	some_task = "A task" / "Una tarea";
+	forget = "Forget" / "Olvidar";
+	tell_it = "Tell it something to remember" / "Cuéntale algo que deba recordar";
+	known_already = "It already remembers it" / "Ya lo recuerda";
+	too_long[count] = "No room: 1 letter too many" | "No room: {count} letters too many" / "No cabe: sobra 1 letra" | "No cabe: sobran {count} letras";
+	like_a_key = "It looks like a key" / "Parece una clave";
+}
+
+texts! {
 	restart = "Restart Astreo" / "Reiniciar Astreo";
 	stop_and_restart[count] = "Stop 1 task and restart" | "Stop {count} tasks and restart" / "Parar 1 tarea y reiniciar" | "Parar {count} tareas y reiniciar";
 	processor = "Processor" / "Procesador";

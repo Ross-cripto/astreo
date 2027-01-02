@@ -55,7 +55,8 @@ pub use form::{
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{
-	Arrow, Icon, Tile, TileLook, agent_mark, arrow, done_ring, icon, service_mark, tile,
+	Arrow, Icon, Tile, TileLook, agent_mark, arrow, done_ring, icon, person_face, service_mark,
+	tile,
 };
 pub use live_bot::{BotMotion, BotPlace, FULL, HALF, LITTLE, LiveBot, launch, swell};
 pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};

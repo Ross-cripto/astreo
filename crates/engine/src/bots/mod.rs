@@ -24,7 +24,7 @@ pub use ability::{Ability, Leave, Power, Verdict, may};
 pub use job::{Job, Measure, Run, Tells, View};
 pub use keep::Kept;
 pub use memory::{
-	Keeps, Learnt, Line, Memory, MemoryChange, NotKept, Owner, Proposal, Room, Source,
+	Fate, Keeps, Learnt, Line, Memory, MemoryChange, NotKept, Owner, Proposal, Room, Source,
 };
 #[cfg(any(test, feature = "sample"))]
 pub use mind::Scripted;
