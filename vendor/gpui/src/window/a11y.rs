@@ -109,6 +109,7 @@ use accesskit::{Action, NodeId, TreeUpdate};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -151,6 +152,8 @@ pub(crate) struct A11y {
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    /// What the frame before this one told, for the views that are not rendered again.
+    last_frame: LastFrame,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
     window_title: Option<SharedString>,
@@ -163,6 +166,19 @@ pub(crate) struct A11y {
     /// Maps a view's [`EntityId`] to its `Render` type name
     #[cfg(debug_assertions)]
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
+}
+
+#[derive(Default)]
+struct LastFrame {
+    /// Each node comes after everything that is inside it.
+    nodes: Vec<(NodeId, accesskit::Node)>,
+    focus: Option<NodeId>,
+    active_descendant: Option<NodeId>,
+    focus_ids: FxHashMap<NodeId, FocusId>,
+    node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    #[cfg(debug_assertions)]
+    node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
 }
 
 impl A11y {
@@ -179,6 +195,7 @@ impl A11y {
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
+            last_frame: LastFrame::default(),
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
@@ -275,10 +292,68 @@ impl A11y {
 
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
-        self.focus_ids.clear();
-        self.node_bounds.clear();
-        self.action_listeners.clear();
+        self.last_frame = LastFrame {
+            nodes: std::mem::take(&mut self.nodes.all_nodes),
+            focus: self.nodes.focus,
+            active_descendant: self.nodes.active_descendant,
+            focus_ids: std::mem::take(&mut self.focus_ids),
+            node_bounds: std::mem::take(&mut self.node_bounds),
+            action_listeners: std::mem::take(&mut self.action_listeners),
+            #[cfg(debug_assertions)]
+            node_info: std::mem::take(&mut self.nodes.node_info),
+        };
         self.nodes.begin_frame(self.window_title.as_ref());
+    }
+
+    /// How many nodes are finished in this frame. What a view adds sits between what this says
+    /// before and after it.
+    pub(crate) fn index(&self) -> usize {
+        self.nodes.all_nodes.len()
+    }
+
+    /// Tells again what a view told in the last frame, when it is not rendered in this one.
+    pub(crate) fn reuse(&mut self, range: Range<usize>) {
+        if !self.is_active() {
+            return;
+        }
+        let Some(nodes) = self.last_frame.nodes.get(range) else {
+            return;
+        };
+        let inside: FxHashSet<NodeId> = nodes
+            .iter()
+            .flat_map(|(_, node)| node.children().iter().copied())
+            .collect();
+        for (id, node) in nodes {
+            if !self.nodes.add_finished(*id, node.clone(), !inside.contains(id)) {
+                continue;
+            }
+            #[cfg(debug_assertions)]
+            if let Some(info) = self.last_frame.node_info.remove(id) {
+                self.nodes.record_node_info(*id, info);
+            }
+            if let Some(focus_id) = self.last_frame.focus_ids.get(id) {
+                self.focus_ids.insert(*id, *focus_id);
+            }
+            if let Some(bounds) = self.last_frame.node_bounds.get(id) {
+                self.node_bounds.insert(*id, *bounds);
+            }
+            if let Some(listeners) = self.last_frame.action_listeners.remove(id) {
+                self.action_listeners.insert(*id, listeners);
+            }
+            if self.last_frame.focus == Some(*id) {
+                self.nodes.set_focus(*id);
+            }
+            if self.last_frame.active_descendant == Some(*id) {
+                self.nodes.set_active_descendant(*id);
+            }
+        }
+    }
+
+    /// Forgets the nodes finished after `index`, which are about to be added again.
+    pub(crate) fn truncate(&mut self, index: usize) {
+        if self.is_active() {
+            self.nodes.truncate(index);
+        }
     }
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
@@ -447,15 +522,34 @@ impl A11yNodeBuilder {
     ///
     /// Returns `true` if the node was successfully pushed.
     pub(crate) fn push_leaf(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+        self.add_finished(id, node, true)
+    }
+
+    /// Adds a node that already has its children. Returns `true` if it was added.
+    fn add_finished(&mut self, id: NodeId, node: accesskit::Node, is_child: bool) -> bool {
         if !self.can_push(id) {
             return false;
         }
 
-        if let Some(parent) = self.nodes_stack.last_mut() {
+        if is_child && let Some(parent) = self.nodes_stack.last_mut() {
             parent.push_child(id);
         }
         self.all_nodes.push((id, node));
         true
+    }
+
+    fn truncate(&mut self, len: usize) {
+        let len = len.min(self.all_nodes.len());
+        for (id, _) in self.all_nodes.drain(len..) {
+            self.seen_ids.remove(&id);
+            self.focus = self.focus.filter(|focus| *focus != id);
+            self.active_descendant = self.active_descendant.filter(|active| *active != id);
+        }
+        if let Some(parent) = self.nodes_stack.last_mut() {
+            let mut children = parent.children().to_vec();
+            children.retain(|id| self.seen_ids.contains(id));
+            parent.set_children(children);
+        }
     }
 
     pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
@@ -577,7 +671,8 @@ impl A11yNodeBuilder {
             _ => self.focus.unwrap_or(ROOT_NODE_ID),
         };
 
-        let nodes = std::mem::take(&mut self.all_nodes);
+        // Kept for the next frame, which tells again what belongs to the views it reuses.
+        let nodes = self.all_nodes.clone();
         let update = TreeUpdate {
             nodes,
             tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),

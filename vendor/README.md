@@ -42,6 +42,7 @@ the same design.
 - Files dragged over the window count as the mouse, so what they are over shows it also after a key was pressed.
 - `.SystemUIFont` also works as a fallback font on macOS, in every weight.
 - Gradients take up to four stops, sheets of glass blur what is behind them, letters can be spaced, a light can cross a text, and round corners clip what is inside. Both renderers have all of it.
+- A view that is not rendered again keeps telling a screen reader what it told in the last frame (`A11y::reuse`). Before, everything in it was gone for the reader until something in it changed.
 - On Linux, glyphs sit at their exact position on screens of 2x, and by default text has no hinting, no added contrast and gray edges, as on macOS.
 
 ## Moving to a new version

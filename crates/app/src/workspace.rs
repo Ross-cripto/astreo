@@ -604,6 +604,28 @@ mod tests {
 	}
 
 	#[gpui::test]
+	fn a_screen_reader_keeps_what_is_not_drawn_again(cx: &mut TestAppContext) {
+		let (_, workspace, cx) = window_over_the_sample(cx);
+		cx.simulate_accessibility_activation();
+		let told = |cx: &mut gpui::VisualTestContext| {
+			cx.run_until_parked();
+			let tree = cx
+				.update(|window, _| window.debug_a11y_tree_json())
+				.expect("there is a tree");
+			let mut tree: serde_json::Value = serde_json::from_str(&tree).expect("it is JSON");
+			// The number of the frame and its hour.
+			tree.as_object_mut().expect("an object").remove("frame");
+			tree
+		};
+		let whole = told(cx);
+		// Only the window is drawn again: the sidebar and the screen are kept as they were.
+		for _ in 0..2 {
+			workspace.update(cx, |_, cx| cx.notify());
+			assert_eq!(told(cx), whole);
+		}
+	}
+
+	#[gpui::test]
 	fn the_keys_chosen_to_bring_something_reach_the_writer_from_anywhere(cx: &mut TestAppContext) {
 		let (_, workspace, cx) = window_over_the_sample(cx);
 		let chosen = [("astreo::Bring".to_owned(), "secondary-shift-m".to_owned())];
