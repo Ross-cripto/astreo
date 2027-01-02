@@ -95,6 +95,11 @@ impl TaskFiles {
 		cx.notify();
 	}
 
+	#[cfg(all(test, feature = "sample"))]
+	pub fn file(&self) -> Option<Entity<FileView>> {
+		self.file.clone()
+	}
+
 	/// Opens it with one of its lines in sight.
 	pub fn open_at(
 		&mut self,

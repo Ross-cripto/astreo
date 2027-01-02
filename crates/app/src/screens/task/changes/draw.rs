@@ -437,14 +437,20 @@ impl ChangesView {
 						})
 						// What was answered is not said again, it is written under.
 						.child(match written.answer {
-							Some(_) => small("reply-note", IconName::Comment, review::reply(cx))
-								.on_click(cx.listener(move |this, _, window, cx| {
-									this.write_back(id, window, cx)
-								})),
+							Some(_) => {
+								let reply =
+									small("reply-note", IconName::Comment, review::reply(cx))
+										.on_click(cx.listener(move |this, _, window, cx| {
+											this.write_back(id, window, cx)
+										}));
+								let place = div().debug_selector(|| "reply-note".into());
+								place.child(reply).into_any_element()
+							}
 							None => small("change-note", IconName::Pencil, review::change(cx))
 								.on_click(cx.listener(move |this, _, window, cx| {
 									this.change(id, window, cx)
-								})),
+								}))
+								.into_any_element(),
 						})
 						.child(
 							small("remove-note", IconName::Close, review::remove(cx)).on_click(

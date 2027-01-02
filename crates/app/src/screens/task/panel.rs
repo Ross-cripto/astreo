@@ -259,6 +259,20 @@ impl Panel {
 		}
 	}
 
+	/// Shows a file as it is.
+	pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+		self.show(PanelView::Files, window, cx);
+		if let Some(files) = &self.files {
+			let path = path.to_owned();
+			files.update(cx, |files, cx| files.open(path, window, cx));
+		}
+	}
+
+	#[cfg(all(test, feature = "sample"))]
+	pub fn in_sight(&self) -> (PanelView, Option<Entity<TaskFiles>>) {
+		(self.view, self.files.clone())
+	}
+
 	/// Two views at once.
 	pub fn split(
 		&mut self,

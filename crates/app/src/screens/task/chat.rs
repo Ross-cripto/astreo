@@ -20,8 +20,8 @@ use astreo_ui::{
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
 	Focusable, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-	Render, Role, Stateful, Subscription, Window, canvas, div, fill, img, linear_color_stop,
-	linear_gradient, list, point, prelude::*, px, relative, rgb, size,
+	Render, Role, Subscription, Window, canvas, div, fill, img, linear_color_stop, linear_gradient,
+	list, point, prelude::*, px, relative, rgb, size,
 };
 
 use super::{
@@ -34,6 +34,7 @@ use super::{
 	plan::PlanCard,
 	pull_request,
 	remembered::remembered,
+	result::result,
 };
 use crate::{
 	AppState, Changed, Layer,
@@ -50,6 +51,8 @@ pub enum ChatEvent {
 	ReadAudit,
 	/// One line of a file: in the changes if it changed, and among the files if not.
 	OpenLine(String, u32),
+	/// A file as it is, among the files.
+	OpenFile(String),
 }
 
 pub struct Chat {
@@ -377,7 +380,11 @@ impl Chat {
 			Entry::Question(question) if !question.details.is_empty() => {
 				live::options(self.task, question, self.chosen, &self.state, cx).into_any_element()
 			}
-			Entry::Result { name, previews } => result(name, previews, cx).into_any_element(),
+			Entry::Result {
+				name,
+				previews,
+				paths,
+			} => result(index, name, previews, paths, self.task, &self.state, cx).into_any_element(),
 			Entry::Question(question) => self.question(question, cx).into_any_element(),
 			Entry::Guardrail { area, name, tried } => {
 				made(*area, name, *tried, cx).into_any_element()
@@ -628,7 +635,14 @@ impl Chat {
 						.text_color(theme.text_2)
 						.child(icon(IconName::File).size(13.).color(theme.text_3))
 						.child(name.to_owned())
-						.child(div().ml_auto().my(px(-5.)).mr(px(-5.)).child(open)),
+						.child(
+							div()
+								.ml_auto()
+								.my(px(-5.))
+								.mr(px(-5.))
+								.debug_selector(|| "open-about".into())
+								.child(open),
+						),
 				)
 				.child(
 					div()
@@ -769,7 +783,8 @@ impl Chat {
 			})
 			.when(!model.is_empty(), |composer| {
 				let menu = model_menu(self.task, &self.state, model.into(), mark, cx);
-				composer.child(div().ml(px(-4.)).child(menu))
+				let place = div().ml(px(-4.)).debug_selector(|| "task-model".into());
+				composer.child(place.child(menu))
 			})
 			.children(branch.filter(|_| !self.is_framed))
 			.map(|composer| bring::actions(composer, &self.bring, cx))
@@ -1277,23 +1292,6 @@ fn quiet(what: String, cx: &App) -> Div {
 		.truncate()
 		.text_color(cx.theme().text_2)
 		.child(what)
-}
-
-fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
-	let theme = cx.theme();
-	div()
-		.id("result")
-		.flex()
-		.items_end()
-		.gap(px(8.))
-		.children(previews.iter().map(|sheet| preview(sheet, cx)))
-		.child(
-			div()
-				.pb(px(1.))
-				.small()
-				.text_color(theme.text_3)
-				.child(name.to_owned()),
-		)
 }
 
 /// Something an agent made, small and on paper.
