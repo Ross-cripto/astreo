@@ -457,8 +457,8 @@ impl Enclosure {
 		self.system.way_out()
 	}
 
-	/// The ports of this computer that the task can use for anything. In the others it can listen, and
-	/// reach itself by HTTP. Empty when it can use them all.
+	/// The ports of this computer that the task can use for anything. In the others it can listen, if
+	/// nobody else does, and reach itself by HTTP. Empty when it can use them all.
 	pub fn ports(&self) -> &[u16] {
 		&self.ports
 	}

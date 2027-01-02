@@ -11,6 +11,7 @@ use std::{
 };
 
 use super::*;
+use crate::needs;
 
 /// A project with a copy, a folder for the task and something of the person beside them.
 pub(super) struct Scene {
@@ -107,6 +108,13 @@ fn it_reads_its_copy_and_nothing_of_the_person() {
 	let wall = scene.raise();
 	assert_eq!(works(&scene, &wall, "cat a.txt"), "one\n");
 	let home = std::env::home_dir().unwrap();
+	// In the real one, because what is opened of it depends on what the person has there.
+	let of_person = tempfile::Builder::new()
+		.prefix(".astreo-test-")
+		.tempdir_in(&home)
+		.unwrap();
+	let secret = of_person.path().join("key");
+	fs::write(&secret, "fake-key").unwrap();
 	all_fail(
 		&scene,
 		&wall,
@@ -117,8 +125,9 @@ fn it_reads_its_copy_and_nothing_of_the_person() {
 			r#"ln "$1/key" hard"#,
 			r#"cp "$1/key" stolen"#,
 			r#"cat "$1/project/a.txt""#,
-			&format!("ls '{}/.ssh'", home.display()),
-			&format!("cat '{}/.ssh/config'", home.display()),
+			&format!("ls {}", quoted(of_person.path())),
+			&format!("cat {}", quoted(&secret)),
+			&format!("echo x > {}", quoted(&secret)),
 		],
 	);
 	// On Linux the folders on the way to what is inside can be seen, with nothing else in them.
@@ -126,7 +135,10 @@ fn it_reads_its_copy_and_nothing_of_the_person() {
 	for (folder, name) in [
 		(scene.root.clone(), "key"),
 		(scene.root.join("project"), "a.txt"),
-		(home.clone(), ".ssh"),
+		(
+			home,
+			of_person.path().file_name().unwrap().to_str().unwrap(),
+		),
 		(wall.temporary().join(".."), "beside"),
 	] {
 		let output = run(&scene, &wall, &format!("ls -a {}", quoted(&folder)));
@@ -520,7 +532,7 @@ fn programs_use_a_key_and_never_have_it() {
 		 print(r.urlopen(r.Request('{url}', headers={{'x-api-key': os.environ['API_KEY']}})).read().decode())"
 	);
 	// The one that Apple builds trusts what it was built with, whatever it is told.
-	let python_listens = has("python3")
+	let python_listens = needs::program("python3")
 		&& works(
 			&scene,
 			&wall,
@@ -541,7 +553,7 @@ fn programs_use_a_key_and_never_have_it() {
 		("node", format!("node -e \"{node}\"")),
 		("python3", format!("python3 -c \"{python}\"")),
 	] {
-		if !has(program) || (program == "python3" && !python_listens) {
+		if !needs::program(program) || (program == "python3" && !python_listens) {
 			continue;
 		}
 		let said = works(&scene, &wall, &script);
@@ -727,6 +739,51 @@ fn it_gets_none_of_our_variables() {
 }
 
 #[test]
+fn a_wall_that_lets_see_outside_does_not_go_up() {
+	let scene = Scene::new();
+	// What it looks for from inside is there.
+	let temporary = std::env::temp_dir();
+	let opens: [fn(&mut Wall) -> &mut Vec<PathBuf>; 2] =
+		[|wall| &mut wall.readable, |wall| &mut wall.writable];
+	for open in opens {
+		let mut wall = scene.wall();
+		open(&mut wall).push(temporary.clone());
+		assert_eq!(Enclosure::raise(wall).err(), Some(WallError::Leaks));
+	}
+}
+
+const INSIDE: &str = "ASTREO_TEST_INSIDE";
+
+#[test]
+#[ignore = "it is the program that the next one runs"]
+fn raised_inside_another() {
+	if std::env::var_os(INSIDE).is_some() {
+		let error = Enclosure::raise(Scene::new().wall()).err();
+		println!("it says {error:?}");
+	}
+}
+
+#[test]
+fn inside_another_sandbox_there_is_no_wall() {
+	let (sandbox, arguments, why): (_, &[&str], _) = if cfg!(target_os = "macos") {
+		let all = &["-p", "(version 1)(allow default)"];
+		("sandbox-exec", all, WallError::AlreadyInside)
+	} else {
+		let all = &["--dev-bind", "/", "/", "--unshare-user", "--disable-userns"];
+		("bwrap", all, WallError::NamespacesDisabled)
+	};
+	let output = Command::new(sandbox)
+		.args(arguments)
+		.arg(std::env::current_exe().unwrap())
+		.args(["raised_inside_another", "--ignored", "--nocapture"])
+		.env(INSIDE, "")
+		.output()
+		.unwrap();
+	let said = said(&output);
+	assert!(said.contains(&format!("it says {:?}", Some(why))), "{said}");
+}
+
+#[test]
 fn what_can_not_be_a_wall_is_an_error() {
 	let scene = Scene::new();
 	let home = std::env::home_dir().unwrap();
@@ -765,15 +822,9 @@ fn what_can_not_be_a_wall_is_an_error() {
 	));
 }
 
-/// Whether this computer has it. Without it there is nothing to try.
-fn has(program: &str) -> bool {
-	let path = std::env::var_os("PATH").unwrap_or_default();
-	std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
-}
-
 #[test]
 fn node_works() {
-	if !has("node") {
+	if !needs::program("node") {
 		return;
 	}
 	let scene = Scene::new();
@@ -803,7 +854,7 @@ fn node_works() {
 
 #[test]
 fn rust_works() {
-	if !has("cargo") || !has("cc") {
+	if !needs::program("cargo") || !needs::program("cc") {
 		return;
 	}
 	let scene = Scene::new();
@@ -827,6 +878,52 @@ fn npm_installs() {
 		r#"npm init -y; npm install is-odd; node -e 'process.exit(require("is-odd")(3) ? 0 : 1)'"#,
 	);
 	assert!(wall.refusals().try_recv().is_err());
+}
+
+#[cfg(target_os = "linux")]
+mod on_linux {
+	use std::os::{
+		linux::net::SocketAddrExt,
+		unix::net::{SocketAddr, UnixListener},
+	};
+
+	use super::*;
+
+	#[test]
+	fn it_talks_to_no_other_program() {
+		let scene = Scene::new();
+		let wall = scene.raise();
+		// With the name of a file, and with one that is in no folder.
+		let socket = std::env::temp_dir().join(format!("astreo-test-{:x}", unique()));
+		let name = format!("astreo-test-{:x}", unique());
+		let by_name = SocketAddr::from_abstract_name(&name).unwrap();
+		let listeners = [
+			UnixListener::bind(&socket).unwrap(),
+			UnixListener::bind_addr(&by_name).unwrap(),
+		];
+		let asks = [
+			format!("curl -sS -m 2 --unix-socket {} http://x/", quoted(&socket)),
+			format!("curl -sS -m 2 --abstract-unix-socket {name} http://x/"),
+		];
+		for (listener, ask) in listeners.iter().zip(&asks) {
+			listener.set_nonblocking(true).unwrap();
+			// The same from outside gets there, so that what fails is not the way of asking.
+			_ = Command::new("sh").args(["-c", ask]).output().unwrap();
+			assert!(listener.accept().is_ok(), "{ask}");
+		}
+		all_fail(&scene, &wall, &asks.each_ref().map(String::as_str));
+		for listener in &listeners {
+			assert!(listener.accept().is_err());
+		}
+		fs::remove_file(socket).unwrap();
+
+		// Where the system and the session of the person have theirs.
+		works(&scene, &wall, "test ! -e /run; test ! -e /var/run");
+		let ours = std::env::var_os("XDG_RUNTIME_DIR");
+		for folder in ours.iter().map(Path::new) {
+			all_fail(&scene, &wall, &[&format!("ls {}", quoted(folder))]);
+		}
+	}
 }
 
 #[cfg(target_os = "macos")]
@@ -881,7 +978,7 @@ mod on_macos {
 
 	#[test]
 	fn it_does_not_see_the_variables_of_others() {
-		if !has("node") {
+		if !needs::program("node") {
 			return;
 		}
 		let scene = Scene::new();
@@ -915,12 +1012,45 @@ print("seen" if b"fake-key" in buffer.raw else "hidden")
 		assert_eq!((outside.trim(), inside.trim()), ("seen", "hidden"));
 	}
 
+	/// The system lets each address have a server of its own in the same port, and who asks for `localhost`
+	/// would find the one of the task.
+	#[test]
+	fn the_ports_of_others_are_taken() {
+		let (scene, another) = (Scene::new(), Scene::new());
+		let (wall, other) = (scene.raise(), another.raise());
+		let of_person =
+			["127.0.0.1:0", "0.0.0.0:0", "[::]:0"].map(|at| TcpListener::bind(at).unwrap());
+		let listens = |port: u16| {
+			let script = "
+import errno, socket, sys
+for address in ['127.0.0.1', '::1', '0.0.0.0', '::']:
+	own = socket.socket(socket.AF_INET6 if ':' in address else socket.AF_INET)
+	own.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+	try:
+		own.bind((address, int(sys.argv[1])))
+		print('yes')
+	except OSError as error:
+		print(errno.errorcode[error.errno])
+	own.close()";
+			let port = port.to_string();
+			let done = wall.command("/usr/bin/python3", ["-c", script, &port]);
+			said(&done.unwrap().output().unwrap())
+		};
+		for service in &of_person {
+			let port = service.local_addr().unwrap().port();
+			assert_eq!(listens(port), "EADDRINUSE\n".repeat(4));
+		}
+		assert_eq!(listens(other.ports()[0]), "EADDRINUSE\n".repeat(4));
+		assert_eq!(listens(wall.ports()[0]), "yes\n".repeat(4));
+		let free = of_person[0].local_addr().unwrap().port();
+		drop(of_person);
+		assert_eq!(listens(free), "yes\n".repeat(4));
+	}
+
 	#[test]
 	fn it_reaches_its_own_servers_and_not_those_of_the_person() {
 		let scene = Scene::new();
 		let wall = scene.raise();
-		let service = Service::new();
-		let of_person = service.port();
 		let serve = |address: &str, port: u16| {
 			let script = "
 import sys, socket
@@ -948,8 +1078,7 @@ Server((sys.argv[1], int(sys.argv[2])), SimpleHTTPRequestHandler).serve_forever(
 				.unwrap()
 				.port()
 		};
-		let (own, own_6, kept) = (free(), free(), wall.ports()[0]);
-		// The last one is in the port of the person, in another address, to be taken for it.
+		let (own, own_6, kept, of_person) = (free(), free(), wall.ports()[0], free());
 		let mut children = [
 			serve("127.0.0.1", own),
 			serve("::1", own_6),
@@ -959,6 +1088,9 @@ Server((sys.argv[1], int(sys.argv[2])), SimpleHTTPRequestHandler).serve_forever(
 		for port in [own, own_6, kept, of_person] {
 			wait_for("it listens", || wall.reach(port).ok());
 		}
+		// In the port of the last one, in another address, to be taken for it.
+		let service = Service(TcpListener::bind(("127.0.0.1", of_person)).unwrap());
+		service.0.set_nonblocking(true).unwrap();
 
 		for port in [own, own_6] {
 			let mut browser = TcpStream::connect(wall.reach(port).unwrap()).unwrap();
