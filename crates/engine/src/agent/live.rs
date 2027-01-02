@@ -14,6 +14,9 @@ use crate::{Agent, Conversation, Effort, QuestionId, Written, limits::Hit, reach
 pub struct Live {
 	pub conversation: Arc<Conversation>,
 	pub now: Now,
+	/// When it last came to rest. A short turn can begin and end between two pictures, and this is
+	/// what tells it.
+	pub rested: Option<SystemTime>,
 	/// How to draw the open question of the conversation, while the agent waits for its answer. A
 	/// question can also be left open from another day: then there is none, and it can be answered.
 	pub ask: Option<Ask>,

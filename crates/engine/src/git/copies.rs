@@ -3,9 +3,11 @@
 use std::{
 	collections::HashSet,
 	ffi::OsStr,
-	fs, io,
+	fs,
+	io::{self, Write},
 	os::unix::ffi::OsStrExt,
 	path::{Component, Path, PathBuf},
+	sync::atomic::{AtomicU64, Ordering},
 };
 
 use serde::{Deserialize, Serialize};
@@ -587,8 +589,16 @@ impl Origin {
 	}
 
 	pub(super) fn write(&self, own: &Path) -> Result<(), GitError> {
+		static TIMES: AtomicU64 = AtomicU64::new(0);
 		let text = serde_json::to_vec(self).map_err(|error| GitError::Failed(error.to_string()))?;
-		fs::write(own.join(ORIGIN), text).map_err(|error| GitError::Failed(error.to_string()))
+		let time = TIMES.fetch_add(1, Ordering::Relaxed);
+		let fresh = own.join(format!("{ORIGIN}.{}.{time}", std::process::id()));
+		_ = fs::remove_file(&fresh);
+		// Whole or not at all: for who reads half of it the copy is gone.
+		fs::File::create_new(&fresh)
+			.and_then(|mut file| file.write_all(&text))
+			.and_then(|()| fs::rename(&fresh, own.join(ORIGIN)))
+			.map_err(|error| GitError::Failed(error.to_string()))
 	}
 }
 

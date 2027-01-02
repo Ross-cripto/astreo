@@ -1015,10 +1015,10 @@ impl State {
 		// A short turn can begin and end without being heard.
 		if matches!(live.now, Now::Working { .. }) || live.spent.worked > place.noted.worked {
 			place.finish.begin();
-			place.handed.rested = None;
 		}
 		place.kept.session = live.session;
 		let ran = live.ran;
+		place.handed.rested = live.rested;
 		place.kept.unfinished = live.unfinished;
 		place.kept.mode = live.mode;
 		place.kept.model.clone_from(&live.model);

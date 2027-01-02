@@ -11,7 +11,7 @@ use std::{
 	sync::Arc,
 	task::{Context, Waker},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use async_channel::Receiver;
@@ -25,7 +25,7 @@ use crate::{
 	Agent, Changes, Command, Conversation, Engine, Entry, Harnesses, KeyCommand, Keys, Mark, Need,
 	Note, ProjectId, Question, QuestionId, Review, ReviewCommand, Row, Say, Secret, Sent, Settings,
 	Start, TaskId, TaskState, TasksAtOnce, Update, World, Written,
-	agent::{Mode, Now, Trouble},
+	agent::{Live, Mode, Now, Spent, Trouble},
 	audit::{Audit, Checked, Doubt},
 	board::BoardCommand,
 	bots::{BotCommand, Memory, Owner, Source},
@@ -702,6 +702,47 @@ fn a_library_that_nobody_approved_is_told_once() {
 	}
 	trial.until_it_rests();
 	assert_eq!(trial.asked("does not take your work"), 1);
+}
+
+#[test]
+fn a_turn_too_short_to_be_seen_owes_its_audit_too() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("RUN git push --force");
+	let task = trial.task();
+	trial.until("its first rest", |seen| {
+		let rests = |desk: &Arc<Desk>| matches!(desk.now, Now::Idle { .. }) && desk.unsent == 0;
+		seen.desks.get(&task).is_some_and(rests) && says(seen, task, "refused")
+	});
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		let made = state.copy_folder(task).unwrap().join("made.txt");
+		let (turn, kept) = (state.places.of[&task].turn, &state.places.of[&task].kept);
+		let live = Live {
+			conversation: state.data.conversations[&task].clone(),
+			now: Now::Idle { trouble: None },
+			rested: None,
+			ask: None,
+			session: kept.session.clone(),
+			mode: kept.mode,
+			model: None,
+			models: Arc::default(),
+			unsent: 0,
+			spent: Spent::default(),
+			quota: None,
+			failing: None,
+			ran: Vec::new(),
+			unfinished: false,
+		};
+		state.expect_hand_ins(task);
+		// Something else moves in its copy before it starts to work.
+		state.read_hand_ins(task);
+		fs::write(made, "done\n").unwrap();
+		let rested = Some(SystemTime::now());
+		state.heard(task, turn, Live { rested, ..live });
+	});
+	trial.until("what it changed", |seen| {
+		let notes = audit(seen, task).map(|audit| &audit.changed.notes);
+		notes.is_some_and(|notes| notes.iter().any(|changed| changed.note.what == "Print"))
+	});
 }
 
 #[test]
