@@ -71,6 +71,40 @@ impl FromStr for Code {
 	}
 }
 
+/// What goes with the code where it is copied, and is never shown or said out of the encryption: who
+/// has it took it from this computer, and nobody has to be asked whose it is.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pass(u128);
+
+impl Pass {
+	pub(super) fn new() -> Self {
+		let mut bytes = [0; 16];
+		getrandom::fill(&mut bytes).expect("the system gives random numbers");
+		Self(u128::from_le_bytes(bytes))
+	}
+}
+
+impl fmt::Display for Pass {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "{:032x}", self.0)
+	}
+}
+
+/// It is a secret while it works.
+impl fmt::Debug for Pass {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("Pass")
+	}
+}
+
+impl FromStr for Pass {
+	type Err = ();
+
+	fn from_str(text: &str) -> Result<Self, ()> {
+		u128::from_str_radix(text, 16).map(Self).map_err(drop)
+	}
+}
+
 /// What makes this conversation different from any other: the connection, and who is at each end.
 #[derive(Clone, Copy)]
 pub(super) struct Between {
@@ -201,6 +235,7 @@ pub(super) async fn ask(
 #[serde(default)]
 pub(super) struct Guest {
 	pub name: String,
+	pub pass: Option<Pass>,
 }
 
 /// What the computer that has the projects says of itself.
@@ -233,13 +268,20 @@ pub(super) async fn hear<T: DeserializeOwned>(
 	Ok(serde_json::from_slice(&text)?)
 }
 
-/// What a device needs to come for the first time: where, the code, and who has to be there if it
-/// came with them.
+/// What a device needs to come for the first time: where and the code. When it was copied, and not
+/// read, it has also who has to be there and what shows that it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Invitation {
 	pub address: SocketAddr,
 	pub code: Code,
-	pub computer: Option<Print>,
+	pub(super) copied: Option<(Print, Pass)>,
+}
+
+impl Invitation {
+	/// Whether the person still has to say in the other computer that this one can come in.
+	pub fn is_asked_there(&self) -> bool {
+		self.copied.is_none()
+	}
 }
 
 const SCHEME: &str = "astreo://";
@@ -248,8 +290,8 @@ const SCHEME: &str = "astreo://";
 impl fmt::Display for Invitation {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		write!(f, "{SCHEME}{}/{}", self.address, self.code)?;
-		match &self.computer {
-			Some(print) => write!(f, "/{print}"),
+		match &self.copied {
+			Some((print, pass)) => write!(f, "/{print}/{pass}"),
 			None => Ok(()),
 		}
 	}
@@ -258,24 +300,26 @@ impl fmt::Display for Invitation {
 impl FromStr for Invitation {
 	type Err = ();
 
-	/// The same address, or what the person reads in the other computer: `192.168.1.4:46916/482-916`.
+	/// The same address, or what the person reads in the other computer: `192.168.1.4:46916 482-916`.
 	fn from_str(text: &str) -> Result<Self, ()> {
 		let text = text.trim();
 		let text = text
 			.strip_prefix(SCHEME)
 			.or_else(|| text.strip_prefix("http://"))
 			.unwrap_or(text);
-		let mut parts = text.trim_end_matches('/').split('/');
-		let address = parts.next().ok_or(())?.parse().map_err(drop)?;
-		let code = parts.next().ok_or(())?.trim_start_matches('#').parse()?;
-		let computer = parts.next().map(str::parse).transpose()?;
-		if parts.next().is_some() {
-			return Err(());
-		}
+		let between = |letter: char| letter == '/' || letter.is_whitespace();
+		let (address, rest) = text.split_once(between).ok_or(())?;
+		let mut parts = rest.trim_matches(between).split('/');
+		let code = parts.next().ok_or(())?.parse()?;
+		let copied = match (parts.next(), parts.next(), parts.next()) {
+			(None, ..) => None,
+			(Some(print), Some(pass), None) => Some((print.parse()?, pass.parse()?)),
+			_ => return Err(()),
+		};
 		Ok(Self {
-			address,
+			address: address.parse().map_err(drop)?,
 			code,
-			computer,
+			copied,
 		})
 	}
 }
@@ -303,13 +347,13 @@ mod tests {
 		let mut invitation = Invitation {
 			address: "[fd7a::1]:46916".parse().unwrap(),
 			code: Code(482_916),
-			computer: Some(print),
+			copied: Some((print, Pass(7))),
 		};
 		assert_eq!(invitation.to_string().parse(), Ok(invitation));
-		invitation.computer = None;
+		invitation.copied = None;
 		for typed in [
-			"[fd7a::1]:46916/#482-916",
-			"http://[fd7a::1]:46916/#482-916",
+			"[fd7a::1]:46916 482-916",
+			"http://[fd7a::1]:46916/ 482 916",
 			"[fd7a::1]:46916/482916",
 		] {
 			assert_eq!(typed.parse(), Ok(invitation), "{typed}");
@@ -319,6 +363,7 @@ mod tests {
 			"astreo://10.0.0.1:1/482-916/x",
 			"10.0.0.1:1",
 			"astreo://10.0.0.1:1/482-916/a/b",
+			&format!("astreo://10.0.0.1:1/482-916/{print}"),
 		] {
 			assert_eq!(wrong.parse::<Invitation>(), Err(()), "{wrong}");
 		}

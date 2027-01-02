@@ -275,6 +275,13 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		PRIMARY KEY (agent, task, what)
 	) WITHOUT ROWID;
 	CREATE TABLE declined (listing TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;",
+	// What the windows of other computers asked and was heard, by the run of each one. The last that
+	// asked is the last row.
+	"CREATE TABLE asked (
+		id INTEGER PRIMARY KEY,
+		run INTEGER NOT NULL UNIQUE,
+		numbers TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

@@ -17,10 +17,13 @@ use std::{
 use async_channel::Receiver;
 use tempfile::TempDir;
 
-use super::{Connection, Home, LinkCommand, Linking, Listen, There, Waiting, Words, join};
+use super::{
+	CodeEnd, Connection, Home, LinkCommand, Linking, Listen, NotArrived, PairFailure, There,
+	Waiting, Words, join,
+};
 use crate::{
 	Agent, AgentRequest, Agents, BotId, Command, Computer, Conversation, Engine, Entry, Failure,
-	NewAgent, Place, Source, TaskId, Update, When, World,
+	KeyCommand, NewAgent, Place, ProjectId, Secret, Source, TaskId, Update, When, World, Written,
 	bots::{BotCommand, Browser, Control, Heard, Piece, Scripted, Talk, What},
 	browser::{Hands, Page, Sight},
 	desk::tests::without_agent,
@@ -35,6 +38,7 @@ const HELPER: BotId = BotId(1);
 /// The way from the device to the computer, which the test closes and opens.
 struct Way {
 	at: SocketAddr,
+	to: Arc<Mutex<SocketAddr>>,
 	is_closed: Arc<AtomicBool>,
 	going: Arc<Mutex<Vec<TcpStream>>>,
 }
@@ -44,17 +48,19 @@ impl Way {
 		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
 		let way = Self {
 			at: listener.local_addr().unwrap(),
+			to: Arc::new(Mutex::new(computer)),
 			is_closed: Arc::default(),
 			going: Arc::default(),
 		};
 		let (is_closed, going) = (way.is_closed.clone(), way.going.clone());
+		let computer = way.to.clone();
 		thread::spawn(move || {
 			for from in listener.incoming() {
 				let from = from.unwrap();
 				if is_closed.load(Ordering::SeqCst) {
 					continue;
 				}
-				let Ok(to) = TcpStream::connect(computer) else {
+				let Ok(to) = TcpStream::connect(*computer.lock().unwrap()) else {
 					continue;
 				};
 				for (mut from, mut to) in [
@@ -98,6 +104,7 @@ struct Side {
 	linking: Option<Arc<Linking>>,
 	there: Option<Arc<There>>,
 	place: Option<Place>,
+	drafts: Vec<(ProjectId, Written)>,
 	failures: Vec<Failure>,
 }
 
@@ -116,6 +123,7 @@ impl Side {
 			linking: None,
 			there: None,
 			place: None,
+			drafts: Vec::new(),
 			failures: Vec::new(),
 		}
 	}
@@ -139,6 +147,7 @@ impl Side {
 				Ok(Update::Linking(it)) => self.linking = it,
 				Ok(Update::There(it)) => self.there = Some(it),
 				Ok(Update::Place(it)) => self.place = Some(it),
+				Ok(Update::Drafts(it)) => self.drafts.extend(it),
 				Ok(Update::Failed(failure)) => self.failures.push(failure),
 				Ok(_) => {}
 				Err(_) => {
@@ -253,7 +262,8 @@ impl Trip {
 		let way = Way::to(waiting.ways[0].address);
 		let invitation = waiting.ways[0].invitation.parse().unwrap();
 		let mine = folder.path().join("device");
-		let mut home = join(&mine, &invitation).unwrap();
+		let (_wanted, is_wanted) = async_channel::bounded(1);
+		let mut home = join(&mine, &invitation, &is_wanted).unwrap();
 		computer.until("the device", |side| {
 			matches!(side.linking.as_deref(), Some(Linking::Joined(_)))
 		});
@@ -271,6 +281,11 @@ impl Trip {
 			way,
 		}
 	}
+}
+
+/// As the app does it, with all that was asked saved.
+fn close(side: Side) {
+	wait_for(side.engine.close());
 }
 
 fn add(computer: &mut Side) -> Waiting {
@@ -365,6 +380,80 @@ fn what_is_done_from_a_device_is_done_once_whatever_happens_to_the_connection() 
 	computer.until("nobody", |side| side.computer.devices.is_empty());
 	let door = computer.run(|state| state.links.is_open());
 	assert!(!door);
+}
+
+#[test]
+fn what_is_asked_without_the_computer_is_done_once_whichever_starts_again() {
+	let Trip {
+		folder,
+		mut computer,
+		mut device,
+		way,
+	} = Trip::new();
+	let (data, mine) = (folder.path().join("data"), folder.path().join("device"));
+	device.until_it_is(Connection::On);
+	device.until("the world", |side| side.world.tasks().next().is_some());
+	let (task, project) = (device.task(), device.world.projects[0].id);
+	let open_again = || {
+		let home = Home::read(&mine).unwrap().unwrap();
+		Side::new(Engine::of(home, &mine).unwrap())
+	};
+
+	way.close();
+	device.until_it_is(Connection::Away);
+	device.say("one");
+	let text = "half of it".into();
+	device.engine.send(Command::SetDraft { project, text });
+	let (name, hosts) = ("SHOP_KEY".to_owned(), vec!["shop.example".to_owned()]);
+	device.engine.send(Command::Key(KeyCommand::Put {
+		project,
+		name: name.clone(),
+		hosts,
+		value: Secret::new("sk_live_0123456789".to_owned()),
+	}));
+	close(device);
+
+	// It is only for the person, and the key isn't there.
+	let asked = mine.join("asked");
+	let mode = std::os::unix::fs::MetadataExt::mode(&fs::metadata(&asked).unwrap());
+	assert_eq!(mode & 0o777, 0o600);
+	let kept = fs::read(&asked).unwrap();
+	let has = |what: &[u8]| kept.windows(what.len()).any(|it| it == what);
+	assert!(has(b"one") && !has(b"sk_live"));
+
+	let mut device = open_again();
+	device.until("what was lost", |side| !side.failures.is_empty());
+	let lost = NotArrived::Key(name);
+	assert_eq!(device.failures, [Failure::NotArrived(lost)]);
+	assert_eq!(device.drafts, [(project, "half of it".into())]);
+	// As if the window closed before hearing that it was done.
+	let before_it_arrived = fs::read(&asked).unwrap();
+	way.open();
+	device.until_it_is(Connection::On);
+	computer.until_said(&["one"]);
+	device.engine.send(Command::OpenTask(task));
+	device.until_said(&["one"]);
+	close(device);
+	assert!(!asked.exists());
+	fs::write(&asked, before_it_arrived).unwrap();
+
+	// And as if the computer started again in between.
+	close(computer);
+	let mut computer = open(&data);
+	*way.to.lock().unwrap() = add(&mut computer).ways[0].address;
+	let at = way.at;
+	computer.run(move |state| state.links.is_only_at(at));
+	let mut device = open_again();
+	device.until_it_is(Connection::On);
+	device.until("the world", |side| side.world.tasks().next().is_some());
+	device.say("two");
+	computer.engine.send(Command::OpenTask(task));
+	computer.until_said(&["one", "two"]);
+	let start = Instant::now();
+	while asked.exists() {
+		assert!(start.elapsed() < SOON, "it is not known that it was heard");
+		thread::sleep(Duration::from_millis(2));
+	}
 }
 
 #[test]
@@ -542,6 +631,66 @@ fn wait_for<T>(what: impl Future<Output = T>) -> T {
 }
 
 #[test]
+fn who_comes_with_the_code_waits_for_the_yes_of_the_person() {
+	let folder = tempfile::tempdir().unwrap();
+	let (data, mine) = (folder.path().join("data"), folder.path().join("device"));
+	fs::create_dir(&data).unwrap();
+	let mut computer = open(&data);
+	let comes = |computer: &mut Side| {
+		let waiting = add(computer);
+		let way = &waiting.ways[0];
+		// In what goes through the network in clear there is no code.
+		assert_eq!(way.page, format!("http://{}", way.address));
+		let read = format!("{} {}", way.address, waiting.code);
+		let (invitation, mine) = (read.parse().unwrap(), mine.clone());
+		let (wanted, is_wanted) = async_channel::bounded(1);
+		let joining = thread::spawn(move || join(&mine, &invitation, &is_wanted));
+		computer.until("who it is", |side| {
+			matches!(side.linking.as_deref(), Some(Linking::Asks { .. }))
+		});
+		assert!(computer.computer.devices.is_empty());
+		(wanted, joining)
+	};
+	let (_wanted, joining) = comes(&mut computer);
+	computer.engine.send(Command::Link(LinkCommand::Stop));
+	assert_eq!(joining.join().unwrap(), Err(PairFailure::NotLetIn));
+	assert_eq!(Home::read(&mine).unwrap(), None);
+
+	// The person of the device doesn't want it any more.
+	let (wanted, joining) = comes(&mut computer);
+	drop(wanted);
+	joining.join().unwrap().unwrap_err();
+	computer.until("that it left", |side| {
+		side.linking.as_deref() == Some(&Linking::Ended(CodeEnd::Left))
+	});
+
+	let (_wanted, joining) = comes(&mut computer);
+	computer.engine.send(Command::Link(LinkCommand::LetIn));
+	computer.until("the device", |side| side.computer.devices.len() == 1);
+	assert_eq!(joining.join().unwrap().ok(), Home::read(&mine).unwrap());
+}
+
+#[test]
+fn only_who_is_at_the_computer_adds_a_device() {
+	let mut trip = Trip::new();
+	trip.device.until_it_is(Connection::On);
+	let (device, computer) = (&mut trip.device, &mut trip.computer);
+	let link = |command| Command::Link(command);
+	let add_from_it = link(LinkCommand::Add(Words::default()));
+	device.engine.send(add_from_it);
+	device.until("a no", |side| !side.failures.is_empty());
+	assert_eq!(device.failures, [Failure::OnlyThere]);
+
+	// What the computer shows while it waits is not told to the device, which can't end it either.
+	add(computer);
+	device.engine.send(link(LinkCommand::Stop));
+	device.until("another no", |side| side.failures.len() == 2);
+	assert_eq!(device.linking, None);
+	let waits = computer.run(|state| state.links.waits());
+	assert!(waits);
+}
+
+#[test]
 fn a_device_takes_itself_out() {
 	let mut trip = Trip::new();
 	trip.device.until_it_is(Connection::On);
@@ -554,6 +703,31 @@ fn a_device_takes_itself_out() {
 }
 
 #[test]
+fn a_device_that_is_not_deleted_is_cut_off_and_stays_to_be_taken_out_again() {
+	let mut trip = Trip::new();
+	trip.device.until_it_is(Connection::On);
+	let computer = &mut trip.computer;
+	let in_data = |computer: &Side, what: &'static str| {
+		computer
+			.run(move |state| state.store.as_ref().unwrap().db().execute_batch(what))
+			.unwrap();
+	};
+	in_data(
+		computer,
+		"CREATE TRIGGER full BEFORE DELETE ON devices BEGIN SELECT RAISE(ABORT, 'full'); END",
+	);
+	let take_out = Command::ForgetDevice(computer.computer.devices[0].id);
+	computer.engine.send(take_out.clone());
+	computer.until("what went wrong", |side| !side.failures.is_empty());
+	trip.device.until_it_is(Connection::TakenOut);
+	assert_eq!(computer.computer.devices.len(), 1);
+
+	in_data(computer, "DROP TRIGGER full");
+	computer.engine.send(take_out);
+	computer.until("nobody", |side| side.computer.devices.is_empty());
+}
+
+#[test]
 fn a_window_of_this_computer_works_with_the_engine_that_has_none() {
 	let folder = tempfile::tempdir().unwrap();
 	let socket = folder.path().join("socket");
@@ -561,11 +735,14 @@ fn a_window_of_this_computer_works_with_the_engine_that_has_none() {
 	// One that died left it there.
 	drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
 	// A program that another test starts at that moment has a copy of it until it runs.
-	let asked = Instant::now();
-	while Engine::beside(&socket).is_ok() {
-		assert!(asked.elapsed() < Duration::from_secs(5), "it still answers");
-		thread::sleep(Duration::from_millis(10));
-	}
+	let nobody_answers = || {
+		let asked = Instant::now();
+		while Engine::beside(&socket).is_ok() {
+			assert!(asked.elapsed() < Duration::from_secs(5), "it still answers");
+			thread::sleep(Duration::from_millis(10));
+		}
+	};
+	nobody_answers();
 
 	let mut computer = open(folder.path());
 	computer.engine.let_windows_in(&socket).unwrap();
@@ -583,7 +760,7 @@ fn a_window_of_this_computer_works_with_the_engine_that_has_none() {
 
 	drop(computer);
 	window.until_it_is(Connection::Away);
-	assert!(Engine::beside(&socket).is_err());
+	nobody_answers();
 }
 
 #[test]

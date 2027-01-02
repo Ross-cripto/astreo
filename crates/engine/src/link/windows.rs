@@ -6,7 +6,7 @@
 use std::{
 	fs,
 	future::pending,
-	io::{self, IsTerminal},
+	io::{self, BufRead, IsTerminal, Write},
 	os::unix::fs::PermissionsExt,
 	path::Path,
 	sync::{Arc, mpsc},
@@ -69,6 +69,22 @@ pub fn wait_to_be_stopped(also: async_channel::Receiver<()>) -> io::Result<()> {
 		}
 		Ok(())
 	})
+}
+
+/// What the person answers in the terminal of this program, wherever its input comes from.
+pub fn ask_in_terminal(question: &str) -> io::Result<String> {
+	let mut terminal = fs::File::options()
+		.read(true)
+		.write(true)
+		.open("/dev/tty")?;
+	// The system stops a program that reads from it while another is in front.
+	if rustix::termios::tcgetpgrp(&terminal)? != rustix::process::getpgrp() {
+		return Err(io::ErrorKind::NotConnected.into());
+	}
+	terminal.write_all(question.as_bytes())?;
+	let mut answer = String::new();
+	io::BufReader::new(terminal).read_line(&mut answer)?;
+	Ok(answer)
 }
 
 /// Lets them in until the other end of `open` is gone.

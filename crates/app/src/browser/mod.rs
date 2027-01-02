@@ -77,6 +77,8 @@ pub enum Fit {
 pub struct PageView {
 	page: Arc<Page>,
 	sight: Sight,
+	/// The last download that could not be left where the person wanted.
+	not_kept: Option<String>,
 	fit: Fit,
 	picture: Option<Picture>,
 	/// The ones before, which go once another is painted in their place.
@@ -153,6 +155,7 @@ impl PageView {
 		];
 		let mut view = Self {
 			sight: page.sight(),
+			not_kept: None,
 			page,
 			fit: Fit::default(),
 			picture: None,
@@ -510,7 +513,12 @@ impl Render for PageView {
 		// The page of a bot says when it is the person's.
 		let taken =
 			(self.bot.is_some() && of_person).then(|| ring(2., theme.accent, self.corners()));
-		let downloads = downloads::list(&self.page, &self.sight.downloads, cx);
+		let downloads = downloads::list(
+			&self.page,
+			&self.sight.downloads,
+			self.not_kept.as_deref(),
+			cx,
+		);
 		let trouble = self.trouble(cx);
 		let page = div()
 			.id("page")

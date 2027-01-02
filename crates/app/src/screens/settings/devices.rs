@@ -245,37 +245,41 @@ impl Render for DevicesPage {
 			.map(|device| self.device(device, cx))
 			.collect();
 		let add = match &self.adding {
-			Some((adding, _)) => adding.clone().into_any_element(),
-			None => div()
-				.id("add-device")
-				.role(Role::Button)
-				.aria_label(texts::add_device(cx))
-				.tab_index(0)
-				.flex()
-				.items_center()
-				.gap(px(13.))
-				.h(px(52.))
-				.px(px(14.))
-				.rounded(px(10.))
-				.shadow(edge(theme.line_1))
-				.hover(|style| style.bg(theme.fill_1))
-				.focus_visible(|style| style.shadow(edge(theme.accent)))
-				.text_color(theme.text_2)
-				.child(
-					div()
-						.flex()
-						.justify_center()
-						.w(px(20.))
-						.child(icon(IconName::Plus).size(16.)),
-				)
-				.child(words::add(cx))
-				.on_click(cx.listener(|this, _, _, cx| this.add(cx)))
-				.into_any_element(),
+			Some((adding, _)) => Some(adding.clone().into_any_element()),
+			// It is done at the other computer.
+			None if there.is_some() => None,
+			None => {
+				let add = div()
+					.id("add-device")
+					.role(Role::Button)
+					.aria_label(texts::add_device(cx))
+					.tab_index(0)
+					.flex()
+					.items_center()
+					.gap(px(13.))
+					.h(px(52.))
+					.px(px(14.))
+					.rounded(px(10.))
+					.shadow(edge(theme.line_1))
+					.hover(|style| style.bg(theme.fill_1))
+					.focus_visible(|style| style.shadow(edge(theme.accent)))
+					.text_color(theme.text_2)
+					.child(
+						div()
+							.flex()
+							.justify_center()
+							.w(px(20.))
+							.child(icon(IconName::Plus).size(16.)),
+					)
+					.child(words::add(cx))
+					.on_click(cx.listener(|this, _, _, cx| this.add(cx)));
+				Some(add.into_any_element())
+			}
 		};
 		page(words::devices(cx))
 			.gap(10.)
 			.children(there.map(|there| form_box().rows([self.in_use(&there, cx)])))
 			.children((!devices.is_empty()).then(|| form_box().rows(devices)))
-			.child(add)
+			.children(add)
 	}
 }

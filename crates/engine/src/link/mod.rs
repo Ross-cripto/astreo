@@ -6,6 +6,7 @@
 //! project is kept in the device, and no code runs there.
 
 mod addresses;
+mod asked;
 mod call;
 mod door;
 mod folders;
@@ -29,6 +30,8 @@ mod wire;
 use serde::{Deserialize, Serialize};
 
 pub use addresses::Listen;
+pub use asked::NotArrived;
+pub(crate) use asked::Once;
 pub use call::{Home, PairFailure, join};
 pub use door::CodeEnd;
 pub use folders::{Folder, Folders};
@@ -37,7 +40,7 @@ pub use page::Words;
 pub use pair::{Code, Invitation};
 pub(crate) use state::Links;
 pub use state::{LinkCommand, Linking, Waiting, Way};
-pub use windows::wait_to_be_stopped;
+pub use windows::{ask_in_terminal, wait_to_be_stopped};
 
 /// The computer that has the projects, for a device of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

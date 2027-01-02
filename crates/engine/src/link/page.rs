@@ -2,9 +2,9 @@
 //! and the page of the code that is scanned.
 //!
 //! The command takes the script only from who has the key of this computer, which it carries. Nothing
-//! tells a browser that the page is the right one, so the page gives nothing to run: it opens
-//! Astreo, and there the code proves who is at each end. The code is in the part of the address
-//! that browsers keep for themselves, and never goes through the network.
+//! tells a browser that the page is the right one, and who is in the middle can put another in its
+//! place. So the page has nothing to run and never sees the code, which the person writes in Astreo:
+//! there it proves who is at each end.
 
 use std::{io, net::SocketAddr};
 
@@ -23,9 +23,7 @@ pub struct Words {
 	/// As `es`.
 	pub language: String,
 	pub title: String,
-	/// The button that opens Astreo.
-	pub open: String,
-	/// Over the address and the code, for when the button does nothing.
+	/// What has to be done in Astreo, over the address.
 	pub by_hand: String,
 	/// Where to get Astreo, over its address.
 	pub get: String,
@@ -140,7 +138,6 @@ fn page(address: SocketAddr, words: &Words) -> String {
 		&[
 			("LANGUAGE", &text(&words.language)),
 			("TITLE", &text(&words.title)),
-			("OPEN", &text(&words.open)),
 			("BY_HAND", &text(&words.by_hand)),
 			("PHONE", &text(&words.phone)),
 			("GET_IT", &text(&words.get)),
@@ -193,9 +190,10 @@ mod tests {
 		let folder = tempfile::tempdir().unwrap();
 		let print = Print::from_bytes(&[9; 32]).unwrap();
 		let script = script("10.0.0.2:46916".parse().unwrap(), print, &words());
-		let run = |code: &str, path: &str| {
+		let run_with = |given: [&str; 2], path: &str| {
 			let done = Command::new("/bin/sh")
-				.args(["-c", &script, "sh", code])
+				.args(["-c", &script, "sh"])
+				.args(given)
 				.env("PATH", path)
 				.current_dir(folder.path())
 				.output()
@@ -203,6 +201,7 @@ mod tests {
 			let said = [done.stdout, done.stderr].concat();
 			(done.status.success(), String::from_utf8(said).unwrap())
 		};
+		let run = |code, path| run_with([code, "0af1"], path);
 		// Nothing of the system is in reach, so neither is an Astreo of who runs the tests.
 		let bin = folder.path().join("bin");
 		std::fs::create_dir(&bin).unwrap();
@@ -223,6 +222,10 @@ mod tests {
 			let (well, said) = run(wrong, bin);
 			assert!(!well && said.contains("not a \"code\""), "{wrong}: {said}");
 		}
+		for wrong in ["", "0AF1", "0af1; touch owned", "$(touch owned)"] {
+			let (well, said) = run_with(["482-916", wrong], bin);
+			assert!(!well && said.contains("not a \"code\""), "{wrong}: {said}");
+		}
 		assert!(!folder.path().join("owned").exists());
 
 		let astreo = folder.path().join("bin/astreo");
@@ -236,7 +239,9 @@ mod tests {
 		let (well, said) = run("482-916", bin);
 		assert!(well, "{said}");
 		assert!(
-			said.contains(&format!("opened astreo://10.0.0.2:46916/482-916/{print}")),
+			said.contains(&format!(
+				"opened astreo://10.0.0.2:46916/482-916/{print}/0af1"
+			)),
 			"{said}"
 		);
 	}

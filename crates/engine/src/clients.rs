@@ -60,6 +60,8 @@ impl Audience {
 			| Update::Started(_)
 			| Update::Code(..)
 			| Update::Place(_)
+			| Update::Linking(_)
+			| Update::Heard(_)
 			| Update::Reached(Reached::Lines { .. } | Reached::Copied { .. }) => Self::Asker,
 			Update::Failed(_) => Self::AskerOrAll,
 			Update::World(_)
@@ -95,7 +97,6 @@ impl Audience {
 			| Update::Release(_)
 			| Update::Newer(_)
 			| Update::Inbox(_)
-			| Update::Linking(_)
 			| Update::There(_)
 			| Update::Keys(_) => Self::All,
 		}
@@ -140,6 +141,13 @@ impl Clients {
 	/// Nothing else that it asks is heard.
 	pub(crate) fn forget(&mut self, device: Print) {
 		(self.updates).retain(|_, client| client.device != Some(device));
+	}
+
+	/// Whatever the engine works for now.
+	pub(crate) fn tell_only(&self, viewer: Viewer, update: Update) {
+		if let Some(client) = self.updates.get(&viewer) {
+			client.updates.try_send(update).ok();
+		}
 	}
 
 	// Nobody listens once a window is gone, and then it is about to leave, or the engine to end.
@@ -218,6 +226,7 @@ impl State {
 			self.device_goes(device);
 		}
 		self.clients.browsing.remove(&viewer);
+		self.stop_adding_device_for(viewer);
 		if self.clients.seated == viewer {
 			self.work_for(Some(Viewer::HERE));
 		}

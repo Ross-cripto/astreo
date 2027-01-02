@@ -2,7 +2,9 @@
 
 use std::{
 	collections::HashMap,
-	fmt, fs, io, mem,
+	fmt, fs,
+	io::{self, Write},
+	mem,
 	path::{Path, PathBuf},
 	sync::{
 		Arc, Mutex,
@@ -183,7 +185,8 @@ pub(crate) trait Far: Send + Sync {
 	fn act(&self, act: Act);
 	/// It waits for the answer, as the one below.
 	fn pick(&self, at: Spot) -> Option<Pointed>;
-	fn download(&self, id: &str) -> io::Result<Vec<u8>>;
+	/// What comes after what there is already, and nothing at the end.
+	fn download(&self, id: &str, from: u64) -> io::Result<Vec<u8>>;
 }
 
 /// A picture as the browser sends it: in base64, a PNG or a JPEG.
@@ -492,10 +495,28 @@ impl Page {
 
 	/// Leaves it where the person wants it. It waits for the disk, or for the other computer.
 	pub fn keep_download(&self, id: &str, to: &Path) -> io::Result<()> {
-		if let Some(far) = &self.far {
-			return fs::write(to, far.download(id)?);
-		}
-		fs::copy(self.downloaded_file(id)?, to).map(|_| ())
+		let Some(far) = &self.far else {
+			return fs::copy(self.downloaded_file(id)?, to).map(|_| ());
+		};
+		// Beside it, so that what was there stays when this one doesn't get here whole.
+		let mut name = to.file_name().unwrap_or_default().to_owned();
+		name.push(".part");
+		let half = to.with_file_name(name);
+		let bring = || {
+			let mut file = fs::File::create(&half)?;
+			let mut from = 0;
+			loop {
+				let part = far.download(id, from)?;
+				if part.is_empty() {
+					return fs::rename(&half, to);
+				}
+				from += part.len() as u64;
+				file.write_all(&part)?;
+			}
+		};
+		bring().inspect_err(|_| {
+			fs::remove_file(&half).ok();
+		})
 	}
 
 	pub(crate) fn downloaded_file(&self, id: &str) -> io::Result<PathBuf> {
@@ -1840,6 +1861,43 @@ pub(super) fn area(value: &Value) -> Option<Area> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Another computer that gives its file in parts, and is gone when they end.
+	struct Parts(Vec<&'static str>);
+
+	impl Far for Parts {
+		fn act(&self, _: Act) {}
+
+		fn pick(&self, _: Spot) -> Option<Pointed> {
+			None
+		}
+
+		fn download(&self, _: &str, from: u64) -> io::Result<Vec<u8>> {
+			let mut at = 0;
+			for part in &self.0 {
+				if at == from {
+					return Ok(part.as_bytes().to_vec());
+				}
+				at += part.len() as u64;
+			}
+			Err(io::ErrorKind::NotConnected.into())
+		}
+	}
+
+	#[test]
+	fn a_download_of_another_computer_is_kept_whole_or_not_at_all() {
+		let folder = tempfile::tempdir().unwrap();
+		let to = folder.path().join("report.csv");
+		let keep = |parts| {
+			let page = Page::unmoved(1., Hands::Person, Some(Box::new(Parts(parts))));
+			page.keep_download("1", &to)
+		};
+		keep(vec!["one,", "two", ""]).unwrap();
+		assert_eq!(fs::read_to_string(&to).unwrap(), "one,two");
+		keep(vec!["three,"]).unwrap_err();
+		assert_eq!(fs::read_to_string(&to).unwrap(), "one,two");
+		assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+	}
 
 	#[test]
 	fn only_the_web_is_opened() {

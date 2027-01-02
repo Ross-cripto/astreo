@@ -22,7 +22,7 @@ libc = "0.2"
 notify = "9.0.1"
 polling = "3"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
-rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "termios"] }
 schemars = { version = "1.2", default-features = false, features = ["derive"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
