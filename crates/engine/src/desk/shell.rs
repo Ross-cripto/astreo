@@ -9,6 +9,7 @@ use std::{
 	fs, io,
 	path::Path,
 	process::Command,
+	sync::{Mutex, PoisonError},
 };
 
 use super::bring::private_folder;
@@ -23,6 +24,9 @@ const FILES: [(&str, &str); 4] = [
 
 /// Leaves in `folder` how each shell begins.
 pub(super) fn write(folder: &Path) -> io::Result<()> {
+	// The walls of two tasks go up at once, and the first time both would write it.
+	static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+	let _turn = (ONE_AT_A_TIME.lock()).unwrap_or_else(PoisonError::into_inner);
 	private_folder(folder)?;
 	for (name, text) in FILES {
 		let file = folder.join(name);
@@ -74,5 +78,23 @@ fn arguments(shell: &OsStr, folder: &Path) -> Vec<OsString> {
 		],
 		Some("zsh" | "sh" | "dash" | "ash" | "ksh") => vec!["-i".into()],
 		_ => Vec::new(),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn two_walls_that_go_up_at_once_find_how_shells_begin() {
+		for _ in 0..50 {
+			let folder = tempfile::tempdir().unwrap();
+			let write = || write(folder.path()).unwrap();
+			std::thread::scope(|scope| {
+				for _ in 0..4 {
+					scope.spawn(write);
+				}
+			});
+		}
 	}
 }

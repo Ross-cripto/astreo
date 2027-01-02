@@ -258,11 +258,11 @@ impl State {
 		let Some(at) = place.terminals.iter().position(|held| held.shown.id == id) else {
 			return;
 		};
-		let held = place.terminals.remove(at);
-		if place.terminals.is_empty() {
-			let place = self.places.projects.remove(&project).unwrap_or_default();
-			self.places.end(place.end());
+		// It has its moment to end before the wall falls.
+		if place.terminals.len() == 1 {
+			return self.leave_project_terminals(project);
 		}
+		let held = place.terminals.remove(at);
 		self.places
 			.end(move || terminals::end(vec![held.shown.stage]));
 		self.tell_project_terminals(project);
