@@ -2,7 +2,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BotShape, CodeText, QuestionId, Written, limits::Area};
+use crate::{BotShape, CodeText, LineId, QuestionId, Written, limits::Area};
 
 /// Everything said and done in a task, from the first message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -82,6 +82,12 @@ pub enum Entry {
 		name: String,
 		/// It was tried with something that it has to stop, and it did.
 		tried: bool,
+	},
+	/// Something from here that may be remembered. What became of it is in
+	/// [`Memory::fate`](crate::bots::Memory::fate).
+	Remembered {
+		line: LineId,
+		text: String,
 	},
 }
 

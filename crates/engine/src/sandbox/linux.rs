@@ -36,6 +36,7 @@ use super::{
 	git::Repository,
 	proxy::{OwnServer, join, prepare},
 };
+use crate::computer::{Apart, leave_open_files};
 
 pub(super) const SHELL: &str = "/bin/sh";
 /// The task has a network of its own, where what is in this computer is only itself.
@@ -121,6 +122,7 @@ impl Holder {
 			.stderr(Stdio::piped())
 			// Ctrl+C in the terminal where the app was opened is not for it.
 			.process_group(0)
+			.apart()
 			.spawn()?;
 		let (mut about, mut said) = (String::new(), String::new());
 		if let (Some(out), Some(errors)) = (&mut holder.stdout, &mut holder.stderr) {
@@ -617,17 +619,7 @@ fn leave_the_app() -> io::Result<()> {
 		if terminal != -1 && libc::ioctl(terminal, libc::TIOCNOTTY, 0) == -1 {
 			return Err(io::Error::last_os_error());
 		}
-		if libc::syscall(
-			libc::SYS_close_range,
-			3,
-			libc::c_uint::MAX,
-			libc::CLOSE_RANGE_CLOEXEC,
-		) == -1
-		{
-			for file in 3..libc::getdtablesize() {
-				libc::fcntl(file, libc::F_SETFD, libc::FD_CLOEXEC);
-			}
-		}
 	}
+	leave_open_files();
 	Ok(())
 }

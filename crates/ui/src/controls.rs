@@ -4,7 +4,7 @@ use gpui::{
 	App, Div, ElementId, Hsla, Role, SharedString, Stateful, Window, div, prelude::*, px, svg,
 };
 
-use crate::{ActiveTheme, TextExt, assets::ShapeName, piece, rich};
+use crate::{ActiveTheme, TextExt, assets::ShapeName, focus, piece, rich};
 
 /// What a colour says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -201,6 +201,7 @@ pub(crate) fn choices_in_sight<T: Copy + PartialEq + 'static>(
 						.when(!on, |choice| {
 							choice.hover(|style| style.text_color(theme.text_1))
 						})
+						.focus_visible(|style| style.shadow(focus(theme.accent)))
 						.child(label)
 						.children(count.map(|(count, color)| {
 							div().tabular().text_color(color).child(count.to_string())

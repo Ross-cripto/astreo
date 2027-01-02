@@ -408,6 +408,9 @@ fn settings() -> Vec<Board> {
 		board("AjustesClaves", |workspace, _, cx| {
 			open_settings(SettingsPage::Secrets, workspace, cx);
 		}),
+		board("AjustesMemoria", |workspace, _, cx| {
+			open_settings(SettingsPage::Memory, workspace, cx);
+		}),
 		board("AjustesPC", |workspace, _, cx| {
 			open_settings(SettingsPage::Computer, workspace, cx);
 		}),

@@ -5,6 +5,7 @@
 //! Without a store, as in a test, it is never asked, so the sample shows what is drawn.
 
 mod accounts;
+mod apart;
 mod awake;
 mod copies;
 mod load;
@@ -19,6 +20,7 @@ use std::{
 use crate::{Agent, Update, engine::State};
 
 pub(crate) use accounts::SigningIn;
+pub(crate) use apart::{Apart, leave_open_files};
 pub(crate) use awake::Awake;
 pub(crate) use load::Meter;
 

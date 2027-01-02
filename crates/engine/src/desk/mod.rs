@@ -10,6 +10,7 @@ mod caps;
 mod facts;
 mod finish;
 mod guard;
+mod remember;
 mod script;
 mod shell;
 mod terminals;
