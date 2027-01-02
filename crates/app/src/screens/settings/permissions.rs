@@ -213,7 +213,13 @@ impl PermissionsPage {
 				.items_center()
 				.gap(px(6.))
 				.text_color(cx.theme().text_3)
-				.child(words::removed_host(host, cx))
+				.child(
+					// The longest host would push the rest out of the page.
+					div()
+						.max_w(px(220.))
+						.truncate()
+						.child(words::removed_host(host, cx)),
+				)
 				.child(
 					button("undo-host", words::undo(cx))
 						.kind(ButtonKind::Bare)
