@@ -107,6 +107,7 @@ impl Line {
 			message["sessionId"] = session.into();
 		}
 		let mut line = message.to_string().into_bytes();
+		trace(">", &line);
 		line.push(0);
 		{
 			let mut waiting = lock(&self.waiting);
@@ -168,6 +169,7 @@ impl Ear {
 			if message.last() == Some(&0) {
 				message.pop();
 			}
+			trace("<", &message);
 			if message.starts_with(br#"{"method":"Page.screencastFrame""#)
 				&& let Ok(frame) = serde_json::from_slice::<CastFrame>(&message)
 			{
@@ -298,4 +300,16 @@ fn high(end: &OwnedFd) -> io::Result<OwnedFd> {
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 	mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Temporary: what is said, for a test that fails.
+fn trace(way: &str, message: &[u8]) {
+	#[cfg(test)]
+	{
+		static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+		let at = START.get_or_init(std::time::Instant::now).elapsed();
+		let text = String::from_utf8_lossy(&message[..message.len().min(420)]).into_owned();
+		eprintln!("TRACE {:.3} {way} {text}", at.as_secs_f64());
+	}
+	let _ = (way, message);
 }

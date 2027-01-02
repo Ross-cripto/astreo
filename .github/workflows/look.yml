@@ -1,0 +1,68 @@
+name: Look
+
+on:
+  push:
+    branches: [feat/ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What the window needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes \
+            bubblewrap libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          sudo install -m 644 packaging/linux/bwrap.apparmor /etc/apparmor.d/astreo-bwrap
+          sudo apparmor_parser --replace /etc/apparmor.d/astreo-bwrap
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: look
+      - name: What there is
+        run: |
+          nproc || sysctl -n hw.ncpu hw.memsize
+          google-chrome --version || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version || true
+          ls /Applications || true
+          ls /usr/bin | grep -iE 'chrom|brave|edge' || true
+      - name: Build
+        run: |
+          cargo test --locked -p astreo-engine --features sample --lib --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "astreo_engine") | .executable' | tail -n 1 >binary
+          cat binary
+      - name: Many times
+        env:
+          RUSTC_BOOTSTRAP: 1
+        run: |
+          mkdir -p logs
+          binary=$(cat binary)
+          cd crates/engine
+          for turn in $(cat ../../.github/look-turns); do
+            filter=$(echo "$turn" | tr ',' ' ')
+            [ "$filter" = all ] && filter=
+            n=$((n + 1))
+            "$binary" $filter -Z unstable-options --report-time >"$GITHUB_WORKSPACE/logs/$n.log" 2>&1 || true
+            echo "== $n $turn"
+            grep -E '^test .*FAILED|^test result|panicked at' "$GITHUB_WORKSPACE/logs/$n.log" || true
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ matrix.system }}
+          path: logs
