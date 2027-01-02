@@ -5,6 +5,7 @@ mod diff;
 mod file;
 mod history;
 mod picture;
+mod starts;
 #[cfg(all(test, feature = "sample"))]
 mod tests;
 mod tree;

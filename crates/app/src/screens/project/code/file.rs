@@ -17,7 +17,9 @@ use gpui::{
 	SharedString, Subscription, Window, div, prelude::*, px,
 };
 
-use super::{diff::DiffView, picture::PictureView, quiet, send_button, tree::typed};
+use super::{
+	diff::DiffView, picture::PictureView, quiet, send_button, starts::Starts, tree::typed,
+};
 use crate::{AppState, Changed, look, text::code as text};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,7 +37,8 @@ pub enum FileViewEvent {
 
 /// What is asked about some lines, under them.
 struct Ask {
-	task: TaskId,
+	/// None when no task is open: asking begins one.
+	task: Option<TaskId>,
 	field: Entity<Field>,
 	_subscription: Subscription,
 }
@@ -396,6 +399,25 @@ impl FileView {
 		.unwrap_or_default()
 	}
 
+	/// The task that wrote a line, while its authors are in sight.
+	fn wrote(&self, line: usize) -> Option<TaskId> {
+		let Some(Ok(blame)) = &self.blame else {
+			return None;
+		};
+		let part = blame.lines.get(line).copied().flatten()?;
+		let part = blame.parts.get(part as usize)?;
+		let (task, _) = part.by.task.as_ref()?;
+		(self.mode == FileMode::Authors).then_some(*task)
+	}
+
+	/// The task that is begun about some lines, when there is none to ask.
+	fn starts(&self, cx: &App) -> Option<Starts> {
+		let state = self.state.read(cx);
+		let files = state.code(self.of).and_then(|code| code.read_files());
+		let branch = files.and_then(|files| files.branch.clone());
+		Starts::find(state, self.of, branch)
+	}
+
 	/// Whole lines are chosen to talk about them, and a few letters to copy them.
 	fn follow_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let rows = self.chosen_lines(cx);
@@ -403,9 +425,15 @@ impl FileView {
 			return self.close_ask(cx);
 		};
 		if self.ask.is_none() {
-			let Some((task, _)) = self.can_ask(cx).into_iter().next() else {
+			let tasks = self.can_ask(cx);
+			// With who wrote them in sight, that task is asked if it can be.
+			let wrote = self.wrote(rows.start);
+			let task = (tasks.iter().find(|(id, _)| Some(*id) == wrote))
+				.or(tasks.first())
+				.map(|(id, _)| *id);
+			if task.is_none() && self.starts(cx).is_none() {
 				return;
-			};
+			}
 			let field = cx.new(|cx| {
 				Field::new(window, cx)
 					.label(text::ask_lines(cx))
@@ -480,13 +508,18 @@ impl FileView {
 			first: rows.start as u32 + 1,
 			last: rows.end as u32,
 		};
-		self.state.read(cx).send(Command::Say {
-			task: ask.task,
-			text: Written::new([
-				Part::Brought(lines),
-				Part::Text(format!("\n{}", asked.trim())),
-			]),
-		});
+		let text = Written::new([
+			Part::Brought(lines),
+			Part::Text(format!("\n{}", asked.trim())),
+		]);
+		let command = match ask.task {
+			Some(task) => Command::Say { task, text },
+			None => match self.starts(cx) {
+				Some(starts) => starts.command(text),
+				None => return,
+			},
+		};
+		self.state.read(cx).send(command);
 		self.code.update(cx, |code, cx| {
 			window.focus(&code.focus_handle(cx), cx);
 			code.clear_selection(cx);
@@ -514,7 +547,7 @@ impl FileView {
 		let theme = cx.theme();
 		let tasks = self.can_ask(cx);
 		let chosen = ask.task;
-		let title = tasks.iter().find(|(id, _)| *id == chosen);
+		let title = tasks.iter().find(|(id, _)| Some(*id) == chosen);
 		let title = title.map_or_else(String::new, |(_, title)| title.clone());
 		let world = self.state.read(cx).world.clone();
 		let mark = |task: TaskId| {
@@ -522,14 +555,15 @@ impl FileView {
 			agent.map(|agent| agent_mark(look::mark(agent), 13., false, cx).into_any_element())
 		};
 		// In its own panel there is no other task to ask.
-		let whom = matches!(self.of, CodeOf::Project(_)).then(|| {
+		let whom = chosen.filter(|_| matches!(self.of, CodeOf::Project(_)));
+		let whom = whom.map(|chosen| {
 			let trigger = pill("whom", title, mark(chosen), cx).ml(px(-4.));
 			let items = tasks.into_iter().map(|(id, title)| {
 				let this = cx.weak_entity();
 				let item = menu_item(title, move |_, cx| {
 					_ = this.update(cx, |this, cx| {
 						if let Some(ask) = &mut this.ask {
-							ask.task = id;
+							ask.task = Some(id);
 							cx.notify();
 						}
 					});
