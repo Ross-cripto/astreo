@@ -42,6 +42,7 @@ pub use halt::is_at_work;
 pub use panel::PanelView;
 #[cfg(feature = "sample")]
 pub use preview::Preview;
+pub use terminal::{TerminalsEvent, TerminalsView};
 
 pub struct TaskScreen {
 	task: TaskId,

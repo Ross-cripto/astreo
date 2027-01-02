@@ -16,7 +16,7 @@ use gpui::{
 	prelude::*, px,
 };
 
-use super::{Board, board};
+use super::{Board, board, your_turn};
 use crate::{
 	AppState, Changed,
 	actions::{ShowTerminal, TASK},
@@ -39,6 +39,10 @@ pub(super) fn boards() -> Vec<Board> {
 		sized("VacioListas", (1440., 548.), |workspace, window, cx| {
 			let now = workspace.read(cx).state().read(cx).now;
 			search("facturas", 420., now, window, cx);
+			let under = your_turn::section(now, window, cx);
+			if let Some(root) = window.root::<Alone>().flatten() {
+				root.update(cx, |root, _| root.under = Some(under));
+			}
 		}),
 		sized("LlamarAgente", (760., 960.), |workspace, window, cx| {
 			let now = workspace.read(cx).state().read(cx).now;
@@ -70,6 +74,8 @@ struct Alone {
 	view: Option<AnyView>,
 	margin: (f32, f32),
 	focus: FocusHandle,
+	/// A piece of the window that its drawing shows under.
+	under: Option<AnyView>,
 }
 
 impl Render for Alone {
@@ -87,6 +93,15 @@ impl Render for Alone {
 			.type_size(13., 16.)
 			.text_color(theme.text_1)
 			.children(self.view.clone())
+			.children(self.under.clone().map(|under| {
+				div()
+					.absolute()
+					.left(px(24.))
+					.top(px(182.))
+					.w(px(420.))
+					.h(px(342.))
+					.child(under)
+			}))
 	}
 }
 
@@ -109,6 +124,7 @@ fn alone<V: Render>(
 			view: None,
 			margin,
 			focus,
+			under: None,
 		}
 	});
 	let mut make = Some((state.clone(), make));
@@ -127,7 +143,7 @@ fn alone<V: Render>(
 }
 
 /// A Saturday, as what closed on Thursday did not close yesterday.
-fn saturday(now: SystemTime) -> SystemTime {
+pub(super) fn saturday(now: SystemTime) -> SystemTime {
 	let days = std::iter::successors(Some(now), |day| Some(*day - DAY));
 	let is_saturday = |day: &SystemTime| {
 		let day = jiff::Timestamp::try_from(*day).expect("it is a day of this year");

@@ -19,6 +19,8 @@ texts! {
 	of_others = "Of others" / "De otros";
 	boxed = "boxed" / "en caja";
 	settings = "Settings" / "Ajustes";
+	on_the_way = "On the way" / "De camino";
+	or_alone(day: &str) = "or by itself, {day}" / "o sola, {day}";
 	close_task = "Mark as done" / "Dar por cerrada";
 	closed = "closed" / "cerrada";
 	undo = "Undo" / "Deshacer";
@@ -32,7 +34,6 @@ texts! {
 	no_folder = "no folder" / "sin carpeta";
 	nothing_waits = "Nothing waits for you" / "Nada te espera";
 	nothing_works = "Nothing is working" / "Nadie está trabajando";
-	computer_silent = "The computer does not answer" / "El PC no responde";
 	for_a_while(time: &str) = "for {time}" / "desde hace {time}";
 	try_computer = "Try" / "Probar";
 

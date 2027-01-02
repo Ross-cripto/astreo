@@ -289,6 +289,11 @@ fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_da
 		let merged = opened.is_some_and(|it| matches!(it.state, State::Merged { .. }));
 		merged && it.state() == Some(TaskState::Done)
 	});
+	// The moment of `2026-01-02T00:00:00Z`.
+	let merged = std::time::UNIX_EPOCH + Duration::from_secs(1_767_312_000);
+	trial.until("the day it closes", |it| {
+		it.pull.closes == Some(crate::forge::closes_at(merged, 10_000))
+	});
 	// Fewer days count at once.
 	trial.send(after(3));
 	trial.until("the task to close", |it| {
@@ -300,6 +305,11 @@ fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_da
 			.closed
 			.iter()
 			.any(|closed| closed.task.id == task && closed.card.merged)
+	});
+	// One that the person wants back stays, and says no day.
+	trial.send(Command::Board(crate::BoardCommand::Reopen(task)));
+	trial.until("it back", |it| {
+		it.state() == Some(TaskState::Done) && it.pull.closes.is_none()
 	});
 }
 

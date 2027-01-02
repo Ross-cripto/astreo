@@ -14,11 +14,12 @@ use gpui::{
 use crate::{
 	AppState, Changed, Screen,
 	actions::{
-		About, AddProject, ChooseBackground, CloseLayer, LAYER, NewTask, OpenSettings, Search,
-		ShowNotices, ToggleSidebar, UndoClose, UseComputer,
+		About, AddProject, Bring, ChooseBackground, CloseLayer, LAYER, NewTask, OpenSettings,
+		Search, ShowNotices, ShowTerminal, ToggleSidebar, UndoClose, UseComputer,
 	},
 	backgrounds::{self, BackgroundMenu, walk},
 	keys, motion, place,
+	screens::task::PanelView,
 	screens::{
 		self,
 		bots::{chat::BotScreen, sidebar::BotsSidebar},
@@ -194,6 +195,43 @@ impl Workspace {
 		};
 		if self.layer.is_none() && !self.only_seen {
 			writes.unwrap_or(self.focus.clone()).focus(window, cx);
+		}
+	}
+
+	/// The terminal of the task in sight, or else the one of the project. Inside a task, it has
+	/// already been taken there.
+	fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let state = self.state.read(cx);
+		let task = match state.screen {
+			Screen::Task(id) => Some(id),
+			Screen::Tasks => state.board.side.in_focus(),
+			_ => None,
+		};
+		if let Some(id) = task {
+			self.open(Screen::Task(id), cx);
+			// Its screen is made once it is known to be the one.
+			let this = cx.weak_entity();
+			window.defer(cx, move |window, cx| {
+				this.update(cx, |this, cx| {
+					if let Some(task) = this.task(id) {
+						task.update(cx, |task, cx| task.show(PanelView::Terminal, window, cx));
+					}
+				})
+				.ok();
+			});
+		} else if let Some(project) = state.project_for_terminal() {
+			self.toggle_layer(Layer::ProjectTerminal(project), cx);
+		}
+	}
+
+	/// The keys of «@» pressed outside a writer: the keyboard goes to the one of the screen, which
+	/// then takes them.
+	fn bring_to_writer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let before = window.focused(cx);
+		self.focus_screen(window, cx);
+		// Where the screen has no writer nothing moves, and it ends here.
+		if window.focused(cx) != before {
+			window.dispatch_action(Box::new(Bring), cx);
 		}
 	}
 
@@ -400,6 +438,12 @@ impl Render for Workspace {
 			.on_action(cx.listener(|this, _: &Search, _, cx| {
 				this.toggle_layer(Layer::Search, cx);
 			}))
+			.on_action(cx.listener(|this, _: &ShowTerminal, window, cx| {
+				this.show_terminal(window, cx);
+			}))
+			.on_action(cx.listener(|this, _: &Bring, window, cx| {
+				this.bring_to_writer(window, cx);
+			}))
 			.on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
 				this.toggle_layer(Layer::Settings(SettingsPage::default()), cx);
 			}))
@@ -523,5 +567,82 @@ mod tests {
 			let now = cx.update(|window, cx| window.focused(cx));
 			assert_eq!(now.as_ref(), Some(&before), "{layer:?}");
 		}
+	}
+
+	/// A window over the sample, once it has its world.
+	fn window_over_the_sample(
+		cx: &mut TestAppContext,
+	) -> (
+		Entity<AppState>,
+		Entity<Workspace>,
+		&mut gpui::VisualTestContext,
+	) {
+		cx.executor().allow_parking();
+		let state = cx.update(|cx| {
+			crate::prepare(cx);
+			let started = Engine::start(sample::data(SystemTime::now()));
+			crate::start(started, cx)
+		});
+		let (workspace, cx) =
+			cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
+		let start = Instant::now();
+		while !state.read_with(cx, |state, _| state.is_ready()) {
+			assert!(start.elapsed() < Duration::from_secs(5), "no world came");
+			std::thread::sleep(Duration::from_millis(2));
+			cx.run_until_parked();
+		}
+		cx.run_until_parked();
+		(state, workspace, cx)
+	}
+
+	#[gpui::test]
+	fn with_no_task_in_sight_the_terminal_is_the_one_of_the_project(cx: &mut TestAppContext) {
+		let (state, _, cx) = window_over_the_sample(cx);
+		state.read_with(cx, |state, _| assert_eq!(state.screen, Screen::Home));
+		cx.simulate_keystrokes("secondary-t");
+		let project = state.read_with(cx, |state, _| state.project_for_terminal().unwrap());
+		state.read_with(cx, |state, _| {
+			assert_eq!(state.layer, Some(Layer::ProjectTerminal(project)));
+		});
+		cx.simulate_keystrokes("secondary-t");
+		state.read_with(cx, |state, _| assert_eq!(state.layer, None));
+	}
+
+	#[gpui::test]
+	fn the_keys_chosen_to_bring_something_reach_the_writer_from_anywhere(cx: &mut TestAppContext) {
+		let (_, workspace, cx) = window_over_the_sample(cx);
+		let chosen = [("astreo::Bring".to_owned(), "secondary-shift-m".to_owned())];
+		cx.update(|_, cx| crate::keys::follow(&chosen.into(), cx));
+		let writer = cx
+			.update(|window, cx| window.focused(cx))
+			.expect("the composer");
+		workspace.update_in(cx, |workspace, window, cx| {
+			workspace.focus.clone().focus(window, cx);
+		});
+		cx.simulate_keystrokes("secondary-shift-m");
+		cx.run_until_parked();
+		let now = cx.update(|window, cx| window.focused(cx));
+		assert_eq!(now.as_ref(), Some(&writer));
+	}
+
+	#[gpui::test]
+	fn asked_to_open_a_pull_request_the_task_waits_with_its_button(cx: &mut TestAppContext) {
+		let (state, workspace, cx) = window_over_the_sample(cx);
+		state.update(cx, |state, cx| {
+			state.to_send = Some(sample::PDF);
+			state.open(Screen::Task(sample::PDF), cx);
+		});
+		let start = Instant::now();
+		while state.read_with(cx, |state, _| state.to_send.is_some()) {
+			assert!(start.elapsed() < Duration::from_secs(5), "no button came");
+			std::thread::sleep(Duration::from_millis(2));
+			cx.run_until_parked();
+		}
+		cx.run_until_parked();
+		let writer = workspace.read_with(cx, |workspace, cx| {
+			workspace.task(sample::PDF).unwrap().focus_handle(cx)
+		});
+		let now = cx.update(|window, cx| window.focused(cx));
+		assert!(now.is_some_and(|now| now != writer));
 	}
 }

@@ -68,7 +68,14 @@ pub fn orders(
 			act: Act::Dispatch(action),
 		});
 	};
-	if let Some(project) = in_sight.and_then(named)
+	// The one of the task in sight, or else of a project where one can open with no task.
+	let of_terminal = match (state.screen, state.board.side.in_focus()) {
+		(Screen::Task(task), _) | (Screen::Tasks, Some(task)) => {
+			state.world.task(task).map(|task| task.project)
+		}
+		_ => state.project_for_terminal(),
+	};
+	if let Some(project) = of_terminal.and_then(named)
 		&& can(|| Box::new(ShowTerminal))
 	{
 		let name = text::terminal_in(&project, cx);

@@ -11,8 +11,7 @@ use super::{
 	data, world,
 };
 use crate::{
-	Agent, Available, Bot, BotState, Data, Look, Origin, Project, ProjectId, QuestionId, TaskState,
-	World,
+	Agent, Available, Bot, BotState, Data, Look, Origin, Project, ProjectId, QuestionId, World,
 	agent::Model,
 	bots::{Choices, Piece, Power, Said, Talk},
 	forge::Slug,
@@ -173,23 +172,6 @@ fn talks(world: World, said: Vec<Said>, now: SystemTime) -> Data {
 		inside.model = Some("Opus 5.6".into());
 	}
 	all
-}
-
-/// The same world when the computer where all this runs does not answer.
-pub fn lost(now: SystemTime) -> World {
-	let mut world = world(now);
-	for bot in &mut world.bots {
-		let bot = Arc::make_mut(bot);
-		bot.state = BotState::Paused;
-	}
-	for project in &mut world.projects {
-		for task in &mut Arc::make_mut(project).tasks {
-			if matches!(task.state, TaskState::Working { .. }) {
-				Arc::make_mut(task).state = TaskState::Paused;
-			}
-		}
-	}
-	world
 }
 
 fn helper(world: &World, last: &str, now: SystemTime) -> Arc<Bot> {

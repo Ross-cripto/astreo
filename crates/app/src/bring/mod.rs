@@ -36,7 +36,9 @@ use self::{
 };
 use crate::{
 	AppState, Changed,
+	actions::Bring as BringHere,
 	find::{Finder, Group as Found, Label, Place, Question, Shelf, bytes_of},
+	keys,
 	reach::{Thing, key_of_bot, key_of_file, key_of_task},
 	text::{agents as words, search as text, task as task_text},
 };
@@ -879,12 +881,24 @@ pub fn actions(composer: Composer, bring: &Entity<Bring>, cx: &App) -> Composer 
 		})
 }
 
+impl Bring {
+	/// Puts the keyboard in the writer with the menu open, as typing «@» there does.
+	fn come_to_write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let is_open = self.is_open();
+		let field = self.field.clone();
+		field.focus_handle(cx).focus(window, cx);
+		if !is_open {
+			field.update(cx, |field, cx| field.start_query('@', window, cx));
+		}
+	}
+}
+
 /// What opens the menu with the mouse.
 fn button(bring: &Entity<Bring>, cx: &App) -> impl IntoElement + use<> {
 	let (is_open, field) = (bring.read(cx).is_open(), bring.read(cx).field.clone());
 	let button = icon_button("bring", IconName::Mention, task_text::bring(cx))
 		.size(30., 14.)
-		.key("@")
+		.key(keys::name(&BringHere, cx))
 		.hint(HintSide::Above, HintAlign::Right)
 		.background(if is_open {
 			cx.theme().fill_3
@@ -911,8 +925,11 @@ fn keeps_keyboard(area: Div) -> Div {
 
 /// Takes the files that are dropped on `area`, which is where the composer is.
 pub fn takes_files(area: Div, bring: &Entity<Bring>) -> Div {
-	let bring = bring.clone();
+	let (bring, asked) = (bring.clone(), bring.clone());
 	area.group(DROP)
+		.on_action(move |_: &BringHere, window, cx| {
+			asked.update(cx, |bring, cx| bring.come_to_write(window, cx));
+		})
 		.on_drop(move |paths: &ExternalPaths, window, cx| {
 			bring.update(cx, |bring, cx| bring.take_files(paths, window, cx));
 		})

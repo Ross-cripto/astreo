@@ -288,6 +288,7 @@ impl State {
 
 	/// Forgets a project and all that Astreo knows about it. Its folder is not touched.
 	pub(crate) fn remove_project(&mut self, id: ProjectId) {
+		self.leave_project_terminals(id);
 		let Some(at) = self.data.world.projects.iter().position(|p| p.id == id) else {
 			return;
 		};

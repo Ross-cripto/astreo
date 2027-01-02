@@ -1,6 +1,6 @@
 use gpui::{
-	App, ClickEvent, ElementId, Hsla, IntoElement, RenderOnce, Role, SharedString, Window, div,
-	prelude::*, px, white,
+	App, ClickEvent, ElementId, FocusHandle, Hsla, IntoElement, RenderOnce, Role, SharedString,
+	Window, div, prelude::*, px, white,
 };
 
 use crate::{ActiveTheme, HintAlign, HintSide, IconName, TextExt, hint, hint::is_shown, icon};
@@ -36,6 +36,7 @@ pub struct Button {
 	name: Option<SharedString>,
 	enter: bool,
 	disabled: bool,
+	focus: Option<FocusHandle>,
 	on_click: Option<OnClick>,
 }
 
@@ -55,6 +56,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 		name: None,
 		enter: false,
 		disabled: false,
+		focus: None,
 		on_click: None,
 	}
 }
@@ -111,6 +113,12 @@ impl Button {
 		self
 	}
 
+	/// For a button that the keyboard is brought to from elsewhere.
+	pub fn focus(mut self, focus: &FocusHandle) -> Self {
+		self.focus = Some(focus.clone());
+		self
+	}
+
 	/// What a screen reader says, when the words alone don't tell what it is about.
 	pub fn name(mut self, name: impl Into<SharedString>) -> Self {
 		self.name = Some(name.into());
@@ -162,6 +170,7 @@ impl RenderOnce for Button {
 			.role(Role::Button)
 			.aria_label(self.name.unwrap_or_else(|| self.label.clone()))
 			.when(!self.disabled, |button| button.tab_index(0))
+			.when_some(self.focus, |button, focus| button.track_focus(&focus))
 			.flex_none()
 			.flex()
 			.items_center()

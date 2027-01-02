@@ -1,7 +1,5 @@
 //! What the sidebar says over its foot.
 
-use std::time::SystemTime;
-
 use astreo_engine::{
 	Command,
 	link::{Connection, LinkCommand, There},
@@ -127,22 +125,11 @@ impl Sidebar {
 		)
 	}
 
-	/// The computer where the work is done does not answer, or can't be used. `drawn` is for the
-	/// drawing, where there is none.
-	pub fn silent_notice(
-		state: &Entity<AppState>,
-		drawn: Option<SystemTime>,
-		cx: &App,
-	) -> Option<impl IntoElement + use<>> {
+	/// The computer where the work is done does not answer, or can't be used.
+	pub fn silent_notice(state: &Entity<AppState>, cx: &App) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
-		let (what, since, act) = match drawn {
-			Some(since) => (text::computer_silent(cx).to_owned(), since, Act::Try),
-			None => {
-				let (there, since) = state.read(cx).silence()?;
-				let (what, act) = why_silent(there, cx);
-				(what, since, act)
-			}
-		};
+		let (there, since) = state.read(cx).silence()?;
+		let (what, act) = why_silent(there, cx);
 		let now = state.read(cx).now;
 		let lasts = now.duration_since(since).unwrap_or_default().as_secs();
 		// The first minute there is nothing to count.

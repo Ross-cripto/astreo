@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use astreo_engine::{
-	BoardCommand, Bot, BotId, Command, Project, ProjectId, Reach, Reached, Task, TaskId,
+	BoardCommand, Bot, BotId, Command, Origin, Project, ProjectId, Reach, Reached, Task, TaskId,
 	reach::{AtHand, Beside, Brought, Dropped, ProjectFile, Who},
 };
 use astreo_ui::IconName;
@@ -219,6 +219,13 @@ impl AppState {
 	pub fn project_in_sight(&self) -> Option<ProjectId> {
 		self.project_on_screen()
 			.or_else(|| self.home_project().map(|project| project.id))
+	}
+
+	/// The one where a terminal can open with no task: only one of the person, whose folder is
+	/// there.
+	pub fn project_for_terminal(&self) -> Option<ProjectId> {
+		let project = self.world.project(self.project_in_sight()?)?;
+		(project.origin == Origin::Own && !project.missing).then_some(project.id)
 	}
 
 	/// Goes where a task starts with that written, after what was waiting there.

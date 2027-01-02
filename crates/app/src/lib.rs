@@ -20,6 +20,7 @@ mod look;
 mod marks;
 mod menus;
 mod motion;
+mod paused;
 mod place;
 mod projects;
 mod reach;

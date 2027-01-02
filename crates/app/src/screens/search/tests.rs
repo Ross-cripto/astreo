@@ -197,7 +197,8 @@ fn only_what_can_be_done_from_there_is_offered(cx: &mut TestAppContext) {
 	assert!(!in_a_task.contains_key("astreo::SendComments"));
 
 	let at_home = orders_from(Screen::Home, &workspace, cx);
-	assert!(!at_home.contains_key("astreo::ShowTerminal"));
+	// With no task, the one of the project where one would start.
+	assert!(at_home.contains_key("astreo::ShowTerminal"));
 	assert!(at_home.contains_key("astreo::ToggleSidebar"));
 }
 

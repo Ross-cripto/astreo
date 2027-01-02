@@ -32,11 +32,14 @@ const GRACE: Duration = Duration::from_secs(1);
 pub(super) struct Held {
 	pub shown: Session,
 	/// The program and its arguments. The person's shell when it is empty.
-	line: Arc<[OsString]>,
+	pub line: Arc<[OsString]>,
 }
 
 impl State {
 	pub(crate) fn terminal_command(&mut self, task: TaskId, command: TerminalCommand) {
+		if let Some(project) = task.terminals_project() {
+			return self.project_terminal_command(project, command);
+		}
 		match command {
 			TerminalCommand::Open => _ = self.open_terminal(task, None, Vec::new()),
 			TerminalCommand::Rename(id, name) => self.change_terminal(task, id, |held| {
@@ -208,6 +211,7 @@ impl State {
 			self.tell(Update::Desk(*task, place.desk.clone()));
 			self.tell_terminals(*task);
 		}
+		self.tell_all_project_terminals();
 	}
 
 	pub(super) fn tell_terminals(&self, task: TaskId) {
@@ -219,7 +223,12 @@ impl State {
 	}
 }
 
-fn start(wall: &Enclosure, line: &[OsString], shells: &Path, branch: &str) -> Result<Opened, Halt> {
+pub(super) fn start(
+	wall: &Enclosure,
+	line: &[OsString],
+	shells: &Path,
+	branch: &str,
+) -> Result<Opened, Halt> {
 	let command = match line {
 		[program, arguments @ ..] => wall.command(program, arguments),
 		[] => shell::command(wall, shells, branch),
