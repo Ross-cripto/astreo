@@ -2,24 +2,38 @@
 
 A desktop app to work with coding agents: your projects at the side, a task per change, and everything you need to trust what the agent did before it goes out.
 
-It is starting over. What works today is an empty window; the [issues](https://github.com/Ross-cripto/astreo/issues) are the way from here, in order, and the [canvas](https://claude.ai/artifact/2mCqnUBQq3yUe5SQZTyU5h) has every screen.
+It runs on macOS and Linux. There is no release yet: for now you [build it](#run-it) yourself. It has been tried mostly with its tests, so expect rough edges.
 
-## What it will do
+## What it does
 
-- **Tasks.** Each one works in its own copy of the project, on its own branch.
-- **Agents that stay inside.** The agent runs closed in by the system: it sees the task's copy, not your keys or the rest of your disk.
-- **Changes you can read.** The diff with notes on its lines, and an audit that says what was checked and what was not.
-- **Your own account.** You sign in to your own Claude Code. Astreo never sees the password.
+- **Tasks.** Each one works in its own copy of the project, on its own branch. Several run at once.
+- **Agents that stay inside.** Claude Code or Codex runs closed in by the operating system (Seatbelt on macOS, bubblewrap on Linux): it sees the copy of its task, not your keys or the rest of your disk, and reaches only the sites you allow.
+- **Keys it never sees.** You write them in Astreo, and they are put in on the way out, only for the site they are for.
+- **Changes you can read.** The diff with notes on its lines, and an audit that says what was checked, what was not and what was stopped.
+- **Guardrails.** Rules of each project that are checked by Astreo and not by the good will of the model.
+- **Pull requests.** Written, sent and followed from the task. In a project of others, nothing goes out without your yes.
+- **Bots.** They work by themselves on what you ask of them, at their hours, each with what it may do.
+- **Another computer.** Work from this one with the projects of a PC that is always on.
+- **Your own account.** You sign in to your own Claude Code or Codex, with its own command, in an account apart from the one you already use.
+
+Every screen is in the [canvas](https://claude.ai/artifact/2mCqnUBQq3yUe5SQZTyU5h), and what is left in the [issues](https://github.com/Ross-cripto/astreo/issues).
 
 ## Run it
 
-You need [rustup](https://rustup.rs). The first build installs the pinned Rust version by itself.
+You need [rustup](https://rustup.rs), git, and Claude Code or Codex. The first build installs the pinned Rust version by itself.
 
 ```sh
-cargo run
+cargo run --release
 ```
 
-On macOS you also need the Xcode command line tools; on Linux, the [packages GPUI lists](https://gpui.rs/docs/platforms/linux/). Linux has not been tried yet.
+- **macOS:** also the Xcode command line tools.
+- **Linux:** also the [packages GPUI lists](https://gpui.rs/docs/platforms/linux/), bubblewrap 0.8 or newer and `nsenter` (in util-linux). Ubuntu 24.04 lets bubblewrap work only with the profile in `packaging/linux/bwrap.apparmor`. Without them Astreo opens, but no agent starts: it never runs one without its wall.
+
+To look around without an account or a project, with the example of the design:
+
+```sh
+cargo run --release --features sample -- --sample
+```
 
 On a computer that is always on or has no screen, `astreo --serve` runs it without a window and prints the command that lets another of your computers work with its projects.
 
