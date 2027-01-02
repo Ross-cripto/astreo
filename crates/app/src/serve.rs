@@ -189,26 +189,34 @@ fn run(listen: Listen, by_itself: bool, said: &'static Terminal) -> Result<(), S
 	} else {
 		println!("{}", said.runs);
 	}
+	let (over, is_over) = async_channel::bounded(1);
+	let ended = over.clone();
 	let telling = thread::spawn(move || {
 		while let Ok(update) = updates.recv_blocking() {
 			if !by_itself {
 				tell(update, &mut computer, said);
 			}
 		}
+		// If nobody had asked for it, it has failed, and there is nothing to wait for.
+		ended.try_send(()).ok();
 	});
-	let (newer, is_newer) = async_channel::bounded(1);
 	// Kept while it waits, so the channel does not close under who waits.
-	let _never = newer.clone();
+	let _never = over.clone();
 	let newer = program
 		.filter(|_| by_itself)
-		.map(|program| watch_program(engine.clone(), program, newer));
-	let waited = wait_to_be_stopped(is_newer);
+		.map(|program| watch_program(engine.clone(), program, over));
+	let waited = wait_to_be_stopped(is_over);
+	let has_failed = engine.has_ended();
 	// It waits for what runs in the tasks to end, and for all to be saved.
 	let closing = engine.close();
 	drop(engine);
 	telling.join().ok();
 	drop(closing);
 	waited.map_err(|error| error.to_string())?;
+	if has_failed {
+		// With an error, so that the system starts it again.
+		return Err(said.failed.into());
+	}
 	match newer.and_then(|newer| newer.try_recv().ok()) {
 		// In the same process, so whoever keeps it running sees no end.
 		Some(program) => Err(process::Command::new(program)

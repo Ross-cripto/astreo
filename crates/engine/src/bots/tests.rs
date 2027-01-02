@@ -241,7 +241,7 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 			git: false,
 			tasks: Vec::new(),
 		})],
-		bots: Vec::new(),
+		..crate::World::default()
 	};
 	let mut open = Open::new(Engine::start(Data {
 		world,

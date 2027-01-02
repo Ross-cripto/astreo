@@ -38,7 +38,7 @@ fn engine(folder: &Folder) -> (Engine, Receiver<Update>) {
 	Engine::start(Data {
 		world: World {
 			projects: vec![Arc::new(project)],
-			bots: Vec::new(),
+			..World::default()
 		},
 		..Data::default()
 	})

@@ -268,3 +268,36 @@ fn what_is_pasted_goes_in_when_it_has_been_copied(cx: &mut TestAppContext) {
 		])
 	);
 }
+
+#[gpui::test]
+fn what_waits_for_a_paste_goes_only_as_it_was_sent(cx: &mut TestAppContext) {
+	let mut desk = open(cx);
+	let bring = desk.page.read_with(desk.cx, |page, _| page.bring.clone());
+	let mut send = |ticket: u64, name: Option<&str>, before: &dyn Fn(&mut Desk)| {
+		desk.cx.update(|window, cx| {
+			let paths = ExternalPaths([std::path::PathBuf::from("one.png")].into_iter().collect());
+			bring.update(cx, |bring, cx| {
+				bring.take_files(&paths, window, cx);
+				assert!(!bring.may_go(cx));
+				assert!(!bring.goes_now(cx));
+			});
+		});
+		before(&mut desk);
+		let brought = name.map(|name| Brought::Copy {
+			path: name.into(),
+			name: name.into(),
+		});
+		desk.reached(Reached::Copied { ticket, brought });
+		bring.update(desk.cx, |bring, cx| bring.goes_now(cx))
+	};
+	assert!(send(1, Some("one.png"), &|_| {}));
+	assert!(!send(2, Some("one.png"), &|desk| desk
+		.cx
+		.simulate_input("or not")));
+	assert!(!send(3, None, &|_| {}));
+	assert!(!send(4, Some("one.png"), &|desk| {
+		let bring = desk.page.read_with(desk.cx, |page, _| page.bring.clone());
+		let other = Beside::Project(ProjectId(2));
+		bring.update(desk.cx, |bring, cx| bring.set_beside(other, cx));
+	}));
+}

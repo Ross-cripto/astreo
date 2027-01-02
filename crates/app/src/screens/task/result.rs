@@ -29,23 +29,31 @@ fn is_one_of(file: &Path, endings: &[&str]) -> bool {
 	end.is_some_and(|end| endings.contains(&&*end.to_ascii_lowercase()))
 }
 
-/// Nothing when there is nowhere to see it. What the files can't draw goes to the system only if
-/// the copy is in this computer and the file, wherever its links go, is a PDF inside it.
-pub(super) fn opens(path: &str, copy: Option<&Path>, is_device: bool) -> Option<Opens> {
-	let name = Path::new(path);
-	let is_inside = name
+/// Whether a name does not lead out of the copy by itself. Its links may.
+pub(super) fn stays_inside(name: &str) -> bool {
+	Path::new(name)
 		.components()
-		.all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
-	if !is_inside {
+		.all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+}
+
+/// The file that the system would open, once its links are followed. Nothing if it is not in the
+/// copy or is not of these kinds: the agent wrote it, and the system runs some of the others.
+pub(super) fn for_system(copy: &Path, name: &str, endings: &[&str]) -> Option<PathBuf> {
+	let copy = copy.canonicalize().ok()?;
+	let real = copy.join(name).canonicalize().ok()?;
+	(real.starts_with(&copy) && real.is_file() && is_one_of(&real, endings)).then_some(real)
+}
+
+/// Nothing when there is nowhere to see it. What the files can't draw goes to the system only if
+/// the copy is in this computer and it is a PDF.
+pub(super) fn opens(path: &str, copy: Option<&Path>, is_device: bool) -> Option<Opens> {
+	if !stays_inside(path) {
 		return None;
 	}
-	if is_one_of(name, &DRAWN) {
+	if is_one_of(Path::new(path), &DRAWN) {
 		return Some(Opens::Files);
 	}
-	let copy = copy.filter(|_| !is_device)?.canonicalize().ok()?;
-	let real = copy.join(name).canonicalize().ok()?;
-	(real.starts_with(&copy) && real.is_file() && is_one_of(&real, &["pdf"]))
-		.then_some(Opens::System(real))
+	for_system(copy.filter(|_| !is_device)?, path, &["pdf"]).map(Opens::System)
 }
 
 /// The sheets of a result and its name. Pressing them opens the file of each.
@@ -152,6 +160,15 @@ mod tests {
 			assert_eq!(opens(path, Some(&copy), false), None, "{path}");
 		}
 		assert_eq!(opens("b.PNG", None, true), Some(Opens::Files));
+		// A picture by its name only, as the audit opens them.
+		symlink(copy.join("run.command"), copy.join("report.png")).unwrap();
+		symlink(folder.join("outside.pdf"), copy.join("sheet.png")).unwrap();
+		fs::write(copy.join("drawn.png"), "x").unwrap();
+		let open = |name| for_system(&copy, name, &["png", "pdf"]).is_some();
+		assert_eq!(
+			["drawn.png", "report.png", "sheet.png", "gone.png"].map(open),
+			[true, false, false, false]
+		);
 		fs::remove_dir_all(folder).unwrap();
 	}
 }

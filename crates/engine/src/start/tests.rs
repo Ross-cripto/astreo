@@ -3,7 +3,10 @@ use std::fs;
 use async_channel::Receiver;
 
 use super::*;
-use crate::{Brought, Command, Engine, Part, ProjectFailure, World, project::testing::Folder};
+use crate::{
+	Brought, Command, Engine, Part, ProjectFailure, World, others::tests::apply,
+	project::testing::Folder,
+};
 
 struct Open {
 	engine: Engine,
@@ -118,6 +121,53 @@ fn what_was_being_written_is_there_the_next_time() {
 		_ => None,
 	});
 	assert_eq!(*said.entries[0], Entry::Person { text: half });
+	open.close();
+	let open = Open::new(&data);
+	assert_eq!(drafts(&open), []);
+	open.close();
+}
+
+#[test]
+fn what_was_being_written_in_a_task_is_there_the_next_time() {
+	let (data, project) = (Folder::new(), Folder::new());
+	let open = Open::new(&data);
+	let id = open.add(project.path());
+	open.engine.send(Command::NewTask {
+		project: id,
+		text: "Print the recipes".into(),
+		agent: Agent::Claude,
+		model: None,
+		base: Start::DefaultBranch,
+	});
+	let world = open.world(|world| world.tasks().next().is_some());
+	let task = world.tasks().next().unwrap().id;
+	let plan = |text: &str| TaskDraft::Plan {
+		part: Some("Cut the sheets".into()),
+		text: text.into(),
+	};
+	let message = |text: &str| TaskDraft::Message(text.into());
+	let gone = TaskId(99);
+	for (task, draft) in [
+		(task, message("And in")),
+		(task, plan("By hei")),
+		(task, message("And in A5")),
+		(task, plan("")),
+		(gone, message("To nobody")),
+	] {
+		open.engine.send(Command::SetTaskDraft(task, draft));
+	}
+	open.close();
+
+	let drafts = |open: &Open| {
+		open.until(|update| match update {
+			Update::TaskDrafts(drafts) => Some(drafts),
+			_ => None,
+		})
+	};
+	let open = Open::new(&data);
+	assert_eq!(drafts(&open), [(task, message("And in A5"))]);
+	open.engine.send(Command::RemoveProject(id));
+	apply(&open.engine, State::forget_removed);
 	open.close();
 	let open = Open::new(&data);
 	assert_eq!(drafts(&open), []);

@@ -550,7 +550,7 @@ mod tests {
 				git: false,
 				tasks: tasks.collect(),
 			})],
-			bots: Vec::new(),
+			..World::default()
 		}
 	}
 

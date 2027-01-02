@@ -368,7 +368,7 @@ mod tests {
 		let page = tasks_page(&open, |page| !page.closed.is_empty());
 		assert_eq!(page.closed[0].how, Closing::ByItself);
 
-		open.send(Command::UndoClose);
+		open.send(Command::UndoClose(task));
 		open.send(Command::CheckFolders);
 		let page = tasks_page(&open, |page| page.closed.is_empty());
 		assert_eq!(page.no_forge, None);

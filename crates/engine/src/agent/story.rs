@@ -936,6 +936,8 @@ impl Story {
 		});
 		if !waits && self.steps(entry).is_empty() && entry == self.last() {
 			Arc::make_mut(&mut self.conversation).entries.pop();
+		} else if let Entry::Work(work) = self.entry(entry) {
+			work.ended = true;
 		}
 	}
 

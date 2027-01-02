@@ -1,10 +1,6 @@
 //! What the agent did and what was checked of it, in sections that open.
 
-use std::{
-	collections::HashSet,
-	path::{Component, Path, PathBuf},
-	sync::Arc,
-};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use astreo_engine::{
 	Command, Review, ReviewCommand, TaskId,
@@ -20,7 +16,11 @@ use gpui::{
 	div, prelude::*, px,
 };
 
-use super::{chat::preview, empty};
+use super::{
+	chat::preview,
+	empty,
+	result::{for_system, stays_inside},
+};
 use crate::{
 	AppState, Changed, look,
 	marks::{self, Mark},
@@ -820,10 +820,10 @@ fn open_button(
 		.filter(|opened| is_page(opened))
 		.map(|opened| opened.name.clone())
 		.collect();
-	let files: Vec<PathBuf> = opened
+	let files: Vec<(Arc<Path>, String)> = opened
 		.iter()
-		.filter(|opened| !is_page(opened))
-		.filter_map(|opened| inside(copy?, &opened.name))
+		.filter(|opened| !is_page(opened) && stays_inside(&opened.name))
+		.filter_map(|opened| Some((copy?.clone(), opened.name.clone())))
 		.collect();
 	if pages.is_empty() && files.is_empty() {
 		return None;
@@ -843,36 +843,21 @@ fn open_button(
 				for page in &pages {
 					cx.open_url(page);
 				}
-				for file in &files {
-					if is_safe_to_open(file) {
-						cx.open_with_system(file);
-					} else {
-						cx.reveal_path(file);
+				for (copy, name) in &files {
+					// Of what the system could run, the person sees where it is.
+					match for_system(copy, name, &NEVER_RUN) {
+						Some(file) => cx.open_with_system(&file),
+						None => cx.reveal_path(&copy.join(name)),
 					}
 				}
 			}),
 	)
 }
 
-/// A file of the copy. Nothing if its name leads out of it.
-fn inside(copy: &Path, name: &str) -> Option<PathBuf> {
-	let name = Path::new(name);
-	name.components()
-		.all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-		.then(|| copy.join(name))
-}
-
-/// The agent wrote these files, so only the ones that no system runs are opened. Of the others the
-/// person sees where they are.
-fn is_safe_to_open(file: &Path) -> bool {
-	let extension = file.extension().and_then(|extension| extension.to_str());
-	extension.is_some_and(|extension| {
-		[
-			"pdf", "png", "jpg", "jpeg", "gif", "webp", "txt", "md", "csv",
-		]
-		.contains(&extension.to_lowercase().as_str())
-	})
-}
+/// What no system runs when it opens it.
+const NEVER_RUN: [&str; 9] = [
+	"pdf", "png", "jpg", "jpeg", "gif", "webp", "txt", "md", "csv",
+];
 
 /// What a line wrote while it ran.
 fn output_of(id: String, run: &Run, cx: &App) -> impl IntoElement + use<> {

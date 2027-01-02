@@ -12,8 +12,9 @@ use async_channel::Receiver;
 use super::*;
 use crate::{
 	Command, Engine,
-	engine::Message,
+	engine::{Message, State},
 	limits::{Act, Attempt, Example, Limit, NewScript, NewShow, NewSwatch, PathUse, Show, Watch},
+	others::tests::apply,
 };
 
 /// An engine over a database of its own, with one project.
@@ -301,6 +302,7 @@ fn a_project_takes_its_guardrails_with_it() {
 	open.send(Command::RemoveGuardrail(GuardrailId("g1".into())));
 	open.told();
 	open.send(Command::RemoveProject(open.project));
+	apply(open.engine.as_ref().unwrap(), State::forget_removed);
 	let told = open.told();
 	assert!(told.own.is_empty() && told.softer.is_empty());
 	assert!(open.again("").own.is_empty());

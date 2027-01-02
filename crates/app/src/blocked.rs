@@ -1,4 +1,5 @@
-//! What shows when the data can't be opened. Working without it would lose what the person does.
+//! What shows when the data can't be opened, or the engine has failed. Working without them would
+//! lose what the person does.
 
 use astreo_engine::StoreError;
 use astreo_ui::{ActiveTheme, ButtonKind, TextExt, button};
@@ -12,7 +13,13 @@ use crate::{
 };
 
 struct Blocked {
-	error: StoreError,
+	why: Why,
+}
+
+enum Why {
+	Store(StoreError),
+	/// The engine failed while it was being used.
+	Stopped,
 }
 
 pub async fn open_window(
@@ -35,7 +42,8 @@ pub async fn open_window(
 		Err(error) => {
 			cx.open_window(options, |window, cx| {
 				astreo_ui::system_appearance_changed(window, cx);
-				cx.new(|_| Blocked { error })
+				let why = Why::Store(error);
+				cx.new(|_| Blocked { why })
 			})
 			.await?;
 		}
@@ -59,9 +67,25 @@ pub fn show(
 			Some(state)
 		}
 		Err(error) => {
-			window.replace_root(cx, |_, _| Blocked { error });
+			let why = Why::Store(error);
+			window.replace_root(cx, |_, _| Blocked { why });
 			None
 		}
+	}
+}
+
+/// Says that the engine of that state has failed, in each window that showed what it told.
+pub fn stop(state: &Entity<AppState>, cx: &mut App) {
+	for window in cx.windows() {
+		let shown = window.update(cx, |root, window, cx| {
+			let root = root.downcast::<Workspace>();
+			if root.is_ok_and(|workspace| workspace.read(cx).state() == state) {
+				let why = Why::Stopped;
+				window.replace_root(cx, |_, _| Blocked { why });
+			}
+		});
+		// It is closing.
+		shown.ok();
 	}
 }
 
@@ -75,7 +99,7 @@ impl Blocked {
 				show(Ok(engine), window, cx);
 			}
 			Err(error) => {
-				self.error = error;
+				self.why = Why::Store(error);
 				cx.notify();
 			}
 		}
@@ -85,7 +109,10 @@ impl Blocked {
 impl Render for Blocked {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
-		let (what, detail) = text::say_store(&self.error, cx);
+		let (what, detail) = match &self.why {
+			Why::Store(error) => text::say_store(error, cx),
+			Why::Stopped => (text::stopped(cx), Some(text::stopped_do(cx).into())),
+		};
 		div()
 			.size_full()
 			.flex()
@@ -134,5 +161,34 @@ impl Render for Blocked {
 							.child(button("quit", text::quit(cx)).on_click(|_, _, cx| cx.quit())),
 					),
 			)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use astreo_engine::{Data, Engine, Update};
+	use gpui::TestAppContext;
+
+	use super::*;
+
+	#[gpui::test]
+	fn a_window_says_that_its_engine_failed_and_not_that_it_was_closed(cx: &mut TestAppContext) {
+		cx.update(crate::prepare);
+		for closes in [true, false] {
+			let (engine, _) = Engine::start(Data::default());
+			let (tells, updates) = async_channel::unbounded::<Update>();
+			tells.try_send(Update::World(Default::default())).unwrap();
+			let state = cx.update(|cx| start((engine, updates), cx));
+			let shown = state.clone();
+			let window = cx.add_window(|window, cx| Workspace::new(shown, window, cx));
+			if closes {
+				// It is heard when the other end closes, as here.
+				drop(state.update(cx, |state, _| state.close()));
+			}
+			drop(tells);
+			cx.run_until_parked();
+			let stays = window.root(cx).is_ok();
+			assert_eq!(stays, closes);
+		}
 	}
 }

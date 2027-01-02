@@ -299,7 +299,7 @@ fn closing_and_undoing_are_kept() {
 	}
 	let world = open.world(|world| world.tasks().count() == 3);
 	open.send(Command::CloseTask(world.projects[0].tasks[1].id));
-	open.send(Command::UndoClose);
+	open.send(Command::UndoClose(world.projects[0].tasks[1].id));
 	open.send(Command::CloseTask(world.projects[0].tasks[0].id));
 	open.close();
 
@@ -307,6 +307,54 @@ fn closing_and_undoing_are_kept() {
 	let world = open.world(|_| true);
 	assert_eq!(titles(&world.projects[0]), ["b", "c"]);
 	open.close();
+}
+
+#[test]
+fn a_removed_project_comes_back_as_it_was_until_astreo_closes() {
+	let temp = Temp::new();
+	let open = Open::new(&temp.database());
+	open.add(&temp.folder("first"));
+	let folder = temp.folder("app");
+	let app = open.add(&folder).projects[1].id;
+	open.add(&temp.folder("last"));
+	open.make_task(app, "t", Agent::Claude);
+	let task = open.world(|world| world.tasks().count() == 1).projects[1].tasks[0].id;
+	open.send(Command::Say {
+		task,
+		text: "hi".into(),
+	});
+	let has_come_back = |world: &World| {
+		let place = world.projects.iter().position(|project| project.id == app);
+		place == Some(1) && world.removed.is_none() && world.task(task).is_some()
+	};
+	open.send(Command::RemoveProject(app));
+	let world = open.world(|world| world.projects.len() == 2);
+	assert_eq!(world.removed.as_ref().unwrap().id, app);
+	open.send(Command::UndoRemove(app));
+	open.world(has_come_back);
+
+	// Adding its folder again is another way to change one's mind.
+	open.send(Command::RemoveProject(app));
+	open.world(|world| world.projects.len() == 2);
+	open.send(Command::AddProject { path: folder });
+	open.world(has_come_back);
+	open.close();
+	let open = Open::new(&temp.database());
+	open.world(has_come_back);
+	assert!(count(&temp.database(), "SELECT count(*) FROM entries") > 0);
+
+	open.send(Command::RemoveProject(app));
+	open.world(|world| world.projects.len() == 2);
+	open.close();
+	let open = Open::new(&temp.database());
+	open.send(Command::UndoRemove(app));
+	let world = open.world(|_| true);
+	assert_eq!((world.projects.len(), &world.removed), (2, &None));
+	open.close();
+	for table in ["tasks", "entries"] {
+		let all = format!("SELECT count(*) FROM {table}");
+		assert_eq!(count(&temp.database(), &all), 0, "{table}");
+	}
 }
 
 #[test]
@@ -324,6 +372,7 @@ fn a_removed_project_leaves_its_folder_and_its_ids_are_not_given_again() {
 	});
 	open.run(move |state| state.spend(Spender::Project(project), Agent::Claude, 7));
 	open.send(Command::RemoveProject(project));
+	open.run(State::forget_removed);
 	// Work still going for the removed task must not stop the rest from being saved.
 	open.run(move |state| {
 		assert_eq!(state.store.as_ref().unwrap().spending().unwrap(), []);

@@ -24,6 +24,9 @@ texts! {
 	denied = "Astreo can't write its data" / "Astreo no puede escribir sus datos";
 	not_saved = "Your data could not be saved" / "No se han podido guardar tus datos";
 
+	stopped = "Astreo has stopped" / "Astreo se ha parado";
+	stopped_do = "Something failed inside. What was done before that is saved." / "Algo ha fallado por dentro. Lo que se hizo antes está guardado.";
+
 	not_found = "That folder is not there" / "Esa carpeta no está";
 	not_a_folder = "That is not a folder" / "Eso no es una carpeta";
 	unreadable = "Astreo can't read that folder" / "Astreo no puede leer esa carpeta";
@@ -38,6 +41,8 @@ texts! {
 	not_signed_out(name: &str) = "Could not sign out of {name}" / "No se ha podido salir de {name}";
 	copies_kept[count] = "1 copy has work that is not saved" | "{count} copies have work that is not saved" / "1 copia tiene trabajo sin guardar" | "{count} copias tienen trabajo sin guardar";
 	copies_kept_do = "They were not deleted." / "No se han borrado.";
+	no_other = "Astreo can't tell which computer you were using" / "Astreo no sabe qué ordenador estabas usando";
+	no_other_do = "These are the projects of this one. To go back, choose “Use another computer”." / "Estos son los proyectos de este. Para volver, elige «Usar otro ordenador».";
 	startup = "Could not change how Astreo starts" / "No se ha podido cambiar el arranque";
 
 	no_photo = "That photo is not there" / "Esa foto no está";
@@ -61,6 +66,7 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 				Some(copies_kept_do(cx).into()),
 			),
 			ComputerFailure::Startup { detail } => (startup(cx).into(), Some(detail.clone())),
+			ComputerFailure::NoOther => (no_other(cx).into(), Some(no_other_do(cx).into())),
 		},
 		Failure::Project(failure) => {
 			let (what, path) = match failure {

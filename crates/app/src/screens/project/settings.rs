@@ -262,7 +262,7 @@ fn remove(
 						.height(28.)
 						.on_click(move |_, window, cx| {
 							asking.update(cx, |asking, cx| asking.close(window, cx));
-							state.update(cx, |state, cx| state.remove_project(project, cx));
+							state.update(cx, |state, _| state.remove_project(project));
 						}),
 				),
 		)

@@ -2,10 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use astreo_engine::{About, Alert, Inbox, Mark, Say, Stuck};
+use astreo_engine::{About, Alert, Command, Inbox, Mark, Say, Stuck};
 use gpui::App;
 
-use super::words::sentence;
+use super::words::{self, sentence};
 use crate::{look, state::AppState, text};
 
 /// The most notices in sight at once.
@@ -41,7 +41,26 @@ pub struct Card {
 	pub age: String,
 	pub late: bool,
 	pub said: String,
+	/// Every letter of it has to be in sight, as the person can say yes to it right there.
+	pub whole: bool,
 	pub buttons: Vec<Button>,
+}
+
+/// The answer that the option at that place of a notice gives.
+pub fn answer(alert: &Alert, index: usize) -> Option<Command> {
+	match (alert.about, &alert.say) {
+		(
+			About::Task(task),
+			Say::Question {
+				question, options, ..
+			},
+		) => Some(Command::Answer {
+			task,
+			question: *question,
+			text: options.get(index)?.clone(),
+		}),
+		_ => None,
+	}
 }
 
 impl Card {
@@ -73,6 +92,7 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 	};
 	let waited = state.now.duration_since(alert.since).unwrap_or_default();
 	let mut buttons = Vec::new();
+	let mut whole = false;
 	let said = match &alert.say {
 		Say::Question {
 			text,
@@ -81,7 +101,11 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 			several,
 			..
 		} => {
-			let said = sentence(text);
+			let said = if *permission {
+				words::permission(text)
+			} else {
+				sentence(text)
+			};
 			// An option is someone else's text too, and has to be read in full to be chosen.
 			let options: Vec<String> = options.clone();
 			let short = options.iter().all(|option| {
@@ -97,6 +121,7 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 			} else {
 				buttons.push(Button::Answer);
 			}
+			whole = *permission && said.whole;
 			or(said.text, text::alerts::asks(cx))
 		}
 		Say::Plan { why } => {
@@ -158,6 +183,7 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 		age: text::common::ago(alert.since, state.now, cx),
 		late: waited >= LATE,
 		said,
+		whole,
 		buttons,
 	}
 }

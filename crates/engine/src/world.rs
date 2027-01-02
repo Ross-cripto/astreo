@@ -12,6 +12,9 @@ use crate::{BotId, ProjectId, TaskId};
 pub struct World {
 	pub projects: Vec<Arc<Project>>,
 	pub bots: Vec<Arc<Bot>>,
+	/// The last one that was removed, while it can come back.
+	#[serde(default)]
+	pub removed: Option<Arc<Project>>,
 }
 
 impl World {

@@ -18,7 +18,7 @@ use std::{
 
 use astreo_engine::{
 	Changes, Command, FileChange, LineChange, Note, NoteId, Numbers, Question, Review,
-	ReviewCommand, Row, TaskId,
+	ReviewCommand, Row, TaskDraft, TaskId,
 };
 use astreo_ui::{Field, FieldEvent, Markdown, button, code_height};
 use gpui::{
@@ -99,20 +99,31 @@ impl Focusable for ChangesView {
 }
 
 impl ChangesView {
-	pub fn new(task: TaskId, state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-		let subscription = cx.subscribe(&state, move |this, _, event, cx| match event {
-			Changed::Conversation(id)
-			| Changed::Changes(id)
-			| Changed::Review(id)
-			| Changed::Pull(id)
-				if *id == task =>
-			{
-				this.load(cx);
-			}
-			// The lines have another height when the person chooses another size.
-			Changed::Settings => this.list.remeasure(),
-			_ => {}
-		});
+	pub fn new(
+		task: TaskId,
+		state: Entity<AppState>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let subscription =
+			cx.subscribe_in(
+				&state,
+				window,
+				move |this, _, event, window, cx| match event {
+					Changed::Conversation(id)
+					| Changed::Changes(id)
+					| Changed::Review(id)
+					| Changed::Pull(id)
+						if *id == task =>
+					{
+						this.load(cx);
+					}
+					Changed::Start => this.resume(window, cx),
+					// The lines have another height when the person chooses another size.
+					Changed::Settings => this.list.remeasure(),
+					_ => {}
+				},
+			);
 		let list = ListState::new(0, ListAlignment::Top, px(400.));
 		list.set_scroll_handler({
 			let this = cx.weak_entity();
@@ -145,7 +156,26 @@ impl ChangesView {
 			_subscription: subscription,
 		};
 		this.load(cx);
+		this.resume(window, cx);
 		this
+	}
+
+	/// Goes on with the note that was being written when Astreo closed.
+	fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.writing.is_some() {
+			return;
+		}
+		let state = self.state.read(cx);
+		let draft = state.task_drafts(self.task).find_map(|draft| match draft {
+			TaskDraft::Note(note) => Some(note.clone()),
+			_ => None,
+		});
+		if let Some(mut note) = draft {
+			note.follow(&self.changes);
+			let old = (note.id != NoteId(0)).then_some(note.id);
+			self.start_writing(note, old, window, cx);
+			self.lay_out(cx);
+		}
 	}
 
 	fn load(&mut self, cx: &mut Context<Self>) {
@@ -206,7 +236,7 @@ impl ChangesView {
 		let draft = self
 			.writing
 			.as_ref()
-			.filter(|writing| writing.old.is_none());
+			.filter(|writing| self.changed(writing).is_none());
 		let page = Page {
 			changes: &self.changes,
 			order: &self.order,
@@ -498,11 +528,19 @@ impl ChangesView {
 		}
 	}
 
-	fn change(&mut self, note: NoteId, window: &mut Window, cx: &mut Context<Self>) {
+	pub(super) fn change(&mut self, note: NoteId, window: &mut Window, cx: &mut Context<Self>) {
 		let found = self.review.notes.iter().find(|other| other.id == note);
 		if let Some(found) = found.cloned() {
+			// What was being written waits as it is.
+			self.keep_writing(window, cx);
 			self.write(Arc::unwrap_or_clone(found), Some(note), window, cx);
 		}
+	}
+
+	/// The note that what is written would change, while it is there.
+	fn changed(&self, writing: &Writing) -> Option<NoteId> {
+		let mut notes = self.review.notes.iter();
+		(writing.old).filter(|old| notes.any(|note| note.id == *old))
 	}
 
 	fn write(
@@ -512,27 +550,9 @@ impl ChangesView {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) {
-		let (first, last) = note.span();
-		let placeholder = if first == last {
-			text::note_about_line(first, cx)
-		} else {
-			text::note_about_lines(first, last, cx)
-		};
-		let field = write::field(placeholder, window, cx);
-		field.update(cx, |field, cx| field.set_text(&note.text, window, cx));
+		let field = self.start_writing(note, old, window, cx);
 		field.focus_handle(cx).focus(window, cx);
-		let subscription =
-			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
-				FieldEvent::Sent => this.keep_writing(window, cx),
-				FieldEvent::Cancelled => this.stop_writing(window, cx),
-				_ => {}
-			});
-		self.writing = Some(Writing {
-			note,
-			old,
-			field,
-			_subscription: subscription,
-		});
+		self.keep_draft(cx);
 		self.lay_out(cx);
 		let written = self.items.iter().position(|item| match item {
 			Item::Draft { .. } => old.is_none(),
@@ -544,8 +564,54 @@ impl ChangesView {
 		}
 	}
 
+	fn start_writing(
+		&mut self,
+		note: Note,
+		old: Option<NoteId>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Entity<Field> {
+		let (first, last) = note.span();
+		let placeholder = if first == last {
+			text::note_about_line(first, cx)
+		} else {
+			text::note_about_lines(first, last, cx)
+		};
+		let field = write::field(placeholder, window, cx);
+		field.update(cx, |field, cx| field.set_text(&note.text, window, cx));
+		let subscription =
+			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
+				FieldEvent::Sent => this.keep_writing(window, cx),
+				FieldEvent::Cancelled => this.stop_writing(window, cx),
+				FieldEvent::Changed => this.keep_draft(cx),
+				_ => {}
+			});
+		self.writing = Some(Writing {
+			note,
+			old,
+			field: field.clone(),
+			_subscription: subscription,
+		});
+		field
+	}
+
+	fn keep_draft(&self, cx: &mut Context<Self>) {
+		if let Some(writing) = &self.writing {
+			let mut note = writing.note.clone();
+			note.text = writing.field.read(cx).text();
+			self.set_draft(note, cx);
+		}
+	}
+
+	fn set_draft(&self, note: Note, cx: &mut Context<Self>) {
+		let task = self.task;
+		self.state.update(cx, |state, _| {
+			state.set_task_draft(task, TaskDraft::Note(note));
+		});
+	}
+
 	/// Keeps what is written as a note that waits to be sent.
-	fn keep_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+	pub(super) fn keep_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(writing) = &self.writing else {
 			return;
 		};
@@ -553,7 +619,7 @@ impl ChangesView {
 		if text.is_empty() {
 			return;
 		}
-		let command = match writing.old {
+		let command = match self.changed(writing) {
 			Some(note) => ReviewCommand::ChangeNote { note, text },
 			None => {
 				let mut note = writing.note.clone();
@@ -566,7 +632,10 @@ impl ChangesView {
 	}
 
 	fn stop_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.writing = None;
+		if let Some(Writing { mut note, .. }) = self.writing.take() {
+			note.text.clear();
+			self.set_draft(note, cx);
+		}
 		self.focus.focus(window, cx);
 		self.lay_out(cx);
 	}

@@ -10,8 +10,8 @@ use std::{
 use astreo_engine::{
 	AccountUse, Agent, AgentRequest, Agents, Available, Bases, Board, BotId, Changes, Command,
 	Computer, Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys,
-	Permissions, Place, Project, ProjectId, Pull, Review, Settings, Specialist, Task, TaskId,
-	TaskState, Update, Usage, Welcome, World, Writer, Written,
+	Permissions, Place, Project, ProjectId, Pull, Review, Settings, Specialist, Task, TaskDraft,
+	TaskId, TaskState, Update, Usage, Welcome, World, Writer, Written,
 	bots::{BotCommand, Face, Helping, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	link::{Connection, Folders, Invitation, Linking, There},
@@ -35,6 +35,11 @@ use crate::{
 /// [`Changed`] that touches what it shows.
 pub struct AppState {
 	engine: Engine,
+	/// The engine was asked to end.
+	closing: bool,
+	/// What was asked of the engine, for the tests of what is pressed.
+	#[cfg(test)]
+	pub(crate) sent: std::cell::RefCell<Vec<Command>>,
 	pub world: Arc<World>,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
@@ -86,16 +91,14 @@ pub struct AppState {
 	pub closed: Option<Arc<Task>>,
 	/// What can be looked for or brought into a message.
 	pub reach: AtReach,
-	/// The project being taken out. It is not in `world` any more, and the engine does not know it
-	/// until it can't be brought back.
-	pub removed: Option<Arc<Project>>,
-	/// The world as the engine told it, with `removed`.
+	/// The world as the engine told it, also while its computer does not answer.
 	told: Arc<World>,
 	ready: bool,
 	/// Where a task starts when the person goes home.
 	home_project: Option<ProjectId>,
 	/// What is being written for each project, which is not a task yet.
 	drafts: HashMap<ProjectId, Written>,
+	task_drafts: Vec<(TaskId, TaskDraft)>,
 	bases: HashMap<ProjectId, Result<Bases, GitError>>,
 	/// The agents of this computer, once the engine has looked.
 	pub available: Option<Arc<[Available]>>,
@@ -260,7 +263,7 @@ pub enum Changed {
 	/// The times on screen are old.
 	Time,
 	/// Something about where a task starts: its project, what is being written, the branches or the
-	/// agents there are.
+	/// agents there are. Or what was being written in the tasks has arrived.
 	Start,
 	/// What is behind the window, or the small gallery to choose it.
 	Background,
@@ -315,9 +318,12 @@ impl AppState {
 		.detach();
 		far::files_in(None, cx);
 		// Nothing that runs in a task is left behind.
-		cx.on_app_quit(|state, _| state.engine.close()).detach();
+		cx.on_app_quit(|state, _| state.close()).detach();
 		Self {
 			engine,
+			closing: false,
+			#[cfg(test)]
+			sent: Default::default(),
 			world: Arc::default(),
 			conversations: HashMap::new(),
 			changes: HashMap::new(),
@@ -355,11 +361,11 @@ impl AppState {
 			failure: None,
 			closed: None,
 			reach: AtReach::default(),
-			removed: None,
 			told: Arc::default(),
 			ready: false,
 			home_project: None,
 			drafts: HashMap::new(),
+			task_drafts: Vec::new(),
 			bases: HashMap::new(),
 			available: None,
 			release: None,
@@ -524,6 +530,14 @@ impl AppState {
 				}
 				cx.emit(Changed::Start);
 			}
+			Update::TaskDrafts(drafts) => {
+				for (task, draft) in drafts {
+					if !self.task_drafts(task).any(|known| known.is_like(&draft)) {
+						self.task_drafts.push((task, draft));
+					}
+				}
+				cx.emit(Changed::Start);
+			}
 			Update::Bases(project, bases) => {
 				self.bases.insert(project, bases);
 				cx.emit(Changed::Start);
@@ -611,8 +625,13 @@ impl AppState {
 	}
 
 	/// Ends the engine, and waits until all is saved.
-	pub fn close(&self) -> impl Future<Output = ()> + use<> {
+	pub fn close(&mut self) -> impl Future<Output = ()> + use<> {
+		self.closing = true;
 		self.engine.close()
+	}
+
+	pub(crate) fn is_closing(&self) -> bool {
+		self.closing
 	}
 
 	/// Only an agent at work says which models it has. The next task can choose among them.
@@ -630,19 +649,12 @@ impl AppState {
 		}
 	}
 
-	/// The last world told, without the project that is being taken out.
+	/// The last world told, with nothing at work if its computer does not answer.
 	fn show_world(&mut self, cx: &mut Context<Self>) {
-		self.world = match &self.removed {
-			Some(removed) if self.told.project(removed.id).is_some() => {
-				let mut world = (*self.told).clone();
-				world.projects.retain(|project| project.id != removed.id);
-				Arc::new(world)
-			}
-			_ => self.told.clone(),
+		self.world = match self.silence() {
+			Some(_) => Arc::new(paused(&self.told)),
+			None => self.told.clone(),
 		};
-		if self.silence().is_some() {
-			self.world = Arc::new(paused(&self.world));
-		}
 		if !self.exists(self.screen) {
 			self.open(Screen::Home, cx);
 		}
@@ -665,10 +677,6 @@ impl AppState {
 
 	/// Goes to a folder that was just added, or to the project it already was.
 	fn show_added(&mut self, id: ProjectId, cx: &mut Context<Self>) {
-		// It was being taken out, and the person changed their mind.
-		if self.removed.take_if(|removed| removed.id == id).is_some() {
-			self.show_world(cx);
-		}
 		let Some(project) = self.world.project(id) else {
 			return;
 		};
@@ -698,14 +706,22 @@ impl AppState {
 
 	/// Whether it is there or can still be brought back.
 	pub(crate) fn may_come_back(&self, screen: Screen) -> bool {
-		is_in(&self.told, screen)
-			|| self
-				.closed
-				.as_ref()
-				.is_some_and(|task| screen == Screen::Task(task.id))
+		let closed = self.closed.iter();
+		let removed = self.world.removed.iter();
+		is_in(&self.world, screen)
+			|| closed
+				.map(|task| task.id)
+				.any(|id| screen == Screen::Task(id))
+			|| removed.into_iter().any(|project| match screen {
+				Screen::Project(id, _) => project.id == id,
+				Screen::Task(id) => project.tasks.iter().any(|task| task.id == id),
+				_ => false,
+			})
 	}
 
 	pub fn send(&self, command: Command) {
+		#[cfg(test)]
+		self.sent.borrow_mut().push(command.clone());
 		self.engine.send(command);
 	}
 
@@ -946,6 +962,26 @@ impl AppState {
 		self.send(Command::SetDraft { project, text });
 	}
 
+	/// What is being written in a task and was not sent.
+	pub fn task_drafts(&self, task: TaskId) -> impl Iterator<Item = &TaskDraft> {
+		let drafts = self.task_drafts.iter();
+		drafts.filter_map(move |(of, draft)| (*of == task).then_some(draft))
+	}
+
+	/// Keeps what is being written in a task, also when the app closes.
+	pub fn set_task_draft(&mut self, task: TaskId, draft: TaskDraft) {
+		let known = self.task_drafts(task).find(|known| known.is_like(&draft));
+		if known.map_or(draft.is_empty(), |known| *known == draft) {
+			return;
+		}
+		self.task_drafts
+			.retain(|(of, known)| *of != task || !known.is_like(&draft));
+		if !draft.is_empty() {
+			self.task_drafts.push((task, draft.clone()));
+		}
+		self.send(Command::SetTaskDraft(task, draft));
+	}
+
 	/// The branches a task of a project can start from, once the engine has looked.
 	pub fn bases(&self, project: ProjectId) -> Option<&Result<Bases, GitError>> {
 		self.bases.get(&project)
@@ -1124,8 +1160,6 @@ impl AppState {
 		let Some(task) = self.world.task(id).cloned() else {
 			return;
 		};
-		// There is one thing to undo at a time.
-		self.finish_removing(cx);
 		self.send(Command::CloseTask(id));
 		self.closed = Some(task.clone());
 		cx.emit(Changed::World);
@@ -1149,45 +1183,20 @@ impl AppState {
 			self.send(Command::Key(KeyCommand::UndoRemove));
 		} else if in_agents && self.agents.removed.is_some() {
 			self.send(Command::Agents(AgentRequest::UndoRemove));
-		} else if self.closed.take().is_some() {
-			self.send(Command::UndoClose);
+		} else if let Some(task) = self.closed.take() {
+			self.send(Command::UndoClose(task.id));
 			cx.emit(Changed::World);
-		} else if self.removed.take().is_some() {
-			self.show_world(cx);
+		} else if let Some(project) = &self.world.removed {
+			self.send(Command::UndoRemove(project.id));
 		}
 	}
 
 	/// Takes a project out of the list, with a while to think twice: with it goes all that was said
 	/// in its tasks. Its folder is not touched.
-	pub fn remove_project(&mut self, id: ProjectId, cx: &mut Context<Self>) {
-		let Some(project) = self.world.project(id).cloned() else {
-			return;
-		};
-		self.finish_removing(cx);
+	pub fn remove_project(&mut self, id: ProjectId) {
+		// There is one thing to undo at a time.
 		self.closed = None;
-		self.removed = Some(project);
-		self.show_world(cx);
-		cx.spawn(async move |state, cx| {
-			cx.background_executor().timer(UNDO_LASTS).await;
-			state.update(cx, |state, cx| {
-				if state.removed.as_ref().is_some_and(|last| last.id == id) {
-					state.finish_removing(cx);
-				}
-			})
-		})
-		.detach_and_log_err(cx);
-	}
-
-	fn finish_removing(&mut self, cx: &mut Context<Self>) {
-		if let Some(project) = self.removed.take() {
-			self.send(Command::RemoveProject(project.id));
-			self.drafts.remove(&project.id);
-			// Until the engine says it, the world is still the one with it.
-			let mut world = (*self.told).clone();
-			world.projects.retain(|known| known.id != project.id);
-			self.told = Arc::new(world);
-			self.show_world(cx);
-		}
+		self.send(Command::RemoveProject(id));
 	}
 
 	pub fn set_now(&mut self, now: SystemTime, cx: &mut Context<Self>) {

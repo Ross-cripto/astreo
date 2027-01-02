@@ -21,7 +21,7 @@ impl Sidebar {
 	/// The last thing taken out of the list, while it can come back.
 	pub(super) fn undo_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
 		let state = self.state.read(cx);
-		let (name, what) = match (&state.closed, &state.removed) {
+		let (name, what) = match (&state.closed, &state.world.removed) {
 			(Some(task), _) => (task.title.clone(), text::closed(cx)),
 			(_, Some(project)) => (project.name.clone(), text::removed(cx)),
 			_ => return None,

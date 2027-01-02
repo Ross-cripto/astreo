@@ -100,7 +100,7 @@ pub use review::{
 	Columns, Exchange, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };
 pub use roles::{Duty, Effort, Role, Roles};
-pub use start::{Available, Bases};
+pub use start::{Available, Bases, TaskDraft};
 pub use store::{
 	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,
 };

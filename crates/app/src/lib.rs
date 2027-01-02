@@ -37,7 +37,7 @@ mod workspace;
 use std::path::Path;
 
 use astreo_engine::{
-	Command, Engine, StoreError, Update, Welcome,
+	Command, ComputerFailure, Engine, StoreError, Update, Welcome,
 	link::{Home, Invitation},
 };
 use astreo_ui::Assets;
@@ -157,7 +157,7 @@ pub(crate) fn change_engine(
 	window: &mut Window,
 	cx: &mut App,
 ) {
-	let closing = state.read(cx).close();
+	let closing = state.update(cx, |state, _| state.close());
 	window
 		.spawn(cx, async move |cx| {
 			closing.await;
@@ -208,12 +208,16 @@ fn open_engine() -> Result<Started, StoreError> {
 	let path = astreo_engine::default_database().ok_or(StoreError::Other {
 		detail: "HOME".into(),
 	})?;
+	let mut knows_other = true;
 	if let Some(folder) = path.parent() {
 		match Home::read(folder) {
 			Ok(Some(home)) => return Ok(Engine::of(home, folder)?),
 			Ok(None) => {}
 			// Its own projects are there, and the other can be added again.
-			Err(error) => eprintln!("astreo: the other computer is not known: {error}"),
+			Err(error) => {
+				eprintln!("astreo: the other computer is not known: {error}");
+				knows_other = false;
+			}
 		}
 	}
 	match Engine::open(&path) {
@@ -224,6 +228,9 @@ fn open_engine() -> Result<Started, StoreError> {
 		opened => {
 			if let Ok((engine, _)) = &opened {
 				think(engine, &path);
+				if !knows_other {
+					engine.tell_failure(ComputerFailure::NoOther.into());
+				}
 			}
 			opened
 		}
@@ -284,6 +291,12 @@ pub fn start((engine, updates): Started, cx: &mut App) -> Entity<AppState> {
 				return;
 			}
 		}
+		cx.update(|cx| {
+			// Nobody closed it, so it failed.
+			if let Some(state) = weak.upgrade().filter(|state| !state.read(cx).is_closing()) {
+				blocked::stop(&state, cx);
+			}
+		});
 	})
 	.detach();
 	state

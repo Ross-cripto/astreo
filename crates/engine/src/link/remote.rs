@@ -428,7 +428,7 @@ fn road(command: &Command) -> Road {
 		| Command::PointProject { .. }
 		| Command::CloseTask(_)
 		| Command::RenameTask { .. }
-		| Command::UndoClose
+		| Command::UndoClose(_)
 		| Command::Say { .. }
 		| Command::Stop(_)
 		| Command::Retry(_)
@@ -438,11 +438,13 @@ fn road(command: &Command) -> Road {
 		| Command::MarkRead { .. }
 		| Command::PinBot { .. }
 		| Command::RemoveProject(_)
+		| Command::UndoRemove(_)
 		| Command::RenameProject { .. }
 		| Command::MoveProject { .. }
 		| Command::NewTask { .. }
 		| Command::BeginGit(_)
 		| Command::SetDraft { .. }
+		| Command::SetTaskDraft(..)
 		| Command::Review(..)
 		| Command::SetSettings(_)
 		| Command::ChangeSettings { .. }
@@ -909,12 +911,17 @@ impl Remote {
 	}
 
 	fn ask(&self, command: Command) {
-		if let Command::SetDraft { project, .. } = &command {
-			// Each has all that is written.
-			(self.asked.borrow_mut()).retain(
-				|(_, asked)| !matches!(&**asked, Command::SetDraft { project: it, .. } if it == project),
-			);
-		}
+		// Each has all that is written.
+		let is_older = |asked: &Command| match (asked, &command) {
+			(Command::SetDraft { project, .. }, Command::SetDraft { project: now, .. }) => {
+				project == now
+			}
+			(Command::SetTaskDraft(task, draft), Command::SetTaskDraft(now, other)) => {
+				task == now && draft.is_like(other)
+			}
+			_ => false,
+		};
+		(self.asked.borrow_mut()).retain(|(_, asked)| !is_older(asked));
 		let (number, command) = (self.number(), Arc::new(command));
 		self.asked.borrow_mut().push_back((number, command.clone()));
 		self.line.say(self.doing(number, command.clone()));
@@ -1019,7 +1026,8 @@ impl Remote {
 
 	fn news(self: &Rc<Self>, news: News) -> io::Result<()> {
 		match news {
-			News::Plain(Update::Place(_) | Update::Drafts(_)) if self.greeted.get() => {}
+			News::Plain(Update::Place(_) | Update::Drafts(_) | Update::TaskDrafts(_))
+				if self.greeted.get() => {}
 			// Its program is not this one.
 			News::Plain(Update::Release(_) | Update::Newer(_)) => {}
 			News::Plain(update) => {

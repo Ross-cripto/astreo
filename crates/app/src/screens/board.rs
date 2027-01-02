@@ -50,7 +50,9 @@ impl BoardScreen {
 				&state,
 				window,
 				|this, state, event, window, cx| match event {
-					Changed::World | Changed::Board | Changed::Settings => this.load(cx),
+					Changed::World | Changed::Board | Changed::Desk(_) | Changed::Settings => {
+						this.load(cx);
+					}
 					Changed::Time => cx.notify(),
 					Changed::Screen if state.read(cx).screen == Screen::Board => {
 						this.focus.focus(window, cx);
