@@ -49,7 +49,8 @@ impl Focusable for HomeScreen {
 impl HomeScreen {
 	pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let subscription = cx.subscribe(&state, |_, _, event, cx| {
-			if *event == Changed::World {
+			// Who answers on the first day is known when the engine says what each bot is.
+			if matches!(event, Changed::World | Changed::Bot(_)) {
 				cx.notify();
 			}
 		});
