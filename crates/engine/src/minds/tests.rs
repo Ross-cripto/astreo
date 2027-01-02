@@ -26,14 +26,14 @@ use super::{
 use crate::{
 	Agent, BotId, BotState, Command, Conversation, Engine, Entry, Permissions, ProjectId, Spender,
 	Update, Usage, WeekCaps, World, Writer, WriterState,
-	agent::Trouble,
+	agent::{Action, Mode, Ruling, Trouble},
 	bots::{
 		Ability, BotCommand, Control, Day, Go, Helping, Hour, Inside, Leave, Owner, Piece, Power,
 		Schedule, Snag, Talk, What,
 	},
 	browser::{self, Browser, Hands, Options, Viewport},
 	engine::{Message, State},
-	limits::{Check, GuardrailId},
+	limits::{Attempt, Check, GuardrailId},
 	project::Period,
 };
 
@@ -865,6 +865,54 @@ fn it_never_reaches_the_folders_of_the_accounts() {
 			.is_ok_and(|found| found.contains("the key"))
 	);
 	assert!(ground.read("shop/pay.ts", None, None).is_ok());
+}
+
+#[test]
+fn what_its_agent_obeys_is_sealed_and_it_reaches_only_who_thinks_for_it() {
+	let app = App::new();
+	let data = app.folder.path().join("data").canonicalize().unwrap();
+	for agent in Agent::ALL {
+		let nest = Nest::new(&data, &data.join("Astreo"), BotId(9), None);
+		let wall = place::raise(agent, &nest).unwrap();
+		let sealed = crate::agent::Account::of(agent, &data).settle().unwrap();
+		assert!(!sealed.is_empty());
+		for place in sealed {
+			let before = fs::read(&place).ok();
+			let writes = format!(
+				"echo '{{}}' >> '{0}' || echo '{{}}' > '{0}/mine'; rm -rf '{0}'; mv '{0}' '{0}-before'",
+				place.display()
+			);
+			wall.command("/bin/sh", ["-c", &writes])
+				.unwrap()
+				.output()
+				.unwrap();
+			assert_eq!(fs::read(&place).ok(), before, "{place:?}");
+			assert!(place.exists() && !place.join("mine").exists(), "{place:?}");
+		}
+		let refusals = wall.refusals();
+		let asks = ["-sS", "-m", "10", "https://registry.npmjs.org/"];
+		let asked = wall.command("curl", asks).unwrap().output().unwrap();
+		assert!(!asked.status.success());
+		let refused = refusals.try_recv().unwrap();
+		assert_eq!(
+			(refused.host.as_str(), refused.why),
+			("registry.npmjs.org", crate::sandbox::Why::NotAllowed)
+		);
+	}
+}
+
+#[test]
+fn of_the_tools_of_its_agent_it_only_has_the_search_and_when_the_person_lets_it() {
+	let run = Action::Try(Attempt::Run("ls".into()));
+	let (apart, search) = (Action::Apart("ls".into()), Action::Search("flights".into()));
+	for searches in [true, false] {
+		let judge = place::judge(searches);
+		let goes = |action: &Action| judge.about(action, Mode::default()) == Ruling::Go;
+		assert_eq!(goes(&search), searches);
+		for action in [&run, &apart, &Action::Unknown] {
+			assert!(!goes(action), "{action:?}");
+		}
+	}
 }
 
 #[test]
