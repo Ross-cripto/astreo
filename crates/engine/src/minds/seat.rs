@@ -385,6 +385,7 @@ impl Seat {
 				over: Arc::new(AtomicBool::new(false)),
 				read: Arc::default(),
 				opened: Arc::new(AtomicU32::new(0)),
+				to_bring: Arc::default(),
 			},
 			turn,
 			since: Instant::now(),
