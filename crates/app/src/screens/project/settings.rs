@@ -10,7 +10,7 @@ use gpui::{
 	RenderOnce, Role, Subscription, Window, anchored, deferred, div, prelude::*, px,
 };
 
-use crate::{AppState, text::project as text};
+use crate::{AppState, backgrounds::walk, text::project as text};
 
 #[derive(IntoElement)]
 pub struct ProjectSettings {
@@ -269,6 +269,9 @@ fn over(asking: &Entity<Asking>, question: AnyElement, cx: &App) -> impl IntoEle
 			if event.keystroke.key == "escape" {
 				cx.stop_propagation();
 				keys.update(cx, |asking, cx| asking.close(window, cx));
+			} else if event.keystroke.key == "tab" {
+				let focus = keys.read(cx).focus.clone();
+				walk(&focus, event, window, cx);
 			}
 		});
 	div()
