@@ -27,6 +27,7 @@ mod search_field;
 mod shape;
 mod share_bar;
 mod sheen;
+mod spell;
 mod spot;
 mod terminal;
 mod text;
@@ -38,8 +39,7 @@ pub use bar_chart::{BarChart, ChartBar, bar_chart, chart_step};
 pub use bot::{Bot, BotColor, BotMood, BotShape, bot, bot_picture};
 pub use button::{Button, ButtonKind, IconButton, button, focus, icon_button};
 pub use code::{
-	CodeLine, LineChange, Token, code_columns, code_height, code_letter, code_line, code_text,
-	inline_code, note,
+	CodeLine, LineChange, Token, code_height, code_letter, code_line, code_text, inline_code, note,
 };
 pub use code_look::{code_family, set_code_look};
 pub use code_view::{BarKind, CODE, CodeRow, CodeShape, CodeView, CodeViewEvent, code_keys};
@@ -70,6 +70,7 @@ pub use search_field::{SearchField, Searched};
 pub use shape::{card, dashes, edge, float, pane, ring};
 pub use share_bar::{legend, share_bar};
 pub use sheen::{Sheen, sheen};
+pub use spell::code_columns;
 pub use spot::{Spot, seek, sought, spot, take_sought};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,

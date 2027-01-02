@@ -1,5 +1,7 @@
 //! Some code in a window, with the mouse and the keys.
 
+use std::time::Instant;
+
 use gpui::{
 	Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
 	TestAppContext, VisualTestContext, point,
@@ -221,4 +223,82 @@ fn the_same_text_stays_selected(cx: &mut TestAppContext) {
 	assert_eq!(desk.selected(), "line 1\nline 2");
 	desk.act(|view, cx| view.set_rows(4, rows(|row| format!("other {row}")), cx));
 	assert_eq!(desk.selected(), "");
+}
+
+/// Lines that are long in every way there is, all of them changed from end to end.
+fn hostile_lines() -> Vec<CodeRow> {
+	let texts = [
+		"a".repeat(1 << 20),
+		"\t".repeat(200_000),
+		"一".repeat(300_000),
+		"\u{202e}\u{7}".repeat(100_000),
+		format!("e{}", "\u{301}".repeat(300_000)),
+		"שלום مرحبا 🙂 ".repeat(20_000),
+	];
+	let row = |text: String| {
+		let starts: Vec<_> = text.char_indices().map(|(at, _)| at).collect();
+		let pairs = starts.as_chunks::<2>().0.iter();
+		let ranges: Vec<_> = pairs.map(|[start, end]| *start..*end).collect();
+		CodeRow {
+			number: Some(1),
+			tokens: ranges.iter().map(|at| (at.clone(), Token::Type)).collect(),
+			words: ranges,
+			text: text.into(),
+			change: LineChange::Added,
+			..CodeRow::default()
+		}
+	};
+	texts.map(row).into()
+}
+
+#[gpui::test]
+fn hostile_lines_are_quick_to_read(cx: &mut TestAppContext) {
+	let mut desk = open(cx, 0, |_| String::new());
+	let lines = hostile_lines();
+	let count = lines.len();
+	desk.act(|view, cx| view.set_rows(count, move |row| lines[row].clone(), cx));
+	let start = Instant::now();
+	for _ in 0..20 {
+		desk.wheel(-9000., 0.);
+	}
+	for row in 0..count {
+		let row = row as f32;
+		desk.drag(desk.place(row, 2.), desk.place(row, 9.));
+		desk.click(desk.place(row, 5.), 2, Modifiers::none());
+		desk.cx.simulate_keystrokes("shift-right shift-left");
+		desk.selected();
+	}
+	desk.act(|view, cx| view.select_rows(0..count, cx));
+	let took = start.elapsed();
+	assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+struct Lines(Vec<CodeRow>);
+
+impl Render for Lines {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let inline = |row: &CodeRow| crate::inline_code(row.text.clone(), 12., cx);
+		let line = |row: &CodeRow| {
+			crate::code_line(1, row.text.clone(), row.tokens.clone())
+				.change(row.change, row.words.clone())
+				.slid(px(50_000.))
+		};
+		div()
+			.w(px(600.))
+			.children(self.0.iter().map(line))
+			.children(self.0.iter().map(inline))
+	}
+}
+
+#[gpui::test]
+fn hostile_lines_are_quick_to_paint(cx: &mut TestAppContext) {
+	let lines = hostile_lines();
+	let start = Instant::now();
+	let (view, cx) = cx.add_window_view(|_, _| Lines(lines));
+	for _ in 0..5 {
+		view.update(cx, |_, cx| cx.notify());
+		cx.run_until_parked();
+	}
+	let took = start.elapsed();
+	assert!(took < Duration::from_secs(5), "{took:?}");
 }

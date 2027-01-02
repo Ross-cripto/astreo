@@ -1,19 +1,21 @@
-//! A line as it is painted: with its tabs as room, what would reorder it or hide written out, and
-//! cut in pieces when it is too long to be shaped as one.
+//! A line as it is painted: spelled, and cut in pieces when it is too long to be shaped as one.
 
-use std::{fmt::Write, ops::Range};
+use std::ops::Range;
 
 use gpui::SharedString;
 
 use super::CodeRow;
-use crate::{BarKind, LineChange, Token};
+use crate::{
+	BarKind, LineChange, Token,
+	spell::{Places, TAB, spell_line},
+};
 
-/// A tab reaches the next of these columns.
-const TAB: usize = 4;
 /// Shaping takes time for each letter, and of a longer line most of them are out of sight.
 const PIECE: usize = 1024;
 
-pub(super) struct Shown {
+pub(crate) struct Shown {
+	/// As it was given.
+	pub text: SharedString,
 	pub number: Option<u32>,
 	pub change: LineChange,
 	pub bar: Option<BarKind>,
@@ -23,13 +25,10 @@ pub(super) struct Shown {
 	/// How much room is before its first letter, in columns, and how much one step of it takes.
 	pub indent: usize,
 	pub step: usize,
-	swaps: Vec<Swap>,
-	/// How long it is as it was given and as it is shown.
-	len: usize,
-	shown_len: usize,
+	pub places: Places,
 }
 
-pub(super) struct Piece {
+pub(crate) struct Piece {
 	/// Where it starts in what is shown.
 	pub start: usize,
 	pub text: SharedString,
@@ -38,107 +37,24 @@ pub(super) struct Piece {
 	pub plain: bool,
 }
 
-/// Something that is shown in another way than it is.
-#[derive(Clone, Copy)]
-struct Swap {
-	at: usize,
-	len: usize,
-	shown_at: usize,
-	shown_len: usize,
-}
-
-fn is_odd(c: char) -> bool {
-	c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
 impl Shown {
 	pub fn new(row: CodeRow) -> Self {
-		let mut shown = Self {
+		let step = if row.text.starts_with('\t') { TAB } else { 2 };
+		let (text, places) = spell_line(row.text.clone());
+		let words = row.words.iter();
+		let tokens = row.tokens.into_iter();
+		let tokens = tokens.map(|(range, token)| (places.range_to_shown(&range), token));
+		Self {
+			text: row.text,
 			number: row.number,
 			change: row.change,
 			bar: row.bar,
-			words: Vec::new(),
-			pieces: Vec::new(),
-			indent: 0,
-			step: if row.text.starts_with('\t') { TAB } else { 2 },
-			swaps: Vec::new(),
-			len: row.text.len(),
-			shown_len: 0,
-		};
-		let text = if row.text.chars().any(is_odd) {
-			shown.swap(&row.text).into()
-		} else {
-			row.text
-		};
-		shown.shown_len = text.len();
-		shown.indent = text.len() - text.trim_start_matches(' ').len();
-		let words = row.words.iter();
-		shown.words = words.map(|word| shown.range_to_shown(word)).collect();
-		let tokens = row.tokens.into_iter();
-		let tokens = tokens.map(|(range, token)| (shown.range_to_shown(&range), token));
-		shown.pieces = cut(text, tokens.collect());
-		shown
-	}
-
-	fn swap(&mut self, text: &str) -> String {
-		let mut out = String::with_capacity(text.len() + 64);
-		let mut column = 0;
-		for (at, c) in text.char_indices() {
-			if !is_odd(c) {
-				out.push(c);
-				column += 1;
-				continue;
-			}
-			let shown_at = out.len();
-			if c == '\t' {
-				let room = TAB - column % TAB;
-				out.extend(std::iter::repeat_n(' ', room));
-				column += room;
-			} else {
-				// Writing to a string does not fail.
-				write!(out, "‹U+{:04X}›", u32::from(c)).ok();
-				column += out[shown_at..].chars().count();
-			}
-			self.swaps.push(Swap {
-				at,
-				len: c.len_utf8(),
-				shown_at,
-				shown_len: out.len() - shown_at,
-			});
+			words: words.map(|word| places.range_to_shown(word)).collect(),
+			indent: text.len() - text.trim_start_matches(' ').len(),
+			step,
+			pieces: cut(text, tokens.collect()),
+			places,
 		}
-		out
-	}
-
-	pub fn to_shown(&self, at: usize) -> usize {
-		let before = self.swaps.partition_point(|swap| swap.at < at);
-		match before.checked_sub(1).map(|last| self.swaps[last]) {
-			Some(swap) => swap.shown_at + swap.shown_len + at.saturating_sub(swap.at + swap.len),
-			None => at,
-		}
-		.min(self.shown_len)
-	}
-
-	/// The closest place of the line as it was given.
-	pub fn to_given(&self, shown: usize) -> usize {
-		let before = self.swaps.partition_point(|swap| swap.shown_at < shown);
-		match before.checked_sub(1).map(|last| self.swaps[last]) {
-			Some(swap) => {
-				let inside = shown - swap.shown_at;
-				if inside >= swap.shown_len {
-					swap.at + swap.len + inside - swap.shown_len
-				} else if inside * 2 < swap.shown_len {
-					swap.at
-				} else {
-					swap.at + swap.len
-				}
-			}
-			None => shown,
-		}
-		.min(self.len)
-	}
-
-	fn range_to_shown(&self, range: &Range<usize>) -> Range<usize> {
-		self.to_shown(range.start)..self.to_shown(range.end)
 	}
 }
 
@@ -206,17 +122,17 @@ mod tests {
 		assert_eq!(line.pieces[0].tokens, [(4..6, Token::Keyword)]);
 		assert_eq!((line.indent, line.step), (4, 4));
 		for (given, shown) in [(0, 0), (1, 4), (5, 8), (6, 12), (7, 13)] {
-			assert_eq!(line.to_shown(given), shown);
-			assert_eq!(line.to_given(shown), given);
+			assert_eq!(line.places.to_shown(given), shown);
+			assert_eq!(line.places.to_given(shown), given);
 		}
-		assert_eq!((line.to_given(1), line.to_given(3)), (0, 1));
+		assert_eq!((line.places.to_given(1), line.places.to_given(3)), (0, 1));
 	}
 
 	#[test]
 	fn what_would_reorder_or_hide_is_written_out() {
 		let line = shown("a\u{202e}b\u{7}", Vec::new());
 		assert_eq!(text(&line), "a‹U+202E›b‹U+0007›");
-		assert_eq!(line.to_given(line.shown_len), 6);
+		assert_eq!(line.places.to_given(text(&line).len()), 6);
 	}
 
 	#[test]
