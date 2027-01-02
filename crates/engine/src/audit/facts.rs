@@ -54,6 +54,12 @@ pub struct Looked {
 	pub name: Name,
 	/// Its line is the name of the file.
 	pub run: Arc<Run>,
+	/// What tells its program from another. Nothing for one of before this was noted.
+	#[serde(default)]
+	pub program: Option<String>,
+	/// The guardrail looks with another program now.
+	#[serde(default)]
+	pub outdated: bool,
 }
 
 impl Looked {
@@ -75,9 +81,14 @@ impl Looked {
 			Name::Own(name) => name.as_str(),
 			Name::Starting(_) => self.run.line.as_str(),
 		};
-		if self.is_good() {
+		if self.is_good() || self.outdated {
+			let what = if self.outdated {
+				"its program"
+			} else {
+				"the code"
+			};
 			return format!(
-				"- «{name}» held, but the code changed after it. It is looked at again when you end."
+				"- «{name}» was looked at, but {what} changed after it. It is looked at again when you end."
 			);
 		}
 		let how = match self.run.exit {

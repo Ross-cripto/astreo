@@ -291,6 +291,7 @@ impl State {
 			folder: at.copy.folder,
 			patience: script::PATIENCE,
 		};
+		let program = look.script.print();
 		let (id, name) = (guardrail.id, guardrail.name);
 		let doing = match &name {
 			Name::Own(name) => name.clone(),
@@ -308,6 +309,8 @@ impl State {
 					guardrail: id,
 					name,
 					run: Arc::new(run),
+					program: Some(program),
+					outdated: false,
 				});
 				state.looked(task, turn, looked);
 			},
@@ -429,6 +432,13 @@ impl State {
 		}
 		self.follow_agent(task);
 		self.open_alone(task);
+	}
+
+	/// The person wants to know what the guardrails say now, though nothing may have changed.
+	pub(crate) fn guard_again(&mut self, task: TaskId) {
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.finish.again = true;
+		}
 	}
 
 	/// What its program said the last time goes at the side of a guardrail.

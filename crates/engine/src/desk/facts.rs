@@ -1,11 +1,18 @@
 //! What a task leaves for its audit while it works: the files that change, the limits that act, and
 //! what its agent hands in of its plan and of its work.
 
-use std::{collections::HashMap, fs, path::Path, sync::Arc, time::SystemTime};
+use std::{
+	collections::HashMap,
+	fs, io,
+	os::unix::fs::MetadataExt,
+	path::Path,
+	sync::Arc,
+	time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use super::{Folders, Stage, apart, guard::Scene, remember};
 use crate::{
-	Changes, QuestionId, TaskId,
+	Changes, Entry, QuestionId, TaskId,
 	agent::{Ask, AskKind, Choice, Now, Ran},
 	audit::{BadHandIn, HandIn, Run, What, handed_in},
 	engine::State,
@@ -24,6 +31,8 @@ pub(super) struct HandedIn {
 	answers: Option<Version>,
 	/// When the agent came to rest, by its own clock: what it did in its turn is before.
 	pub rested: Option<SystemTime>,
+	/// The last time that what it changed was looked at.
+	seen: Option<SystemTime>,
 	/// It is not told again that something is missing until the person says something.
 	pub told: bool,
 	pub planner: Planner,
@@ -50,6 +59,16 @@ enum Taken {
 
 /// It is another file when it has another time or another size.
 type Version = (SystemTime, u64);
+
+/// A file that changed longer than this before the last look would have been seen in it.
+const LONGEST_LOOK: Duration = Duration::from_secs(10);
+
+/// When a file came to be what it is. One that is brought from elsewhere keeps the time it had there,
+/// and the system notes apart when it was brought.
+fn changed_at(file: &fs::Metadata) -> io::Result<SystemTime> {
+	let brought = Duration::new(file.ctime().max(0) as u64, file.ctime_nsec() as u32);
+	Ok(file.modified()?.max(UNIX_EPOCH + brought))
+}
 
 impl State {
 	/// What an agent is told at the start of a task, whatever the person asks it.
@@ -109,7 +128,13 @@ impl State {
 			return;
 		};
 		let conversation = self.data.conversations.get(&task);
-		let asked = conversation.and_then(|conversation| conversation.open_question());
+		let asked = conversation.and_then(|conversation| {
+			let mut last = conversation.entries.iter().rev();
+			last.find_map(|entry| match &**entry {
+				Entry::Question(asked) if asked.id == question => Some(asked),
+				_ => None,
+			})
+		});
 		let chosen = asked.and_then(|asked| asked.options.iter().position(|it| it == text));
 		let choice = chosen.and_then(|at| choices.get(at));
 		let yes = matches!(choice, Some(Choice::Yes | Choice::YesAlways));
@@ -176,11 +201,22 @@ impl State {
 			.map(|file| (&*file.path, file.version))
 			.collect();
 		let now = SystemTime::now();
+		let seen = self.places.of.get_mut(&task);
+		let seen = seen.and_then(|place| place.handed.seen.replace(now));
 		let mut edits = Vec::new();
 		let mut note = |path: &str, is_new: bool| {
-			let at = fs::symlink_metadata(folder.join(path)).and_then(|file| file.modified());
+			let at = fs::symlink_metadata(folder.join(path)).and_then(|file| {
+				if !is_new {
+					return file.modified();
+				}
+				let at = changed_at(&file)?;
+				// It came in a folder that was brought whole.
+				let is_old = seen.is_some_and(|seen| at + LONGEST_LOOK < seen);
+				Ok(if is_old { now } else { at })
+			});
 			let is_noted = match &at {
-				Ok(at) => noted.get(path) == Some(at),
+				Ok(at) if is_new => noted.get(path) == Some(at),
+				Ok(at) => noted.get(path).is_some_and(|noted| noted >= at),
 				// Nobody knows when it was deleted.
 				Err(_) => !is_new && noted.contains_key(path),
 			};

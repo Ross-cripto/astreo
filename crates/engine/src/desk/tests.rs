@@ -14,7 +14,7 @@ use std::{
 	sync::Arc,
 	task::{Context, Waker},
 	thread,
-	time::{Duration, Instant, SystemTime},
+	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use async_channel::Receiver;
@@ -35,7 +35,7 @@ use crate::{
 	board::BoardCommand,
 	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
-	limits::{Proposal, Scope},
+	limits::{GuardrailId, Proposal, Scope},
 	project::{Closing, Period, Summary, TasksPage},
 	reach::{Brought as Thing, Found, Part, Reach, Reached, Who, hand},
 	sandbox::{Enclosure, WallError},
@@ -674,6 +674,10 @@ fn the_audit_has_what_was_stopped_and_what_the_agent_tells() {
 impl Trial {
 	/// As Ayudante would: it proposes the program, and the person reads it and says yes.
 	fn add_program(&mut self, name: &str, code: &str) {
+		self.put_program(name, code, None);
+	}
+
+	fn put_program(&mut self, name: &str, code: &str, replaces: Option<GuardrailId>) {
 		let proposal = Proposal::read(
 			&serde_json::json!({
 				"name": name,
@@ -685,7 +689,7 @@ impl Trial {
 		self.send(Command::KeepGuardrail {
 			proposal: proposal.unwrap(),
 			scope: Scope::Project(self.project()),
-			replaces: None,
+			replaces,
 		});
 		self.until("the question", |seen| !seen.harnesses.softer.is_empty());
 		let number = self.seen.harnesses.softer[0].number;
@@ -740,6 +744,47 @@ fn a_program_of_the_harness_looks_and_the_agent_mends_what_it_says() {
 	assert_eq!(said(&trial.seen).as_deref(), Some("all mended, 1"));
 	// The person sees nothing of what the agent was told.
 	assert_eq!(trial.said(), ["> imprime las recetas", "closed"]);
+}
+
+#[test]
+fn what_was_looked_at_is_old_after_something_is_brought_or_with_another_program() {
+	let mut trial = Trial::new(raise_fake);
+	let account = trial.data().join("account");
+	fs::create_dir_all(&account).unwrap();
+	fs::write(account.join("mends"), "").unwrap();
+	trial.add_program("All is mended", LOOKS);
+	trial.say("imprime las recetas");
+	let task = trial.task();
+	trial.until("it to hold", |seen| {
+		audit(seen, task).is_some_and(|audit| {
+			let mut checked = audit.checked.iter();
+			checked.any(|it| matches!(it, Checked::Guardrail(_)))
+		})
+	});
+	trial.until_it_rests();
+	let doubts = |seen: &Seen, is_outdated: bool| {
+		audit(seen, task).is_some_and(|audit| {
+			audit.unchecked.iter().any(|it| {
+				matches!(&it.doubt, Doubt::Guardrail(looked) if looked.is_good() && looked.outdated == is_outdated)
+			})
+		})
+	};
+	assert!(!doubts(&trial.seen, false) && !doubts(&trial.seen, true));
+
+	// It keeps the time it had where it was, and only people read it.
+	let notes = trial.folder.path().join("notes.md");
+	fs::write(&notes, "Hola").unwrap();
+	let file = fs::File::options().write(true).open(&notes).unwrap();
+	file.set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+		.unwrap();
+	fs::rename(&notes, trial.copy().join("notes.md")).unwrap();
+	trial.until("the doubt", |seen| doubts(seen, false));
+
+	let own = trial.seen.harnesses.own.values().next().unwrap();
+	let id = own.as_ref().unwrap()[0].id.clone();
+	trial.put_program("All is mended", "true\n", Some(id));
+	trial.send(Command::OpenTask(task));
+	trial.until("the other program", |seen| doubts(seen, true));
 }
 
 #[test]
@@ -892,6 +937,27 @@ fn the_audit_has_what_was_checked_and_what_the_person_let_do() {
 	});
 	let question = trial.seen.desks[&task].ask.as_ref().unwrap().question;
 	let text = "yes".to_owned();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		// There is another one, with its answers in another order.
+		let talk = Arc::make_mut(state.data.conversations.get_mut(&task).unwrap());
+		talk.entries.push(Arc::new(Entry::Question(Question {
+			id: QuestionId(question.0 + 1),
+			text: "And this?".into(),
+			options: vec!["no".into(), "yes".into()],
+			details: Vec::new(),
+			about: None,
+			answer: None,
+		})));
+		state.note_answer(task, question, "yes");
+		let talk = state.data.conversations.get_mut(&task).unwrap();
+		Arc::make_mut(talk).entries.pop();
+	});
+	let said = |seen: &Seen| {
+		let limits = audit(seen, task).map(|audit| &audit.limits);
+		limits.and_then(|limits| limits.iter().find_map(|acted| acted.allowed))
+	};
+	trial.until("what it noted", |seen| said(seen).is_some());
+	assert_eq!(said(&trial.seen), Some(true));
 	trial.send(Command::Answer {
 		task,
 		question,

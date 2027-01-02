@@ -222,6 +222,13 @@ impl State {
 			What::Looked(looked) => self.data.harnesses.has(&looked.guardrail),
 			_ => true,
 		});
+		for fact in &mut facts.log {
+			if let What::Looked(looked) = &mut fact.what
+				&& self.data.harnesses.is_outdated(looked)
+			{
+				Arc::make_mut(looked).outdated = true;
+			}
+		}
 		(!facts.log.is_empty()).then(|| facts.audit(&changes))
 	}
 
@@ -417,6 +424,7 @@ impl State {
 			.collect();
 		self.add_fact(task, SystemTime::now(), What::AskedToCheck { key });
 		self.ask(task, Sent::Check(names), message);
+		self.guard_again(task);
 	}
 
 	/// Changes the plan with what the person decided, and tells the agent.

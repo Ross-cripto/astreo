@@ -268,7 +268,18 @@ impl Facts {
 			let What::Looked(looked) = &fact.what else {
 				continue;
 			};
-			if looked.is_good() && self.is_fresh(CheckKind::Lint, looked.run.when()) {
+			// It can look at what is only read by people too.
+			let is_last = self.log.iter().all(|fact| {
+				let What::Edited { path } = &fact.what else {
+					return true;
+				};
+				Role::of(path) != Role::Prose || fact.at < looked.run.started
+			});
+			if looked.is_good()
+				&& !looked.outdated
+				&& is_last
+				&& self.is_fresh(CheckKind::Lint, looked.run.when())
+			{
 				checked.push(Checked::Guardrail(looked.clone()));
 			} else {
 				broken.push(Doubt::Guardrail(looked.clone()).into());
