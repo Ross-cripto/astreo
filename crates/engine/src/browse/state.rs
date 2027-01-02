@@ -37,6 +37,8 @@ struct Open {
 	file: Option<Arc<CodeFile>>,
 	list: Option<Arc<CommitList>>,
 	next: Option<Cursor>,
+	/// The next page was on its way when the list had to be read again: it comes with it.
+	owes_page: bool,
 	lanes: HashMap<Kind, Lane>,
 }
 
@@ -56,6 +58,8 @@ struct Lane {
 	running: Option<CodeCommand>,
 	/// What was asked last. Those asked between it and the one running are forgotten.
 	waiting: Option<CodeCommand>,
+	/// The one running has said all it had to say: what is asked from then on comes after it.
+	told: bool,
 }
 
 impl Kind {
@@ -147,10 +151,16 @@ impl State {
 			return;
 		};
 		let lane = open.lanes.entry(kind).or_default();
-		let is_busy = lane.running.is_some() || lane.waiting.is_some();
+		let is_busy = (lane.running.is_some() && !lane.told) || lane.waiting.is_some();
 		// What comes after the last one told is not known while others are on their way.
 		if command == CodeCommand::MoreHistory && (is_busy || open.next.is_none()) {
 			return;
+		}
+		if command == CodeCommand::History
+			&& lane.running == Some(CodeCommand::MoreHistory)
+			&& !lane.told
+		{
+			open.owes_page = true;
 		}
 		lane.waiting = Some(command);
 		self.take_turn(of, kind);
@@ -176,6 +186,7 @@ impl State {
 			file: None,
 			list: None,
 			next: None,
+			owes_page: false,
 			lanes: HashMap::new(),
 		};
 		if let Some(before) = before {
@@ -183,12 +194,19 @@ impl State {
 			open.file = before.file;
 			open.list = before.list;
 			open.next = before.next;
+			open.owes_page = before.owes_page;
 			for (kind, lane) in before.lanes {
-				let waiting = lane.waiting.or(lane.running);
-				let running = None;
-				// The next page is of a list that is about to be read again.
-				let waiting = waiting.filter(|asked| *asked != CodeCommand::MoreHistory);
-				open.lanes.insert(kind, Lane { running, waiting });
+				let running = lane.running.filter(|_| !lane.told);
+				let mut waiting = lane.waiting.or(running);
+				if waiting == Some(CodeCommand::MoreHistory) {
+					waiting = Some(CodeCommand::History);
+					open.owes_page = true;
+				}
+				let lane = Lane {
+					waiting,
+					..Lane::default()
+				};
+				open.lanes.insert(kind, lane);
 			}
 		}
 		self.browsing.open.insert(of, open);
@@ -229,6 +247,7 @@ impl State {
 			return;
 		};
 		lane.running = Some(command.clone());
+		lane.told = false;
 		let teller = Teller {
 			back,
 			of,
@@ -281,7 +300,9 @@ impl Open {
 			CodeCommand::History => {
 				let authors = self.authors(&place, &teller);
 				let shown = self.list.as_ref().map_or(0, |list| list.commits.len());
-				Box::new(move || read_history(&place, None, shown.max(PAGE), authors, &teller))
+				let owed = if self.owes_page { PAGE } else { 0 };
+				let most = (shown + owed).max(PAGE);
+				Box::new(move || read_history(&place, None, most, authors, &teller))
 			}
 			CodeCommand::MoreHistory => {
 				let authors = self.authors(&place, &teller);
@@ -436,6 +457,8 @@ fn read_history(
 	});
 	let branch = place.branch.clone();
 	teller.tell(move |open| {
+		open.lanes.entry(Kind::History).or_default().told = true;
+		open.owes_page = false;
 		let (new, next) = match found {
 			Ok(found) => found,
 			Err(error) => return Some(CodeUpdate::History(Err(error))),
