@@ -31,7 +31,7 @@ use crate::{
 	Review, ReviewCommand, Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId,
 	TaskState, TasksAtOnce, Update, World, Written,
 	agent::{Live, Mode, Now, Spent, Trouble, Unsent},
-	audit::{Audit, Checked, Doubt},
+	audit::{Audit, Checked, Doubt, What},
 	board::BoardCommand,
 	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
@@ -1322,6 +1322,28 @@ fn a_task_stopped_while_its_agent_starts_gives_its_place_and_keeps_what_was_said
 	trial.send(Command::Retry(task));
 	trial.until_state(&REVIEW);
 	assert_eq!(trial.said(), ["> uno", "closed"]);
+}
+
+/// It is the work of the agent too, which did it before it came to rest.
+#[test]
+fn what_is_deleted_is_noted_as_of_when_it_was() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.say("uno");
+	trial.until_it_rests();
+	let (tell, told) = std::sync::mpsc::channel();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.places.of.get_mut(&task).unwrap().watch = crate::desk::Watch::Off;
+		fs::remove_file(state.copy_folder(task).unwrap().join("made.txt")).unwrap();
+		thread::sleep(Duration::from_millis(50));
+		let now = SystemTime::now();
+		state.note_edits(task, &crate::Changes::default());
+		let fact = state.data.reviews[&task].facts.log.last().cloned().unwrap();
+		tell.send((fact, now)).unwrap();
+	});
+	let (fact, now) = told.recv().unwrap();
+	assert!(matches!(&fact.what, What::Edited { path } if path == "made.txt"));
+	assert!(now.duration_since(fact.at).unwrap() >= Duration::from_millis(40));
 }
 
 /// Each thing is said again the next day, once, and nothing that the agent already had.

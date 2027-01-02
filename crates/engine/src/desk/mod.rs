@@ -1471,6 +1471,7 @@ impl State {
 			}
 			// There is nothing to look at. The next start brings the copy back.
 			Err(GitError::Gone) => {
+					state.carry_on(task);
 				place.watch = Watch::Off;
 				self.tell_review(task);
 			}
@@ -1482,7 +1483,9 @@ impl State {
 	/// Does what comes after the agent of a task, if it has come to rest. False when it is for the
 	/// person.
 	fn goes_on(&mut self, task: TaskId) -> bool {
-		self.read_hand_ins(task) || self.bring_called(task) || self.finish(task)
+		// What it left is not known yet.
+		let is_reading = (self.places.of.get(&task)).is_some_and(|it| it.finish.is_reading());
+		is_reading || self.read_hand_ins(task) || self.bring_called(task) || self.finish(task)
 	}
 
 	/// What there is to review, once the agent rests. Says whether it is not the same.
@@ -1502,6 +1505,7 @@ impl State {
 			}
 		});
 		let ready = self
+				self.copy_read(task, None, false);
 			.data
 			.changes
 			.get(&task)

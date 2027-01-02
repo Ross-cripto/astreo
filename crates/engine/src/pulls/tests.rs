@@ -15,6 +15,7 @@ use async_channel::Receiver;
 use crate::{
 	Agent, Board, Command, Conversation, Engine, Entry, Need, Permissions, Pull, PullCommand,
 	Repository, Settings, Start, TaskId, TaskState, Update, World,
+	agents::proof::files_of,
 	engine::Message,
 	forge::{GitHub, State},
 	project::testing::{Folder, git_in},
@@ -150,6 +151,24 @@ impl Trial {
 	fn apply(&self, change: impl FnOnce(&mut crate::engine::State) + Send + 'static) {
 		let inbox = &self.engine.as_ref().unwrap().inbox;
 		inbox.try_send(Message::Apply(Box::new(change))).unwrap();
+	}
+
+	/// What the engine knows, once it does.
+	fn ask<T: Send + 'static>(
+		&self,
+		what: impl Fn(&crate::engine::State) -> Option<T> + Send + Clone + 'static,
+	) -> T {
+		let start = Instant::now();
+		loop {
+			let (tell, told) = std::sync::mpsc::channel();
+			let what = what.clone();
+			self.apply(move |state| _ = tell.send(what(state)));
+			if let Some(told) = told.recv().unwrap() {
+				return told;
+			}
+			assert!(start.elapsed() < Duration::from_secs(30));
+			std::thread::sleep(Duration::from_millis(20));
+		}
 	}
 
 	fn send(&self, command: Command) {
@@ -428,6 +447,65 @@ fn a_task_that_ends_opens_its_pull_request_by_itself_if_the_person_lets_it() {
 		trial.gh_was_asked("/merge") + trial.gh_was_asked("pr merge"),
 		0
 	);
+}
+
+/// What goes out can't be taken back.
+#[test]
+fn only_what_the_guardrails_take_is_opened_without_the_person() {
+	let mut trial = Trial::new();
+	trial.use_fake_agent();
+	trial.say("print the recipes");
+	trial.until("its end", |it| it.state() == Some(REVIEW));
+	let project = trial.world.projects[0].id;
+	let look = r#"{"name":"mended","area":"tests","script":{"file":"look.sh","code":"[ -e mended.txt ] || { echo no; exit 1; }\n"}}"#;
+	let proposal = crate::limits::Proposal::read(look).unwrap();
+	trial.apply(move |state| {
+		let scope = crate::limits::Scope::Project(project);
+		state.keep_guardrail(proposal, scope, None, |_, _| {});
+	});
+	let number = trial.ask(|state| state.data.harnesses.softer.first().map(|it| it.number));
+	trial.send(Command::AnswerSofter { number, yes: true });
+	trial.ask(|state| state.data.harnesses.softer.is_empty().then_some(()));
+	trial.let_it_open(true);
+
+	let is_at_work = |it: &Trial| matches!(it.state(), Some(TaskState::Working { .. }));
+	for said in ["and the photos", "LEARN nothing, it is well"] {
+		trial.say(said);
+		trial.until("it to begin", is_at_work);
+		trial.until("its end", |it| it.state() == Some(REVIEW));
+		std::thread::sleep(Duration::from_millis(200));
+		assert_eq!(trial.server(&["for-each-ref"]), "", "{said}");
+	}
+
+	trial.folder.write("data/account/mends", "");
+	trial.say("and the names");
+	trial.until("the pull request", |it| {
+		it.pull.opened.is_some() || it.pull.trouble.is_some()
+	});
+	assert_eq!(trial.pull.trouble, None);
+	let sent = trial.server(&["ls-tree", "--name-only", &trial.branch]);
+	assert!(sent.contains("mended.txt"), "{sent}");
+}
+
+#[test]
+fn what_changed_since_it_was_looked_at_waits_for_the_person() {
+	let mut trial = Trial::new();
+	trial.use_fake_agent();
+	trial.say("print the recipes");
+	trial.until("its end", |it| it.state() == Some(REVIEW));
+	let task = trial.task();
+	let looked = trial.ask(move |state| Some(files_of(state.data.changes.get(&task)?)));
+	trial.write_in_copy("later.txt");
+	let alone = looked.clone();
+	trial.apply(move |state| _ = state.send_alone(task, alone));
+	trial.until("it to be looked at", |it| it.pull.step.is_some());
+	trial.until("it to be left", |it| it.pull.step.is_none());
+	assert_eq!(trial.server(&["for-each-ref"]), "");
+	assert_eq!(trial.pull.trouble, None);
+
+	fs::remove_file(trial.copy().join("later.txt")).unwrap();
+	trial.apply(move |state| _ = state.send_alone(task, looked));
+	trial.until("the pull request", |it| it.pull.opened.is_some());
 }
 
 #[test]

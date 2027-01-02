@@ -52,6 +52,7 @@ enum Signal {
 	Seen(notify::Result<Event>),
 	Open { path: String, lines: Range<usize> },
 	Tick { path: String, version: Option<u64> },
+	Read(Box<dyn FnOnce(bool) + Send>),
 	Stop,
 }
 
@@ -124,6 +125,12 @@ impl Watching {
 			path: file.path.clone(),
 			version: is_read.then_some(file.version),
 		});
+	}
+
+	/// Reads all of it again without waiting for news, tells what changed if something did, and then
+	/// calls `then` with whether it could be read.
+	pub(crate) fn read_again(&self, then: impl FnOnce(bool) + Send + 'static) {
+		self.send(Signal::Read(Box::new(then)));
 	}
 
 	fn send(&self, signal: Signal) {
@@ -235,6 +242,13 @@ impl<T: FnMut(Result<Arc<Changes>, GitError>) -> bool> Live<T> {
 			Signal::Tick { path, version } => {
 				self.reader.tick(&path, version);
 				Ok(())
+			}
+			Signal::Read(then) => {
+				let read = self.reader.read_all();
+				let is_read = read.is_ok();
+				let goes_on = self.tell(read);
+				then(is_read);
+				return goes_on;
 			}
 		};
 		self.tell(done)
