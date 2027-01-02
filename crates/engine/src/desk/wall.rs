@@ -10,8 +10,10 @@ use super::{
 };
 use crate::{
 	GitError, Origin, ProjectId, StoreError, TaskId, Update, WorkCopy,
+	engine::PANICKED,
 	engine::State,
 	others,
+	sandbox::WallError,
 	sandbox::{Enclosure, HostRule},
 };
 
@@ -86,7 +88,8 @@ impl State {
 			.map_or(base, |_| crate::Start::DefaultBranch);
 		let folders = Folders::new(data, task);
 		let copies = folders.copies.clone();
-		self.work(
+		let lost = folders.clone();
+		self.work_or(
 			"copy",
 			move || {
 				if let Some(branch) = theirs {
@@ -95,6 +98,7 @@ impl State {
 				bring::copy(&project, &copies, &title, base, known)
 			},
 			move |state, copy| state.copied(task, folders, copy),
+			move |state| state.copied(task, lost, Err(GitError::Failed(PANICKED.into()))),
 		);
 	}
 
@@ -148,9 +152,15 @@ impl State {
 		};
 		let raise = tools.raise;
 		let raise = place.in_turn(move || raise(&job));
-		self.work("wall", raise, move |state, raised| {
-			state.raised(task, rise, raised)
-		});
+		self.work_or(
+			"wall",
+			raise,
+			move |state, raised| state.raised(task, rise, raised),
+			move |state| {
+				let halt = Halt::Wall(WallError::Rejected(PANICKED.into()));
+				state.raised(task, rise, Err(halt));
+			},
+		);
 	}
 
 	/// The code of the task is of people that the person does not answer for.

@@ -92,7 +92,7 @@ impl State {
 		if std::mem::replace(&mut self.writers.looking, true) {
 			return;
 		}
-		self.work(
+		self.work_or(
 			"find agents",
 			move || {
 				thread::scope(|scope| {
@@ -109,6 +109,7 @@ impl State {
 				}
 				state.tell_writers();
 			},
+			|state| state.writers.looking = false,
 		);
 	}
 
@@ -125,7 +126,8 @@ impl State {
 		self.writers.signing_in.insert(agent, stop.clone());
 		self.set_writer(agent, WriterState::SigningIn);
 		let program = self.writers.programs.get(&agent).cloned();
-		self.work(
+		let waited = stop.clone();
+		self.work_or(
 			"sign in",
 			move || {
 				let program = program.or_else(|| Some(find(agent).ok()?.program));
@@ -153,6 +155,17 @@ impl State {
 				state.look_again();
 				if is_in {
 					state.start_signed_out(agent);
+				}
+			},
+			move |state| {
+				let signing_in = &mut state.writers.signing_in;
+				if signing_in
+					.get(&agent)
+					.is_some_and(|current| Arc::ptr_eq(current, &waited))
+				{
+					signing_in.remove(&agent);
+					state.set_writer(agent, WriterState::SignedOut { tried: true });
+					state.tell_writers();
 				}
 			},
 		);

@@ -454,6 +454,9 @@ impl Engine {
 	}
 }
 
+/// What is said of a job that panicked, where the reason of a failure has to be told.
+pub(crate) const PANICKED: &str = "the job that did it stopped";
+
 /// All there is when the engine starts.
 #[derive(Clone, Debug, Default)]
 pub struct Data {
@@ -664,6 +667,18 @@ impl State {
 		work: impl FnOnce() -> T + Send + 'static,
 		apply: impl FnOnce(&mut State, T) + Send + 'static,
 	) {
+		self.work_or(name, work, apply, |_| {});
+	}
+
+	/// Like [`Self::work`], for a job that something waits for: `lost` runs instead of `apply` when it
+	/// panics, so that the person can ask for it again.
+	pub(crate) fn work_or<T: Send + 'static>(
+		&self,
+		name: &str,
+		work: impl FnOnce() -> T + Send + 'static,
+		apply: impl FnOnce(&mut State, T) + Send + 'static,
+		lost: impl FnOnce(&mut State) + Send + 'static,
+	) {
 		let back = self.back();
 		thread::Builder::new()
 			.name(name.into())
@@ -671,7 +686,10 @@ impl State {
 				// What waits for it has to know that it is not going to come.
 				match panic::catch_unwind(AssertUnwindSafe(work)) {
 					Ok(found) => back.apply(move |state| apply(state, found)),
-					Err(_) => back.apply(|state| state.tell(Update::Failed(Failure::Job))),
+					Err(_) => back.apply(|state| {
+						state.tell(Update::Failed(Failure::Job));
+						lost(state);
+					}),
 				}
 			})
 			.expect("the system can start a thread");
@@ -869,6 +887,26 @@ pub(crate) mod tests {
 				other => panic!("expected the world, got {other:?}"),
 			}
 		}
+	}
+
+	#[test]
+	fn a_job_that_panics_is_told_and_what_waited_for_it_is_put_back() {
+		let (engine, updates) = engine();
+		next_titles(&updates);
+		let start = Message::Apply(Box::new(|state| {
+			state.work_or(
+				"test",
+				|| panic!("as a job with a mistake"),
+				|_, ()| {},
+				|state| state.change_task(TaskId(1), |task| task.title = "put back".into()),
+			);
+		}));
+		engine.inbox.try_send(start).unwrap();
+		assert!(matches!(
+			updates.recv_blocking().unwrap(),
+			Update::Failed(Failure::Job)
+		));
+		assert_eq!(next_titles(&updates), ["put back", "two", "three"]);
 	}
 
 	#[test]

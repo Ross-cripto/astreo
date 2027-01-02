@@ -137,7 +137,7 @@ impl State {
 			pull.trouble = None;
 		});
 		let alone = looked.is_some();
-		self.work(
+		self.work_or(
 			"send",
 			move || match looked {
 				// Something else has changed it, and is for the person.
@@ -156,6 +156,7 @@ impl State {
 				)) if alone => state.change_pull(task, |pull| pull.step = None),
 				done => state.sent(task, done),
 			},
+			move |state| state.change_pull(task, |pull| pull.step = None),
 		);
 	}
 
@@ -234,7 +235,7 @@ impl State {
 			let read = held.view.opened.as_ref().and_then(|it| it.read.as_ref());
 			read.is_some_and(|read| read.merging == forge::Merging::Conflicts)
 		});
-		self.work(
+		self.work_or(
 			"fetch",
 			// The agent has no way to GitHub from behind its wall.
 			move || match theirs {
@@ -252,6 +253,7 @@ impl State {
 				state.change_pull(task, |pull| pull.step = None);
 				state.say(task, text.into());
 			},
+			move |state| state.change_pull(task, |pull| pull.step = None),
 		);
 	}
 
@@ -275,7 +277,7 @@ impl State {
 			held.looking = Some(false);
 		}
 		let of_others = self.is_of_others(task);
-		self.work(
+		self.work_or(
 			"unsent",
 			move || {
 				let repository = Repository::open(&at.project, &at.data.join("copies"))?;
@@ -312,6 +314,11 @@ impl State {
 					state.look_for_unsent(task);
 				} else if unwatched && state.data.world.task(task).is_some() {
 					state.follow_pull(task);
+				}
+			},
+			move |state| {
+				if let Some(held) = state.pulls.of.get_mut(&task) {
+					held.looking = None;
 				}
 			},
 		);

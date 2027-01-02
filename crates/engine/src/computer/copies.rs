@@ -56,7 +56,7 @@ impl State {
 				copies.deleting = true;
 			}
 		});
-		self.work(
+		self.work_or(
 			"copies",
 			move || {
 				let kept = || {
@@ -74,6 +74,13 @@ impl State {
 					let failure = ComputerFailure::CopiesKept { count: left };
 					state.tell(Update::Failed(failure.into()));
 				}
+			},
+			|state| {
+				state.change_computer(|computer| {
+					if let Some(copies) = &mut computer.copies {
+						copies.deleting = false;
+					}
+				});
 			},
 		);
 	}

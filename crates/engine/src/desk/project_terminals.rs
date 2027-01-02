@@ -18,7 +18,9 @@ use super::{
 };
 use crate::{
 	Origin, ProjectId, TaskId, Update, agent,
+	engine::PANICKED,
 	engine::State,
+	sandbox::WallError,
 	sandbox::{Enclosure, Wall},
 	terminal::{Session, SessionId, Stage, TerminalCommand},
 };
@@ -167,10 +169,14 @@ impl State {
 		place.wall = Barrier::Rising;
 		place.rise = rise;
 		self.places.turns = rise;
-		self.work(
+		self.work_or(
 			"wall",
 			move || raise(&room).map(Walls::one),
 			move |state, raised| state.project_wall_raised(project, rise, raised),
+			move |state| {
+				let halt = Halt::Wall(WallError::Rejected(PANICKED.into()));
+				state.project_wall_raised(project, rise, Err(halt));
+			},
 		);
 	}
 

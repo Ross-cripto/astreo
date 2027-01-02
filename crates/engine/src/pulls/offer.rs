@@ -145,7 +145,7 @@ impl State {
 			pull.trouble = None;
 			pull.offer = None;
 		});
-		self.work(
+		self.work_or(
 			"offer",
 			move || {
 				let mut offer = look(&job, &theirs, id)?;
@@ -166,6 +166,7 @@ impl State {
 					}
 				});
 			},
+			move |state| state.change_pull(task, |pull| pull.step = None),
 		);
 	}
 
@@ -192,7 +193,7 @@ impl State {
 			pull.step = Some(PullStep::Committing);
 			pull.trouble = None;
 		});
-		self.work(
+		self.work_or(
 			"send to others",
 			move || send(&job, theirs, offer, next),
 			move |state, said| {
@@ -218,6 +219,7 @@ impl State {
 					Err(trouble) => state.sent(task, Err(trouble)),
 				}
 			},
+			move |state| state.change_pull(task, |pull| pull.step = None),
 		);
 	}
 

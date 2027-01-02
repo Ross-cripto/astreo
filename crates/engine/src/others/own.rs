@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
 	GitError, ProjectId,
+	engine::PANICKED,
 	engine::State,
 	forge::{self, GitHub, Listing, Slug, is_at},
 	git::{
@@ -52,7 +53,8 @@ impl State {
 		let folders = self.folders();
 		let (github, back, wanted) = (self.pulls.github.clone(), self.back(), slug.clone());
 		let stopped = stop.clone();
-		self.work(
+		let lost = slug.clone();
+		self.work_or(
 			"bring a project of the person",
 			move || {
 				let listing = github.listing(&wanted).map_err(AddTrouble::Forge)?;
@@ -94,6 +96,7 @@ impl State {
 				Err(_) if stopped.is_set() => state.not_added(&slug, AddTrouble::Stopped),
 				Err(trouble) => state.not_added(&slug, trouble),
 			},
+			move |state| state.not_added(&lost, AddTrouble::Git(GitError::Failed(PANICKED.into()))),
 		);
 	}
 
