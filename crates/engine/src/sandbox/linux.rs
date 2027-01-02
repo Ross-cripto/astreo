@@ -32,8 +32,9 @@ use rustix::{
 };
 
 use super::{
-	Places, WallError,
+	Places, WallError, Who,
 	git::Repository,
+	limits::Usage,
 	proxy::{OwnServer, join, prepare},
 };
 
@@ -145,6 +146,73 @@ impl Holder {
 		}
 	}
 
+	/// Makes the system not go through any link of that folder, for who sees it from now on.
+	///
+	/// bubblewrap has no option for it, and leaves it as it finds it if it has nothing else to change in
+	/// the folder: hence the other two.
+	fn follow_nothing(&self, bwrap: &Path, folder: &Path) -> Result<(), WallError> {
+		use std::os::unix::ffi::OsStrExt;
+		let user = fs::File::open(self.space("user"))?;
+		let mount = fs::File::open(self.space("mnt"))?;
+		let place = std::ffi::CString::new(folder.as_os_str().as_bytes())
+			.map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+		// Only a process with one thread can enter.
+		let mut visitor = Command::new(bwrap);
+		visitor
+			.arg("--version")
+			.env_clear()
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null());
+		// SAFETY: it runs between `fork` and `exec`, and only makes calls to the system.
+		unsafe {
+			visitor.pre_exec(move || {
+				move_into_link_name_space(user.as_fd(), Some(LinkNameSpaceType::User))?;
+				move_into_link_name_space(mount.as_fd(), Some(LinkNameSpaceType::Mount))?;
+				let mount = |from: *const libc::c_char, flags| {
+					let kind = std::ptr::null();
+					match libc::mount(from, place.as_ptr(), kind, flags, std::ptr::null()) {
+						0 => Ok(()),
+						_ => Err(io::Error::last_os_error()),
+					}
+				};
+				mount(place.as_ptr(), libc::MS_BIND)?;
+				mount(
+					std::ptr::null(),
+					libc::MS_BIND
+						| libc::MS_REMOUNT
+						| libc::MS_NOSUID
+						| libc::MS_NODEV
+						| libc::MS_NOSYMFOLLOW,
+				)
+			});
+		}
+		visitor.status()?;
+		// Before 5.10 Linux takes the option and does nothing with it.
+		let first = self.first.as_raw_nonzero();
+		let mounts = fs::read(format!("/proc/{first}/mountinfo"))?;
+		let folder = escaped(folder.as_os_str().as_bytes());
+		let is_shut = mounts.split(|byte| *byte == b'\n').any(|line| {
+			let mut parts = line.split(|byte| *byte == b' ').skip(4);
+			parts.next() == Some(&folder)
+				&& parts.next().is_some_and(|options| {
+					(options.split(|byte| *byte == b',')).any(|option| option == b"nosymfollow")
+				})
+		});
+		if is_shut {
+			Ok(())
+		} else {
+			Err(WallError::Rejected(
+				"the links of a folder can't be shut before Linux 5.10".into(),
+			))
+		}
+	}
+
+	/// The network that everything inside has, and nothing outside.
+	fn network(&self) -> Option<PathBuf> {
+		fs::read_link(self.space("net")).ok()
+	}
+
 	fn space(&self, name: &str) -> String {
 		format!("/proc/{}/ns/{name}", self.first.as_raw_nonzero())
 	}
@@ -154,6 +222,17 @@ impl Holder {
 		let table = format!("/proc/{}/net/{name}", self.first.as_raw_nonzero());
 		fs::read_to_string(table).unwrap_or_default()
 	}
+}
+
+/// A path as the system writes it in its list of mounts.
+fn escaped(path: &[u8]) -> Vec<u8> {
+	path.iter().fold(Vec::new(), |mut text, byte| {
+		match byte {
+			b' ' | b'\t' | b'\n' | b'\\' | b'#' => text.extend(format!("\\{byte:03o}").bytes()),
+			_ => text.push(*byte),
+		}
+		text
+	})
 }
 
 /// The ports where someone listens, in a table of sockets of the system.
@@ -374,9 +453,13 @@ impl Beginning {
 			]
 			.map(|(option, space)| format!("--{option}={}", self.holder.space(space)).into()),
 		);
+		if places.who == Who::Reader {
+			self.holder.follow_nothing(&self.bwrap, &places.copy)?;
+		}
 		enter.push(self.bwrap.into());
 		enter.extend(View::of(places)?.0);
 		Ok(System {
+			inside: self.holder.network(),
 			_holder: self.holder,
 			network: self.network,
 			nsenter: self.nsenter,
@@ -508,7 +591,94 @@ impl View {
 	}
 }
 
+/// It is the whole of its tree of processes, which bubblewrap ends when the first one does.
+pub(super) struct Errand;
+
+/// All that is inside, for who only counts it and ends it.
+pub(super) struct Crowd {
+	network: Option<PathBuf>,
+	/// It isn't of the task, and all would end with it.
+	holder: i32,
+}
+
+impl Crowd {
+	fn all(&self) -> impl Iterator<Item = i32> {
+		let of_the_wall = |process: &i32| {
+			*process != self.holder
+				&& self.network.is_some()
+				&& fs::read_link(format!("/proc/{process}/ns/net")).ok() == self.network
+		};
+		every_process().filter(of_the_wall)
+	}
+
+	pub(super) fn usage(&self) -> Usage {
+		self.all().fold(Usage::default(), |so_far, process| Usage {
+			processes: so_far.processes + 1,
+			memory: so_far.memory + memory_of(process),
+		})
+	}
+
+	pub(super) fn end(&self) {
+		// Again, because while the list is being made one can leave another behind.
+		for _ in 0..100 {
+			let mut empty = true;
+			for process in self.all() {
+				empty = false;
+				if let Some(process) = rustix::process::Pid::from_raw(process) {
+					// It may have ended by itself.
+					let _ = rustix::process::kill_process(process, rustix::process::Signal::KILL);
+				}
+			}
+			if empty {
+				return;
+			}
+			thread::sleep(Duration::from_millis(5));
+		}
+	}
+}
+
+fn every_process() -> impl Iterator<Item = i32> {
+	let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+	all.filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+}
+
+/// What is its own and its part of what it shares, with what went to the disk.
+fn memory_of(process: i32) -> u64 {
+	let about = fs::read_to_string(format!("/proc/{process}/smaps_rollup")).unwrap_or_default();
+	about
+		.lines()
+		.filter_map(|line| {
+			let line = line
+				.strip_prefix("Pss:")
+				.or(line.strip_prefix("SwapPss:"))?;
+			line.trim().strip_suffix(" kB")?.parse::<u64>().ok()
+		})
+		.sum::<u64>()
+		* 1024
+}
+
+/// The memory of this computer.
+pub(super) fn memory() -> u64 {
+	let about = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+	let total = about.lines().find_map(|line| {
+		let line = line.strip_prefix("MemTotal:")?;
+		line.trim().strip_suffix(" kB")?.parse::<u64>().ok()
+	});
+	total.unwrap_or_default() * 1024
+}
+
+/// Linux counts each thread as one, so this is all there is and room for those of what comes.
+pub(super) fn processes_of_the_person() -> u64 {
+	const THREADS: u64 = 4096;
+	let about = fs::read_to_string("/proc/loadavg").unwrap_or_default();
+	let all = about.split_whitespace().nth(3);
+	let all = all.and_then(|all| all.split_once('/')?.1.parse::<u64>().ok());
+	all.unwrap_or_default() + THREADS
+}
+
 pub(super) struct System {
+	/// The network of the task, as the system names it.
+	inside: Option<PathBuf>,
 	// First of all, because what is inside ends with it.
 	_holder: Holder,
 	network: Arc<Network>,
@@ -526,6 +696,17 @@ impl System {
 		// SAFETY: it runs between `fork` and `exec`, and only makes calls to the system.
 		unsafe { command.pre_exec(leave_the_app) };
 		command
+	}
+
+	pub(super) fn errand(&self, program: &Path, places: &Places) -> (Command, Errand) {
+		(self.command(program, places), Errand)
+	}
+
+	pub(super) fn crowd(&self) -> Crowd {
+		Crowd {
+			network: self.inside.clone(),
+			holder: self._holder.first.as_raw_nonzero().get(),
+		}
 	}
 
 	/// Tries to read from inside something that is outside.

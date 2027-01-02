@@ -11,11 +11,14 @@ mod environment;
 mod git;
 mod hosts;
 mod keys;
+mod limits;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod proxy;
+#[cfg(test)]
+mod strangers;
 #[cfg(test)]
 mod tests;
 mod tls;
@@ -37,12 +40,14 @@ use std::{
 	path::{Path, PathBuf},
 	process::Command,
 	sync::Arc,
+	time::Instant,
 };
 
 use async_channel::Receiver;
 
 use git::Repository;
 use keys::Keys;
+use limits::Watch;
 use proxy::{Proxy, Ways};
 use toolchains::{Toolchains, outermost};
 
@@ -50,11 +55,41 @@ pub(crate) use hosts::host_name;
 pub use hosts::{HostRule, NotAHost};
 pub use keys::{KeyId, Keyring, StandIn, WallKey};
 pub(crate) use keys::{certificate_variables, random};
+pub use limits::{Limits, TooMuch};
 pub use proxy::{Refusal, Why};
+
+/// Who is behind a wall.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Who {
+	/// An agent and all that it runs, in a project of the person.
+	#[default]
+	Task,
+	/// The agent of a project of others, with its sign-in and with nothing of the project running beside it.
+	/// It follows no link of the copy: one could lead to the sign-in, and change after it was looked at.
+	Reader,
+	/// What runs of a project of others. It has no keys and nobody to ask for them, and it can't take more
+	/// of the computer than its limits say.
+	Stranger(Limits),
+}
+
+impl Who {
+	/// The repository of the copy can only be read, and there are no keys.
+	fn of_others(self) -> bool {
+		self != Self::Task
+	}
+
+	fn limits(self) -> Option<Limits> {
+		match self {
+			Self::Stranger(limits) => Some(limits),
+			Self::Task | Self::Reader => None,
+		}
+	}
+}
 
 /// What a task has inside its wall.
 #[derive(Clone, Debug)]
 pub struct Wall {
+	pub who: Who,
 	/// The task's copy of the project, where it works.
 	pub copy: PathBuf,
 	/// The branch of the task, such as `astreo/fix`: when the copy is a worktree, the only one of the
@@ -84,6 +119,7 @@ impl Wall {
 	/// Without hosts nor branch, and with the tools in the `PATH` of this process.
 	pub fn new(copy: impl Into<PathBuf>, private: impl Into<PathBuf>) -> Self {
 		Self {
+			who: Who::Task,
 			copy: copy.into(),
 			branch: None,
 			private: private.into(),
@@ -131,6 +167,7 @@ impl From<io::Error> for WallError {
 
 /// The places of a wall, as real paths: what the system compares is where things are.
 struct Places {
+	who: Who,
 	copy: PathBuf,
 	private: PathBuf,
 	/// Of this wall and not of the task: it goes when the wall does. Only what is inside is opened.
@@ -148,6 +185,7 @@ struct Places {
 pub struct Enclosure {
 	// They end in this order: first what runs, then its way out, then its temporary folder.
 	system: system::System,
+	watch: Option<Watch>,
 	proxy: Proxy,
 	_base: Base,
 	refusals: Receiver<Refusal>,
@@ -202,15 +240,22 @@ impl Enclosure {
 					.ok_or_else(|| WallError::NoFolder(place.clone()))
 			})
 			.collect::<Result<Vec<_>, _>>()?;
-		let repository = git::of(&copy, wall.branch.as_deref())
-			.map_err(|git::Unknown| WallError::UnknownRepository)?;
+		let of_others = wall.who.of_others();
+		let branch = wall.branch.as_deref().filter(|_| !of_others);
+		let repository =
+			git::of(&copy, branch).map_err(|git::Unknown| WallError::UnknownRepository)?;
+		// Astreo makes their copies as worktrees, and that is the only kind that can be shut whole in both
+		// systems.
+		if of_others && !matches!(repository, Repository::Worktree(_)) {
+			return Err(WallError::UnknownRepository);
+		}
 
 		let person = |name: &str| std::env::var_os(name);
 		let Toolchains {
 			mut readable,
 			mut path,
 			environment: of_tools,
-		} = toolchains::find(&wall.path, home, person);
+		} = toolchains::find(&wall.path, home, person, wall.who);
 		for place in &wall.readable {
 			readable.push(
 				place
@@ -222,8 +267,11 @@ impl Enclosure {
 		let base = Base::new()?;
 		let of_keys = base.0.join("keys");
 		fs::DirBuilder::new().mode(0o700).create(&of_keys)?;
-		readable.push(of_keys.clone());
+		if !of_others {
+			readable.push(of_keys.clone());
+		}
 		let places = Places {
+			who: wall.who,
 			temporary: base.0.join("t"),
 			base: base.0.clone(),
 			copy,
@@ -241,7 +289,8 @@ impl Enclosure {
 
 		let beginning = system::Beginning::new(&places)?;
 		let ways = ways(beginning.own_server());
-		let keys = Keys::new(of_keys, &ways.trust, wall.keys)?;
+		let keys = wall.keys.filter(|_| !of_others);
+		let keys = Keys::new(of_keys, &ways.trust, keys)?;
 		let (proxy, refusals) = Proxy::open(beginning.door()?, wall.hosts, ways, keys)?;
 		let system = beginning.finish(&places)?;
 		system.check()?;
@@ -256,6 +305,7 @@ impl Enclosure {
 			proxy: system.proxy_port(),
 			direct: system::DIRECT,
 			ports: system.ports(),
+			plain_git: wall.who == Who::Reader,
 		};
 		let mut environment = environment::build(&inside, person);
 		environment.extend(
@@ -264,12 +314,18 @@ impl Enclosure {
 				.map(|(name, value)| (name.into(), value)),
 		);
 		environment.extend(system.environment(&places));
-		proxy.keys().trust_in(&mut environment);
+		if !of_others {
+			proxy.keys().trust_in(&mut environment);
+		}
 		environment.extend(wall.environment);
 
 		let ports = system.ports().to_vec();
+		let watch = (wall.who.limits())
+			.map(|limits| Watch::start(system.crowd(), limits, places.private.clone()))
+			.transpose()?;
 		Ok(Self {
 			system,
+			watch,
 			proxy,
 			_base: base,
 			refusals,
@@ -291,14 +347,42 @@ impl Enclosure {
 		arguments: impl IntoIterator<Item = S>,
 	) -> Result<Command, WallError> {
 		let program = self.find(program.as_ref())?;
-		let mut command = self.system.command(&program, &self.places);
+		let command = self.system.command(&program, &self.places);
+		Ok(self.prepare(command, arguments))
+	}
+
+	/// The same as [`Self::command`], for something that has to end whole: what it leaves running ends
+	/// with the [`Errand`], however it tried to detach itself.
+	pub fn errand<S: AsRef<OsStr>>(
+		&self,
+		program: impl AsRef<Path>,
+		arguments: impl IntoIterator<Item = S>,
+	) -> Result<(Command, Errand), WallError> {
+		let program = self.find(program.as_ref())?;
+		let (command, errand) = self.system.errand(&program, &self.places);
+		Ok((self.prepare(command, arguments), Errand { _it: errand }))
+	}
+
+	fn prepare<S: AsRef<OsStr>>(
+		&self,
+		mut command: Command,
+		arguments: impl IntoIterator<Item = S>,
+	) -> Command {
+		if let Some(watch) = &self.watch {
+			watch.limit(&mut command);
+		}
 		command
 			.args(arguments)
 			.env_clear()
 			.envs(self.proxy.keys().variables())
 			.envs(&self.environment)
 			.current_dir(&self.places.copy);
-		Ok(command)
+		command
+	}
+
+	/// What it took too much of, if all that was inside had to be ended for that since then.
+	pub fn took_too_much(&self, since: Instant) -> Option<TooMuch> {
+		self.watch.as_ref()?.ended(since)
 	}
 
 	/// Where a program is, as [`Self::command`] looks for it.
@@ -376,6 +460,11 @@ impl Enclosure {
 	pub fn can_commit(&self) -> bool {
 		self.system.can_commit(&self.places.repository)
 	}
+}
+
+/// Something that runs behind a wall and ends before it, with all that it started.
+pub struct Errand {
+	_it: system::Errand,
 }
 
 fn real_folder(folder: &Path) -> Result<PathBuf, WallError> {
