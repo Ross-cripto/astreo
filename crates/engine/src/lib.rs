@@ -54,6 +54,7 @@ mod store;
 #[cfg(test)]
 mod testing;
 use astreo_syntax as syntax;
+mod tasks;
 pub mod terminal;
 pub mod tools;
 mod unseen;
