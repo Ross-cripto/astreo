@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::SystemTime};
 
-use super::{BotCommand, Why, state::next};
+use super::{BotCommand, Why, job::next};
 use crate::{BotId, BotState, engine::State};
 
 impl State {

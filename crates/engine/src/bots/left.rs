@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::{
 	Snag, Why,
 	bring::was_cut,
-	state::{Later, With, first_sentence},
+	state::{Later, With},
+	words::first_sentence,
 };
 use crate::{
 	BotId, ProjectId, Written,
