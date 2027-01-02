@@ -353,7 +353,9 @@ fn nothing_it_leaves_leads_git_out_of_its_branch() {
 	);
 	_ = repository.additions(&copy);
 	_ = repository.snapshot(&copy);
-	assert!(repository.commit_all(&copy, "text").is_err());
+	// On Linux nothing of git is written from inside, and its branch is still its own.
+	let done = repository.commit_all(&copy, "text");
+	assert_eq!(done.is_ok(), cfg!(target_os = "linux"), "{done:?}");
 	assert_eq!(git(&folder, &["rev-parse", "main"]), main);
 	assert_eq!(
 		fs::read_to_string(scene.root.join("key")).unwrap(),
