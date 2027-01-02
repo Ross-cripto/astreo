@@ -25,7 +25,9 @@ use crate::clients::Viewer;
 
 use super::{
 	Act, Exit, Key, Mouse, MouseAction, Place, Screen, Select, SelectBy, Size, StartError,
-	Terminal, Wheel, input, pty, screen,
+	Terminal, Wheel,
+	bounds::{Bounded, TITLE},
+	input, pty, screen,
 };
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -35,6 +37,8 @@ const CHUNK: usize = 64 * 1024;
 /// Answers to the program's questions are dropped past this, so a flood of questions it never
 /// reads the answers of can't grow without end.
 const REPLIES: usize = 64 * 1024;
+/// What the parser keeps of a string that the program doesn't end.
+const UNENDED: usize = 16 * 1024 * 1024;
 const PTY: usize = 0;
 
 pub(super) enum Message {
@@ -114,6 +118,7 @@ pub(super) fn start(
 		last: None,
 		dirty: true,
 		heard: None,
+		unended: 0,
 		open: true,
 		writable: false,
 		pointer: None,
@@ -162,6 +167,8 @@ struct Worker {
 	dirty: bool,
 	/// When the program last wrote.
 	heard: Option<Instant>,
+	/// The bytes since the last that could end a string.
+	unended: usize,
 	/// Somebody still holds the other side of the pseudo-terminal.
 	open: bool,
 	writable: bool,
@@ -210,7 +217,7 @@ impl Worker {
 				.sync_timeout()
 				.is_some_and(|at| at <= Instant::now())
 			{
-				self.parser.stop_sync(&mut self.term);
+				self.parser.stop_sync(&mut Bounded(&mut self.term));
 				self.dirty = true;
 			}
 			self.answer();
@@ -256,7 +263,7 @@ impl Worker {
 							break;
 						}
 					}
-					self.parser.stop_sync(&mut self.term);
+					self.parser.stop_sync(&mut Bounded(&mut self.term));
 					self.exit = exit;
 					self.dirty = true;
 				}
@@ -425,7 +432,7 @@ impl Worker {
 		match self.master.read(buffer) {
 			Ok(0) => self.hung_up(),
 			Ok(read) => {
-				self.parser.advance(&mut self.term, &buffer[..read]);
+				self.advance(&buffer[..read]);
 				self.dirty = true;
 				self.heard = Some(Instant::now());
 				self.answer();
@@ -437,6 +444,20 @@ impl Worker {
 			Err(_) => self.hung_up(),
 		}
 		false
+	}
+
+	fn advance(&mut self, bytes: &[u8]) {
+		const CANCEL: u8 = 0x18;
+		let term = &mut Bounded(&mut self.term);
+		self.parser.advance(term, bytes);
+		self.unended = match memchr::memrchr3(0x07, CANCEL, 0x1b, bytes) {
+			Some(last) => bytes.len() - last,
+			None => self.unended + bytes.len(),
+		};
+		if self.unended > UNENDED {
+			self.parser.advance(term, &[CANCEL]);
+			self.unended = 0;
+		}
 	}
 
 	fn last_text(&self, lines: usize) -> Option<(Instant, String)> {
@@ -561,7 +582,7 @@ fn clean_title(title: &str) -> Arc<str> {
 			!c.is_control()
 				&& !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 		})
-		.take(256)
+		.take(TITLE)
 		.collect::<String>()
 		.into()
 }
