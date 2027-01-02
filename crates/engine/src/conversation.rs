@@ -93,13 +93,39 @@ pub enum Entry {
 
 impl Entry {
 	/// What an agent said: the one of the task, or one that was called.
-	pub(crate) fn said(&self) -> Option<Cow<'_, str>> {
+	pub fn said(&self) -> Option<Cow<'_, str>> {
 		match self {
 			Entry::Agent { text } => Some(text.into()),
 			Entry::Called(called) => Some(called.text()),
 			_ => None,
 		}
 	}
+
+	/// The same, while it is being said.
+	pub(crate) fn said_mut(&mut self) -> Option<&mut String> {
+		match self {
+			Entry::Agent { text } => Some(text),
+			Entry::Called(called) => called.said.iter_mut().rev().find_map(|said| match said {
+				Said::Text(text) => Some(text),
+				_ => None,
+			}),
+			_ => None,
+		}
+	}
+}
+
+/// The last that was said in some entries by the one that writes. Those that were called look at what
+/// it did, so what they said is only the last when it said nothing.
+pub(crate) fn said_last<'a>(
+	entries: impl DoubleEndedIterator<Item = &'a Arc<Entry>> + Clone,
+) -> Option<Cow<'a, str>> {
+	let is_said = |text: &Cow<'_, str>| !text.trim().is_empty();
+	let own = entries
+		.clone()
+		.rev()
+		.filter(|it| matches!(***it, Entry::Agent { .. }));
+	let own = own.filter_map(|entry| entry.said()).find(is_said);
+	own.or_else(|| entries.rev().filter_map(|entry| entry.said()).find(is_said))
 }
 
 /// How the bot looks is kept with what it said, because it may be gone when this is read.
@@ -116,7 +142,8 @@ pub struct Called {
 }
 
 impl Called {
-	pub(crate) fn text(&self) -> Cow<'_, str> {
+	/// All that it said, without the pictures.
+	pub fn text(&self) -> Cow<'_, str> {
 		let mut texts = self.said.iter().filter_map(|said| match said {
 			Said::Text(text) => Some(text.as_str()),
 			_ => None,

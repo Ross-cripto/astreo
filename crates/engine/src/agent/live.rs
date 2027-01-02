@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Attachment, Judge, Quota, Trouble};
 use crate::{
-	Agent, Conversation, Duty, Effort, QuestionId, Written, limits::Hit, reach::Source, tools::Door,
+	Agent, Called, Conversation, Duty, Effort, QuestionId, Written, limits::Hit, reach::Source,
+	tools::Door,
 };
 
 /// A session as it is now. It is told whole each time something changes.
@@ -224,6 +225,11 @@ pub struct Told {
 	/// Where what they brought into it is. It is read when it is said.
 	pub source: Source,
 	pub attachments: Vec<Attachment>,
+	/// Who the agent speaks as from here on, when the person calls another one. Nothing when it is
+	/// itself.
+	pub voice: Option<Called>,
+	/// What goes with it and is not of the person, who is not shown it.
+	pub aside: Option<String>,
 }
 
 impl From<&str> for Told {

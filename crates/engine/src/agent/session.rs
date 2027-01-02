@@ -25,7 +25,7 @@ use super::{
 	story::Story,
 	trouble::NOT_FOUND,
 };
-use crate::{Agent, Duty, Effort, Entry, LineId, Question, QuestionId, tools};
+use crate::{Agent, Called, Duty, Effort, Entry, LineId, Question, QuestionId, tools};
 
 /// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
 /// else is told.
@@ -71,6 +71,11 @@ impl Session {
 	/// What Astreo tells it, which is not in the conversation.
 	pub fn note(&self, text: String) {
 		self.order(Event::Note(text));
+	}
+
+	/// Shows in the conversation something that is not of this agent.
+	pub fn shows(&self, entry: Entry) {
+		self.order(Event::Shows(entry));
 	}
 
 	/// Shows in the conversation that something was remembered from it.
@@ -142,6 +147,7 @@ impl Drop for Session {
 enum Event {
 	Say(Told),
 	Note(String),
+	Shows(Entry),
 	Remembers(LineId, String),
 	Answer(QuestionId, Vec<String>),
 	Stop,
@@ -157,12 +163,31 @@ enum Event {
 	Heard(u32, Heard),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Message {
 	text: String,
 	attachments: Vec<Attachment>,
 	/// From Astreo and not from the person, who is not shown it.
 	is_note: bool,
+	/// Who answers it, if it is not the agent itself.
+	voice: Option<Called>,
+}
+
+impl Message {
+	fn note(text: String) -> Self {
+		Self {
+			text,
+			is_note: true,
+			..Self::default()
+		}
+	}
+
+	fn answer(text: String) -> Self {
+		Self {
+			text,
+			..Self::default()
+		}
+	}
 }
 
 /// How long each thing can take.
@@ -361,11 +386,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 	fn take(&mut self, event: Event) {
 		match event {
 			Event::Say(told) => self.say(told),
-			Event::Note(text) => self.send(Message {
-				text,
-				attachments: Vec::new(),
-				is_note: true,
-			}),
+			Event::Note(text) => self.send(Message::note(text)),
+			Event::Shows(entry) => self.story.shows(entry),
 			Event::Remembers(line, text) => self.story.remembers(line, text),
 			Event::Answer(question, answers) => self.answer(question, answers),
 			Event::Stop => self.stop(),
@@ -591,6 +613,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			text: handed.text,
 			attachments: told.attachments,
 			is_note: false,
+			voice: told.voice,
 		};
 		for file in handed.files {
 			match Attachment::read(&file, &self.start.folder) {
@@ -616,6 +639,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				}
 				false => self.answer(question, Vec::new()),
 			}
+		}
+		if let Some(aside) = told.aside {
+			message.text += &format!("\n\n{aside}");
 		}
 		self.story.person(told.written, files);
 		self.send(message);
@@ -681,11 +707,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		}
 		self.show_ask();
 		if let Some(text) = answered.say {
-			self.send(Message {
-				text,
-				attachments: Vec::new(),
-				is_note: false,
-			});
+			self.send(Message::answer(text));
 		}
 	}
 
@@ -697,11 +719,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let text = format!("{}\n\n{said}", asked.text);
 		self.story.answer(question, said.to_owned());
 		if !said.is_empty() {
-			self.send(Message {
-				text,
-				attachments: Vec::new(),
-				is_note: false,
-			});
+			self.send(Message::answer(text));
 		}
 	}
 
@@ -1015,11 +1033,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 					link.reply(&id, &reply);
 					self.closed |= ends_turn(&reply);
 					// The answer has no place for a reason, and without it the agent gives up.
-					self.queue.push_back(Message {
-						text: why,
-						attachments: Vec::new(),
-						is_note: true,
-					});
+					self.queue.push_back(Message::note(why));
 					return;
 				}
 				(Some(Ruling::Ask(limit)), _) => asked.limit = limit,
@@ -1237,16 +1251,14 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn prompt(&mut self) {
 		let mut messages: Vec<_> = self.queue.drain(..).collect();
-		if mem::take(&mut self.unfinished) {
-			let text = CONTINUE.into();
-			messages.insert(
-				0,
-				Message {
-					text,
-					attachments: Vec::new(),
-					is_note: true,
-				},
-			);
+		let goes_on = mem::take(&mut self.unfinished);
+		if goes_on {
+			messages.insert(0, Message::note(CONTINUE.into()));
+		}
+		match messages.iter().rfind(|message| !message.is_note) {
+			Some(last) => self.story.set_voice(last.voice.clone()),
+			None if !goes_on => self.story.set_voice(None),
+			None => {}
 		}
 		let params = json!({ "sessionId": self.start.session, "prompt": blocks(&messages, self.start.agent) });
 		self.last = messages;
@@ -1264,6 +1276,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	fn steer(&mut self) {
 		let messages: Vec<_> = self.queue.drain(..).collect();
+		if let Some(last) = messages.iter().rfind(|message| !message.is_note) {
+			self.story.set_voice(last.voice.clone());
+		}
 		let params = json!({
 			"sessionId": self.start.session,
 			"prompt": blocks(&messages, self.start.agent),
