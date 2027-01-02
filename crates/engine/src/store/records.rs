@@ -238,7 +238,9 @@ pub(super) fn place(db: &Connection, task: TaskId) -> Result<Kept, StoreError> {
 		.prepare_cached("SELECT content FROM places WHERE task = ?1")?
 		.query_row([task.0], |row| from_json(row, 0))
 		.optional()?;
-	Ok(kept.unwrap_or_default())
+	let mut kept: Kept = kept.unwrap_or_default();
+	kept.renew(|| conversation(db, task))?;
+	Ok(kept)
 }
 
 pub(super) fn save_place(db: &Connection, task: TaskId, kept: &Kept) -> Result<(), StoreError> {

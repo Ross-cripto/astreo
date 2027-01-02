@@ -54,6 +54,7 @@ fn fake_agent() {
 		"question" => play_question(&mut fake),
 		"plan" => play_plan(&mut fake),
 		"late" => play_late(&mut fake),
+		"never begins" => play_never_beginning(&mut fake),
 		"deaf" => play_deaf(&mut fake),
 		"crash" => play_crash(&mut fake),
 		"crash at once" => play_crash_at_once(&mut fake),
@@ -382,6 +383,19 @@ fn play_late(fake: &mut Fake) {
 	fake.end(&prompt);
 }
 
+/// It takes another message and fails before it has read any of them.
+fn play_never_beginning(fake: &mut Fake) {
+	let prompt = fake.wait("session/prompt");
+	let steer = fake.wait("_session/steering");
+	fake.reply(&steer, json!({ "outcome": "injected" }));
+	let data = json!({ "errorKind": "server_error" });
+	let message = "Internal error: Connection refused (ECONNREFUSED)";
+	fake.fail(
+		&prompt,
+		json!({ "code": -32603, "message": message, "data": data }),
+	);
+}
+
 /// It does not stop when it is told to, nor ends when it is closed.
 #[expect(
 	clippy::zombie_processes,
@@ -676,7 +690,7 @@ impl Trial {
 	fn rested(&self) -> Live {
 		self.until(|live| {
 			let prompts = || self.received("session/prompt").len();
-			matches!(live.now, Now::Idle { .. }) && live.unsent == 0 && prompts() == 1
+			matches!(live.now, Now::Idle { .. }) && live.unsent.is_empty() && prompts() == 1
 		})
 	}
 
@@ -840,7 +854,7 @@ fn a_judge_answers_before_the_person() {
 		}
 		thread::sleep(Duration::from_millis(20));
 	};
-	assert_eq!(live.unsent, 0);
+	assert_eq!(live.unsent.len(), 0);
 	let said = entries(&live);
 	assert_eq!(
 		said.iter()
@@ -923,7 +937,8 @@ fn codex_plans_without_leaving_the_judge() {
 		trial.session.set_mode(mode);
 		trial.say("Look at it");
 		let prompts = || trial.received("session/prompt").len();
-		let live = trial.until(|live| live.now == WELL && live.unsent == 0 && prompts() > turn);
+		let live =
+			trial.until(|live| live.now == WELL && live.unsent.is_empty() && prompts() > turn);
 		assert_eq!(live.mode, mode);
 	}
 	let values: Vec<_> = trial
@@ -991,7 +1006,7 @@ fn nobody_does_anything_when_it_would_not_ask() {
 				trouble: Some(Trouble::NotStarted { .. })
 			}
 		));
-		assert_eq!(live.unsent, 1);
+		assert_eq!(live.unsent.len(), 1);
 		assert!(trial.received("session/prompt").is_empty());
 	}
 }
@@ -1082,7 +1097,7 @@ fn a_plan_is_read_before_it_is_accepted() {
 	assert_eq!(entries(&live)[1], agent("# The plan"));
 	// Writing something is a no with what to change, which goes when the turn ends.
 	trial.say("Make it smaller");
-	trial.until(|live| live.now == WELL && live.unsent == 0);
+	trial.until(|live| live.now == WELL && live.unsent.is_empty());
 	let prompts = trial.received("session/prompt");
 	assert_eq!(prompts[1]["params"]["prompt"][0]["text"], "Make it smaller");
 }
@@ -1095,11 +1110,29 @@ fn what_is_written_while_it_works_arrives_now_or_in_the_next_turn() {
 	trial.say("And this");
 	trial.until(|live| live.conversation.entries.len() == 4);
 	trial.say("And that");
-	trial.until(|live| live.now == WELL && live.unsent == 0);
+	trial.until(|live| live.now == WELL && live.unsent.is_empty());
 	assert_eq!(trial.received("_session/steering").len(), 2);
 	let prompts = trial.received("session/prompt");
 	assert_eq!(prompts.len(), 2);
 	assert_eq!(prompts[1]["params"]["prompt"][0]["text"], "And that");
+}
+
+#[test]
+fn what_went_into_a_turn_that_did_not_begin_is_said_again() {
+	let trial = open("never begins");
+	trial.say("One");
+	trial.until(|live| matches!(live.now, Now::Working { .. }));
+	trial.say("Two");
+	let live = trial.until(|live| matches!(live.now, Now::Idle { trouble: Some(_) }));
+	let said = |text: &str| Unsent::Said(text.into());
+	assert_eq!(live.unsent, [said("One"), said("Two")]);
+	trial.session.retry();
+	trial.until(|live| live.now == WELL && live.unsent.is_empty());
+	let again = &trial.received("session/prompt")[1]["params"]["prompt"];
+	assert_eq!(
+		(&again[0]["text"], &again[1]["text"]),
+		(&json!("One"), &json!("Two"))
+	);
 }
 
 #[test]
@@ -1158,7 +1191,10 @@ fn after_a_crash_it_goes_on_where_it_was() {
 	assert!(
 		matches!(&steps(&live)[0], Step::Command { outcome: Some(outcome), .. } if !outcome.good)
 	);
-	assert_eq!((live.unsent, live.session.as_deref()), (0, Some("s1")));
+	assert_eq!(
+		(live.unsent.len(), live.session.as_deref()),
+		(0, Some("s1"))
+	);
 	trial.session.retry();
 	let live = trial.until(|live| live.now == WELL);
 	assert_eq!(
@@ -1172,7 +1208,7 @@ fn what_it_did_not_hear_is_said_again() {
 	let trial = open("crash at once");
 	trial.say("One");
 	let live = trial.until(|live| matches!(live.now, Now::Gone { .. }));
-	assert_eq!(live.unsent, 1);
+	assert_eq!(live.unsent.len(), 1);
 	trial.say("Two");
 	let live = trial.until(|live| live.now == WELL);
 	assert_eq!(entries(&live), [person("One"), person("Two"), agent("2")]);
@@ -1225,10 +1261,13 @@ fn a_session_that_is_not_there_any_more_is_said() {
 			trouble: Some(Trouble::Forgot)
 		}
 	);
-	assert_eq!((live.unsent, live.session), (1, None));
+	assert_eq!((live.unsent.len(), live.session), (1, None));
 	trial.session.retry();
 	let live = trial.until(|live| live.now == WELL);
-	assert_eq!((live.unsent, live.session.as_deref()), (0, Some("s1")));
+	assert_eq!(
+		(live.unsent.len(), live.session.as_deref()),
+		(0, Some("s1"))
+	);
 }
 
 #[test]
@@ -1269,7 +1308,7 @@ fn what_was_said_is_not_lost_while_it_makes_room() {
 	trial.say("Hi");
 	let live = trial.until(|live| matches!(live.now, Now::Gone { .. }));
 	let trouble = Some(Trouble::SignedOut);
-	assert_eq!((live.now, live.unsent), (Now::Gone { trouble }, 1));
+	assert_eq!((live.now, live.unsent.len()), (Now::Gone { trouble }, 1));
 }
 
 #[test]
@@ -1293,7 +1332,7 @@ fn says_why_it_cannot_work() {
 		resets_at: Some(1_800_000_000),
 	};
 	assert_eq!(
-		(live.now, live.unsent),
+		(live.now, live.unsent.len()),
 		(
 			Now::Idle {
 				trouble: Some(trouble)
@@ -1306,7 +1345,7 @@ fn says_why_it_cannot_work() {
 	trial.say("Hi");
 	let live = trial.until(|live| matches!(live.now, Now::Idle { trouble: Some(_) }));
 	assert_eq!(
-		(&live.now, live.unsent),
+		(&live.now, live.unsent.len()),
 		(
 			&Now::Idle {
 				trouble: Some(Trouble::Offline)
@@ -1316,7 +1355,7 @@ fn says_why_it_cannot_work() {
 	);
 	assert_eq!(entries(&live), [person("Hi")]);
 	trial.session.retry();
-	trial.until(|live| live.now == WELL && live.unsent == 0);
+	trial.until(|live| live.now == WELL && live.unsent.is_empty());
 	assert_eq!(trial.received("session/prompt").len(), 2);
 
 	let short = Limits {
@@ -1404,12 +1443,12 @@ fn what_is_cut_goes_on_from_where_it_was() {
 	assert!(live.unfinished);
 	// What is said meanwhile waits, and nothing is sent.
 	trial.say("And this");
-	trial.until(|live| live.unsent == 1);
+	trial.until(|live| live.unsent.len() == 1);
 	thread::sleep(Duration::from_millis(100));
 	assert_eq!(trial.received("session/prompt").len(), 1);
 
 	trial.session.go_on();
-	let live = trial.until(|live| live.now == WELL && !live.unfinished && live.unsent == 0);
+	let live = trial.until(|live| live.now == WELL && !live.unfinished && live.unsent.is_empty());
 	let said = [
 		person("Do it all"),
 		agent("half"),

@@ -61,9 +61,6 @@ impl State {
 				after: !is_for_all,
 			});
 		}
-		if is_for_all && !place.kept.aside.contains(said) {
-			place.kept.aside.push(said.clone());
-		}
 		is_for_all
 	}
 
@@ -260,7 +257,7 @@ impl State {
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
-		let waits = place.kept.unsent > 0 || place.kept.unfinished;
+		let waits = !place.kept.unsent.is_empty() || place.kept.unfinished;
 		let is_lost = |call: &mut Call| !(call.after && waits);
 		let lost: Vec<_> = place.kept.calls.extract_if(.., is_lost).collect();
 		if lost.is_empty() {

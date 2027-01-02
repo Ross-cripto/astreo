@@ -4,7 +4,7 @@
 use std::{fs, net::TcpListener, process::Command as Program, sync::Arc, thread, time::Duration};
 use std::{path::PathBuf, time::Instant};
 
-use super::{OUTSIDE, REVIEW, Seen, Trial, change, others::others, raise_fake};
+use super::{OUTSIDE, REVIEW, Seen, Trial, change, leave_question, others::others, raise_fake};
 use crate::{
 	Agent, AgentRequest, BotShape, Called, Caps, Command, Entry, FindingStatus, NotLooked, Said,
 	Settings, SpecialistId, TaskId, TaskState, Written,
@@ -555,4 +555,32 @@ fn what_it_leaves_wrong_is_told_once_and_is_no_finding() {
 	assert!(trial.seen.agents.findings.is_empty());
 	let agents: Arc<_> = trial.seen.agents.clone();
 	assert_eq!(agents.mine[0].uses, Some(1));
+}
+
+#[test]
+fn what_they_said_goes_with_the_answer_to_a_question_too() {
+	let mut trial = with_visitors("says 'It reads well'");
+	trial.say("imprime las recetas");
+	trial.until_told(&[
+		"> imprime las recetas",
+		"written",
+		"Reviewer: It reads well",
+	]);
+	leave_question(&trial, "paper?");
+	let (task, came) = (trial.task(), trial.came());
+	// It is there, with its question of another day.
+	trial.send(Command::Retry(task));
+	trial.until("it is there", |seen| {
+		let desk = seen.desks.get(&task);
+		desk.is_some_and(|desk| matches!(desk.now, crate::agent::Now::Idle { .. }))
+	});
+	trial.say(Written::new([called(1), text(" lee el leeme")]));
+	wait("it came", || trial.came() > came);
+	trial.until("what it said", |seen| {
+		let state = &seen.world.tasks().next().unwrap().state;
+		faces(seen, task).count() == 2 && !matches!(state, TaskState::Working { .. })
+	});
+	trial.say("yes, on paper");
+	wait("the answer", || trial.asked("yes, on paper") > 0);
+	assert_eq!(trial.asked("has read what they said"), 1);
 }

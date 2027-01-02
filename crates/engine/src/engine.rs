@@ -835,9 +835,10 @@ impl State {
 			return;
 		}
 		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());
-		conversation.entries.push(Arc::new(Entry::Person { text }));
+		let said = Entry::Person { text: text.clone() };
+		conversation.entries.push(Arc::new(said));
 		self.tell_conversation(task);
-		self.start_agent(task);
+		self.start_agent(task, text);
 	}
 
 	fn answer(&mut self, task: TaskId, question: QuestionId, text: String) {
