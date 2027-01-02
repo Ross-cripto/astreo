@@ -24,6 +24,7 @@ the same design.
 | Rounded clipping: `overflow_hidden` follows the corners of its box (`ContentMask::rounded`) | `gpui/src/window.rs`, `gpui/src/style.rs`, both renderers |
 | `Window::paint_image_unsnapped`: an image at a fraction of a pixel, as browsers do with one that covers its box | `gpui/src/window.rs` |
 | `Window::focused_bounds`: where what has the keyboard is, to scroll to it | `gpui/src/window.rs`, `gpui/src/elements/div.rs` |
+| `aria_disabled`: tells a screen reader that something in sight can't be used yet | `gpui/src/elements/div.rs` |
 | `letter_spacing` | `gpui/src/text_system*`, the text system of each platform |
 | `text_balance` and `text_pretty`: line breaks for headings and paragraphs | `gpui/src/text_system/line_layout.rs` |
 
