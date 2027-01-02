@@ -1,6 +1,6 @@
 //! The way in for whoever thinks for the bots.
 
-use std::{sync::Arc, time::SystemTime};
+use std::{path::PathBuf, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,11 @@ pub trait Mind: Send + Sync {
 
 	/// A bot is gone, with all that was its own.
 	fn forget(&self, _bot: BotId) {}
+
+	/// Where the projects that begin by talking go, which is a folder of the person.
+	fn projects(&self) -> Option<PathBuf> {
+		None
+	}
 
 	/// Ends, and waits until nothing that it started is running.
 	fn close(&self) {}

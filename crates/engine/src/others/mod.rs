@@ -7,8 +7,10 @@
 
 mod clone;
 mod find;
+mod own;
 mod rules;
 mod state;
+mod stop;
 #[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod words;
@@ -19,6 +21,7 @@ pub use state::{AddStep, AddTrouble, Adding, Fork, OfferId, OthersCommand, Stage
 pub use words::is_yes;
 
 pub(crate) use clone::{add_fork, refresh, take};
+pub(crate) use own::among;
 pub(crate) use state::{Others, needs};
 
 /// Where their repositories are, in the folder of Astreo.

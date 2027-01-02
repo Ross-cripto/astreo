@@ -63,7 +63,7 @@ impl TalkView {
 		cx: &mut Context<Self>,
 	) -> Div {
 		let did = adding.took.iter().map(|took| Did {
-			text: text::did(took.step, cx).into(),
+			text: text::did(took.step, &adding.fork, cx).into(),
 			seconds: took.time.as_secs_f32(),
 			command: took.command.clone(),
 			good: true,
@@ -87,8 +87,10 @@ impl TalkView {
 			}
 			Stage::Added(project) => {
 				let about = match adding.fork {
-					Fork::Not => text::nothing_sent_yet(cx),
-					Fork::Known | Fork::In(_) => text::nothing_sent(cx),
+					Fork::Own => None,
+					Fork::Private => Some(text::only_read(cx)),
+					Fork::Not => Some(text::nothing_sent_yet(cx)),
+					Fork::Known | Fork::In(_) => Some(text::nothing_sent(cx)),
 				};
 				let steps = (!steps.did.is_empty()).then(|| self.steps(place, &steps, cx));
 				shown
@@ -99,7 +101,7 @@ impl TalkView {
 							.child(text::is_here(cx)),
 					)
 					.children(steps)
-					.children(self.project(*project, Some(about), cx))
+					.children(self.project(*project, about, cx))
 			}
 			Stage::Failed(why) => {
 				let said = text::say_trouble(adding, why, cx);

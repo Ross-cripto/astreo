@@ -22,6 +22,8 @@ texts! {
 	copying = "Making the copy in your account" / "Haciendo la copia en tu cuenta";
 	bringing = "Bringing it to this computer, inside a box" / "Bajándola al PC, dentro de una caja";
 	reading = "Reading how they ask for changes" / "Leyendo cómo piden ellos los cambios";
+	bringing_own = "Bringing it to this computer" / "Bajándolo al PC";
+	did_bring_own = "Brought it to this computer" / "Lo bajó al PC";
 	did_copy = "Made the copy in your account" / "Hizo la copia en tu cuenta";
 	did_bring = "Brought it to this computer, inside a box" / "La bajó al PC, dentro de una caja";
 	did_read = "Read how they ask for changes" / "Leyó cómo piden ellos los cambios";
@@ -33,14 +35,17 @@ texts! {
 	empty_ready = "Empty, ready to start" / "Vacío, listo para empezar";
 	nothing_sent_yet = "Nothing is sent to them without your yes" / "Nada se les envía sin tu sí";
 	nothing_sent = "A copy in your account. Nothing is sent to them without your yes" / "Una copia en tu cuenta. Nada se les envía sin tu sí";
+	only_read = "Private: you can read it, and nothing is sent there" / "Privado: lo puedes leer, y ahí no se manda nada";
 	change = "Change" / "Cambiar";
 
+	brings_own(project: &Slug) = "Bring {project} to this computer" / "Traer {project} al PC";
 	brings_it(project: &Slug) = "Bring {project}, in a box" / "Traer {project}, en una caja";
 	brings_with_yours(project: &Slug) = "Bring {project}, in a box, with the copy you have on GitHub" / "Traer {project}, en una caja, con la copia que tienes en GitHub";
 	copies_it(project: &Slug, login: &str) = "Copy {project} to your GitHub account, {login}, and bring it in a box" / "Copiar {project} en tu cuenta de GitHub, {login}, y traerlo en una caja";
 
 	not_brought(project: &Slug) = "{project} could not be brought" / "No se ha podido traer {project}";
 	cut = "Astreo closed before it was here" / "Astreo se cerró antes de acabar";
+	stopped_it = "You stopped it" / "Lo has parado";
 	is_private = "It is private, and changes are not sent there like this" / "Es privado, y ahí no se mandan cambios así";
 	is_archived = "Its people archived it: it takes no changes" / "Los suyos lo han archivado: no acepta cambios";
 	is_closed = "It only takes changes from its own people" / "Solo acepta cambios de los suyos";
@@ -53,15 +58,17 @@ texts! {
 /// What a yes does. The names are of strangers, and the rest is ours.
 pub fn brings(project: &Slug, fork: &Fork, cx: &App) -> String {
 	match fork {
-		Fork::Not => brings_it(project, cx),
+		Fork::Own => brings_own(project, cx),
+		Fork::Not | Fork::Private => brings_it(project, cx),
 		Fork::Known => brings_with_yours(project, cx),
 		Fork::In(login) => copies_it(project, login, cx),
 	}
 }
 
-pub fn did(step: AddStep, cx: &App) -> &'static str {
+pub fn did(step: AddStep, fork: &Fork, cx: &App) -> &'static str {
 	match step {
 		AddStep::Copy => did_copy(cx),
+		AddStep::Bring if *fork == Fork::Own => did_bring_own(cx),
 		AddStep::Bring => did_bring(cx),
 		AddStep::Read => did_read(cx),
 	}
@@ -72,6 +79,7 @@ pub fn doing(adding: &Adding, cx: &App) -> Option<String> {
 	Some(match &adding.stage {
 		Stage::Looking => looking(&adding.project, cx),
 		Stage::Doing(AddStep::Copy) => copying(cx).into(),
+		Stage::Doing(AddStep::Bring) if adding.fork == Fork::Own => bringing_own(cx).into(),
 		Stage::Doing(AddStep::Bring) => bringing(cx).into(),
 		Stage::Doing(AddStep::Read) => reading(cx).into(),
 		Stage::Added(_) | Stage::Failed(_) => return None,
@@ -103,6 +111,7 @@ pub fn say_trouble(adding: &Adding, trouble: &AddTrouble, cx: &App) -> Said {
 			_ => (no_copy_now(cx).into(), None),
 		},
 		AddTrouble::Cut => (cut(cx).into(), None),
+		AddTrouble::Stopped => (stopped_it(cx).into(), None),
 	};
 	let detail = match more {
 		Some(more) => format!("{detail}\n{more}"),

@@ -165,7 +165,7 @@ impl State {
 		);
 	}
 
-	fn folders(&self) -> Vec<(ProjectId, PathBuf)> {
+	pub(crate) fn folders(&self) -> Vec<(ProjectId, PathBuf)> {
 		self.data
 			.world
 			.projects

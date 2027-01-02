@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 pub use explore::{Ended, Event, Issue, Listing, Person};
 pub use follow::{follow, next_wait};
 pub use github::GitHub;
+pub(crate) use push::is_at;
 pub(crate) use remote::slug;
 
 /// Why something could not be done with the forge.

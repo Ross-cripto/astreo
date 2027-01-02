@@ -206,7 +206,7 @@ pub(super) struct Ask {
 	/// A folder that the first answer makes a project. Only Astreo's own helper can.
 	#[serde(default)]
 	pub add_project: Option<String>,
-	/// A project of others, as `owner/name`, that the first answer brings. Only Astreo's own helper can,
+	/// A project of GitHub, as `owner/name`, that the first answer brings. Only Astreo's own helper can,
 	/// when `bring_project` said that it has to be asked.
 	#[serde(default)]
 	pub bring: Option<String>,

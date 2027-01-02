@@ -2,6 +2,7 @@
 
 use std::{
 	collections::{HashMap, VecDeque},
+	path::PathBuf,
 	sync::Arc,
 	time::SystemTime,
 };
@@ -205,6 +206,10 @@ impl Bots {
 		self.mind.clone()
 	}
 
+	pub(crate) fn projects(&self) -> Option<PathBuf> {
+		self.mind.as_ref()?.projects()
+	}
+
 	/// For when the engine ends. Nobody is told anything more.
 	pub(crate) fn take_mind(&mut self) -> Option<Arc<dyn Mind>> {
 		self.mind.take()
@@ -328,6 +333,7 @@ impl State {
 				if let Some(mind) = self.bots.mind.clone() {
 					mind.stop(bot);
 				}
+				self.stop_bringing(bot);
 				self.bots.later.remove(&bot);
 				self.change_queued(bot);
 				self.change_browser(bot, |browser| browser.awaited = false);

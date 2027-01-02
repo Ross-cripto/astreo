@@ -131,6 +131,10 @@ impl Mind for Minds {
 		self.tell_known(|key| key == (bot, None), || Note::Stop);
 	}
 
+	fn projects(&self) -> Option<PathBuf> {
+		Some(self.projects.clone())
+	}
+
 	fn stop_in_harness(&self, project: ProjectId) {
 		self.tell_known(|key| key.1 == Some(project), || Note::Stop);
 	}

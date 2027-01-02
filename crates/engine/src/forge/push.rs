@@ -78,6 +78,12 @@ pub(super) fn remote_of(folder: &Path, branch: Option<&str>) -> Result<(String, 
 	Ok((name.to_owned(), found.ok_or(Error::NoRemote)?))
 }
 
+/// Whether the repository of a folder is that one of GitHub.
+pub(crate) fn is_at(folder: &Path, slug: &Slug) -> bool {
+	// A folder inside another repository is only a part of it.
+	folder.join(".git").exists() && remote_of(folder, None).is_ok_and(|(_, known)| known.is(slug))
+}
+
 /// Whether the settings of ssh say that `host` is GitHub, as with two accounts on one computer.
 fn ssh_alias_of_github(host: &str) -> bool {
 	if host.starts_with('-') || host.is_empty() {
@@ -140,8 +146,16 @@ impl GitHub {
 				branch: branch.to_owned(),
 			});
 		}
-		let url = format!("{}/{}", self.web, repository.head);
-		let settings = [
+		let (url, settings) = self.address(&repository.head)?;
+		let reference = format!("{commit}:refs/heads/{branch}");
+		push(folder, &settings, &[], &url, &reference, branch)
+	}
+
+	/// Where a repository is, and what git is told to reach it with the account of `gh`, whatever the
+	/// person or the project have for that address.
+	pub(crate) fn address(&self, repository: &Slug) -> Result<(String, Vec<String>), Error> {
+		let url = format!("{}/{repository}", self.web);
+		let settings = vec![
 			// The longest one wins, so what the person has for all of GitHub does not change it.
 			format!("url.{url}.insteadOf={url}"),
 			format!("url.{url}.pushInsteadOf={url}"),
@@ -152,8 +166,7 @@ impl GitHub {
 				self.in_shell()?
 			),
 		];
-		let reference = format!("{commit}:refs/heads/{branch}");
-		push(folder, &settings, &[], &url, &reference, branch)
+		Ok((url, settings))
 	}
 }
 

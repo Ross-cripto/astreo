@@ -126,6 +126,13 @@ impl State {
 		self.add_theirs(project, fork);
 	}
 
+	/// What is brought is only for the conversation with the one that comes with Astreo.
+	pub(super) fn stop_bringing(&self, bot: BotId) {
+		if self.inside(bot).helper {
+			self.stop_adding();
+		}
+	}
+
 	/// The project that could not be brought, which the person wants to try again as they wanted it.
 	pub(super) fn failed_to_bring(&mut self, bot: BotId) -> Option<(Slug, Fork)> {
 		self.load_talk(bot);
