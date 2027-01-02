@@ -55,6 +55,15 @@ pub struct Manual {
 	pub read_only: bool,
 }
 
+impl Manual {
+	/// It says what it sees and changes no file.
+	pub fn only_looks(&self) -> bool {
+		const WRITES: [&str; 4] = ["Edit", "MultiEdit", "NotebookEdit", "Write"];
+		let writes = |tools: &Vec<String>| tools.iter().any(|tool| WRITES.contains(&&**tool));
+		self.read_only || self.tools.as_ref().is_some_and(|tools| !writes(tools))
+	}
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Machine {

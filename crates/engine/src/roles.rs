@@ -12,6 +12,30 @@ pub struct Roles {
 	pub bots: Role,
 }
 
+/// What is being done in a task, which says who does it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Duty {
+	Plans,
+	#[default]
+	Writes,
+	Reviews,
+}
+
+impl Roles {
+	/// Who does this in a task of `agent`, whose session is of that agent alone: what was given to
+	/// another is done by the one that writes.
+	pub fn of(&self, duty: Duty, agent: Agent) -> Option<&Role> {
+		let role = match duty {
+			Duty::Plans => &self.plans,
+			Duty::Writes => &self.writes,
+			Duty::Reviews => &self.reviews,
+		};
+		[role, &self.writes]
+			.into_iter()
+			.find(|role| role.agent == agent)
+	}
+}
+
 impl Default for Roles {
 	fn default() -> Self {
 		let claude = |model: &str, effort| Role {

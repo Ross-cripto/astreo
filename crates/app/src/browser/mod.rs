@@ -94,6 +94,8 @@ pub struct PageView {
 	composing: Option<String>,
 	held: Option<(gpui::MouseButton, usize)>,
 	ask: Option<(Entity<AskView>, Subscription)>,
+	/// Where the keyboard was when the page asked.
+	before_ask: Option<FocusHandle>,
 	pointing: Option<(Entity<Pointing>, Subscription)>,
 	/// Whose page it is, when it is of a bot.
 	bot: Option<Mark>,
@@ -164,6 +166,7 @@ impl PageView {
 			composing: None,
 			held: None,
 			ask: None,
+			before_ask: None,
 			pointing: None,
 			bot: None,
 			hands: Hands::Person,
@@ -369,10 +372,14 @@ impl PageView {
 
 	fn hear_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let was_asking = self.ask.take().is_some();
+		if !was_asking {
+			self.before_ask = window.focused(cx);
+		}
 		match &self.sight.asks {
 			None => {
 				if was_asking {
-					window.focus(&self.focus, cx);
+					let before = self.before_ask.take().unwrap_or(self.focus.clone());
+					window.focus(&before, cx);
 				}
 			}
 			Some(Asks::Files { several }) => {

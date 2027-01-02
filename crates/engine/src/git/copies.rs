@@ -35,13 +35,15 @@ pub struct Repository {
 }
 
 /// Where a task starts from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Start {
 	/// The commit the person has in their folder. What they have without a commit stays there.
 	CheckedOut,
 	/// The main branch of the project, as new as it is in this computer.
 	DefaultBranch,
+	/// Another branch, as new as it is in this computer.
+	Branch(String),
 }
 
 /// The copy of a project where a task works.
@@ -115,6 +117,37 @@ impl Repository {
 	/// The branch a task would start from, if it is one and not only a commit.
 	pub fn branch_of(&self, start: Start) -> Result<Option<String>, GitError> {
 		Ok(self.start(start)?.1)
+	}
+
+	/// The branches there are, here and in the server as it was last seen, the newest first. Those
+	/// of the copies are not among them.
+	pub fn branches(&self) -> Result<Vec<String>, GitError> {
+		let refs = self.git.run([
+			"for-each-ref",
+			"--sort=-committerdate",
+			"--format=%(refname)%00%(worktreepath)",
+			"refs/heads",
+			"refs/remotes/origin",
+		])?;
+		let mut branches: Vec<String> = Vec::new();
+		let mut of_copies = HashSet::new();
+		for line in String::from_utf8_lossy(&refs).lines() {
+			let (name, at) = line.split_once('\0').unwrap_or((line, ""));
+			let Some(name) = name
+				.strip_prefix("refs/heads/")
+				.or_else(|| name.strip_prefix("refs/remotes/origin/"))
+				.filter(|name| *name != "HEAD")
+			else {
+				continue;
+			};
+			if Path::new(at).starts_with(&self.copies) {
+				of_copies.insert(name.to_owned());
+			} else if !branches.iter().any(|known| known == name) {
+				branches.push(name.to_owned());
+			}
+		}
+		branches.retain(|name| !of_copies.contains(name));
+		Ok(branches)
 	}
 
 	/// Makes a copy of the project for a task, on a branch of its own.
@@ -282,6 +315,12 @@ impl Repository {
 	}
 
 	fn start(&self, start: Start) -> Result<(String, Option<String>), GitError> {
+		if let Start::Branch(branch) = start {
+			return match self.newest(&branch)? {
+				Some(commit) => Ok((commit, Some(branch))),
+				None => Err(GitError::Failed(format!("invalid reference: {branch}"))),
+			};
+		}
 		if start == Start::DefaultBranch {
 			let server = self
 				.git

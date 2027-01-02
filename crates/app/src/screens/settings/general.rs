@@ -1,13 +1,13 @@
 //! The accounts of the person, who does each part of the work and how Astreo behaves.
 
 use astreo_engine::{
-	Account, Command, Effort, ModelChoice, Opens, Other, Role as Work, Roles, Service, Settings,
-	Signing,
+	Account, Command, Duty, Effort, ModelChoice, Opens, Other, Role as Work, Roles, Service,
+	Settings, Signing,
 };
 use astreo_ui::{
 	ActiveTheme, AgentMark, HintAlign, HintSide, IconName, ServiceMark, TextExt, agent_mark,
-	choice, dashes, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu, menu_item,
-	section, service_mark, stepper,
+	button, choice, dashes, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu,
+	menu_item, section, service_mark, spot, stepper,
 };
 use gpui::{
 	AnyElement, App, ClipboardItem, Context, Div, Entity, Render, Role, SharedString, Subscription,
@@ -16,9 +16,12 @@ use gpui::{
 
 use super::{changes, follow, page, sends};
 use crate::{
-	AppState, keys,
+	AppState,
+	actions::About,
+	keys,
 	look::mark,
-	text::{self, Language, settings as words},
+	menus,
+	text::{self, Language, app, settings as words},
 };
 
 const SEND: &str = "field::Send";
@@ -229,25 +232,28 @@ impl GeneralPage {
 		}
 		let roles = &settings.roles;
 		let row = |icon_name, name, role, pick| self.role(icon_name, name, role, pick, models, cx);
+		// A task is of one agent, and who plans it and who reviews it are of the same.
+		let same: Vec<_> = (models.iter())
+			.filter(|model| model.agent == roles.writes.agent)
+			.cloned()
+			.collect();
+		let beside = |icon_name, name, duty, pick| {
+			let role = roles.of(duty, roles.writes.agent)?;
+			Some(self.role(icon_name, name, role, pick, &same, cx))
+		};
 		let rows = [
-			Some(row(
-				IconName::Tasks,
-				words::plans(cx),
-				&roles.plans,
-				|roles| &mut roles.plans,
-			)),
+			beside(IconName::Tasks, words::plans(cx), Duty::Plans, |roles| {
+				&mut roles.plans
+			}),
 			Some(row(
 				IconName::Code,
 				words::writes(cx),
 				&roles.writes,
 				|roles| &mut roles.writes,
 			)),
-			Some(row(
-				IconName::Eye,
-				words::reviews(cx),
-				&roles.reviews,
-				|roles| &mut roles.reviews,
-			)),
+			beside(IconName::Eye, words::reviews(cx), Duty::Reviews, |roles| {
+				&mut roles.reviews
+			}),
 			(!state.world.bots.is_empty()).then(|| {
 				row(IconName::Bot, words::bots(cx), &roles.bots, |roles| {
 					&mut roles.bots
@@ -284,8 +290,14 @@ impl GeneralPage {
 			words::effort_of(name, cx),
 			level,
 			levels.map(SharedString::from),
-			changes(&self.state, move |settings, level: usize| {
-				pick(&mut settings.roles).effort = Effort::ALL[level];
+			changes(&self.state, {
+				let role = role.clone();
+				move |settings, level: usize| {
+					*pick(&mut settings.roles) = Work {
+						effort: Effort::ALL[level],
+						..role.clone()
+					};
+				}
 			}),
 		);
 		let model = model_name(role, models);
@@ -306,9 +318,13 @@ impl GeneralPage {
 				.child(icon(IconName::ChevronDown).size(12.).color(theme.text_3))
 		};
 		let items = models.iter().enumerate().map(|(ix, model)| {
-			let choose = changes(&self.state, move |settings, (agent, id)| {
-				let role = pick(&mut settings.roles);
-				(role.agent, role.model) = (agent, id);
+			let effort = role.effort;
+			let choose = changes(&self.state, move |settings, (agent, model)| {
+				*pick(&mut settings.roles) = Work {
+					agent,
+					model,
+					effort,
+				};
 			});
 			let (agent, id) = (model.agent, model.id.clone());
 			let item = menu_item(model.name.clone(), move |window, cx| {
@@ -336,6 +352,8 @@ impl GeneralPage {
 			.gap(px(18.))
 			.px(px(14.))
 			.py(px(9.))
+			.relative()
+			.child(spot(name))
 			.child(icon(icon_name).size(15.).color(theme.text_3))
 			.child(div().flex_1().min_w_0().ml(px(-6.)).truncate().child(name))
 			.child(bars)
@@ -414,7 +432,14 @@ impl GeneralPage {
 				.row(form_row(words::when_it_opens(cx)).child(opens))
 				.row(form_row(words::send_with(cx)).child(send))
 				.row(form_row(words::close_after(cx)).child(close))
-				.row(form_row(words::language_(cx)).child(language)),
+				.row(form_row(words::language_(cx)).child(language))
+				.rows((!menus::HAS_BAR).then(|| {
+					let version = app::version(env!("CARGO_PKG_VERSION"), cx);
+					form_row(app::about(cx)).child(
+						button("about", version)
+							.on_click(|_, window, cx| window.dispatch_action(Box::new(About), cx)),
+					)
+				})),
 		)
 	}
 }
@@ -435,6 +460,9 @@ pub(super) fn settings(state: &Entity<AppState>, cx: &App) -> Vec<SharedString> 
 		words::close_after(cx),
 		words::language_(cx),
 	]);
+	if !menus::HAS_BAR {
+		names.push(app::about(cx));
+	}
 	names.into_iter().map(SharedString::from).collect()
 }
 

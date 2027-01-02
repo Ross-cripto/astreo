@@ -106,7 +106,7 @@ pub enum Command {
 	/// which one it is.
 	NewTask {
 		project: ProjectId,
-		text: String,
+		text: Written,
 		agent: Agent,
 		/// The id of one of the agent's models, or the one it takes by itself.
 		model: Option<Arc<str>>,
@@ -115,10 +115,13 @@ pub enum Command {
 	/// Keep what the person is writing for a project, which is not a task yet.
 	SetDraft {
 		project: ProjectId,
-		text: String,
+		text: Written,
 	},
 	/// Tell the branches a task of this project can start from.
 	LookAtBases(ProjectId),
+	/// Give a project what a copy needs: a repository and its first commit. Its tasks that waited
+	/// for it start.
+	BeginGit(ProjectId),
 	/// Look for the agents of this computer.
 	FindAgents,
 	/// What the person does in the review of a task.
@@ -245,7 +248,7 @@ pub enum Update {
 	/// A task was made of what the person wrote.
 	Started(TaskId),
 	/// What was being written for each project when Astreo closed.
-	Drafts(Vec<(ProjectId, String)>),
+	Drafts(Vec<(ProjectId, Written)>),
 	Bases(ProjectId, Result<Bases, GitError>),
 	Available(Arc<[Available]>),
 	Summary(ProjectId, Arc<Summary>),
@@ -464,6 +467,7 @@ impl State {
 			self.tell_computer();
 		}
 		self.load_accounts();
+		self.load_held();
 		// What waits already is not news.
 		self.tell_notices();
 		if self.store.is_some() {
@@ -575,9 +579,10 @@ impl State {
 				agent,
 				model,
 				base,
-			} => self.new_task(project, &text, agent, model, base),
+			} => self.new_task(project, text, agent, model, base),
 			Command::SetDraft { project, text } => self.set_draft(project, &text),
 			Command::LookAtBases(project) => self.look_at_bases(project),
+			Command::BeginGit(project) => self.begin_git(project),
 			Command::FindAgents => self.find_agents(),
 			Command::Review(task, command) => self.review(task, command),
 			Command::CheckFolders => {

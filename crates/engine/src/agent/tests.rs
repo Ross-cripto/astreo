@@ -19,7 +19,7 @@ use tempfile::TempDir;
 
 use super::{session::Limits, *};
 use crate::{
-	Agent, Context, Conversation, Entry, Outcome, PlanStep, Question, QuestionId, Step, Work,
+	Agent, Context, Conversation, Duty, Entry, Outcome, PlanStep, Question, QuestionId, Step, Work,
 	limits::Attempt,
 };
 
@@ -598,6 +598,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		mode: Mode::Free,
 		instructions: Some("Be kind".into()),
 		judge: None,
+		duty: Duty::Writes,
 		model: None,
 		effort: None,
 		session: session.map(Arc::from),

@@ -149,3 +149,23 @@ fn colours_stay_while_a_block_grows(cx: &mut TestAppContext) {
 		assert!(markdown.row_tokens(0).is_empty());
 	});
 }
+
+#[gpui::test]
+fn code_is_coloured_as_it_arrives(cx: &mut TestAppContext) {
+	fn colors(language: &str, text: &str) -> Vec<(Range<usize>, Token)> {
+		assert_eq!(language, "rust");
+		vec![(0..text.len(), Token::Keyword)]
+	}
+	let (markdown, cx) = open("", cx);
+	markdown.update(cx, |markdown, cx| {
+		markdown.colors = Some(colors);
+		markdown.set_text("```rust\nlet", cx);
+		markdown.set_text("```rust\nlet a\n```\n\n```\nplain\n```\n\n```rust\nfn", cx);
+	});
+	cx.run_until_parked();
+	markdown.read_with(cx, |markdown, _| {
+		let rows = 0..markdown.document.rows.len();
+		let colored: Vec<_> = rows.flat_map(|row| markdown.row_tokens(row)).collect();
+		assert_eq!(colored, [(0..5, Token::Keyword), (0..2, Token::Keyword)]);
+	});
+}

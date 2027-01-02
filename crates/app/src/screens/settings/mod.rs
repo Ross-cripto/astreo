@@ -21,7 +21,10 @@ mod usage;
 use std::{cell::Cell, rc::Rc};
 
 use astreo_engine::{Agent, Command, Settings};
-use astreo_ui::{ActiveTheme, Field, FieldEvent, IconName, TextExt, field_area, icon, icon_button};
+use astreo_ui::{
+	ActiveTheme, Field, FieldEvent, IconName, TextExt, field_area, icon, icon_button, seek,
+	take_sought,
+};
 use gpui::{
 	AnyElement, AnyView, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke,
 	Modifiers, Render, Role, ScrollHandle, SharedString, Subscription, Window, canvas, div,
@@ -62,6 +65,7 @@ struct Entry {
 	page: SettingsPage,
 	icon: IconName,
 	name: SharedString,
+	is_setting: bool,
 }
 
 impl SettingsView {
@@ -73,13 +77,16 @@ impl SettingsView {
 	) -> Self {
 		let find = cx.new(|cx| {
 			Field::new(window, cx)
-				.label(words::find(cx))
 				.placeholder(words::find(cx))
 				.role(Role::SearchInput)
 		});
 		let subscriptions = [
-			cx.subscribe(&state, |_, _, event, cx| {
+			cx.subscribe(&state, |this, _, event, cx| {
 				if matches!(event, Changed::Computer | Changed::Settings) {
+					// In the language there is now.
+					let find = words::find(cx);
+					this.find
+						.update(cx, |field, cx| field.set_placeholder(find, cx));
 					cx.notify();
 				}
 			}),
@@ -115,7 +122,11 @@ impl SettingsView {
 		cx.notify();
 	}
 
-	fn go(&self, page: SettingsPage, cx: &mut Context<Self>) {
+	fn go(&self, entry: &Entry, cx: &mut Context<Self>) {
+		let page = entry.page;
+		if entry.is_setting {
+			seek(entry.name.clone(), cx);
+		}
 		self.state.update(cx, |state, cx| {
 			state.leave_project_permissions(cx);
 			state.show_layer(Some(crate::Layer::Settings(page)), cx);
@@ -125,7 +136,7 @@ impl SettingsView {
 	fn open_found(&mut self, _: &mut Window, cx: &mut Context<Self>) {
 		let query = self.find.read(cx).text().to_string();
 		if let Some(entry) = self.entries(&query, cx).get(self.found) {
-			self.go(entry.page, cx);
+			self.go(entry, cx);
 		}
 	}
 
@@ -158,7 +169,10 @@ impl SettingsView {
 	fn reveal_moved(&self) -> impl IntoElement + use<> {
 		let (moved, scroll) = (self.moved.clone(), self.scroll.clone());
 		canvas(
-			move |_, window, _| {
+			move |_, window, cx| {
+				if let Some(sought) = take_sought(cx) {
+					reveal(sought, &scroll, window);
+				}
 				let moved = moved.take();
 				let Some(focused) = window.focused_bounds().filter(|_| moved) else {
 					return;
@@ -191,7 +205,12 @@ impl SettingsView {
 				settings
 					.into_iter()
 					.filter(|name| plain(name).contains(&query))
-					.map(|name| Entry { page, icon, name }),
+					.map(|name| Entry {
+						page,
+						icon,
+						name,
+						is_setting: true,
+					}),
 			);
 			if plain(&entry.name).contains(&query) {
 				named.push(entry);
@@ -277,7 +296,6 @@ impl SettingsView {
 
 	fn entry(&self, ix: usize, entry: Entry, lit: bool, cx: &mut Context<Self>) -> AnyElement {
 		let theme = cx.theme();
-		let page = entry.page;
 		div()
 			.id(("entry", ix))
 			.role(Role::Link)
@@ -301,8 +319,14 @@ impl SettingsView {
 			})
 			.focus_visible(|style| style.shadow(astreo_ui::edge(theme.accent)))
 			.child(icon(entry.icon).size(14.).color(theme.text_3))
-			.child(div().flex_1().min_w_0().truncate().child(entry.name))
-			.on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+			.child(
+				div()
+					.flex_1()
+					.min_w_0()
+					.truncate()
+					.child(entry.name.clone()),
+			)
+			.on_click(cx.listener(move |this, _, _, cx| this.go(&entry, cx)))
 			.into_any_element()
 	}
 }
@@ -317,6 +341,7 @@ fn groups(state: &Entity<AppState>, cx: &App) -> Vec<(Option<SharedString>, Vec<
 			page,
 			icon,
 			name: name.into(),
+			is_setting: false,
 		})
 	};
 	let names: Vec<_> = computer
@@ -394,7 +419,8 @@ pub struct Listed {
 pub fn listed(state: &Entity<AppState>, cx: &App) -> Vec<Listed> {
 	let entries = groups(state, cx).into_iter().flat_map(|group| group.1);
 	entries
-		.map(|Entry { page, icon, name }| Listed {
+		.map(|entry| (entry.page, entry.icon, entry.name))
+		.map(|(page, icon, name)| Listed {
 			page,
 			icon,
 			name,

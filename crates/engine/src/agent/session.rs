@@ -25,7 +25,7 @@ use super::{
 	story::Story,
 	trouble::NOT_FOUND,
 };
-use crate::{Agent, Entry, LineId, Question, QuestionId};
+use crate::{Agent, Duty, Effort, Entry, LineId, Question, QuestionId};
 
 /// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
 /// else is told.
@@ -94,6 +94,12 @@ impl Session {
 		self.order(Event::Model(model));
 	}
 
+	/// What it is told from now on is this kind of work, for this model and effort. Without one, it goes
+	/// on with the one it has.
+	pub fn serve(&self, duty: Duty, model: Option<Arc<str>>, effort: Option<Effort>) {
+		self.order(Event::Serve(duty, model, effort));
+	}
+
 	pub fn set_mode(&self, mode: Mode) {
 		self.order(Event::Mode(mode));
 	}
@@ -140,6 +146,7 @@ enum Event {
 	Answer(QuestionId, Vec<String>),
 	Stop,
 	Model(Arc<str>),
+	Serve(Duty, Option<Arc<str>>, Option<Effort>),
 	Mode(Mode),
 	Retry,
 	Rules,
@@ -362,9 +369,15 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			Event::Remembers(line, text) => self.story.remembers(line, text),
 			Event::Answer(question, answers) => self.answer(question, answers),
 			Event::Stop => self.stop(),
-			Event::Model(model) => {
-				self.changes.push_back(Change::model(&model));
-				self.start.model = Some(model);
+			Event::Model(model) => self.change_model(model),
+			Event::Serve(duty, model, effort) => {
+				self.start.duty = duty;
+				if let Some(model) = model {
+					self.change_model(model);
+				}
+				// After the model, because each one has its own.
+				self.changes.extend(effort.map(Change::effort));
+				self.start.effort = effort.or(self.start.effort);
 			}
 			Event::Mode(mode) => {
 				self.start.mode = allowed(mode, self.start.boxed);
@@ -1064,6 +1077,11 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 
 	// Settings.
 
+	fn change_model(&mut self, model: Arc<str>) {
+		self.changes.push_back(Change::model(&model));
+		self.start.model = Some(model);
+	}
+
 	fn change_mode(&mut self) {
 		let Start {
 			agent, mode, boxed, ..
@@ -1095,6 +1113,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				return;
 			};
 			let Some((id, values)) = self.settings.left(&change) else {
+				// It may be that there is none such, and then it is not the one in use.
+				self.learn_settings();
 				continue;
 			};
 			let params =
@@ -1417,6 +1437,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			ask: self.asks.front().and_then(|ask| self.drawn(ask)),
 			session: self.start.session.clone().filter(|_| self.spoken),
 			mode: self.start.mode,
+			duty: self.start.duty,
 			model: self.start.model.clone(),
 			models: self.models.clone(),
 			unsent: from_person(&self.queue) + steered.sum::<usize>(),

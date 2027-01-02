@@ -11,7 +11,7 @@ use astreo_engine::{
 	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
 	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Permissions,
 	Place, Project, ProjectId, Pull, Review, Settings, Task, TaskId, Update, Usage, Welcome, World,
-	Writer,
+	Writer, Written,
 	bots::{BotCommand, Face, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	project::{Period, Summary, TasksPage},
@@ -90,7 +90,7 @@ pub struct AppState {
 	/// Where a task starts when the person goes home.
 	home_project: Option<ProjectId>,
 	/// What is being written for each project, which is not a task yet.
-	drafts: HashMap<ProjectId, String>,
+	drafts: HashMap<ProjectId, Written>,
 	bases: HashMap<ProjectId, Result<Bases, GitError>>,
 	/// The agents of this computer, once the engine has looked.
 	pub available: Option<Arc<[Available]>>,
@@ -767,12 +767,12 @@ impl AppState {
 			})
 	}
 
-	pub fn draft(&self, project: ProjectId) -> &str {
-		self.drafts.get(&project).map_or("", String::as_str)
+	pub fn draft(&self, project: ProjectId) -> Written {
+		self.drafts.get(&project).cloned().unwrap_or_default()
 	}
 
 	/// Keeps what is being written for a project, also when the app closes.
-	pub fn set_draft(&mut self, project: ProjectId, text: String) {
+	pub fn set_draft(&mut self, project: ProjectId, text: Written) {
 		if self.draft(project) == text {
 			return;
 		}

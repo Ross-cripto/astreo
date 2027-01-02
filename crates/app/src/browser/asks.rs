@@ -12,7 +12,7 @@ use gpui::{
 	uniform_list,
 };
 
-use crate::text::browser as text;
+use crate::{backgrounds::walk, text::browser as text};
 
 /// Letters typed closer than this are of the same word.
 const SAME_WORD: Duration = Duration::from_millis(900);
@@ -146,7 +146,7 @@ impl AskView {
 		}
 	}
 
-	fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+	fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
 		let keystroke = &event.keystroke;
 		let modifiers = keystroke.modifiers;
 		if modifiers.platform || modifiers.control {
@@ -154,9 +154,11 @@ impl AskView {
 		}
 		if !matches!(self.asks, Asks::List(_)) {
 			// Without a field, the keyboard is on the whole question.
-			if keystroke.key == "enter" {
+			if keystroke.key == "enter" && self.focus.is_focused(window) {
 				cx.stop_propagation();
 				self.accept(cx);
+			} else if keystroke.key == "tab" {
+				walk(&self.focus, event, window, cx);
 			}
 			return;
 		}
@@ -448,8 +450,10 @@ impl AskView {
 					.id(("color", ix))
 					.role(Role::Button)
 					.aria_label(SharedString::from(format!("#{color:06x}")))
+					.tab_index(0)
 					.size(px(20.))
 					.rounded(px(5.))
+					.focus_visible(|style| style.shadow(ring(theme.accent, 2.)))
 					.bg(rgb(color))
 					.shadow(if on {
 						ring(theme.accent, 2.)

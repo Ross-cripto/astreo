@@ -55,9 +55,7 @@ fn key(tool: Agent) -> &'static str {
 
 impl State {
 	pub(crate) fn agents_asked(&mut self, request: AgentRequest) {
-		if !self.data.agents.ready {
-			self.load_agents();
-		}
+		self.know_agents();
 		match request {
 			AgentRequest::Open | AgentRequest::Look => self.look_for_agents(),
 			AgentRequest::Allow(tools) => {
@@ -95,7 +93,11 @@ impl State {
 		self.tell(Update::Agents(Arc::new(self.data.agents.clone())));
 	}
 
-	fn load_agents(&mut self) {
+	/// The ones the person uses are in the database until somebody wants them.
+	pub(crate) fn know_agents(&mut self) {
+		if self.data.agents.ready {
+			return;
+		}
 		let agents = &mut self.data.agents;
 		agents.ready = true;
 		agents.market = catalog::listings();

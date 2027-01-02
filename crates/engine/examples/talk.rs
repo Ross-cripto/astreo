@@ -9,7 +9,7 @@
 use std::{env, error::Error, path::PathBuf, sync::mpsc::channel, time::Instant};
 
 use astreo_engine::{
-	Agent,
+	Agent, Duty,
 	agent::{Judge, Mode, Now, Ruling, Session, Start, find, prepare},
 };
 
@@ -49,6 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 				}
 			})
 		}),
+		duty: Duty::Writes,
 		model: env::var("TALK_MODEL").ok().map(Into::into),
 		effort: None,
 		session: env::var("TALK_SESSION").ok().map(Into::into),

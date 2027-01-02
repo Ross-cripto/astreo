@@ -2,6 +2,7 @@
 
 use astreo_ui::{
 	ActiveTheme, HintAlign, HintSide, IconName, TextExt, form_box, icon_button, keycap, section,
+	spot,
 };
 use gpui::{
 	App, Context, Entity, Keystroke, Render, Role, SharedString, Stateful, Subscription, Window,
@@ -245,12 +246,14 @@ impl KeysPage {
 			.role(Role::Button)
 			.aria_label(words::change_keys(name, &keys::joined(keys), cx))
 			.tab_index(0)
+			.relative()
 			.flex()
 			.items_center()
 			.gap(px(12.))
 			.pl(px(14.))
 			.pr(px(9.))
 			.py(px(8.))
+			.child(spot(name))
 			.map(|row| {
 				if recording.is_some() {
 					row.bg(theme.accent_soft)

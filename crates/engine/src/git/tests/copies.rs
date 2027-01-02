@@ -101,6 +101,18 @@ fn a_copy_starts_at_the_newest_main_branch() {
 	assert_eq!((copy.base, copy.onto.as_deref()), (newest, Some("main")));
 	let copy = repository.create("two", Start::CheckedOut).unwrap();
 	assert_eq!((copy.base, copy.onto.as_deref()), (other, Some("other")));
+
+	git(&server.folder, &["switch", "-q", "-c", "theirs"]);
+	write(&server.folder, "theirs", "");
+	let theirs = commit(&server.folder, "theirs");
+	git(&project.folder, &["fetch", "-q"]);
+	let mut branches = repository.branches().unwrap();
+	branches.sort();
+	assert_eq!(branches, ["main", "other", "theirs"]);
+	let of = |branch: &str| Start::Branch(branch.into());
+	let copy = repository.create("three", of("theirs")).unwrap();
+	assert_eq!((copy.base, copy.onto.as_deref()), (theirs, Some("theirs")));
+	assert!(repository.create("four", of("gone")).is_err());
 }
 
 #[test]

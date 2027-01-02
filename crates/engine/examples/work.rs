@@ -28,7 +28,7 @@ fn main() {
 					is_asked = true;
 					engine.send(Command::NewTask {
 						project: project.id,
-						text: text.clone(),
+						text: text.clone().into(),
 						agent: Agent::Claude,
 						model: None,
 						base: Start::CheckedOut,

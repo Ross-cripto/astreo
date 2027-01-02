@@ -6,11 +6,14 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
+use serde::{Deserialize, Serialize};
+
 use super::{Channel, Notice, Notices, Quiet, TimeOfDay};
 use crate::{Agent, BotId, Halt, Mark, QuestionId, TaskId, agent::Trouble};
 
 /// Who has something to tell the person.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum About {
 	Task(TaskId),
 	Bot(BotId),
@@ -174,6 +177,8 @@ pub(crate) struct Ringer {
 	looking: Vec<About>,
 	/// What came up in quiet hours, in order.
 	held: Vec<About>,
+	/// What of it is in the disk.
+	kept: Vec<About>,
 	inbox: Inbox,
 	/// The inbox as the window last heard it.
 	told: Inbox,
@@ -181,6 +186,23 @@ pub(crate) struct Ringer {
 }
 
 impl Ringer {
+	/// Goes on with what the quiet hours held back when Astreo closed.
+	pub fn holding(held: Vec<About>) -> Self {
+		Self {
+			kept: held.clone(),
+			held,
+			..Self::default()
+		}
+	}
+
+	/// What is held back, when it is not what is in the disk.
+	pub fn to_keep(&mut self) -> Option<&[About]> {
+		(self.kept != self.held).then(|| {
+			self.kept.clone_from(&self.held);
+			&*self.kept
+		})
+	}
+
 	#[cfg(test)]
 	pub fn inbox(&self) -> &Inbox {
 		&self.inbox
@@ -225,7 +247,8 @@ impl Ringer {
 				old,
 			};
 			self.seen.insert(fact.about, seen);
-			if changed {
+			// The same that waited when Astreo closed may get a finer name once all of it is read.
+			if changed && !old {
 				self.forget(fact.about);
 			}
 			let new = fact.reason.filter(|_| changed && !old);
@@ -278,8 +301,10 @@ impl Ringer {
 		for alert in &mut self.inbox.alerts {
 			if let Some(reason) = reasons.get(&alert.about).copied().flatten() {
 				let (said, _) = say(alert.about, reason);
-				if alert.say != said {
-					Arc::make_mut(alert).say = said;
+				if alert.say != said || alert.notice != reason.notice() {
+					let alert = Arc::make_mut(alert);
+					alert.say = said;
+					alert.notice = reason.notice();
 				}
 			}
 		}

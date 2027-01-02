@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Attachment, Judge, Quota, Trouble};
-use crate::{Agent, Conversation, Effort, QuestionId, Written, limits::Hit, reach::Source};
+use crate::{Agent, Conversation, Duty, Effort, QuestionId, Written, limits::Hit, reach::Source};
 
 /// A session as it is now. It is told whole each time something changes.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,8 @@ pub struct Live {
 	/// What to keep to come back to this session another day. There is none until something is said.
 	pub session: Option<Arc<str>>,
 	pub mode: Mode,
+	/// What it is doing it all for, as it was last told.
+	pub duty: Duty,
 	/// The id of the one in use. Its name is in the conversation.
 	pub model: Option<Arc<str>>,
 	pub models: Arc<[Model]>,
@@ -168,7 +170,7 @@ pub enum Mode {
 	Plan,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
 	pub id: Arc<str>,
 	pub name: String,
@@ -188,6 +190,7 @@ pub struct Start {
 	pub judge: Option<Judge>,
 	/// What it is told once, besides what its maker tells it.
 	pub instructions: Option<String>,
+	pub duty: Duty,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,
 	/// How much it thinks, if it is not for the agent to say.
