@@ -116,7 +116,8 @@ impl Render for FirstWords {
 
 #[cfg(all(test, feature = "sample"))]
 mod tests {
-	use std::time::{Duration, Instant, SystemTime};
+	use crate::testing::until;
+	use std::time::SystemTime;
 
 	use astreo_engine::{
 		Engine,
@@ -139,37 +140,16 @@ mod tests {
 		});
 		let of_window = state.clone();
 		let (_, cx) = cx.add_window_view(|window, cx| HomeScreen::new(of_window, window, cx));
-		until(&state, cx, |state| state.helper().is_some());
+		until(cx, "the helper", |cx| {
+			state.read_with(cx, |state, _| state.helper().is_some())
+		});
 		(state, cx)
-	}
-
-	fn until(
-		state: &Entity<AppState>,
-		cx: &mut VisualTestContext,
-		seen: impl Fn(&AppState) -> bool,
-	) {
-		let start = Instant::now();
-		loop {
-			cx.run_until_parked();
-			if state.read_with(cx, |state, _| seen(state)) {
-				return;
-			}
-			assert!(start.elapsed() < Duration::from_secs(5), "it did not come");
-			std::thread::sleep(Duration::from_millis(2));
-		}
 	}
 
 	/// Where it is, once it is there: the ways in come when the folders of the computer have been read.
 	fn place(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
-		let start = Instant::now();
-		loop {
-			cx.run_until_parked();
-			if let Some(bounds) = cx.debug_bounds(name) {
-				return bounds;
-			}
-			assert!(start.elapsed() < Duration::from_secs(5), "no {name}");
-			std::thread::sleep(Duration::from_millis(2));
-		}
+		until(cx, name, |cx| cx.debug_bounds(name).is_some());
+		cx.debug_bounds(name).expect("it is drawn")
 	}
 
 	/// Anywhere in the talk: the engine may have answered already.
@@ -185,12 +165,14 @@ mod tests {
 		cx.simulate_click(field.center(), Modifiers::none());
 		cx.simulate_input("A page for my plants");
 		cx.simulate_keystrokes("enter");
-		until(&state, cx, |state| {
-			state.screen == Screen::Bot(sample::AYUDANTE)
-				&& was_said(state, |what| {
-					matches!(what, What::Person { text, .. }
+		until(cx, "what was written to be said", |cx| {
+			state.read_with(cx, |state, _| {
+				state.screen == Screen::Bot(sample::AYUDANTE)
+					&& was_said(state, |what| {
+						matches!(what, What::Person { text, .. }
 						if text.as_text() == Some("A page for my plants"))
-				})
+					})
+			})
 		});
 	}
 
@@ -199,12 +181,14 @@ mod tests {
 		let (state, cx) = first_day(cx);
 		let way = place(cx, "from-scratch");
 		cx.simulate_click(way.center(), Modifiers::none());
-		until(&state, cx, |state| {
-			state.screen == Screen::Bot(sample::AYUDANTE)
-				&& was_said(state, |what| {
-					matches!(what, What::Bot { pieces }
+		until(cx, "the project to be asked for", |cx| {
+			state.read_with(cx, |state, _| {
+				state.screen == Screen::Bot(sample::AYUDANTE)
+					&& was_said(state, |what| {
+						matches!(what, What::Bot { pieces }
 						if matches!(pieces.first().map(|it| &**it), Some(Piece::NewProject)))
-				})
+					})
+			})
 		});
 	}
 }

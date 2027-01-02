@@ -681,7 +681,8 @@ fn section(name: &'static str, tool: Option<AnyElement>, cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-	use std::time::{Duration, Instant, SystemTime};
+	use crate::testing::until;
+	use std::time::SystemTime;
 
 	use astreo_engine::{
 		Engine,
@@ -702,20 +703,11 @@ mod tests {
 		});
 		let of_window = state.clone();
 		let (_, cx) = cx.add_window_view(|window, cx| Profile::new(bot, of_window, window, cx));
-		let start = Instant::now();
 		let leave = |at: usize, wanted: Leave, cx: &mut gpui::VisualTestContext| {
-			loop {
-				cx.run_until_parked();
+			until(cx, format_args!("{wanted:?}"), |cx| {
 				let inside = state.read_with(cx, |state, _| state.inside(bot));
-				if inside.abilities.get(at).map(|it| it.leave) == Some(wanted) {
-					break;
-				}
-				assert!(
-					start.elapsed() < Duration::from_secs(5),
-					"{wanted:?} never came"
-				);
-				std::thread::sleep(Duration::from_millis(2));
-			}
+				inside.abilities.get(at).map(|it| it.leave) == Some(wanted)
+			});
 		};
 		// The fourth one is to open tasks, and it asks for each.
 		leave(3, Leave::Ask, cx);
@@ -738,20 +730,11 @@ mod tests {
 		let (profile, cx) =
 			cx.add_window_view(|window, cx| Profile::new(bot, of_window, window, cx));
 		let owner = Owner::Bot(bot);
-		let start = Instant::now();
 		let says = |line: LineId, text: &str, cx: &mut gpui::VisualTestContext| {
-			loop {
-				cx.run_until_parked();
+			until(cx, text, |cx| {
 				let now = state.read_with(cx, |state, _| state.memory.line(line).cloned());
-				if now.is_some_and(|line| line.text == text) {
-					break;
-				}
-				assert!(
-					start.elapsed() < Duration::from_secs(5),
-					"{text} never came"
-				);
-				std::thread::sleep(Duration::from_millis(2));
-			}
+				now.is_some_and(|line| line.text == text)
+			});
 		};
 		let write = |line: LineId, text: &str, cx: &mut gpui::VisualTestContext| {
 			let (line, text) = (Some(line), text.to_owned());
@@ -759,17 +742,14 @@ mod tests {
 				state.send_bots(BotCommand::Write { owner, line, text });
 			});
 		};
-		let (read, written) = loop {
-			cx.run_until_parked();
-			let lines: Vec<_> = state.read_with(cx, |state, _| {
+		let kept = |cx: &mut gpui::VisualTestContext| -> Vec<LineId> {
+			state.read_with(cx, |state, _| {
 				state.memory.of(owner).map(|line| line.id).collect()
-			});
-			if let [read, written, ..] = lines[..] {
-				break (read, written);
-			}
-			assert!(start.elapsed() < Duration::from_secs(5), "no memory came");
-			std::thread::sleep(Duration::from_millis(2));
+			})
 		};
+		until(cx, "the two lines of its memory", |cx| kept(cx).len() >= 2);
+		let lines = kept(cx);
+		let (read, written) = (lines[0], lines[1]);
 		profile.update_in(cx, |profile, window, cx| {
 			profile.start_correcting(window, cx);
 			let known = &profile.corrections[1];

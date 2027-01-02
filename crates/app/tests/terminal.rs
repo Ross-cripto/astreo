@@ -1,12 +1,15 @@
 //! A terminal of a task as the person uses it: from the keys of the window to the files of its copy,
 //! behind a real wall.
 
+#[path = "../src/testing.rs"]
+mod testing;
+
 use std::{
 	fs,
 	path::{Path, PathBuf},
 	process::Command as Program,
-	time::{Duration, Instant},
 };
+use testing::until;
 
 use astreo::{AppState, Screen, Workspace};
 use astreo_engine::{
@@ -33,12 +36,12 @@ fn the_keyboard_opens_renames_and_closes_it(cx: &mut TestAppContext) {
 	cx.simulate_keystrokes("secondary-t");
 	let is_open =
 		|sessions: &[Session]| matches!(sessions, [only] if matches!(only.stage, Stage::Open(_)));
-	wait(cx, "the terminal", |cx| {
+	until(cx, "the terminal", |cx| {
 		is_open(&terminals(&state, task, cx))
 	});
 	write(cx, "echo hola > visto");
 	let mut copy = None;
-	wait(cx, "what it wrote", |_| {
+	until(cx, "what it wrote", |_| {
 		copy = find(folder.path(), "visto");
 		copy.is_some()
 	});
@@ -50,21 +53,21 @@ fn the_keyboard_opens_renames_and_closes_it(cx: &mut TestAppContext) {
 	cx.simulate_keystrokes("enter");
 	cx.simulate_input("servidor");
 	cx.simulate_keystrokes("enter");
-	wait(cx, "the new name", |cx| {
+	until(cx, "the new name", |cx| {
 		let sessions = terminals(&state, task, cx);
 		sessions[0].name.as_deref() == Some("servidor")
 	});
 	// The keyboard is in the terminal again.
 	write(cx, "echo hola > otra");
-	wait(cx, "what it wrote then", |_| {
+	until(cx, "what it wrote then", |_| {
 		copy.as_ref().unwrap().with_file_name("otra").exists()
 	});
 
 	cx.simulate_click(name, Modifiers::default());
 	cx.simulate_keystrokes("down enter");
-	wait(cx, "its end", |cx| terminals(&state, task, cx).is_empty());
+	until(cx, "its end", |cx| terminals(&state, task, cx).is_empty());
 	cx.simulate_keystrokes("secondary-t");
-	wait(cx, "another one", |cx| {
+	until(cx, "another one", |cx| {
 		is_open(&terminals(&state, task, cx))
 	});
 }
@@ -93,7 +96,7 @@ fn project(folder: &Path) -> PathBuf {
 fn open_task(state: &Entity<AppState>, project: &Path, cx: &mut VisualTestContext) -> TaskId {
 	let path = project.to_path_buf();
 	state.read_with(cx, |state, _| state.send(Command::AddProject { path }));
-	wait(cx, "the project", |cx| {
+	until(cx, "the project", |cx| {
 		state.read_with(cx, |state, _| !state.world.projects.is_empty())
 	});
 	state.read_with(cx, |state, _| {
@@ -111,7 +114,7 @@ fn open_task(state: &Entity<AppState>, project: &Path, cx: &mut VisualTestContex
 			state.world.tasks().next().map(|task| task.id)
 		})
 	};
-	wait(cx, "the task", |cx| first(cx).is_some());
+	until(cx, "the task", |cx| first(cx).is_some());
 	let task = first(cx).unwrap();
 	state.update(cx, |state, cx| state.open(Screen::Task(task), cx));
 	cx.run_until_parked();
@@ -125,26 +128,6 @@ fn terminals(state: &Entity<AppState>, task: TaskId, cx: &mut VisualTestContext)
 fn write(cx: &mut VisualTestContext, line: &str) {
 	cx.simulate_input(line);
 	cx.simulate_keystrokes("enter");
-}
-
-/// The engine and the shell are of other threads: what they do is waited for.
-fn wait(
-	cx: &mut VisualTestContext,
-	what: &str,
-	mut is_so: impl FnMut(&mut VisualTestContext) -> bool,
-) {
-	let start = Instant::now();
-	loop {
-		cx.run_until_parked();
-		if is_so(cx) {
-			return;
-		}
-		assert!(
-			start.elapsed() < Duration::from_secs(30),
-			"{what} never came"
-		);
-		std::thread::sleep(Duration::from_millis(5));
-	}
 }
 
 fn find(folder: &Path, name: &str) -> Option<PathBuf> {

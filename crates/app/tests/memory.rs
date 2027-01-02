@@ -1,6 +1,9 @@
 //! What is remembered, as the person changes it: from the keys of the window to what is kept.
 
-use std::time::{Duration, Instant};
+#[path = "../src/testing.rs"]
+mod testing;
+
+use testing::until;
 
 use astreo::{AppState, Layer, SettingsPage, Workspace};
 use astreo_engine::{
@@ -118,20 +121,13 @@ fn click(cx: &mut VisualTestContext, (x, y): (f32, f32)) {
 /// The engine is of another thread: what it does is waited for.
 #[track_caller]
 fn remembers(cx: &mut VisualTestContext, state: &Entity<AppState>, lines: &[&str]) {
-	let start = Instant::now();
-	loop {
-		cx.run_until_parked();
-		let now: Vec<String> = state.read_with(cx, |state, _| {
-			let lines = state.memory.of(Owner::Person);
-			lines.map(|line| line.text.clone()).collect()
-		});
-		if now == lines {
-			return;
-		}
-		assert!(
-			start.elapsed() < Duration::from_secs(10),
-			"it remembers {now:?}"
-		);
-		std::thread::sleep(Duration::from_millis(5));
-	}
+	until(cx, format_args!("{lines:?} remembered"), |cx| {
+		state.read_with(cx, |state, _| {
+			let now = state
+				.memory
+				.of(Owner::Person)
+				.map(|line| line.text.as_str());
+			now.eq(lines.iter().copied())
+		})
+	});
 }

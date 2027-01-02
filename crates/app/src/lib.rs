@@ -29,6 +29,8 @@ mod serve;
 mod sidebar;
 mod single;
 mod state;
+#[cfg(test)]
+mod testing;
 mod text;
 mod updates;
 mod window;

@@ -1,9 +1,7 @@
 //! What is pressed on the screen of a task, pressed.
 
-use std::{
-	sync::Arc,
-	time::{Duration, Instant, SystemTime},
-};
+use crate::testing::until;
+use std::{sync::Arc, time::SystemTime};
 
 use astreo_engine::{
 	Command, Data, Desk, Engine, Entry, NoteId, PullCommand, TaskDraft, Update,
@@ -34,7 +32,7 @@ fn open(
 	let (workspace, cx) =
 		cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
 	cx.simulate_resize(size(px(1440.), px(900.)));
-	until(cx, |cx| {
+	until(cx, "the task", |cx| {
 		state.read_with(cx, |state, _| !state.world.projects.is_empty())
 	});
 	let here = Screen::Task(sample::PDF);
@@ -43,7 +41,7 @@ fn open(
 	cx.run_until_parked();
 	let screen: Entity<TaskScreen> =
 		workspace.read_with(cx, |workspace, _| workspace.screen(here).unwrap());
-	until(cx, |cx| {
+	until(cx, "its terminal", |cx| {
 		state.read_with(cx, |state, _| {
 			!state.changes(sample::PDF).files.is_empty()
 				&& !state.conversation(sample::PDF).entries.is_empty()
@@ -52,23 +50,8 @@ fn open(
 	(state, screen, cx)
 }
 
-fn until(cx: &mut VisualTestContext, mut is_so: impl FnMut(&mut VisualTestContext) -> bool) {
-	let start = Instant::now();
-	loop {
-		cx.run_until_parked();
-		if is_so(cx) {
-			return;
-		}
-		assert!(
-			start.elapsed() < Duration::from_secs(5),
-			"it never happened"
-		);
-		std::thread::sleep(Duration::from_millis(2));
-	}
-}
-
 fn press(id: &'static str, cx: &mut VisualTestContext) {
-	until(cx, |cx| cx.debug_bounds(id).is_some());
+	until(cx, "what is pressed", |cx| cx.debug_bounds(id).is_some());
 	let bounds = cx.debug_bounds(id).expect("it is drawn");
 	cx.simulate_mouse_move(bounds.center(), None, Modifiers::none());
 	cx.simulate_click(bounds.center(), Modifiers::none());
@@ -93,14 +76,14 @@ fn the_model_and_how_much_it_asks_are_chosen_under_the_conversation(cx: &mut Tes
 	});
 	press("task-model", cx);
 	cx.simulate_keystrokes("home down enter");
-	until(cx, |cx| {
+	until(cx, "the file drawn", |cx| {
 		state.read_with(cx, |state, _| {
 			state.desk(sample::PDF).model.as_deref() == Some("opus")
 		})
 	});
 	press("task-model", cx);
 	cx.simulate_keystrokes("end enter");
-	until(cx, |cx| {
+	until(cx, "what it opens", |cx| {
 		state.read_with(cx, |state, _| state.desk(sample::PDF).mode == Mode::Plan)
 	});
 }
@@ -161,9 +144,11 @@ fn the_arrow_goes_to_the_file_when_it_did_not_change(cx: &mut TestAppContext) {
 		.unwrap()
 		.read_with(cx, |files, _| files.file().unwrap());
 	assert_eq!(file.read_with(cx, |file, _| file.path().to_owned()), path);
-	until(cx, |cx| file.read_with(cx, |file, _| file.has_lines()));
+	until(cx, "the lines of the file", |cx| {
+		file.read_with(cx, |file, _| file.has_lines())
+	});
 	let code = file.read_with(cx, |file, _| file.code().clone());
-	until(cx, |cx| {
+	until(cx, "the diff", |cx| {
 		code.read_with(cx, |code, _| code.scroll_offset() > 0.)
 	});
 }
@@ -186,7 +171,7 @@ fn what_is_written_back_goes_with_what_was_said(cx: &mut TestAppContext) {
 	press("reply-note", cx);
 	cx.simulate_input("¿Y en la segunda hoja?");
 	cx.simulate_keystrokes("enter");
-	until(cx, |cx| {
+	until(cx, "the change shown", |cx| {
 		state.read_with(cx, |state, _| state.review(sample::PDF).notes.len() == 2)
 	});
 	let notes = state.read_with(cx, |state, _| state.review(sample::PDF).notes.clone());
@@ -245,7 +230,7 @@ fn a_note_that_was_being_written_stays_when_another_is_changed(cx: &mut TestAppC
 	changes.update_in(cx, |changes, window, cx| {
 		changes.change(NoteId(2), window, cx);
 	});
-	until(cx, |cx| {
+	until(cx, "the answer shown", |cx| {
 		state.read_with(cx, |state, _| {
 			state.review(sample::PDF).notes[0].text == draft.text
 		})
@@ -275,7 +260,7 @@ fn what_was_being_written_is_there_when_the_window_opens(cx: &mut TestAppContext
 	changes.update_in(cx, |changes, window, cx| {
 		changes.keep_writing(window, cx);
 	});
-	until(cx, |cx| {
+	until(cx, "the last look", |cx| {
 		state.read_with(cx, |state, _| {
 			let notes = &state.review(sample::PDF).notes;
 			notes.last().is_some_and(|note| note.text == "Media nota")

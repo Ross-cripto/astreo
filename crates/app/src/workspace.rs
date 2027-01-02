@@ -518,7 +518,8 @@ pub fn window_options(cx: &App) -> WindowOptions {
 
 #[cfg(test)]
 mod tests {
-	use std::time::{Duration, Instant, SystemTime};
+	use crate::testing::until;
+	use std::time::SystemTime;
 
 	use astreo_engine::{Engine, sample};
 	use gpui::TestAppContext;
@@ -536,12 +537,9 @@ mod tests {
 		});
 		let (workspace, cx) =
 			cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
-		let start = Instant::now();
-		while !state.read_with(cx, |state, _| state.is_ready()) {
-			assert!(start.elapsed() < Duration::from_secs(5), "no world came");
-			std::thread::sleep(Duration::from_millis(2));
-			cx.run_until_parked();
-		}
+		until(cx, "the world", |cx| {
+			state.read_with(cx, |state, _| state.is_ready())
+		});
 		cx.run_until_parked();
 		let before = cx
 			.update(|window, cx| window.focused(cx))
@@ -585,12 +583,9 @@ mod tests {
 		});
 		let (workspace, cx) =
 			cx.add_window_view(|window, cx| Workspace::new(state.clone(), window, cx));
-		let start = Instant::now();
-		while !state.read_with(cx, |state, _| state.is_ready()) {
-			assert!(start.elapsed() < Duration::from_secs(5), "no world came");
-			std::thread::sleep(Duration::from_millis(2));
-			cx.run_until_parked();
-		}
+		until(cx, "the world", |cx| {
+			state.read_with(cx, |state, _| state.is_ready())
+		});
 		cx.run_until_parked();
 		(state, workspace, cx)
 	}
@@ -632,12 +627,9 @@ mod tests {
 			state.to_send = Some(sample::PDF);
 			state.open(Screen::Task(sample::PDF), cx);
 		});
-		let start = Instant::now();
-		while state.read_with(cx, |state, _| state.to_send.is_some()) {
-			assert!(start.elapsed() < Duration::from_secs(5), "no button came");
-			std::thread::sleep(Duration::from_millis(2));
-			cx.run_until_parked();
-		}
+		until(cx, "the button", |cx| {
+			state.read_with(cx, |state, _| state.to_send.is_none())
+		});
 		cx.run_until_parked();
 		let writer = workspace.read_with(cx, |workspace, cx| {
 			workspace.task(sample::PDF).unwrap().focus_handle(cx)
