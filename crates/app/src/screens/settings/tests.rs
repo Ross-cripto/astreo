@@ -1,13 +1,8 @@
-use crate::testing::PATIENCE;
-use std::{
-	collections::HashMap,
-	sync::Arc,
-	time::{Duration, Instant, SystemTime},
-};
+use std::{collections::HashMap, sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	Bot, BotId, BotShape, BotState, Data, Engine, Failure, Harnesses, Look, Origin, Permissions,
-	Project, ProjectId, Update, World, plan::Delicate,
+	Bot, BotId, BotShape, BotState, Data, Engine, Harnesses, Look, Origin, Permissions, Project,
+	ProjectId, Update, World, plan::Delicate,
 };
 use async_channel::Receiver;
 use gpui::{
@@ -88,22 +83,21 @@ fn open_with(page: SettingsPage, harnesses: Harnesses, cx: &mut TestAppContext) 
 }
 
 impl Desk<'_> {
-	/// What the engine tells of all that it was asked until now: it does one thing after another, and
-	/// what it is given at the end comes back after the rest.
+	/// What the engine tells of all that it was asked, and of what is asked with that.
 	fn hear(&mut self) {
-		self.engine.tell_failure(Failure::OnlyThere);
-		let start = Instant::now();
 		loop {
-			match self.updates.try_recv() {
-				Ok(Update::Failed(Failure::OnlyThere)) => break,
-				Ok(update) => (self.state).update(self.cx, |state, cx| state.apply(update, cx)),
-				Err(_) => {
-					assert!(start.elapsed() < PATIENCE, "the engine does not answer");
-					std::thread::sleep(Duration::from_millis(1));
-				}
+			self.engine.catch_up();
+			let told: Vec<_> = std::iter::from_fn(|| self.updates.try_recv().ok()).collect();
+			if told.is_empty() {
+				return self.cx.run_until_parked();
 			}
+			self.state.update(self.cx, |state, cx| {
+				for update in told {
+					state.apply(update, cx);
+				}
+			});
+			self.cx.run_until_parked();
 		}
-		self.cx.run_until_parked();
 	}
 
 	fn press(&mut self, keys: &'static str) {

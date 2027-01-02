@@ -439,6 +439,19 @@ impl Engine {
 		self.inbox.try_send(show).ok();
 	}
 
+	/// Waits until it has done what it was asked until now, and told of it. What another thread still
+	/// does for it can come later.
+	#[cfg(feature = "sample")]
+	pub fn catch_up(&self) {
+		let (done, heard) = async_channel::bounded(1);
+		let tell = Message::Apply(Box::new(move |_| {
+			done.try_send(()).ok();
+		}));
+		self.inbox.try_send(tell).ok();
+		// Without an engine nobody holds the other end, and there is nothing to wait for.
+		heard.recv_blocking().ok();
+	}
+
 	/// Tells the window of something that didn't work before there was an engine.
 	pub fn tell_failure(&self, failure: Failure) {
 		self.inbox.try_send(Message::Failed(failure)).ok();

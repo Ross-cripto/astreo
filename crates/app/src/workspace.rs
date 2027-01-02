@@ -542,6 +542,7 @@ mod tests {
 		until(cx, "the world", |cx| {
 			state.read_with(cx, |state, _| state.is_ready())
 		});
+		state.read_with(cx, |state, _| state.catch_up());
 		cx.run_until_parked();
 		let before = cx
 			.update(|window, cx| window.focused(cx))
@@ -588,6 +589,7 @@ mod tests {
 		until(cx, "the world", |cx| {
 			state.read_with(cx, |state, _| state.is_ready())
 		});
+		state.read_with(cx, |state, _| state.catch_up());
 		cx.run_until_parked();
 		(state, workspace, cx)
 	}
@@ -631,19 +633,17 @@ mod tests {
 
 	#[gpui::test]
 	fn a_screen_reader_is_told_what_was_said_in_a_task(cx: &mut TestAppContext) {
-		let (state, workspace, cx) = window_over_the_sample(cx);
+		let (state, _, cx) = window_over_the_sample(cx);
 		cx.simulate_accessibility_activation();
 		state.update(cx, |state, cx| state.open(Screen::Task(sample::PDF), cx));
-		until(cx, "the talk", |cx| {
-			workspace.read_with(cx, |workspace, _| workspace.task(sample::PDF).is_some())
-		});
-		let tree = told_to_a_reader(cx).to_string();
 		for told in [
 			"Quiero descargar cada receta en PDF",
 			"Cada receta tiene ya su botón",
 			"Ready, with a question",
 		] {
-			assert!(tree.contains(told), "{told} isn't in {tree}");
+			until(cx, told, |cx| {
+				told_to_a_reader(cx).to_string().contains(told)
+			});
 		}
 	}
 

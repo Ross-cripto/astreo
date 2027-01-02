@@ -50,6 +50,8 @@ fn open(
 				&& !state.conversation(sample::PDF).entries.is_empty()
 		})
 	});
+	state.read_with(cx, |state, _| state.catch_up());
+	cx.run_until_parked();
 	(state, screen, cx)
 }
 
