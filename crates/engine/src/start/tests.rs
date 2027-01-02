@@ -3,7 +3,7 @@ use std::fs;
 use async_channel::Receiver;
 
 use super::*;
-use crate::{Command, Engine, ProjectFailure, World, project::testing::Folder};
+use crate::{Brought, Command, Engine, Part, ProjectFailure, World, project::testing::Folder};
 
 struct Open {
 	engine: Engine,
@@ -79,13 +79,17 @@ fn what_was_being_written_is_there_the_next_time() {
 	let (data, one, two) = (Folder::new(), Folder::new(), Folder::new());
 	let open = Open::new(&data);
 	let (one, two) = (open.add(one.path()), open.add(two.path()));
+	let path = "src/app.rs".into();
+	let half = Written::new([
+		Part::Text("half a thought of ".into()),
+		Part::Brought(Brought::File { path }),
+	]);
 	for (project, text) in [
-		(one, "half a"),
-		(two, "gone"),
-		(one, "half a thought"),
-		(two, ""),
+		(one, "half a".into()),
+		(two, "gone".into()),
+		(one, half.clone()),
+		(two, Written::default()),
 	] {
-		let text = text.into();
 		open.engine.send(Command::SetDraft { project, text });
 	}
 	open.close();
@@ -97,15 +101,22 @@ fn what_was_being_written_is_there_the_next_time() {
 		})
 	};
 	let open = Open::new(&data);
-	assert_eq!(drafts(&open), [(one, "half a thought".to_owned())]);
-	let text = "half a thought".into();
+	assert_eq!(drafts(&open), [(one, half.clone())]);
 	open.engine.send(Command::NewTask {
 		project: one,
-		text,
+		text: half.clone(),
 		agent: Agent::Claude,
 		model: None,
 		base: Start::DefaultBranch,
 	});
+	let world = open.world(|world| world.tasks().next().is_some());
+	let task = world.tasks().next().unwrap();
+	assert_eq!(task.title, "half a thought of app.rs");
+	let said = open.until(|update| match update {
+		Update::Conversation(id, said) if id == task.id => Some(said),
+		_ => None,
+	});
+	assert_eq!(*said.entries[0], Entry::Person { text: half });
 	open.close();
 	let open = Open::new(&data);
 	assert_eq!(drafts(&open), []);

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use astreo_engine::{
 	Agent, BoardCommand, Command, Need, Project, ProjectId, Start, Task, TaskId, TaskState, forge,
 	project::{ClosedTask, Closing, Lines, MissingKey, TasksPage},
+	reach::Beside,
 };
 use astreo_ui::{
 	ActiveTheme, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, TextExt, agent_mark,
@@ -19,7 +20,8 @@ use gpui::{
 use super::project_bar;
 use crate::{
 	AppState, Changed, Screen,
-	chrome::{is_drawing, panes},
+	bring::{self, Bring},
+	chrome::panes,
 	look,
 	screens::home::empty_project::EmptyProject,
 	sidebar::task_note,
@@ -40,11 +42,14 @@ pub struct ProjectTasksScreen {
 	list: ListState,
 	every_closed: bool,
 	field: Entity<Field>,
+	bring: Entity<Bring>,
+	/// It goes as soon as what was pasted is there.
+	is_going: bool,
 	/// Who the next task is for, if the person chose.
 	agent: Option<Agent>,
 	/// What there is while it has no tasks.
 	empty: Entity<EmptyProject>,
-	_subscriptions: [Subscription; 2],
+	_subscriptions: [Subscription; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +150,8 @@ impl ProjectTasksScreen {
 				.enter_sends()
 				.triggers("@/")
 		});
+		let beside = Beside::Project(project);
+		let bring = cx.new(|cx| Bring::new(state.clone(), field.clone(), beside, window, cx));
 		let subscriptions = [
 			cx.subscribe(&state, |this: &mut Self, state, event, cx| match event {
 				Changed::Screen => {
@@ -167,6 +174,12 @@ impl ProjectTasksScreen {
 				FieldEvent::Changed => cx.notify(),
 				_ => {}
 			}),
+			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
+				if std::mem::take(&mut this.is_going) {
+					this.start(window, cx);
+				}
+				cx.notify();
+			}),
 		];
 		let empty = cx.new(|cx| EmptyProject::new(project, state.clone(), window, cx));
 		let mut this = Self {
@@ -177,6 +190,8 @@ impl ProjectTasksScreen {
 			list: ListState::new(0, ListAlignment::Top, px(400.)),
 			every_closed: false,
 			field,
+			bring,
+			is_going: false,
 			agent: None,
 			empty,
 			_subscriptions: subscriptions,
@@ -236,7 +251,12 @@ impl ProjectTasksScreen {
 	}
 
 	fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let text = self.field.read(cx).text().trim().to_owned();
+		let bring = self.bring.read(cx);
+		if bring.is_waiting() {
+			self.is_going = true;
+			return;
+		}
+		let text = bring.written(cx);
 		if text.is_empty() {
 			return;
 		}
@@ -602,7 +622,6 @@ impl ProjectTasksScreen {
 				.child(text::no_project_folder(cx))
 				.into_any_element();
 		}
-		let field = self.field.clone();
 		let copies = self.page.copies.as_ref().map(|branch| {
 			div()
 				.min_w_0()
@@ -617,24 +636,7 @@ impl ProjectTasksScreen {
 			.field(&self.field)
 			.children(self.model(cx))
 			.children(copies)
-			.action(
-				icon_button("bring", IconName::Mention, task_text::bring(cx))
-					.size(30., 14.)
-					.key("@")
-					.hint(HintSide::Above, HintAlign::Right)
-					.on_click(move |_, window, cx| {
-						field.update(cx, |field, cx| field.insert_text("@", window, cx));
-						field.focus_handle(cx).focus(window, cx);
-					}),
-			)
-			// Nothing writes down what is said yet.
-			.when(is_drawing(cx), |composer| {
-				composer.action(
-					icon_button("dictate", IconName::Microphone, task_text::dictate(cx))
-						.size(30., 14.)
-						.hint(HintSide::Above, HintAlign::Right),
-				)
-			})
+			.map(|composer| bring::actions(composer, &self.bring, cx))
 			.action(
 				icon_button("send", IconName::Enter, task_text::send(cx))
 					.size(30., 14.)
@@ -718,17 +720,37 @@ impl Render for ProjectTasksScreen {
 			.child(if self.rows.is_empty() {
 				panes().child(self.empty.clone())
 			} else {
-				panes().child(
-					pane(false, cx).flex_1().child(rows).child(
-						div()
-							.flex_none()
+				let is_open = self.bring.read(cx).is_open();
+				let column = || div().w_full().max_w(px(WIDTH));
+				let menu = div()
+					.flex_shrink_1()
+					.min_h_0()
+					.flex()
+					.justify_center()
+					.px(px(24.))
+					.when(is_open, |menu| menu.pt(px(14.)))
+					.child(
+						column()
+							.min_h_0()
 							.flex()
-							.justify_center()
-							.px(px(24.))
-							.pt(px(12.))
-							.pb(px(16.))
-							.child(div().w_full().max_w(px(WIDTH)).children(writer)),
-					),
+							.flex_col()
+							.child(self.bring.clone()),
+					);
+				let writer = bring::lit_by_files(column(), cx).children(writer);
+				panes().child(
+					bring::takes_files(pane(false, cx).flex_1(), &self.bring)
+						.child(rows)
+						.child(menu)
+						.child(
+							div()
+								.flex_none()
+								.flex()
+								.justify_center()
+								.px(px(24.))
+								.pt(px(if is_open { 8. } else { 12. }))
+								.pb(px(16.))
+								.child(writer),
+						),
 				)
 			})
 	}

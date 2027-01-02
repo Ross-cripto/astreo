@@ -78,6 +78,19 @@ pub enum Who {
 }
 
 impl Brought {
+	/// What is of the task itself has none.
+	pub fn name(&self) -> &str {
+		match self {
+			Self::File { path } | Self::Lines { path, .. } => {
+				path.rsplit('/').next().unwrap_or(path)
+			}
+			Self::Name { name, .. } | Self::Bot { name, .. } | Self::Copy { name, .. } => name,
+			Self::Task { title, .. } => title,
+			Self::Web { what } => what,
+			Self::Changes | Self::Preview | Self::Terminal => "",
+		}
+	}
+
 	/// A name for it that says all it is, for whoever keeps only texts.
 	pub fn id(&self) -> String {
 		serde_json::to_string(self).unwrap_or_default()
@@ -143,6 +156,25 @@ impl Written {
 
 	pub fn parts(&self) -> &[Part] {
 		&self.0
+	}
+
+	/// What it says for another project, where its files are not: they stay as their paths.
+	pub fn for_another_project(self) -> Self {
+		Self::new(self.0.into_iter().map(|part| match part {
+			Part::Brought(
+				Brought::File { path } | Brought::Lines { path, .. } | Brought::Name { path, .. },
+			) => Part::Text(path),
+			part => part,
+		}))
+	}
+
+	/// What it says with what was brought by its name, for where there is only text.
+	pub fn plain(&self) -> String {
+		let parts = self.0.iter().map(|part| match part {
+			Part::Text(text) => text,
+			Part::Brought(brought) => brought.name(),
+		});
+		parts.collect()
 	}
 
 	/// What it says, when nothing was brought into it.

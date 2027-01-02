@@ -183,6 +183,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		used INTEGER,
 		removed INTEGER NOT NULL
 	);",
+	// What was brought into a draft, in the place where it is. Without anything brought, it has none.
+	"ALTER TABLE drafts ADD COLUMN parts TEXT;",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

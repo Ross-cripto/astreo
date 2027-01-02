@@ -14,8 +14,8 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
-	Tone, agent_mark, bot, can_dictate, card, chip, code_text, composer, counts, done_ring,
-	file_path, icon, icon_button, inline_code, mention_text, pane, pill, tile,
+	Tone, agent_mark, bot, card, chip, code_text, composer, counts, done_ring, file_path, icon,
+	icon_button, inline_code, mention_text, pane, pill, tile,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -729,17 +729,7 @@ impl Chat {
 				composer.child(pill("model", model, Some(mark), cx).ml(px(-4.)))
 			})
 			.children(branch.filter(|_| !self.is_framed))
-			.action(bring::button(&self.bring, cx))
-			.when(can_dictate(), |composer| {
-				composer.action(
-					icon_button("dictate", IconName::Microphone, text::dictate(cx))
-						.size(30., 14.)
-						.hint(HintSide::Above, HintAlign::Right)
-						.on_click(cx.listener(|this, _, window, cx| {
-							this.field.update(cx, |field, cx| field.dictate(window, cx));
-						})),
-				)
-			})
+			.map(|composer| bring::actions(composer, &self.bring, cx))
 			.action(
 				if stops {
 					icon_button("stop", IconName::Stop, text::stop(cx)).key("esc")

@@ -8,7 +8,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
 	Agent, Entry, Failure, GitError, ProjectId, Repository, Start, Task, TaskId, TaskState, Update,
-	engine::State,
+	Written, engine::State,
 };
 
 /// The branches a task of a project can start from.
@@ -25,13 +25,13 @@ impl State {
 	pub(crate) fn new_task(
 		&mut self,
 		project: ProjectId,
-		text: &str,
+		text: Written,
 		agent: Agent,
 		model: Option<Arc<str>>,
 		base: Start,
 	) {
 		if let Some(id) = self.add_task(project, text, agent) {
-			self.set_draft(project, "");
+			self.set_draft(project, &Written::default());
 			self.tell(Update::Started(id));
 			self.start_agent_from(id, base, model);
 		}
@@ -41,10 +41,10 @@ impl State {
 	pub(crate) fn add_task(
 		&mut self,
 		project: ProjectId,
-		text: &str,
+		text: impl Into<Written>,
 		agent: Agent,
 	) -> Option<TaskId> {
-		let text = text.trim();
+		let text = text.into().trimmed();
 		if text.is_empty() {
 			return None;
 		}
@@ -53,7 +53,7 @@ impl State {
 		let task = Task {
 			id,
 			project,
-			title: title(text),
+			title: title(&text.plain()),
 			agent,
 			state: TaskState::Paused,
 			changed_at: SystemTime::now(),
@@ -61,9 +61,7 @@ impl State {
 		};
 		Arc::make_mut(known).tasks.insert(0, Arc::new(task));
 		let conversation = Arc::make_mut(self.data.conversations.entry(id).or_default());
-		conversation
-			.entries
-			.push(Arc::new(Entry::Person { text: text.into() }));
+		conversation.entries.push(Arc::new(Entry::Person { text }));
 		self.tell_world();
 		self.tell_conversation(id);
 		Some(id)
@@ -123,16 +121,19 @@ impl State {
 	}
 
 	/// Keeps what the person is writing for a project and has not sent.
-	pub(crate) fn set_draft(&mut self, project: ProjectId, text: &str) {
+	pub(crate) fn set_draft(&mut self, project: ProjectId, text: &Written) {
+		let parts = (text.has_brought())
+			.then(|| serde_json::to_string(text).ok())
+			.flatten();
 		self.keep(|db| {
 			if text.is_empty() {
 				db.execute("DELETE FROM drafts WHERE project = ?1", [project.0])
 			} else {
 				db.prepare_cached(
-					"INSERT OR REPLACE INTO drafts (project, text)
-					SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
+					"INSERT OR REPLACE INTO drafts (project, text, parts)
+					SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
 				)?
-				.execute(params![project.0, text])
+				.execute(params![project.0, text.plain(), parts])
 			}
 		});
 	}
@@ -141,11 +142,15 @@ impl State {
 		let Some(store) = &self.store else {
 			return;
 		};
-		let drafts = (|| -> rusqlite::Result<Vec<(ProjectId, String)>> {
+		let drafts = (|| -> rusqlite::Result<Vec<(ProjectId, Written)>> {
 			store
 				.db()
-				.prepare("SELECT project, text FROM drafts")?
-				.query_map([], |row| Ok((ProjectId(row.get(0)?), row.get(1)?)))?
+				.prepare("SELECT project, text, parts FROM drafts")?
+				.query_map([], |row| {
+					let (text, parts): (String, Option<String>) = (row.get(1)?, row.get(2)?);
+					let parts = parts.and_then(|parts| serde_json::from_str(&parts).ok());
+					Ok((ProjectId(row.get(0)?), parts.unwrap_or_else(|| text.into())))
+				})?
 				.collect()
 		})();
 		match drafts {
