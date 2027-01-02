@@ -7,9 +7,9 @@ use std::{
 };
 
 use crate::{
-	Agent, Agents, BotShape, Concern, Face, Finding, FindingStatus, Found, Installed, Listing, Look,
-	Machine, Manual, ProjectId, Section, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
-	Trial, TrialRow, When,
+	Agent, Agents, BotShape, Concern, Face, Finding, FindingStatus, Found, Installed, Listing,
+	Look, Machine, Manual, ProjectId, Section, Source, Specialist, SpecialistId, Spotlight, Title,
+	Touch, Trial, TrialRow, When,
 };
 
 const MINUTE: u64 = 60;
@@ -59,26 +59,21 @@ fn found_at(tool: Agent, shown: &str, machine: Machine) -> Source {
 
 fn mine(now: SystemTime) -> Vec<Arc<Specialist>> {
 	let mut id = 0;
-	let mut agent = |name: &str,
-	                 summary: &str,
-	                 face,
-	                 when,
-	                 uses: Option<u32>,
-	                 source,
-	                 listing: &str| {
-		id += 1;
-		Specialist {
-			id: SpecialistId(id),
-			title: own(name, summary, None),
-			face,
-			manual: Manual::default(),
-			source,
-			listing: Some(listing.into()),
-			when: Some(when),
-			uses,
-			doing: None,
-		}
-	};
+	let mut agent =
+		|name: &str, summary: &str, face, when, uses: Option<u32>, source, listing: &str| {
+			id += 1;
+			Specialist {
+				id: SpecialistId(id),
+				title: own(name, summary, None),
+				face,
+				manual: Manual::default(),
+				source,
+				listing: Some(listing.into()),
+				when: Some(when),
+				uses,
+				doing: None,
+			}
+		};
 	let mut all = vec![
 		agent(
 			"Revisor",
