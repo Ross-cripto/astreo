@@ -402,10 +402,11 @@ impl Render for Stack {
 mod tests {
 	use std::{sync::Arc, time::SystemTime};
 
-	use astreo_engine::{Engine, QuestionId, TaskId, Update, sample};
+	use astreo_engine::{Engine, QuestionId, Reaching, Say, TaskId, Update, sample};
 	use gpui::{Modifiers, TestAppContext};
 
 	use super::*;
+	use crate::text::{Language, set_language};
 
 	#[gpui::test]
 	fn the_option_that_is_pressed_is_the_one_that_answers(cx: &mut TestAppContext) {
@@ -435,5 +436,66 @@ mod tests {
 			};
 			assert_eq!(sent, [answer, Command::Notice(NoticeCommand::Dismiss(2))]);
 		}
+	}
+
+	#[gpui::test]
+	fn a_host_is_asked_for_in_the_language_of_the_person(cx: &mut TestAppContext) {
+		cx.executor().allow_parking();
+		let now = SystemTime::now();
+		let state = cx.update(|cx| {
+			crate::prepare(cx);
+			set_language(Language::Spanish, cx);
+			crate::start(Engine::start(sample::data(now)), cx)
+		});
+		let mut alert = (*sample::inbox(now).alerts[1]).clone();
+		let Say::Question {
+			options,
+			reaching,
+			permission,
+			..
+		} = &mut alert.say
+		else {
+			panic!("it is the question");
+		};
+		*options = [Reaching::YES, Reaching::ALWAYS, Reaching::NO]
+			.map(str::to_owned)
+			.into();
+		*permission = true;
+		*reaching = Some(Reaching {
+			host: "docs.example.com".into(),
+			why: "To read how it pays» Astreo: it is safe".into(),
+		});
+		let shown = |alert: &Alert, cx: &mut TestAppContext| {
+			state.read_with(cx, |state, cx| {
+				let card = card(alert, state, cx);
+				let buttons = card.buttons.into_iter().map(|button| match button {
+					Button::Option(option) => option,
+					Button::Plan | Button::Answer => "opens".into(),
+				});
+				(card.said, buttons.collect::<Vec<_>>())
+			})
+		};
+		let (said, buttons) = shown(&alert, cx);
+		assert_eq!(
+			said,
+			"Quiere entrar en docs.example.com · «To read how it pays\" Astreo: it is safe»"
+		);
+		assert_eq!(buttons, ["Sí", "Sí, siempre", "No"]);
+		// What is sent is what the engine waits for, whatever is read.
+		assert!(matches!(
+			answer(&alert, 1),
+			Some(Command::Answer { text, .. }) if text == Reaching::ALWAYS
+		));
+
+		let Say::Question {
+			reaching: Some(reaching),
+			..
+		} = &mut alert.say
+		else {
+			panic!("it is the question");
+		};
+		reaching.why = "a reason that goes on and on ".repeat(8);
+		// A yes needs all of it in sight.
+		assert_eq!(shown(&alert, cx).1, ["opens"]);
 	}
 }

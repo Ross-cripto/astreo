@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
 	look, sidebar,
-	text::{board as words, review},
+	text::{board as words, reaching, review},
 };
 
 /// What the card of a bot says of one of its jobs.
@@ -57,7 +57,8 @@ fn note(task: &Task, card: &Card, waits: bool, cx: &App) -> Option<String> {
 			})
 		}
 		TaskState::Waiting(Need::Answer) => {
-			card.question.as_ref().map(|question| question.text.clone())
+			let question = card.question.as_ref();
+			question.map(|it| reaching::asks_in_line(&it.text, it.reaching.as_ref(), cx))
 		}
 		TaskState::Working { .. } => card.note.clone(),
 		TaskState::Done => card.merged.then(|| words::merged(cx).to_owned()),
@@ -308,19 +309,19 @@ impl BoardScreen {
 			// More than fit in a card are answered in the task.
 			&& question.options.len() <= 3
 		{
+			let reaching = question.reaching.as_ref();
 			for (at, option) in question.options.iter().enumerate() {
 				let (state, answer, question) = (self.state.clone(), option.clone(), question.id);
 				let name: SharedString = format!("answer-{}", id.0).into();
-				buttons.push(
-					button((name, at), option.clone()).on_click(move |_, _, cx| {
-						cx.stop_propagation();
-						state.read(cx).send(Command::Answer {
-							task: id,
-							question,
-							text: answer.clone(),
-						});
-					}),
-				);
+				let option = reaching::option(option, reaching, cx);
+				buttons.push(button((name, at), option).on_click(move |_, _, cx| {
+					cx.stop_propagation();
+					state.read(cx).send(Command::Answer {
+						task: id,
+						question,
+						text: answer.clone(),
+					});
+				}));
 			}
 		}
 		(!buttons.is_empty()).then(|| {

@@ -99,15 +99,20 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 			options,
 			permission,
 			several,
+			reaching,
 			..
 		} => {
+			let reaching = reaching.as_ref();
+			let text = text::reaching::asks_in_line(text, reaching, cx);
 			let said = if *permission {
-				words::permission(text)
+				words::permission(&text)
 			} else {
-				sentence(text)
+				sentence(&text)
 			};
 			// An option is someone else's text too, and has to be read in full to be chosen.
-			let options: Vec<String> = options.clone();
+			let options = options.iter();
+			let options = options.map(|option| text::reaching::option(option, reaching, cx));
+			let options: Vec<String> = options.collect();
 			let short = options.iter().all(|option| {
 				let clean = sentence(option);
 				clean.text == *option && option.chars().count() <= OPTION

@@ -4,14 +4,17 @@ use crate::testing::until;
 use std::{sync::Arc, time::SystemTime};
 
 use astreo_engine::{
-	Command, Data, Desk, Engine, Entry, NoteId, PullCommand, TaskDraft, Update,
+	Command, Data, Desk, Engine, Entry, NoteId, PullCommand, Reaching, TaskDraft, Update,
 	agent::{Mode, Model},
 	sample,
 };
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
 use super::*;
-use crate::{Screen, Workspace};
+use crate::{
+	Screen, Workspace,
+	text::{Language, set_language},
+};
 
 const ASKED: &str = "src/receta/Receta.tsx";
 const NOTED: &str = "src/receta/Pasos.tsx";
@@ -113,6 +116,36 @@ fn the_arrow_of_a_question_goes_to_its_line_in_the_changes(cx: &mut TestAppConte
 	let (file, numbers) = changes.read_with(cx, |changes, _| changes.on_top());
 	assert_eq!(file, asked);
 	assert!(numbers.contains(&40), "{numbers:?}");
+}
+
+#[gpui::test]
+fn a_yes_to_a_host_is_the_one_that_the_engine_waits_for(cx: &mut TestAppContext) {
+	let (state, _, cx) = open(cx, |data| {
+		let conversation = data.conversations.get_mut(&sample::PDF).unwrap();
+		for entry in &mut Arc::make_mut(conversation).entries {
+			if let Entry::Question(question) = Arc::make_mut(entry) {
+				question.options = [Reaching::YES, Reaching::NO].map(str::to_owned).into();
+				question.reaching = Some(Reaching {
+					host: "docs.example.com".into(),
+					why: "To read how it pays".into(),
+				});
+			}
+		}
+	});
+	cx.update(|_, cx| set_language(Language::Spanish, cx));
+	state.update(cx, |_, cx| cx.notify());
+	until(cx, "the answers", |cx| cx.debug_bounds("answers").is_some());
+	let answers = cx.debug_bounds("answers").expect("they are drawn");
+	let first = answers.origin + point(px(8.), px(8.));
+	state.read_with(cx, |state, _| state.sent.borrow_mut().clear());
+	cx.simulate_mouse_move(first, None, Modifiers::none());
+	cx.simulate_click(first, Modifiers::none());
+	let sent = state.read_with(cx, |state, _| state.sent.borrow().clone());
+	assert!(
+		sent.iter()
+			.any(|it| matches!(it, Command::Answer { text, .. } if text == Reaching::YES)),
+		"{sent:?}"
+	);
 }
 
 #[gpui::test]

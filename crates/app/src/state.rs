@@ -850,8 +850,14 @@ impl AppState {
 	pub fn undo_close(&mut self, cx: &mut Context<Self>) {
 		let in_keys = self.layer == Some(Layer::Settings(SettingsPage::Secrets));
 		let in_agents = matches!(self.screen, Screen::Agents | Screen::Market(_));
+		let in_hosts = self.layer == Some(Layer::Settings(SettingsPage::Permissions));
+		let closed_host = self.harnesses.closed_host.as_ref();
 		if in_keys && self.keys.removed.is_some() {
 			self.send(Command::Key(KeyCommand::UndoRemove));
+		} else if in_hosts
+			&& closed_host.is_some_and(|(project, _)| self.permissions_of == Some(*project))
+		{
+			self.send(Command::UndoCloseHost);
 		} else if in_agents && self.agents.removed.is_some() {
 			self.send(Command::Agents(AgentRequest::UndoRemove));
 		} else if let Some(task) = self.closed.take() {
