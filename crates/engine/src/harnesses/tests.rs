@@ -141,6 +141,7 @@ impl Drop for Open {
 fn no_touching(folder: &str, act: Act) -> Proposal {
 	Proposal {
 		script: None,
+		ends: None,
 		show: None,
 		name: format!("Nobody touches {folder}"),
 		area: Area::Data,
@@ -329,6 +330,7 @@ fn with_script(code: &str) -> Proposal {
 		limits: Vec::new(),
 		examples: Vec::new(),
 		show: None,
+		ends: None,
 		script: Some(NewScript {
 			file: "widths.sh".into(),
 			code: code.into(),

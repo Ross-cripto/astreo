@@ -35,7 +35,7 @@ use crate::{
 	board::BoardCommand,
 	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
-	limits::{Proposal, Scope},
+	limits::{Check, Proposal, Scope},
 	project::{Closing, Period, Summary, TasksPage},
 	reach::{Brought as Thing, Found, Part, Reach, Reached, Who, hand},
 	sandbox::{Enclosure, WallError},
@@ -91,6 +91,10 @@ while IFS= read -r line; do
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'does not take your work'*)
 			if [ -e "$ACCOUNT/mends" ]; then printf 'done\n' > mended.txt; fi
+			if [ -e "$ACCOUNT/tests" ]; then
+				update '{"sessionUpdate":"tool_call","toolCallId":"t1","title":"npm test","kind":"execute","status":"in_progress","rawInput":{"command":"npm test"}}'
+				update '{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","_meta":{"terminal_output":{"data":"Tests: 24 passed, 24 total"},"terminal_exit":{"exit_code":0}}}'
+			fi
 			printf '{"asked":"print","changed":[{"what":"Mend","file":"mended.txt"}]}' > "$PRIVATE/audit.json"
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'DRAW'*)
@@ -777,6 +781,44 @@ fn the_same_failure_three_times_is_for_the_person() {
 	}
 	trial.until_it_rests();
 	assert_eq!(trial.asked("does not take your work"), 4);
+}
+
+#[test]
+fn a_task_does_not_end_until_its_tests_are_seen_to_go_well() {
+	let mut trial = Trial::new(raise_fake);
+	let proposal = Proposal::read(r#"{"name": "All in green", "area": "tests", "ends": "tests"}"#);
+	trial.send(Command::KeepGuardrail {
+		proposal: proposal.unwrap(),
+		scope: Scope::Project(trial.project()),
+		replaces: None,
+	});
+	trial.until("the guardrail", |seen| {
+		let mut own = seen.harnesses.own.values().flatten().flatten();
+		own.any(|one| matches!(one.check, Check::Ends(_)))
+	});
+	// Its agent runs none, and that is for the person after the same failure three times.
+	trial.say("imprime las recetas");
+	let task = trial.task();
+	trial.until("it to give up", |seen| {
+		audit(seen, task).is_some_and(|audit| {
+			let first = audit.unchecked.first().map(|it| &it.doubt);
+			matches!(first, Some(Doubt::Guardrail(looked)) if !looked.is_good())
+				&& !audit.limits.is_empty()
+		})
+	});
+	trial.until_it_rests();
+	assert_eq!(trial.asked("the tests of the whole project"), 2);
+
+	fs::write(trial.data().join("account/tests"), "").unwrap();
+	trial.say("otra vez");
+	trial.until("its tests", |seen| {
+		audit(seen, task).is_some_and(|audit| {
+			let mut checked = audit.checked.iter();
+			checked.any(|it| matches!(it, Checked::Guardrail(looked) if looked.is_good()))
+		})
+	});
+	trial.until_it_rests();
+	assert_eq!(trial.asked("the tests of the whole project"), 3);
 }
 
 #[test]

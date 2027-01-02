@@ -4,7 +4,7 @@ use super::{
 	Act, Area, Attempt, BranchUse, Branches, Check, Guardrail, GuardrailId, Limit, Measure, Name,
 	NewShow, PathUse, Place, Scope, Script, Watch, judge, path,
 };
-use crate::syntax;
+use crate::{audit::CheckKind, syntax};
 
 const LONGEST: usize = 32 * 1024;
 const LONGEST_NAME: usize = 80;
@@ -35,6 +35,9 @@ pub struct Proposal {
 	/// In the place of the limits, for what is known only by looking at the result.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub script: Option<NewScript>,
+	/// In the place of both, for what the project already checks by itself.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ends: Option<CheckKind>,
 	/// What the window draws of what the program checks.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub show: Option<NewShow>,
@@ -79,7 +82,7 @@ pub enum Problem {
 	},
 	/// It also acts on something that every task has to do.
 	TooWide(String),
-	/// It has limits and a program, and it can only have one of them.
+	/// It has limits, a program or a check of the project, and it can only have one of them.
 	Both,
 	/// The name of its program can't be used.
 	File(String),
@@ -108,6 +111,11 @@ impl Proposal {
 - examples: at least one that the limits act on and one close to it that goes on (leave gives out). attempt is {"run": "a command line"}, {"read": "path"}, {"write": "path"}, {"delete": "path"}, {"reach": {"url": "...", "sends": true}}, {"say": "text"} or {"spend": {"of": "task_tokens", "amount": 5}}.
 
 They are tried before it is kept. If something does not come out as you said, you are told what, and you correct it.
+
+When it is that no task ends until the tests, the types, the lint or the build of the project go well:
+{"name": "...", "area": "tests", "ends": "tests"}
+
+- ends: tests, types, lint or build. The agent of each task has to run them, and it does not end until they are seen to go well. Nothing else goes with it.
 
 When it can only be known by looking at the result (a test, a linter, the sizes of the letters), write a small program in the place of the limits and the examples:
 {"name": "...", "area": "...", "script": {"file": "font-sizes.py", "code": "..."}}
@@ -157,12 +165,13 @@ A program that checks how something looks can bring its picture, which the perso
 			area: self.area,
 			name: Name::Own(self.name.trim().into()),
 			scope,
-			check: match self.script {
-				Some(NewScript { file, code }) => Check::Script(Script {
+			check: match (self.script, self.ends) {
+				(Some(NewScript { file, code }), _) => Check::Script(Script {
 					code: syntax::color(&file, &code),
 					file,
 				}),
-				None => Check::Limits(self.limits),
+				(None, Some(kind)) => Check::Ends(kind),
+				(None, None) => Check::Limits(self.limits),
 			},
 			now: None,
 			show,
@@ -179,8 +188,9 @@ A program that checks how something looks can bring its picture, which the perso
 		{
 			problems.push(Problem::Name);
 		}
+		let has_limits = !self.limits.is_empty() || !self.examples.is_empty();
 		if let Some(script) = &self.script {
-			if !self.limits.is_empty() || !self.examples.is_empty() {
+			if has_limits || self.ends.is_some() {
 				problems.push(Problem::Both);
 			}
 			problems.extend(script.problems());
@@ -192,6 +202,10 @@ A program that checks how something looks can bring its picture, which the perso
 			problems.push(Problem::Picture(
 				"only a guardrail with a script has one".into(),
 			));
+		}
+		if self.ends.is_some() {
+			problems.extend(has_limits.then_some(Problem::Both));
+			return problems;
 		}
 		if self.limits.is_empty() {
 			problems.push(Problem::NoLimits);
@@ -284,7 +298,9 @@ impl Problem {
 			Self::NothingAllowed => "Add an example close to it that goes on.".into(),
 			Self::Example { at, gives: act } => format!("Example {} {}.", at + 1, gives(act)),
 			Self::TooWide(line) => format!("It also acts on `{line}`, which every task needs."),
-			Self::Both => "It has a script and limits or examples: leave only one of them.".into(),
+			Self::Both => {
+				"It has more than one of a script, `ends`, and limits with examples: leave only one.".into()
+			},
 			Self::File(file) => format!("The script can't be called `{file}`."),
 			Self::NoCode => "The script has nothing inside.".into(),
 			Self::Picture(why) => format!("Its picture can't be drawn: {why}."),

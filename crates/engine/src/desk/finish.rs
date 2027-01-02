@@ -22,7 +22,7 @@ use super::{
 use crate::{
 	Repository, TaskId, TaskState, Ticks,
 	agent::Now,
-	audit::{Looked, What, short},
+	audit::{Facts, Looked, What, short},
 	engine::State,
 	limits::{Act, Attempt, Check, Guardrail, GuardrailId, Measure, Name},
 	others::words,
@@ -185,7 +185,7 @@ impl State {
 		};
 		let scripts = self.harness(project).map(|harness| {
 			let all = harness.guardrails.into_iter();
-			all.filter(|one| matches!(one.check, Check::Script(_)))
+			all.filter(|one| matches!(one.check, Check::Script(_) | Check::Ends(_)))
 				.collect::<Vec<_>>()
 		});
 		let plan = self.plan(task);
@@ -268,6 +268,16 @@ impl State {
 			return self.looked_at_all(task);
 		};
 		let stop = finish.stop.clone();
+		if let Check::Ends(kind) = guardrail.check {
+			let review = self.data.reviews.get(&task);
+			let run = review.map_or_else(|| Facts::default().ends(kind), |it| it.facts.ends(kind));
+			let looked = Arc::new(Looked {
+				guardrail: guardrail.id,
+				name: guardrail.name,
+				run: Arc::new(run),
+			});
+			return self.looked(task, turn, looked);
+		}
 		let (Check::Script(script), Some(Barrier::Up(walls))) = (
 			guardrail.check,
 			self.places.of.get(&task).map(|place| &place.wall),
@@ -376,7 +386,21 @@ impl State {
 			writeln!(told, "- {library}").expect("a string takes it");
 		}
 		for looked in &broken {
-			let looked = looked.for_agent();
+			let ends = harness.iter().flat_map(|harness| &harness.guardrails);
+			let ends = ends.filter(|one| one.id == looked.guardrail);
+			let how = ends.into_iter().find_map(|one| match one.check {
+				Check::Ends(kind) => Some(format!("{kind:?}").to_lowercase()),
+				_ => None,
+			});
+			let mut looked = looked.for_agent();
+			if let Some(kind) = how {
+				write!(
+					looked,
+					"\n\nIt holds when the {kind} of the whole project are seen to go well after your last \
+					 change. Run them by themselves, with nothing around that hides what they say or how they end."
+				)
+				.expect("a string takes it");
+			}
 			let looked = if of_others {
 				words::framed("Something that looks at your work does not hold.", &looked)
 			} else {
