@@ -25,6 +25,12 @@ texts! {
 	as_it_came = "as it came" / "vuelve a como venía";
 	nameless = "One without a name" / "Uno sin nombre";
 
+	never = "What do you never want to happen?" / "¿Qué no quieres que pase nunca?";
+	tell_helper = "Tell the helper" / "Cuéntaselo a Ayudante";
+	losing_data = "Losing data" / "Que se pierdan datos";
+	not_on_phones = "Not showing on phones" / "Que no se vea en el móvil";
+	nobody_reads_it = "Code that nobody reads" / "Que no haya quien lea el código";
+
 	dont_want = "Write what you don't want to happen" / "Escribe qué no quieres que pase";
 	want_changed = "Write what you want to change" / "Escribe qué quieres cambiar";
 
