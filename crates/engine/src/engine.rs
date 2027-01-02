@@ -1,5 +1,6 @@
 use std::{
 	collections::HashMap,
+	panic::{self, AssertUnwindSafe},
 	path::{Path, PathBuf},
 	sync::Arc,
 	thread,
@@ -631,8 +632,11 @@ impl State {
 		thread::Builder::new()
 			.name(name.into())
 			.spawn(move || {
-				let found = work();
-				back.apply(move |state| apply(state, found));
+				// What waits for it has to know that it is not going to come.
+				match panic::catch_unwind(AssertUnwindSafe(work)) {
+					Ok(found) => back.apply(move |state| apply(state, found)),
+					Err(_) => back.apply(|state| state.tell(Update::Failed(Failure::Job))),
+				}
 			})
 			.expect("the system can start a thread");
 	}

@@ -797,3 +797,12 @@ fn what_was_there_is_kept_before_a_newer_astreo_changes_the_tables() {
 		1
 	);
 }
+
+#[test]
+fn who_waits_for_something_that_broke_is_told() {
+	let temp = Temp::new();
+	let open = Open::new(&temp.database());
+	open.run(|state| state.work("broken", || -> () { panic!("as it should") }, |_, ()| {}));
+	assert_eq!(open.failure(), Failure::Job);
+	open.close();
+}
