@@ -135,6 +135,15 @@ pub enum Agent {
 
 impl Agent {
 	pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Cursor];
+
+	/// What its program is called, which is what gets installed and signed in to.
+	pub fn program(self) -> &'static str {
+		match self {
+			Self::Claude => "Claude Code",
+			Self::Codex => "Codex",
+			Self::Cursor => "Cursor",
+		}
+	}
 }
 
 impl Origin {

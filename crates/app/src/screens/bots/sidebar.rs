@@ -20,7 +20,7 @@ use crate::{
 	keys, look,
 	sidebar::Sidebar,
 	state::Side,
-	text::{bots as text, sidebar as shared},
+	text::{bots as text, plain, sidebar as shared},
 };
 
 pub struct BotsSidebar {
@@ -78,14 +78,12 @@ impl BotsSidebar {
 		let words = self
 			.search
 			.as_ref()
-			.map(|field| field.read(cx).text().trim().to_lowercase())
+			.map(|field| plain(field.read(cx).text().trim()))
 			.unwrap_or_default();
 		let bots = self.state.read(cx).world.bots.iter();
-		bots.filter(|bot| {
-			bot.name.to_lowercase().contains(&words) || bot.purpose.to_lowercase().contains(&words)
-		})
-		.cloned()
-		.collect()
+		bots.filter(|bot| plain(&bot.name).contains(&words) || plain(&bot.purpose).contains(&words))
+			.cloned()
+			.collect()
 	}
 
 	fn open_found(&mut self, _: &mut Window, cx: &mut Context<Self>) {

@@ -21,7 +21,7 @@ use crate::{
 	chrome::{panes, top_bar},
 	look,
 	state::{Changed, MarketPage, Screen},
-	text::{agents as words, common},
+	text::{agents as words, common, plain},
 };
 
 mod spotlight;
@@ -81,7 +81,7 @@ impl MarketScreen {
 		});
 		let search = cx.new(SearchField::new);
 		let typed = cx.subscribe(&search, |screen, _, Searched(text), cx| {
-			screen.query = folded(text);
+			screen.query = plain(text);
 			cx.notify();
 		});
 		Self {
@@ -291,7 +291,7 @@ impl MarketScreen {
 			return None;
 		}
 		let theme = cx.theme();
-		let mut names: Vec<String> = agents.found.iter().map(|f| folded(&f.name)).collect();
+		let mut names: Vec<String> = agents.found.iter().map(|f| plain(&f.name)).collect();
 		names.sort();
 		names.dedup();
 		let has = |machine| agents.found.iter().any(|found| found.machine == machine);
@@ -763,7 +763,7 @@ impl MarketScreen {
 			div()
 				.id(("source", n))
 				.role(Role::Switch)
-				.aria_label(tool_name(tool))
+				.aria_label(tool.program())
 				.tab_index(0)
 				.flex()
 				.items_center()
@@ -796,12 +796,7 @@ impl MarketScreen {
 					div()
 						.flex_1()
 						.min_w_0()
-						.child(
-							div()
-								.type_size(15., 20.)
-								.weight(550.)
-								.child(tool_name(tool)),
-						)
+						.child(div().type_size(15., 20.).weight(550.).child(tool.program()))
 						.child(
 							div()
 								.truncate()
@@ -942,7 +937,7 @@ impl MarketScreen {
 		let mut ordered: Vec<&Arc<Found>> = agents.found.iter().collect();
 		ordered.sort_by_key(|found| (found.project.as_ref().map(|p| p.0), found.tool as usize));
 		for found in ordered {
-			let name = folded(&found.name);
+			let name = plain(&found.name);
 			match agents_by_name.iter_mut().find(|known| known.0 == name) {
 				Some((_, places)) => places.push(found.clone()),
 				None => agents_by_name.push((name, vec![found.clone()])),
@@ -974,7 +969,7 @@ impl MarketScreen {
 					),
 					None => (
 						agent_mark(look::mark(first.tool), 16., false, cx).into_any_element(),
-						tool_name(first.tool).to_owned(),
+						first.tool.program().to_owned(),
 					),
 				};
 				let count = rows.len().to_string();
@@ -1015,7 +1010,7 @@ impl MarketScreen {
 				let state = self.state.clone();
 				group_header(
 					agent_mark(look::mark(installed.tool), 16., false, cx).into_any_element(),
-					tool_name(installed.tool).to_owned(),
+					installed.tool.program().to_owned(),
 					&installed.folder,
 					theme,
 				)
@@ -1078,8 +1073,8 @@ impl MarketScreen {
 		let now = self.state.read(cx).now;
 		let found = &places[0];
 		let used = places.iter().any(|found| found.in_use);
-		let name = folded(&found.name);
-		let open = self.expanded.as_ref().is_some_and(|e| folded(e) == name);
+		let name = plain(&found.name);
+		let open = self.expanded.as_ref().is_some_and(|e| plain(e) == name);
 		let newest = places
 			.iter()
 			.max_by_key(|found| found.modified)
@@ -1615,13 +1610,6 @@ fn differences(places: &[Arc<Found>], cx: &App) -> Stateful<Div> {
 	file_box("differences-box", cx).children(lines)
 }
 
-fn tool_name(tool: Agent) -> &'static str {
-	match tool {
-		Agent::Claude => "Claude Code",
-		other => look::agent_name(other),
-	}
-}
-
 /// How long a short run took, to the second.
 fn took(seconds: u64, cx: &App) -> String {
 	let rest = seconds % 60;
@@ -1642,23 +1630,8 @@ fn no_orphan(mut text: String) -> String {
 	text
 }
 
-/// A text as it is searched: without capitals or accents.
-fn folded(text: &str) -> String {
-	text.to_lowercase()
-		.chars()
-		.map(|c| match c {
-			'á' => 'a',
-			'é' => 'e',
-			'í' => 'i',
-			'ó' => 'o',
-			'ú' | 'ü' => 'u',
-			other => other,
-		})
-		.collect()
-}
-
 /// Whether every word of the query is somewhere in the texts.
 fn matches(query: &str, texts: &[&str]) -> bool {
-	let all = folded(&texts.join(" "));
+	let all = plain(&texts.join(" "));
 	query.split_whitespace().all(|word| all.contains(word))
 }

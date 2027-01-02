@@ -40,7 +40,7 @@ use crate::{
 	chrome,
 	look::agent_name,
 	state::SettingsPage,
-	text::settings as words,
+	text::{plain, settings as words},
 };
 
 const WIDTH: f32 = 1040.;
@@ -478,22 +478,6 @@ fn open(
 		SettingsPage::Computer => cx.new(|cx| computer::ComputerPage::new(state, cx)).into(),
 		SettingsPage::Devices => cx.new(|cx| devices::DevicesPage::new(state, cx)).into(),
 	}
-}
-
-/// Without capitals or accents, to find «límite» with «limite».
-fn plain(text: &str) -> String {
-	text.chars()
-		.flat_map(char::to_lowercase)
-		.map(|letter| match letter {
-			'á' | 'à' => 'a',
-			'é' | 'è' => 'e',
-			'í' => 'i',
-			'ó' | 'ò' => 'o',
-			'ú' | 'ü' => 'u',
-			'ñ' => 'n',
-			other => other,
-		})
-		.collect()
 }
 
 impl Focusable for SettingsView {

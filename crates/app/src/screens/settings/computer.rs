@@ -2,9 +2,7 @@
 
 use std::time::Duration;
 
-use astreo_engine::{
-	Command, Computer, Copies, Load, Program, ProgramTrouble, Settings, TaskState,
-};
+use astreo_engine::{Command, Computer, Copies, Load, ProgramTrouble, Settings, TaskState};
 use astreo_ui::{
 	ActiveTheme, BotColor, BotShape, ButtonKind, HintAlign, HintSide, IconName, TextExt,
 	agent_mark, bot, button, dot, form_box, form_row, icon_button, menu, menu_item, meter, section,
@@ -18,7 +16,7 @@ use gpui::{
 use super::{changes, follow, page, sends};
 use crate::{
 	AppState, chrome,
-	look::{agent_name, mark},
+	look::mark,
 	text::settings::{self as words, Counted},
 	updates,
 };
@@ -197,7 +195,7 @@ fn installed(
 			Some(ProgramTrouble::Broken) => (words::does_not_answer(cx).into(), theme.bad_ink),
 		};
 		let picture = agent_mark(mark(program.agent), 16., false, cx).into_any_element();
-		row(picture, program_name(program).into(), says, color, false)
+		row(picture, program.agent.program().into(), says, color, false)
 	});
 	let alone = computer.updates_itself.then(|| {
 		let name = words::update_alone(cx);
@@ -209,13 +207,6 @@ fn installed(
 		))
 	});
 	section(words::installed(cx)).child(form_box().row(astreo).rows(programs).rows(alone))
-}
-
-fn program_name(program: &Program) -> &'static str {
-	match program.agent {
-		astreo_engine::Agent::Claude => "Claude Code",
-		agent => agent_name(agent),
-	}
 }
 
 fn copies(state: &Entity<AppState>, copies: Copies, cx: &App) -> impl IntoElement + use<> {
