@@ -128,7 +128,7 @@ impl Panel {
 		cx: &mut Context<Self>,
 	) -> Self {
 		let audit = cx.new(|cx| AuditView::new(task, state.clone(), cx));
-		let changes = cx.new(|cx| ChangesView::new(task, state.clone(), cx));
+		let changes = cx.new(|cx| ChangesView::new(task, state.clone(), window, cx));
 		let terminals = cx.new(|cx| TerminalsView::new(task, state.clone(), window, cx));
 		let subscriptions = [
 			cx.subscribe(&state, move |_, _, event, cx| match event {

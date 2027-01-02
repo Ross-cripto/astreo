@@ -6,7 +6,7 @@ use std::{
 };
 
 use astreo_engine::{
-	Data, Desk, Engine, Entry, NoteId, Update,
+	Data, Desk, Engine, Entry, NoteId, TaskDraft, Update,
 	agent::{Mode, Model},
 	sample,
 };
@@ -215,4 +215,76 @@ fn a_sheet_of_a_result_opens_its_file(cx: &mut TestAppContext) {
 		.read_with(cx, |files, _| files.file().unwrap());
 	let path = file.read_with(cx, |file, _| file.path().to_owned());
 	assert_eq!(path, "public/cocido.png");
+}
+
+#[gpui::test]
+fn a_note_that_was_being_written_stays_when_another_is_changed(cx: &mut TestAppContext) {
+	let (state, screen, cx) = open(cx, |data| {
+		let files = &data.changes[&sample::PDF].files;
+		let file = files.iter().find(|file| file.path == NOTED).unwrap();
+		let mut note = sample::note(file).unwrap();
+		note.id = NoteId(1);
+		let mut half = note.clone();
+		(half.id, half.text) = (NoteId(2), "Otra".into());
+		let review = data.reviews.entry(sample::PDF).or_default();
+		review.notes = vec![Arc::new(note), Arc::new(half)];
+	});
+	let panel = screen.read_with(cx, |screen, _| screen.panel().clone());
+	let changes = panel.read_with(cx, |panel, _| panel.changes().clone());
+	changes.update_in(cx, |changes, window, cx| {
+		changes.change(NoteId(1), window, cx);
+	});
+	cx.simulate_input(" Y en A5.");
+	let draft = state.read_with(cx, |state, _| {
+		state.task_drafts(sample::PDF).next().cloned()
+	});
+	let Some(TaskDraft::Note(draft)) = draft else {
+		panic!("{draft:?}");
+	};
+	assert!(draft.text.ends_with(" Y en A5."), "{}", draft.text);
+	changes.update_in(cx, |changes, window, cx| {
+		changes.change(NoteId(2), window, cx);
+	});
+	until(cx, |cx| {
+		state.read_with(cx, |state, _| {
+			state.review(sample::PDF).notes[0].text == draft.text
+		})
+	});
+}
+
+#[gpui::test]
+fn what_was_being_written_is_there_when_the_window_opens(cx: &mut TestAppContext) {
+	let (state, screen, cx) = open(cx, |_| {});
+	let note = state.read_with(cx, |state, _| {
+		let changes = state.changes(sample::PDF);
+		let file = changes.files.iter().find(|file| file.path == NOTED);
+		let mut note = sample::note(file.unwrap()).unwrap();
+		note.text = "Media nota".into();
+		note
+	});
+	let drafts = vec![
+		(sample::PDF, TaskDraft::Message("Medio mensaje".into())),
+		(sample::PDF, TaskDraft::Note(note)),
+	];
+	state.update(cx, |state, cx| {
+		state.apply(Update::TaskDrafts(drafts), cx);
+	});
+	cx.run_until_parked();
+	let panel = screen.read_with(cx, |screen, _| screen.panel().clone());
+	let changes = panel.read_with(cx, |panel, _| panel.changes().clone());
+	changes.update_in(cx, |changes, window, cx| {
+		changes.keep_writing(window, cx);
+	});
+	until(cx, |cx| {
+		state.read_with(cx, |state, _| {
+			let notes = &state.review(sample::PDF).notes;
+			notes.last().is_some_and(|note| note.text == "Media nota")
+		})
+	});
+	let chat = screen.read_with(cx, |screen, _| screen.chat.clone());
+	let written = chat.read_with(cx, |chat, cx| chat.field().read(cx).text());
+	assert_eq!(written, "Medio mensaje");
+	state.read_with(cx, |state, _| {
+		assert_eq!(state.task_drafts(sample::PDF).count(), 1);
+	});
 }

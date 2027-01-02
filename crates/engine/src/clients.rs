@@ -83,6 +83,7 @@ impl Audience {
 			| Update::Adding(_)
 			| Update::Terminals(..)
 			| Update::Drafts(_)
+			| Update::TaskDrafts(_)
 			| Update::Bases(..)
 			| Update::Available(_)
 			| Update::Summary(..)

@@ -9,8 +9,9 @@ use std::{
 };
 
 use astreo_engine::{
-	Called, Command, Conversation, Entry, Origin, Preview, Question, Said, Sent, Step, Task,
-	TaskId, TaskState, Work, Written, agent::Doing, plan::PlanState, reach::Beside,
+	Called, Command, Conversation, Entry, Origin, Preview, Question, QuestionId, Said, Sent, Step,
+	Task, TaskDraft, TaskId, TaskState, Work, Written, agent::Doing, plan::PlanState,
+	reach::Beside,
 };
 use astreo_ui::{
 	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
@@ -154,18 +155,25 @@ impl Chat {
 				_ => {}
 			}),
 			cx.subscribe_in(&state, window, move |this, _, event, window, cx| {
-				if matches!(event, Changed::Pull(id) if *id == task) {
-					this.follow_offer(window, cx);
+				match event {
+					Changed::Pull(id) if *id == task => this.follow_offer(window, cx),
+					// It can be written in two places: on its screen and among others.
+					Changed::Start | Changed::Screen => this.follow_draft(window, cx),
+					_ => {}
 				}
 			}),
 			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
 				FieldEvent::Sent => this.say(window, cx),
-				FieldEvent::Changed => cx.notify(),
+				FieldEvent::Changed => {
+					let text = mention::written(this.field.read(cx).pieces());
+					this.keep_draft(text, cx);
+					cx.notify();
+				}
 				_ => {}
 			}),
 		];
 		let back = field.focus_handle(cx);
-		let plan = cx.new(|cx| PlanCard::new(task, state.clone(), back, false, cx));
+		let plan = cx.new(|cx| PlanCard::new(task, state.clone(), back, false, window, cx));
 		let mut this = Self {
 			task,
 			state,
@@ -190,7 +198,30 @@ impl Chat {
 		};
 		this.load(cx);
 		this.follow_offer(window, cx);
+		this.follow_draft(window, cx);
 		this
+	}
+
+	/// Shows what was being written.
+	fn follow_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let state = self.state.read(cx);
+		let draft = state.task_drafts(self.task).find_map(|draft| match draft {
+			TaskDraft::Message(text) => Some(text.clone()),
+			_ => None,
+		});
+		let draft = draft.unwrap_or_default();
+		if mention::written(self.field.read(cx).pieces()) != draft {
+			let pieces = mention::pieces(&draft, cx);
+			self.field
+				.update(cx, |field, cx| field.set_pieces(pieces, window, cx));
+		}
+	}
+
+	fn keep_draft(&self, text: Written, cx: &mut Context<Self>) {
+		let task = self.task;
+		self.state.update(cx, |state, _| {
+			state.set_task_draft(task, TaskDraft::Message(text))
+		});
 	}
 
 	fn follow_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -209,7 +240,7 @@ impl Chat {
 		this.beside = true;
 		let state = this.state.clone();
 		let back = this.field.focus_handle(cx);
-		this.plan = cx.new(|cx| PlanCard::new(task, state, back, true, cx));
+		this.plan = cx.new(|cx| PlanCard::new(task, state, back, true, window, cx));
 		this.seen = this.state.read(cx).world.task(task).cloned();
 		this.name_field(cx);
 		this
@@ -341,6 +372,7 @@ impl Chat {
 		}
 		let task = self.task;
 		self.state.read(cx).send(Command::Say { task, text });
+		self.keep_draft(Written::default(), cx);
 		self.field.update(cx, |field, cx| field.clear(window, cx));
 		self.list.scroll_to_end();
 	}

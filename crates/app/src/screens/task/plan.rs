@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use astreo_engine::{
-	Command, ReviewCommand, TaskId,
+	Command, ReviewCommand, TaskDraft, TaskId,
 	plan::{Part, Plan, PlanState},
 };
 use astreo_ui::{
@@ -38,9 +38,9 @@ pub struct PlanCard {
 
 /// What the person is writing about the plan.
 struct Comment {
-	version: u32,
-	/// None when it is about all of it.
-	part: Option<usize>,
+	/// What the part it is about says, which finds it in another version of the plan. None when it is
+	/// about all of it.
+	part: Option<String>,
 	field: Entity<Field>,
 	_subscription: Subscription,
 }
@@ -51,19 +51,26 @@ impl PlanCard {
 		state: Entity<AppState>,
 		back: FocusHandle,
 		beside: bool,
+		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
-		let subscription = cx.subscribe(&state, move |this: &mut Self, state, event, cx| {
-			if matches!(event, Changed::Review(id) if *id == task) {
-				let plan = state.read(cx).review(task).plan.clone();
-				if plan != this.plan {
-					this.plan = plan;
-					cx.notify();
+		let subscription = cx.subscribe_in(
+			&state,
+			window,
+			move |this, state, event, window, cx| match event {
+				Changed::Review(id) if *id == task => {
+					let plan = state.read(cx).review(task).plan.clone();
+					if plan != this.plan {
+						this.plan = plan;
+						cx.notify();
+					}
 				}
-			}
-		});
+				Changed::Start => this.resume(window, cx),
+				_ => {}
+			},
+		);
 		let plan = state.read(cx).review(task).plan.clone();
-		Self {
+		let mut this = Self {
 			task,
 			state,
 			back,
@@ -72,6 +79,23 @@ impl PlanCard {
 			open: false,
 			comment: None,
 			_subscription: subscription,
+		};
+		this.resume(window, cx);
+		this
+	}
+
+	/// Goes on with what was being written when Astreo closed.
+	fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.beside || self.comment.is_some() {
+			return;
+		}
+		let state = self.state.read(cx);
+		let draft = state.task_drafts(self.task).find_map(|draft| match draft {
+			TaskDraft::Plan { part, text } => Some((part.clone(), text.clone())),
+			_ => None,
+		});
+		if let Some((part, text)) = draft {
+			self.comment(part, &text, window, cx);
 		}
 	}
 
@@ -102,36 +126,80 @@ impl PlanCard {
 		let Some(plan) = self.plan() else {
 			return;
 		};
-		let version = plan.version;
+		let part = part.and_then(|part| Some(plan.parts.get(part)?.what.clone()));
+		// What was written and not sent goes to what is pressed now.
+		let text = self.comment.take();
+		let text = text.map_or_else(String::new, |comment| comment.field.read(cx).text());
+		let field = self.comment(part, &text, window, cx);
+		field.focus_handle(cx).focus(window, cx);
+		self.keep_draft(&field, cx);
+	}
+
+	fn comment(
+		&mut self,
+		part: Option<String>,
+		text: &str,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Entity<Field> {
 		let placeholder = match part {
 			Some(_) => review::part_placeholder(cx),
 			None => review::plan_placeholder(cx),
 		};
 		let field = write::field(placeholder.to_owned(), window, cx);
-		field.focus_handle(cx).focus(window, cx);
+		field.update(cx, |field, cx| field.set_text(text, window, cx));
 		let subscription =
-			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
-				FieldEvent::Sent => this.send(window, cx),
-				FieldEvent::Cancelled => this.stop_writing(window, cx),
-				_ => {}
-			});
+			cx.subscribe_in(
+				&field,
+				window,
+				|this, field, event, window, cx| match event {
+					FieldEvent::Sent => this.send(window, cx),
+					FieldEvent::Cancelled => this.stop_writing(window, cx),
+					FieldEvent::Changed => this.keep_draft(field, cx),
+					_ => {}
+				},
+			);
 		self.comment = Some(Comment {
-			version,
 			part,
-			field,
+			field: field.clone(),
 			_subscription: subscription,
 		});
 		cx.notify();
+		field
+	}
+
+	fn keep_draft(&self, field: &Entity<Field>, cx: &mut Context<Self>) {
+		let part = self
+			.comment
+			.as_ref()
+			.and_then(|comment| comment.part.clone());
+		let text = field.read(cx).text();
+		self.set_draft(part, text, cx);
+	}
+
+	fn set_draft(&self, part: Option<String>, text: String, cx: &mut Context<Self>) {
+		let task = self.task;
+		self.state.update(cx, |state, _| {
+			state.set_task_draft(task, TaskDraft::Plan { part, text });
+		});
 	}
 
 	fn stop_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.comment = None;
+		self.set_draft(None, String::new(), cx);
 		self.back.focus(window, cx);
 		cx.notify();
 	}
 
+	/// Which part of the plan is being written about. About all of it when that part is not there
+	/// any more.
+	fn commented(&self, plan: &Plan) -> Option<usize> {
+		let part = self.comment.as_ref()?.part.as_ref()?;
+		plan.parts.iter().position(|other| other.what == *part)
+	}
+
 	fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(comment) = &self.comment else {
+		let (Some(comment), Some(plan)) = (&self.comment, self.plan()) else {
 			return;
 		};
 		let text = comment.field.read(cx).text().trim().to_owned();
@@ -139,8 +207,8 @@ impl PlanCard {
 			return;
 		}
 		let command = ReviewCommand::CommentPlan {
-			version: comment.version,
-			part: comment.part,
+			version: plan.version,
+			part: self.commented(plan),
 			text,
 		};
 		self.state
@@ -150,11 +218,11 @@ impl PlanCard {
 	}
 
 	/// The comment being written, if it is about this.
-	fn writing(&self, version: u32, part: Option<usize>, cx: &Context<Self>) -> Option<Div> {
-		let comment = self
-			.comment
-			.as_ref()
-			.filter(|comment| (comment.version, comment.part) == (version, part))?;
+	fn writing(&self, plan: &Plan, part: Option<usize>, cx: &Context<Self>) -> Option<Div> {
+		let comment = self.comment.as_ref()?;
+		if self.commented(plan) != part {
+			return None;
+		}
 		let send = cx.listener(|this, _, window, cx| this.send(window, cx));
 		let cancel = cx.listener(|this, _, window, cx| this.stop_writing(window, cx));
 		Some(write::writing(
@@ -275,7 +343,7 @@ impl PlanCard {
 						)
 					})
 					.children(
-						self.writing(plan.version, Some(index), cx)
+						self.writing(plan, Some(index), cx)
 							.map(|writing| writing.mt(px(8.)).mb(px(3.))),
 					),
 			)
@@ -352,7 +420,7 @@ impl Render for PlanCard {
 			None
 		} else {
 			let content = self
-				.writing(plan.version, None, cx)
+				.writing(&plan, None, cx)
 				.unwrap_or_else(|| self.buttons(&plan, cx));
 			Some(content.mt(px(13.)).pb(px(12.)))
 		};
@@ -381,5 +449,75 @@ impl Render for PlanCard {
 					.children(proof),
 			)
 			.children(under)
+	}
+}
+
+#[cfg(all(test, feature = "sample"))]
+mod tests {
+	use astreo_engine::{Data, Engine, Update, sample};
+	use gpui::{TestAppContext, VisualTestContext};
+
+	use super::*;
+
+	const TASK: TaskId = TaskId(1);
+
+	fn card(
+		state: &Entity<AppState>,
+		cx: &mut TestAppContext,
+	) -> (Entity<PlanCard>, VisualTestContext) {
+		let state = state.clone();
+		let (card, cx) = cx.add_window_view(|window, cx| {
+			let back = cx.focus_handle();
+			PlanCard::new(TASK, state, back, false, window, cx)
+		});
+		(card, cx.clone())
+	}
+
+	fn hear(plan: &Plan, state: &Entity<AppState>, cx: &mut VisualTestContext) {
+		let review = astreo_engine::Review {
+			plan: Some(Arc::new(plan.clone())),
+			..Default::default()
+		};
+		state.update(cx, |state, cx| {
+			state.apply(Update::Review(TASK, Arc::new(review)), cx);
+		});
+		cx.run_until_parked();
+	}
+
+	#[gpui::test]
+	fn what_is_written_of_a_plan_is_not_lost(cx: &mut TestAppContext) {
+		cx.update(crate::prepare);
+		let (engine, _updates) = Engine::start(Data::default());
+		let state = cx.new(|cx| AppState::new(engine, cx));
+		let (card_, mut window) = card(&state, cx);
+		let cx = &mut window;
+		let mut plan = sample::plan();
+		hear(&plan, &state, cx);
+		let written = |card: &Entity<PlanCard>, cx: &mut VisualTestContext| {
+			card.read_with(cx, |card, cx| {
+				let text = card.comment.as_ref().unwrap().field.read(cx).text();
+				(card.commented(card.plan().unwrap()), text)
+			})
+		};
+		card_.update_in(cx, |card, window, cx| card.write(Some(0), window, cx));
+		cx.run_until_parked();
+		cx.simulate_input("By height");
+		card_.update_in(cx, |card, window, cx| card.write(Some(1), window, cx));
+		assert_eq!(written(&card_, cx), (Some(1), "By height".into()));
+
+		// The agent writes the plan again while the person writes about it.
+		plan.version += 1;
+		plan.parts.swap(0, 1);
+		hear(&plan, &state, cx);
+		assert_eq!(written(&card_, cx), (Some(0), "By height".into()));
+
+		let (again, mut window) = card(&state, cx);
+		assert_eq!(written(&again, &mut window), (Some(0), "By height".into()));
+		plan.parts.remove(0);
+		hear(&plan, &state, cx);
+		assert_eq!(written(&card_, cx), (None, "By height".into()));
+		card_.update_in(cx, |card, window, cx| card.send(window, cx));
+		let drafts = state.read_with(cx, |state, _| state.task_drafts(TASK).count());
+		assert_eq!(drafts, 0);
 	}
 }

@@ -275,6 +275,15 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		PRIMARY KEY (agent, task, what)
 	) WITHOUT ROWID;
 	CREATE TABLE declined (listing TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;",
+	// What the person was writing in each task, one of each kind, as JSON.
+	"CREATE TABLE task_drafts (
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		kind TEXT NOT NULL,
+		draft TEXT NOT NULL,
+		PRIMARY KEY (task, kind)
+	) WITHOUT ROWID;",
+	// The one that can still come back.
+	"ALTER TABLE projects ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

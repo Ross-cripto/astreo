@@ -10,8 +10,8 @@ use std::{
 use astreo_engine::{
 	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
 	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Permissions,
-	Place, Project, ProjectId, Pull, Review, Settings, Specialist, Task, TaskId, TaskState, Update,
-	Usage, Welcome, World, Writer, Written,
+	Place, Project, ProjectId, Pull, Review, Settings, Specialist, Task, TaskDraft, TaskId,
+	TaskState, Update, Usage, Welcome, World, Writer, Written,
 	bots::{BotCommand, Face, Helping, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	link::{Connection, Folders, Invitation, Linking, There},
@@ -101,6 +101,7 @@ pub struct AppState {
 	home_project: Option<ProjectId>,
 	/// What is being written for each project, which is not a task yet.
 	drafts: HashMap<ProjectId, Written>,
+	task_drafts: Vec<(TaskId, TaskDraft)>,
 	bases: HashMap<ProjectId, Result<Bases, GitError>>,
 	/// The agents of this computer, once the engine has looked.
 	pub available: Option<Arc<[Available]>>,
@@ -265,7 +266,7 @@ pub enum Changed {
 	/// The times on screen are old.
 	Time,
 	/// Something about where a task starts: its project, what is being written, the branches or the
-	/// agents there are.
+	/// agents there are. Or what was being written in the tasks has arrived.
 	Start,
 	/// What is behind the window, or the small gallery to choose it.
 	Background,
@@ -368,6 +369,7 @@ impl AppState {
 			ready: false,
 			home_project: None,
 			drafts: HashMap::new(),
+			task_drafts: Vec::new(),
 			bases: HashMap::new(),
 			available: None,
 			release: None,
@@ -529,6 +531,14 @@ impl AppState {
 			Update::Drafts(drafts) => {
 				for (project, text) in drafts {
 					self.drafts.entry(project).or_insert(text);
+				}
+				cx.emit(Changed::Start);
+			}
+			Update::TaskDrafts(drafts) => {
+				for (task, draft) in drafts {
+					if !self.task_drafts(task).any(|known| known.is_like(&draft)) {
+						self.task_drafts.push((task, draft));
+					}
 				}
 				cx.emit(Changed::Start);
 			}
@@ -954,6 +964,26 @@ impl AppState {
 			self.drafts.insert(project, text.clone());
 		}
 		self.send(Command::SetDraft { project, text });
+	}
+
+	/// What is being written in a task and was not sent.
+	pub fn task_drafts(&self, task: TaskId) -> impl Iterator<Item = &TaskDraft> {
+		let drafts = self.task_drafts.iter();
+		drafts.filter_map(move |(of, draft)| (*of == task).then_some(draft))
+	}
+
+	/// Keeps what is being written in a task, also when the app closes.
+	pub fn set_task_draft(&mut self, task: TaskId, draft: TaskDraft) {
+		let known = self.task_drafts(task).find(|known| known.is_like(&draft));
+		if known.map_or(draft.is_empty(), |known| *known == draft) {
+			return;
+		}
+		self.task_drafts
+			.retain(|(of, known)| *of != task || !known.is_like(&draft));
+		if !draft.is_empty() {
+			self.task_drafts.push((task, draft.clone()));
+		}
+		self.send(Command::SetTaskDraft(task, draft));
 	}
 
 	/// The branches a task of a project can start from, once the engine has looked.

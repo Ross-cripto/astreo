@@ -13,7 +13,7 @@ use crate::{
 	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
 	Computer, Conversation, Desk, DeviceId, Entry, Failure, GitError, Need, Place, ProjectId,
 	QuestionId, Reach, Reached, Review, ReviewCommand, ReviewData, Service, Settings, Start,
-	StoreError, Task, TaskId, TaskState, World, Writer, Written,
+	StoreError, Task, TaskDraft, TaskId, TaskState, World, Writer, Written,
 	agent::Mode,
 	agents::proof::Proofs,
 	board::BoardState,
@@ -122,6 +122,8 @@ pub enum Command {
 		project: ProjectId,
 		text: Written,
 	},
+	/// Keep what the person is writing in a task, in the place of the one of its kind.
+	SetTaskDraft(TaskId, TaskDraft),
 	/// Tell the branches a task of this project can start from.
 	LookAtBases(ProjectId),
 	/// Give a project what a copy needs: a repository and its first commit. Its tasks that waited
@@ -268,6 +270,8 @@ pub enum Update {
 	Started(TaskId),
 	/// What was being written for each project when Astreo closed.
 	Drafts(Vec<(ProjectId, Written)>),
+	/// The same of each task.
+	TaskDrafts(Vec<(TaskId, TaskDraft)>),
 	Bases(ProjectId, Result<Bases, GitError>),
 	Available(Arc<[Available]>),
 	Summary(ProjectId, Arc<Summary>),
@@ -686,6 +690,7 @@ impl State {
 				base,
 			} => self.new_task(project, text, agent, model, base),
 			Command::SetDraft { project, text } => self.set_draft(project, &text),
+			Command::SetTaskDraft(task, draft) => self.set_task_draft(task, &draft),
 			Command::LookAtBases(project) => self.look_at_bases(project),
 			Command::BeginGit(project) => self.begin_git(project),
 			Command::FindAgents => self.find_agents(),
