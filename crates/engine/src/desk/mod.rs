@@ -803,6 +803,12 @@ impl State {
 		}
 	}
 
+	/// Whether a task is getting its first copy, which nobody knows yet that is of it.
+	pub(crate) fn is_making_copies(&self) -> bool {
+		let mut places = self.places.of.values();
+		places.any(|place| matches!(place.wall, Barrier::Rising) && place.kept.copy.is_none())
+	}
+
 	/// Brings the copy of the task and puts its wall up, if it is not there nor coming. What waits for
 	/// it starts then.
 	fn raise_wall(&mut self, task: TaskId) {

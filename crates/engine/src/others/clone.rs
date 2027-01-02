@@ -75,7 +75,11 @@ pub(super) fn bring(folder: &Path, listing: &Listing, stop: &Stop) -> Result<Pat
 		fs::create_dir_all(place.parent().unwrap_or(folder)).map_err(failed)?;
 		fs::rename(&half, &place).map_err(failed)
 	});
-	_ = fs::remove_dir_all(folder.join(".half"));
+	_ = fs::remove_dir_all(&half);
+	// Another one can be on its way in there.
+	for folder in half.ancestors().skip(1).take(2) {
+		_ = fs::remove_dir(folder);
+	}
 	made.map(|()| place)
 }
 

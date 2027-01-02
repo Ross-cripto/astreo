@@ -174,6 +174,7 @@ texts! {
 	open_ones = "Open" / "Abiertas";
 	closed_ones = "Closed" / "Cerradas";
 	delete = "Delete" / "Borrar";
+	delete_closed = "Delete them, and what git ignores in them, like .env" / "Borrarlas, y lo que git ignora en ellas, como .env";
 	deleting = "Deleting" / "Borrando";
 	power = "Power" / "Encendido";
 	start_with_computer = "Start with the computer" / "Arrancar con el equipo";

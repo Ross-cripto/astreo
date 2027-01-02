@@ -565,7 +565,10 @@ impl Profile {
 			Repository::Worktree(worktree) if places.who.of_others() => {
 				profile.show_worktree(worktree);
 			}
-			Repository::Worktree(worktree) => profile.open_worktree(worktree),
+			Repository::Worktree(worktree) => {
+				profile.open_worktree(worktree);
+				profile.add(NO_LINKS);
+			}
 		}
 		if places.who == Who::Reader {
 			profile.add(FOLLOWS_NOTHING);
@@ -645,6 +648,14 @@ const WORKTREE: &str = r#"
 	(object "[0-9a-f][0-9a-f]") (object "[0-9a-f][0-9a-f]/[0-9a-f]+") (object "pack/pack-[0-9a-f]+\.[a-z]+")))
 (allow file-write-times (object ".*"))
 (allow file-write* (require-any (object "[0-9a-f][0-9a-f]/tmp_obj_[^/]+") (object "pack/tmp_[^/]+")))
+"#;
+
+/// git follows a link that is where it writes, and outside it writes anywhere. A folder that is brought
+/// with one inside is not seen, so the one of the logs stays where it is.
+const NO_LINKS: &str = r#"
+(deny file-write-create (require-all (subpath (param "COMMON")) (vnode-type SYMLINK)))
+(deny file-link (subpath (param "COMMON")))
+(deny file-write-unlink (literal (string-append (param "OWN") "/logs")))
 "#;
 
 /// git outside trusts all of it: nothing that code of others leaves can be there.

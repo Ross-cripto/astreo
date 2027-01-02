@@ -4,6 +4,7 @@ use std::{
 	fs,
 	os::unix::fs::MetadataExt,
 	path::{Path, PathBuf},
+	sync::mpsc,
 };
 
 use super::{ComputerFailure, Copies};
@@ -16,6 +17,8 @@ struct Kept {
 	/// The folders where the tasks have their homes, and which of them stay.
 	homes: Vec<PathBuf>,
 	tasks: HashSet<OsString>,
+	/// A task is getting its first copy, and nobody knows yet which one is it.
+	making: bool,
 }
 
 impl State {
@@ -47,7 +50,7 @@ impl State {
 			});
 			return;
 		};
-		let kept = self.kept(&folder);
+		let back = self.back();
 		self.change_computer(|computer| {
 			if let Some(copies) = &mut computer.copies {
 				copies.deleting = true;
@@ -56,8 +59,14 @@ impl State {
 		self.work(
 			"copies",
 			move || {
+				let kept = || {
+					let (say, said) = mpsc::channel();
+					let folder = folder.clone();
+					back.apply(move |state| _ = say.send(state.kept(&folder)));
+					said.recv().ok()
+				};
 				let left = delete(&folder, &kept);
-				(measure(&folder, &kept), left)
+				(kept().and_then(|kept| measure(&folder, &kept)), left)
 			},
 			|state, (copies, left)| {
 				state.change_computer(|computer| computer.copies = copies);
@@ -87,24 +96,29 @@ impl State {
 				.tasks()
 				.map(|task| task.id.0.to_string().into())
 				.collect(),
+			making: self.is_making_copies(),
 		}
 	}
 }
 
 impl Kept {
-	/// The copies of each project, and whether each is of a task in the list.
-	fn copies(&self, folder: &Path) -> Vec<(Repository, Vec<(WorkCopy, bool)>)> {
-		let copies = |(project, branches): &(PathBuf, HashSet<String>)| {
-			let repository = Repository::open(project, folder).ok()?;
-			let copies = repository.copies().ok()?.into_iter();
-			let copies = copies.map(|copy| {
-				let open = branches.contains(&copy.branch);
-				(copy, open)
-			});
-			let copies = copies.collect();
-			Some((repository, copies))
-		};
-		self.projects.iter().filter_map(copies).collect()
+	/// The copies of each project, or why they are not known.
+	fn copies(
+		&self,
+		folder: &Path,
+	) -> impl Iterator<Item = (&Path, Result<(Repository, Vec<WorkCopy>), GitError>)> {
+		self.projects.iter().map(move |(project, _)| {
+			let copies = Repository::open(project, folder)
+				.and_then(|repository| Ok((repository.copies()?, repository)))
+				.map(|(copies, repository)| (repository, copies));
+			(project.as_path(), copies)
+		})
+	}
+
+	/// Whether a copy is of a task in the list.
+	fn is_open(&self, project: &Path, copy: &WorkCopy) -> bool {
+		let mut projects = self.projects.iter();
+		projects.any(|(path, branches)| path == project && branches.contains(&copy.branch))
 	}
 
 	/// The home of each task, and whether it is in the list.
@@ -119,11 +133,13 @@ impl Kept {
 
 /// There is none while there are no copies.
 fn measure(folder: &Path, kept: &Kept) -> Option<Copies> {
-	let copies = kept
-		.copies(folder)
-		.into_iter()
-		.flat_map(|(_, copies)| copies);
-	let copies = copies.map(|(copy, open)| (copy.root, open));
+	let copies = kept.copies(folder).flat_map(|(project, copies)| {
+		let copies = copies.map(|(_, copies)| copies).unwrap_or_default();
+		copies.into_iter().map(move |copy| {
+			let open = kept.is_open(project, &copy);
+			(copy.root, open)
+		})
+	});
 	let mut found = None;
 	for (folder, open) in copies.chain(kept.homes()) {
 		let found = found.get_or_insert_with(Copies::default);
@@ -137,19 +153,35 @@ fn measure(folder: &Path, kept: &Kept) -> Option<Copies> {
 	found
 }
 
-/// Says how many could not be deleted.
-fn delete(folder: &Path, kept: &Kept) -> usize {
+/// Says how many could not be deleted. What is `kept` is asked again right before each one: a task can have
+/// come back to the list.
+fn delete(folder: &Path, kept: &dyn Fn() -> Option<Kept>) -> usize {
+	let Some(known) = kept() else {
+		return 0;
+	};
 	let mut left = 0;
-	for (repository, copies) in kept.copies(folder) {
-		for (copy, _) in copies.iter().filter(|(_, open)| !open) {
-			match repository.put_away(copy) {
+	for (project, copies) in known.copies(folder) {
+		let (repository, copies) = match copies {
+			Ok(copies) => copies,
+			Err(GitError::NotARepository | GitError::Gone) => continue,
+			Err(_) => {
+				left += 1;
+				continue;
+			}
+		};
+		for copy in copies.iter().filter(|copy| !known.is_open(project, copy)) {
+			let unused = || kept().is_some_and(|now| !now.making && !now.is_open(project, copy));
+			match repository.put_away(copy, unused) {
 				Ok(()) | Err(GitError::Gone) => {}
 				Err(_) => left += 1,
 			}
 		}
 	}
-	for (home, _) in kept.homes().iter().filter(|(_, open)| !open) {
-		left += usize::from(fs::remove_dir_all(home).is_err());
+	for (home, _) in known.homes().iter().filter(|(_, open)| !open) {
+		let name = home.file_name().unwrap_or_default();
+		if kept().is_some_and(|now| !now.tasks.contains(name)) {
+			left += usize::from(fs::remove_dir_all(home).is_err());
+		}
 	}
 	left
 }
@@ -213,18 +245,22 @@ mod tests {
 			fs::create_dir_all(homes.join(task)).unwrap();
 			fs::write(homes.join(task).join("cache"), "x").unwrap();
 		}
-		let kept = Kept {
-			projects: vec![(project, HashSet::from([open.branch.clone()]))],
+		let kept = |making| Kept {
+			projects: vec![(project.clone(), HashSet::from([open.branch.clone()]))],
 			homes: vec![homes.clone()],
 			tasks: HashSet::from(["1".into()]),
+			making,
 		};
 
-		let before = measure(&folder, &kept).unwrap();
+		let before = measure(&folder, &kept(false)).unwrap();
 		assert!(before.open > 0 && before.closed > before.open);
-		assert_eq!(delete(&folder, &kept), 0);
+		// One of them can be of a task that starts right now.
+		assert_eq!(delete(&folder, &|| Some(kept(true))), 2);
+		assert!(unsaved.root.exists() && closed.root.exists());
+		assert_eq!(delete(&folder, &|| Some(kept(false))), 0);
 		assert!(open.root.exists() && !unsaved.root.exists() && !closed.root.exists());
 		assert!(homes.join("1").exists() && !homes.join("2").exists());
-		let after = measure(&folder, &kept).unwrap();
+		let after = measure(&folder, &kept(false)).unwrap();
 		assert_eq!((after.open, after.closed), (before.open, 0));
 
 		assert!(repository.recover(&unsaved).unwrap());
@@ -239,6 +275,7 @@ mod tests {
 			projects: vec![(place.path().into(), HashSet::new())],
 			homes: vec![place.path().join("tasks")],
 			tasks: HashSet::new(),
+			making: false,
 		};
 		assert_eq!(measure(&place.path().join("copies"), &kept), None);
 	}

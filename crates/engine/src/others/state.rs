@@ -183,10 +183,17 @@ impl State {
 			});
 		match kept {
 			Ok(kept) => {
-				let read = |(id, record): (i64, String)| {
-					Some((ProjectId(id), serde_json::from_str(&record).ok()?))
-				};
-				self.others.of = kept.into_iter().filter_map(read).collect();
+				for (id, record) in kept {
+					match serde_json::from_str(&record) {
+						Ok(theirs) => _ = self.others.of.insert(ProjectId(id), theirs),
+						// Nothing of it can be sent without what was there, and it is told then too.
+						Err(error) => {
+							let detail = error.to_string();
+							let damaged = crate::StoreError::Damaged { detail };
+							self.tell(Update::Failed(damaged.into()));
+						}
+					}
+				}
 			}
 			Err(error) => self.tell(Update::Failed(crate::StoreError::from(error).into())),
 		}

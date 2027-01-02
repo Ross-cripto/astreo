@@ -1,6 +1,8 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{io::ErrorKind, path::Path};
 
 use serde::{Deserialize, Serialize};
+
+use crate::untrusted;
 
 const LONGEST: u64 = 64 * 1024;
 const MOST: usize = 12;
@@ -85,19 +87,14 @@ impl BadHandIn {
 /// Reads a file that an agent left in the private folder of its task. It could have put a link to
 /// something else there, or a file with no end.
 pub fn handed_in(folder: &Path, name: &str) -> Result<String, BadHandIn> {
-	let path = folder.join(name);
-	let kind = path.symlink_metadata().map_err(|_| BadHandIn::Missing)?;
-	if !kind.is_file() {
+	let kind = folder.join(name).symlink_metadata();
+	if !kind.map_err(|_| BadHandIn::Missing)?.is_file() {
 		return Err(BadHandIn::NotAFile);
 	}
-	let file = File::open(path).map_err(|_| BadHandIn::Unreadable)?;
-	let mut text = Vec::new();
-	file.take(LONGEST + 1)
-		.read_to_end(&mut text)
-		.map_err(|_| BadHandIn::Unreadable)?;
-	if text.len() as u64 > LONGEST {
-		return Err(BadHandIn::TooLong);
-	}
+	let text = untrusted::read(folder, name, LONGEST).map_err(|error| match error.kind() {
+		ErrorKind::FileTooLarge => BadHandIn::TooLong,
+		_ => BadHandIn::Unreadable,
+	})?;
 	String::from_utf8(text).map_err(|_| BadHandIn::Unreadable)
 }
 

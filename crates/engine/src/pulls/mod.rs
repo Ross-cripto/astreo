@@ -236,6 +236,8 @@ struct Held {
 	watch: Option<Sender<()>>,
 	/// The copy is being looked at, and whether it has to be looked at again after.
 	looking: Option<bool>,
+	/// What the person asked its agent to mend while something else was being done.
+	to_mend: Option<String>,
 }
 
 #[derive(Default)]
@@ -349,6 +351,12 @@ impl State {
 			held.view = Arc::new(view);
 			let view = held.view.clone();
 			self.tell(Update::Pull(task, view));
+		}
+		if let Some(held) = self.pulls.of.get_mut(&task)
+			&& held.view.step.is_none()
+			&& let Some(text) = held.to_mend.take()
+		{
+			self.mend_pull(task, text);
 		}
 	}
 

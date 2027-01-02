@@ -291,6 +291,64 @@ fn it_moves_only_the_branch_it_was_given() {
 	assert_eq!(git(&project, &["log", "--format=%s", "main"]), "first\n");
 }
 
+/// git follows a link that is where it writes, and what it writes outside can be anywhere.
+#[test]
+fn it_leaves_no_link_where_git_writes_outside() {
+	let scene = Scene::new();
+	let wall = scene.raise();
+	all_fail(
+		&scene,
+		&wall,
+		&[
+			r#"ln -s "$1/key" "$1/project/.git/worktrees/copy/astreo-index""#,
+			r#"ln -s "$1/key" link; mv -f link "$1/project/.git/worktrees/copy/logs/HEAD""#,
+			r#"mkdir logs; ln -s "$1/key" logs/HEAD; cd "$1/project/.git/worktrees/copy"; mv logs old && mv "$1/copy/logs" logs"#,
+			r#"ln "$1/key" "$1/project/.git/worktrees/copy/other""#,
+			r#"file="$1/project/.git/logs/refs/heads/astreo/task"; rm -f "$file"; ln -s "$1/key" "$file""#,
+			r#"file="$1/project/.git/refs/heads/astreo/task"; rm -f "$file"; ln -s "$1/key" "$file""#,
+			r#"ln -s "$1/key" "$1/project/.git/objects/pack/pack-0.idx""#,
+			r#"echo x > "$1/project/.git/astreo/copy/astreo.json""#,
+			r#"mkdir -p "$1/project/.git/astreo/copy""#,
+		],
+	);
+}
+
+/// What a task can write is what Astreo reads and git writes outside of its wall.
+#[test]
+fn nothing_it_leaves_leads_git_out_of_its_branch() {
+	let scene = Scene::new();
+	let folder = scene.root.join("project");
+	git(&folder, &["config", "user.name", "A"]);
+	git(&folder, &["config", "user.email", "a@example.com"]);
+	let repository = crate::Repository::open(&folder, &scene.root.join("copies")).unwrap();
+	let copy = repository.create("one", crate::Start::CheckedOut).unwrap();
+	let main = git(&folder, &["rev-parse", "main"]);
+	let mut wall = scene.wall();
+	wall.copy = copy.root.clone();
+	wall.branch = Some(copy.branch.clone());
+	let wall = Enclosure::raise(wall).unwrap();
+	// Each line does what it can, and what it can't is no more.
+	run(
+		&scene,
+		&wall,
+		r#"own="$1/project/.git/worktrees/one"; echo mine > a.txt
+		for name in index astreo-index astreo.json logs/HEAD COMMIT_EDITMSG FETCH_HEAD ORIG_HEAD; do
+			rm -f "$own/$name"; ln -s "$1/key" "$own/$name"
+			ln -s "$1/key" link; mv -f link "$own/$name"
+		done
+		mkdir logs; ln -s "$1/key" logs/HEAD; mv "$own/logs" "$own/old"; mv logs "$own/logs"
+		echo "ref: refs/heads/main" > "$own/HEAD""#,
+	);
+	_ = repository.additions(&copy);
+	_ = repository.snapshot(&copy);
+	assert!(repository.commit_all(&copy, "text").is_err());
+	assert_eq!(git(&folder, &["rev-parse", "main"]), main);
+	assert_eq!(
+		fs::read_to_string(scene.root.join("key")).unwrap(),
+		"fake-key"
+	);
+}
+
 #[test]
 fn it_commits_in_a_repository_of_its_own() {
 	let scene = Scene::new();

@@ -1,6 +1,5 @@
 use std::{
 	collections::{HashMap, HashSet},
-	fs,
 	hash::{DefaultHasher, Hash, Hasher},
 	mem,
 	path::{Path, PathBuf},
@@ -28,7 +27,7 @@ use crate::{
 	others::words,
 	previews,
 	syntax::{Pieces, Syntax, line_without_end},
-	tools,
+	tools, untrusted,
 };
 
 /// Turns what the agent tells into the conversation.
@@ -1417,11 +1416,9 @@ impl Folder {
 	fn read(&self, path: &Path) -> Option<(String, String)> {
 		const LARGEST: u64 = 2 * 1024 * 1024;
 		let real = self.real.join(path).canonicalize().ok()?;
-		let about = fs::metadata(&real).ok()?;
-		if !real.starts_with(&self.real) || !about.is_file() || about.len() > LARGEST {
-			return None;
-		}
-		Some((self.show(&real), fs::read_to_string(&real).ok()?))
+		let inside = real.strip_prefix(&self.real).ok()?;
+		let text = untrusted::read(&self.real, inside, LARGEST).ok()?;
+		Some((self.show(&real), String::from_utf8(text).ok()?))
 	}
 
 	/// The last lines that an edit writes, numbered as they are in the file. None when it is not known

@@ -4,15 +4,15 @@
 //! without a commit, and its parent is the commit the copy was at. It is made with an index of our
 //! own, so the agent's git never notices.
 
-use std::{ffi::OsStr, fs, io, os::unix::ffi::OsStrExt, path::PathBuf};
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 use super::{
 	GitError, Repository, WorkCopy,
+	apart::{Apart, Held},
 	copies::{Tree, is_commit},
 	run::Git,
 };
 
-const INDEX: &str = "astreo-index";
 /// What a turn leaves over this size is not source code, and copying it each time fills the disk.
 const LARGEST_NEW_FILE: u64 = 64 * 1024 * 1024;
 const MOST_KEPT: usize = 200;
@@ -24,12 +24,15 @@ pub(super) struct Snapshot {
 	number: u64,
 	files: String,
 	/// The branch it had checked out. Empty when it had none.
-	branch: String,
+	pub(super) branch: String,
 }
 
-/// How to have a patch with nothing around what changed.
-pub(super) const ONLY_ADDED: [&str; 7] = [
+/// How to have a patch with nothing around what changed, and with all of it: the project can say that a file
+/// has no text, or that only what is in one folder counts.
+pub(super) const ONLY_ADDED: [&str; 9] = [
 	"--patch",
+	"--text",
+	"--no-relative",
 	"--unified=0",
 	"--no-color",
 	"--no-ext-diff",
@@ -53,7 +56,9 @@ pub(super) fn added(patch: &[u8]) -> Vec<(String, String)> {
 				files.push((name.trim_end_matches('\t').to_owned(), String::new()));
 			}
 		} else if let (Some(line), Some((_, text))) = (line.strip_prefix(b"+"), files.last_mut()) {
-			text.push_str(&String::from_utf8_lossy(line));
+			// A text of two bytes for each letter has one of them empty.
+			let line = String::from_utf8_lossy(line);
+			text.extend(line.chars().filter(|letter| *letter != '\0'));
 			text.push('\n');
 		}
 	}
@@ -78,14 +83,14 @@ impl Repository {
 		Ok(added(&index.run(changes)?))
 	}
 
-	/// The lines, by file, of every commit that a server would get from the branch of the copy. One
-	/// that a later commit takes away is there too, because it goes out all the same.
-	pub(crate) fn leaving(&self, copy: &WorkCopy) -> Result<Vec<(String, String)>, GitError> {
-		let others = format!("--exclude={}", copy.branch);
-		let mut commits = vec!["log", "--format=", "--diff-merges=first-parent"];
-		commits.extend(ONLY_ADDED);
-		commits.extend(["HEAD", "--not", &others, "--branches", "--remotes", "--"]);
-		Ok(added(&self.tree(copy)?.git.run(commits)?))
+	/// What goes out when a commit is sent to a remote, with all the ones before it that are not there.
+	pub(crate) fn leaving(
+		&self,
+		commit: &str,
+		remote: &str,
+	) -> Result<Vec<(String, String)>, GitError> {
+		let there = format!("--remotes={remote}");
+		self.git.adds_of(&[commit, "--not", &there])
 	}
 
 	/// Leaves the files of the copy as they were in a snapshot. The commits made since then are undone
@@ -98,48 +103,27 @@ impl Repository {
 			.into_iter()
 			.find(|known| known.id == snapshot)
 			.ok_or(GitError::Gone)?;
+		let held = tree.hold()?;
 		let index = tree.index_to_snapshot()?;
-		// A file that was not ignored then and is now would be lost: it is in no snapshot.
-		let files = index.line(["write-tree"])?;
-		let back = index.run([
-			"diff-tree",
-			"-r",
-			"-z",
-			"--name-only",
-			"--no-renames",
-			"--diff-filter=A",
-			&files,
-			&target.id,
-		])?;
-		let mut hidden = Vec::new();
-		for name in back
-			.split(|byte| *byte == 0)
-			.filter(|name| !name.is_empty())
-		{
-			let place = tree.root.join(OsStr::from_bytes(name));
-			if place.symlink_metadata().is_ok_and(|file| !file.is_dir()) {
-				hidden.extend(name);
-				hidden.push(0);
-			}
-		}
-		tree.add(&index, &hidden)?;
+		tree.keep_hidden(&index, &target.id)?;
 		let before = self.keep(&tree, &index)?;
 
-		// The commits first: if another git is working, nothing has been touched yet.
-		let head = tree.git.line(["rev-parse", "--verify", "HEAD^{commit}"])?;
-		let mut reset = vec!["reset", "--quiet", "--mixed"];
+		// The commits first: if it can't be, nothing has been touched yet.
+		let mut head = tree.git.line(["rev-parse", "--verify", "HEAD^{commit}"])?;
 		if head != target.head
+			&& tree.is_on_its_branch()?
 			&& tree.branch()? == target.branch
 			&& !tree.has_pushed(&head, &target.head)?
 		{
-			reset.push(&target.head);
+			self.move_branch(&copy.branch, &target.head, Some(&head))?;
+			head = target.head;
 		}
-		tree.git.run(reset)?;
 		index.run(["read-tree", "--reset", "-u", &target.id])?;
+		tree.unstage(&index, held, &head)?;
 		Ok(before)
 	}
 
-	fn keep(&self, tree: &Tree, index: &Git) -> Result<String, GitError> {
+	pub(super) fn keep(&self, tree: &Tree, index: &Git) -> Result<String, GitError> {
 		let files = index.line(["write-tree"])?;
 		let head = tree.git.line(["rev-parse", "--verify", "HEAD^{commit}"])?;
 		let branch = tree.branch()?;
@@ -220,53 +204,74 @@ fn folder(branch: &str) -> String {
 	format!("refs/astreo/{branch}/")
 }
 
+impl Git {
+	/// The lines, by file, that some commits add. What a later one takes away is there too, because it goes
+	/// out all the same. What they say of themselves, as their message, has no file.
+	pub(super) fn adds_of(&self, commits: &[&str]) -> Result<Vec<(String, String)>, GitError> {
+		let mut lines = vec!["log", "--format=", "--diff-merges=first-parent"];
+		lines.extend(ONLY_ADDED);
+		lines.extend(commits);
+		lines.push("--");
+		let mut adds = added(&self.run(lines)?);
+		let mut words = vec!["log", "--format=raw", "--no-patch"];
+		words.extend(commits);
+		words.push("--");
+		let words = self.run(words)?;
+		adds.push((String::new(), String::from_utf8_lossy(&words).into_owned()));
+		Ok(adds)
+	}
+}
+
 impl Tree {
-	/// Leaves the files of a copy as they are in a snapshot, and its commits and its index as they are.
-	pub(super) fn put(&self, snapshot: &str) -> Result<(), GitError> {
-		let index = self.index_to_snapshot()?;
-		index.run(["read-tree", "--reset", "-u", snapshot])?;
-		Ok(())
+	/// Puts also in an index the files that `target` would write over and that no snapshot has, because the
+	/// project ignores them or they are too large.
+	pub(super) fn keep_hidden(&self, index: &Apart, target: &str) -> Result<(), GitError> {
+		let files = index.line(["write-tree"])?;
+		let new = index.run([
+			"diff-tree",
+			"-r",
+			"-z",
+			"--name-only",
+			"--no-renames",
+			"--diff-filter=A",
+			&files,
+			target,
+		])?;
+		let mut hidden = Vec::new();
+		for name in new.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
+			let place = self.root.join(OsStr::from_bytes(name));
+			if place.symlink_metadata().is_ok_and(|file| !file.is_dir()) {
+				hidden.extend(name);
+				hidden.push(0);
+			}
+		}
+		self.add(index, &hidden)
+	}
+
+	/// Leaves the index of the agent's git as a commit has it, with what `index` knows of the files.
+	pub(super) fn unstage(&self, index: &Apart, held: Held, commit: &str) -> Result<(), GitError> {
+		index.run(["read-tree", "--reset", commit])?;
+		held.put(index)
 	}
 
 	/// An index apart with all that is in the folder.
-	pub(super) fn index_to_snapshot(&self) -> Result<Git, GitError> {
-		self.index_named(INDEX)
-	}
-
-	pub(super) fn index_named(&self, name: &str) -> Result<Git, GitError> {
-		let index = self.own_index(name)?;
-		let git = self.git.with_index(&index);
+	pub(super) fn index_to_snapshot(&self) -> Result<Apart, GitError> {
+		let mut index = self.apart()?;
 		// A file can go away between git reading its name and the file.
-		self.stage(&git, LARGEST_NEW_FILE)
-			.or_else(|_| self.stage(&git, LARGEST_NEW_FILE))?;
-		Ok(git)
-	}
-
-	/// A copy of the index of the agent's git, which has what git knows of each file.
-	fn own_index(&self, name: &str) -> Result<PathBuf, GitError> {
-		let failed = |error: io::Error| GitError::Failed(error.to_string());
-		let index = self.own.join(name);
-		// Not `fs::copy`: in macOS it tells those who watch the first file that it changed, and we do.
-		let theirs = self.own.join("index");
-		match fs::read(&theirs) {
-			Ok(bytes) => {
-				fs::write(&index, bytes).map_err(failed)?;
-				// A file that changed in the second when the index was written looks the same as in it. Git
-				// knows by the time of the index, and looks at what those files have.
-				let time = fs::metadata(theirs).and_then(|file| file.modified());
-				let copy = fs::File::options().write(true).open(&index);
-				copy.and_then(|copy| copy.set_modified(time?))
-					.map_err(failed)?;
-			}
-			Err(error) if error.kind() == io::ErrorKind::NotFound => _ = fs::remove_file(&index),
-			Err(error) => return Err(failed(error)),
-		}
+		index.left = self
+			.stage(&index, LARGEST_NEW_FILE)
+			.or_else(|_| self.stage(&index, LARGEST_NEW_FILE))?;
 		Ok(index)
 	}
 
-	fn branch(&self) -> Result<String, GitError> {
+	pub(super) fn branch(&self) -> Result<String, GitError> {
 		let branch = self.git.ask(["symbolic-ref", "-q", "HEAD"])?;
 		Ok(branch.unwrap_or_default())
+	}
+
+	/// The copy has the branch of its task checked out, and not another or none.
+	pub(super) fn is_on_its_branch(&self) -> Result<bool, GitError> {
+		Ok(self.branch()? == format!("refs/heads/{}", self.origin.branch))
 	}
 
 	/// Whether a server has any of the commits that are in `head` and not in `before`.

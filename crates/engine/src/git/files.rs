@@ -3,7 +3,7 @@
 use std::{
 	collections::BTreeMap,
 	ffi::{OsStr, OsString},
-	fs::{self, File},
+	fs,
 	io::{self, ErrorKind, Read},
 	os::unix::ffi::{OsStrExt, OsStringExt},
 	path::{Component, Path},
@@ -14,7 +14,7 @@ use super::{
 	GitError,
 	run::{Git, Object, Stamp},
 };
-use crate::Unshown;
+use crate::{Unshown, untrusted};
 
 /// Above this nobody reads a file, and its rows would fill the memory.
 pub(super) const LARGEST: u64 = 4 * 1024 * 1024;
@@ -79,7 +79,7 @@ pub(super) fn read(root: &Path, name: &OsStr) -> Option<Content> {
 		let is_repository = path.join(".git").exists();
 		return is_repository.then_some(Content::Other(Unshown::Repository));
 	}
-	match read_bytes(&path, kind == LINK) {
+	match read_bytes(root, name, kind == LINK) {
 		Ok(bytes) if bytes.len() as u64 > LARGEST => Some(Content::Other(Unshown::TooLarge)),
 		Ok(bytes) => Some(Content::of(bytes)),
 		Err(error) if error.kind() == ErrorKind::NotFound => None,
@@ -87,13 +87,13 @@ pub(super) fn read(root: &Path, name: &OsStr) -> Option<Content> {
 	}
 }
 
-fn read_bytes(path: &Path, is_link: bool) -> io::Result<Vec<u8>> {
+fn read_bytes(root: &Path, name: &OsStr, is_link: bool) -> io::Result<Vec<u8>> {
 	if is_link {
 		// Its text is where it leads. It is never followed: that can be out of the copy.
-		return Ok(fs::read_link(path)?.into_os_string().into_vec());
+		return Ok(fs::read_link(root.join(name))?.into_os_string().into_vec());
 	}
 	let mut bytes = Vec::new();
-	File::open(path)?
+	untrusted::open(root, name)?
 		.take(LARGEST + 1)
 		.read_to_end(&mut bytes)?;
 	Ok(bytes)

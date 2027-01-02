@@ -80,6 +80,7 @@ texts! {
 	about_ai = "What they say about AI" / "Lo que dicen de la IA";
 	is_program(file: &str) = "{file} can be run" / "{file} se puede ejecutar";
 	is_link(file: &str) = "{file} is a link" / "{file} es un enlace";
+	stays_out(file: &str) = "{file} stays out: it is too large or another repository" / "{file} se queda fuera: es muy grande o es otro repositorio";
 	has_hidden(file: &str) = "{file} has letters that can't be seen" / "{file} tiene letras que no se ven";
 	dont_send = "Don't send" / "No enviar";
 	send = "Send" / "Enviar";
@@ -120,6 +121,7 @@ fn one_line(text: &str, most: usize) -> String {
 pub fn say_trouble(trouble: &Trouble, branch: &str, cx: &App) -> Said {
 	match trouble {
 		Trouble::Forge(error) => say_forge(error, branch, cx),
+		Trouble::Git(GitError::OtherBranch) => say_forge(&forge::Error::NotABranch, branch, cx),
 		Trouble::Git(error) => say_git(error, cx),
 		Trouble::Secret { file } if file.is_empty() => said(secret_in_words(cx), None, None),
 		Trouble::Secret { file } => said(
@@ -163,6 +165,7 @@ pub fn say_unsaid(file: &str, unsaid: Unsaid, cx: &App) -> String {
 		Unsaid::Program => is_program(file, cx),
 		Unsaid::Link => is_link(file, cx),
 		Unsaid::Letters => has_hidden(file, cx),
+		Unsaid::StaysOut => stays_out(file, cx),
 	}
 }
 
@@ -236,6 +239,7 @@ fn say_git(error: &GitError, cx: &App) -> Said {
 		GitError::NotARepository
 		| GitError::NoCommits
 		| GitError::NotOwned
+		| GitError::OtherBranch
 		| GitError::OnlyHere { .. } => said(not_committed(cx), None, again()),
 	}
 }
