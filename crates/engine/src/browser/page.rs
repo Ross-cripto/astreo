@@ -38,6 +38,8 @@ const STILL: Duration = Duration::from_millis(160);
 /// computer takes a while to do what was pressed.
 const JUST_NOW: Duration = Duration::from_secs(8);
 const MOST_DOWNLOADS: usize = 20;
+/// In bytes. A page could fill the disk with one that never ends.
+const LARGEST_DOWNLOAD: f64 = if cfg!(test) { 1e6 } else { 1e9 };
 /// More text than this in a question or a list is not for a person.
 const LONGEST: usize = 4000;
 const MOST_OPTIONS: usize = 5000;
@@ -1267,6 +1269,12 @@ impl Page {
 				match state {
 					Some("completed") => self.downloaded(&id, Some(self.downloads.join(&id))),
 					Some("canceled") => self.downloaded(&id, None),
+					_ if self.of_bot
+						&& params["receivedBytes"].as_f64() > Some(LARGEST_DOWNLOAD) =>
+					{
+						let cancel = json!({"guid": id});
+						self.line.send("", "Browser.cancelDownload", cancel);
+					}
 					_ => {}
 				}
 			}

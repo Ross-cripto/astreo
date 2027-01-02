@@ -77,6 +77,17 @@
 		return !goes(one) && !writes(one) && !one.matches('select') && THEIRS.test(named(one));
 	};
 
+	// Where the key that ends the writing only looks for what was written. In any other field that holds
+	// several lines or has no form, as those of the chats, that key may send it.
+	const FINDS = /search|find|filter|busca|encuentra|filtra|recherche|cherche|such|cerca|procura|pesquis/i;
+	const finds = (one) =>
+		one.type === 'search' ||
+		one.matches('[role=searchbox]') ||
+		one.closest('search, [role=search]') !== null ||
+		FINDS.test(named(one));
+	const mayEnter = (one) =>
+		one.form ? !formIsTheirs(one.form) && (one.matches('input') || finds(one)) : finds(one);
+
 	const seen = (one) =>
 		one.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
 		one.getBoundingClientRect().width > 0;
@@ -175,7 +186,7 @@
 		one.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
 		if (theirs(one)) return { no: 'theirs' };
 		// A key that ends the writing sends the form, as its button does.
-		if (sending && one.form && formIsTheirs(one.form)) return { no: 'theirs' };
+		if (sending && !mayEnter(one)) return { no: 'theirs' };
 		const button = sending && [...(one.form?.elements ?? [])].find((other) => sends(other));
 		if (button && theirs(button)) return { no: 'theirs' };
 		const at = place(one);
