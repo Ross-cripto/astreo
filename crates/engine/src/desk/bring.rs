@@ -215,11 +215,11 @@ pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 		return Ok(wall);
 	}
 	wall.branch = Some(job.copy.branch.clone());
+	// How its agent reaches the tools of Astreo.
+	let door = Door::program().map_err(|error| Halt::Wall(error.into()))?;
+	wall.readable.push(door);
 	if job.others {
 		wall.who = Who::Reader;
-		// How its agent reaches the tool that runs things in the other box.
-		let door = Door::program().map_err(|error| Halt::Wall(error.into()))?;
-		wall.readable.push(door);
 		return Ok(wall);
 	}
 	wall.keys = job.keys.clone().map(|keys| keys as _);
@@ -260,7 +260,7 @@ impl Agent {
 }
 
 /// What an agent has to reach to work, and where the libraries of each language come from.
-fn hosts(agent: Agent) -> Vec<HostRule> {
+pub(super) fn hosts(agent: Agent) -> Vec<HostRule> {
 	let mut hosts = own_hosts(agent);
 	hosts.extend(libraries());
 	hosts

@@ -329,6 +329,7 @@ fn conversation(changes: &Changes) -> Conversation {
 			options: vec!["Quítalo".into(), "Déjalo así".into()],
 			details: Vec::new(),
 			about,
+			reaching: None,
 			answer: None,
 		}),
 	];

@@ -308,8 +308,29 @@ pub struct Question {
 	pub details: Vec<String>,
 	/// The line of code it talks about.
 	pub about: Option<CodeLine>,
+	/// What it asks to open, when it is that. Then `text` and `options` are only for who has no words
+	/// of their own for it.
+	#[serde(default)]
+	pub reaching: Option<Reaching>,
 	/// Empty when it was left without an answer and nobody waits for one.
 	pub answer: Option<String>,
+}
+
+/// Somewhere in the network that an agent wants to get into.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaching {
+	/// What opens with a yes, and nothing else.
+	pub host: String,
+	/// The words of the agent, which may have been fooled.
+	pub why: String,
+}
+
+/// The options there are, as the question has them and as they are answered.
+impl Reaching {
+	pub const YES: &str = "Yes";
+	/// In every task of the project.
+	pub const ALWAYS: &str = "Yes, always";
+	pub const NO: &str = "No";
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -311,8 +311,9 @@ pub fn unreadable(error: &StoreError, scope: Scope, state: &Entity<AppState>, cx
 	});
 	let forgotten = match scope {
 		Scope::Project(project) => {
-			let own = &state.read(cx).harnesses.permissions;
-			matches!(own.get(&project), Some(Err(_)))
+			let all = &state.read(cx).harnesses;
+			let (permissions, hosts) = (all.permissions.get(&project), all.hosts.get(&project));
+			matches!(permissions, Some(Err(_))) || matches!(hosts, Some(Err(_)))
 		}
 		Scope::Everywhere => false,
 	};

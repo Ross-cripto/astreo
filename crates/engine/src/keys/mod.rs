@@ -24,7 +24,7 @@ use zeroize::Zeroizing;
 
 use crate::{
 	ProjectId, TaskId,
-	sandbox::{KeyId, certificate_variables, host_name},
+	sandbox::{KeyId, certificate_variables, host_name, is_local},
 };
 
 /// What the person sees of a key. Its value is never here.
@@ -172,9 +172,7 @@ pub fn key_host(text: &str) -> Result<String, KeyFailure> {
 	let host = address.split(['/', '?', '#']).next().unwrap_or_default();
 	let host = host.strip_suffix(":443").unwrap_or(host);
 	let host = host_name(host).ok_or_else(bad)?;
-	// Names that this network gives, and not the internet.
-	let end = host.rsplit_once('.').map(|(_, end)| end);
-	if end.is_none_or(|end| ["internal", "lan", "local", "localhost"].contains(&end)) {
+	if is_local(&host) {
 		return Err(bad());
 	}
 	Ok(host)

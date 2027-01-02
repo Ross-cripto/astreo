@@ -1,12 +1,13 @@
 use crate::testing::PATIENCE;
 use std::{
+	collections::HashMap,
 	sync::Arc,
 	time::{Duration, Instant, SystemTime},
 };
 
 use astreo_engine::{
-	Bot, BotId, BotShape, BotState, Data, Engine, Failure, Look, Origin, Permissions, Project,
-	ProjectId, Update, World, plan::Delicate,
+	Bot, BotId, BotShape, BotState, Data, Engine, Failure, Harnesses, Look, Origin, Permissions,
+	Project, ProjectId, Update, World, plan::Delicate,
 };
 use async_channel::Receiver;
 use gpui::{
@@ -55,9 +56,14 @@ fn world() -> World {
 }
 
 fn open(page: SettingsPage, cx: &mut TestAppContext) -> Desk<'_> {
+	open_with(page, Harnesses::default(), cx)
+}
+
+fn open_with(page: SettingsPage, harnesses: Harnesses, cx: &mut TestAppContext) -> Desk<'_> {
 	cx.update(crate::prepare);
 	let data = Data {
 		world: world(),
+		harnesses,
 		..Data::default()
 	};
 	let (engine, updates) = Engine::start(data);
@@ -188,6 +194,36 @@ fn a_project_changes_its_own_and_not_the_ones_of_all(cx: &mut TestAppContext) {
 	desk.state.read_with(desk.cx, |state, _| {
 		assert_eq!(state.permissions_of, None);
 	});
+}
+
+#[gpui::test]
+fn a_host_of_a_project_is_taken_away_and_comes_back(cx: &mut TestAppContext) {
+	let (project, host) = (ProjectId(1), "docs.example.com".to_owned());
+	let mut harnesses = Harnesses::default();
+	harnesses.hosts = HashMap::from([(project, Ok([host.clone()].into()))]);
+	let mut desk = open_with(SettingsPage::General, harnesses, cx);
+	desk.state
+		.update(desk.cx, |state, cx| state.open_permissions(project, cx));
+	desk.cx.run_until_parked();
+	desk.enter_the_page();
+	// It is what comes after all that there is for the others.
+	desk.press("tab tab tab tab tab tab tab tab tab tab space");
+	let of = |desk: &mut Desk| {
+		desk.state.read_with(desk.cx, |state, _| {
+			let hosts = state.harnesses.hosts_of(project).cloned();
+			(
+				hosts.collect::<Vec<_>>(),
+				state.harnesses.closed_host.clone(),
+			)
+		})
+	};
+	assert_eq!(of(&mut desk), (vec![], Some((project, host.clone()))));
+	desk.press(if cfg!(target_os = "macos") {
+		"cmd-z"
+	} else {
+		"ctrl-z"
+	});
+	assert_eq!(of(&mut desk), (vec![host], None));
 }
 
 #[gpui::test]

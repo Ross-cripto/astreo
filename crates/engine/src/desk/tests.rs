@@ -1,6 +1,7 @@
 //! A task from the first message to another day, behind a real wall and with an agent that is not one.
 
 mod caps;
+mod hosts;
 mod others;
 mod proof;
 mod visits;
@@ -66,7 +67,7 @@ while IFS= read -r line; do
 	printf '%s\n' "$line" >> "$ACCOUNT/asked"
 	case "$line" in *'"method":"session/prompt"'*)
 		printf '%s %s\n' "$model" "$effort" >> "$ACCOUNT/who"
-		if [ -e "$ACCOUNT/deaf" ]; then continue; fi
+		if [ -e "$ACCOUNT/deaf" ]; then unheard=$line; continue; fi
 		if [ -e "$ACCOUNT/offline" ]; then
 			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"fetch failed"}}\n' "$(id "$line")"
 			continue
@@ -75,6 +76,10 @@ while IFS= read -r line; do
 	case "$line" in
 		*'"method":"initialize"'*) while [ -e "$ACCOUNT/slow" ]; do sleep 0.05; done
 			reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
+		*'"method":"session/cancel"'*) if [ -n "$unheard" ]; then
+			reply "$unheard" '{"stopReason":"cancelled"}'
+			unheard=
+		fi ;;
 		*'"method":"session/new"'*) if [ -e "$ACCOUNT/out" ]; then
 			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$(id "$line")"
 		else
@@ -94,6 +99,13 @@ while IFS= read -r line; do
 				update '{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","_meta":{"terminal_output":{"data":"Tests: 24 passed, 24 total"},"terminal_exit":{"exit_code":0}}}'
 			fi
 			update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"'$said'"}}'
+			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'FETCH '*)
+			page=$(printf '%s' "$line" | sed 's/.*FETCH \([^"]*\)".*/\1/')
+			printf '{"jsonrpc":"2.0","id":902,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"f1","title":"Fetch","kind":"fetch","rawInput":{"url":"%s"}},"options":[{"optionId":"yes","name":"yes","kind":"allow_once"},{"optionId":"no","name":"no","kind":"reject_once"}]}}\n' "$page"
+			IFS= read -r answer
+			case "$answer" in *'"optionId":"yes"'*) said=$(curl -sS "$page" 2>&1 | tr -d '\n"\\') ;; *) said=refused ;; esac
+			update '{"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"'"$said"'"}}'
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'audit.json does not tell'*)
 			printf '{"asked":"print","changed":[{"what":"Print","file":"made.txt"}]}' > "$PRIVATE/audit.json"
@@ -152,9 +164,17 @@ fn raise_fake(job: &Job) -> Result<Walls, Halt> {
 		("PRIVATE".into(), job.folders.private.clone().into()),
 		("OUTSIDE".into(), data.join(OUTSIDE).into()),
 	]);
-	let agent = Enclosure::raise(wall).map_err(Halt::Wall)?;
+	let raise = |wall| {
+		let server = fs::read_to_string(data.join(hosts::SERVER));
+		let raised = match server {
+			Ok(server) => Enclosure::raise_to(wall, server.parse().unwrap()),
+			Err(_) => Enclosure::raise(wall),
+		};
+		raised.map_err(Halt::Wall)
+	};
+	let agent = raise(wall)?;
 	Ok(if job.others && job.objects.is_none() {
-		Walls::two(agent, apart::raise(job)?)
+		Walls::two(agent, raise(apart::wall(job)?)?)
 	} else {
 		Walls::one(agent)
 	})
@@ -403,6 +423,7 @@ fn leave_question(trial: &Trial, text: &str) {
 		options: Vec::new(),
 		details: Vec::new(),
 		about: None,
+		reaching: None,
 		answer: None,
 	};
 	change(trial.engine.as_ref().unwrap(), move |state| {
@@ -1036,6 +1057,7 @@ fn the_audit_has_what_was_checked_and_what_the_person_let_do() {
 			options: vec!["no".into(), "yes".into()],
 			details: Vec::new(),
 			about: None,
+			reaching: None,
 			answer: None,
 		})));
 		state.note_answer(task, question, "yes");
@@ -1632,6 +1654,7 @@ fn an_answer_to_a_question_of_another_day_reaches_the_agent() {
 		options: vec!["Sí".into()],
 		details: Vec::new(),
 		about: None,
+		reaching: None,
 		answer: None,
 	};
 	let ask = Message::Apply(Box::new(move |state| {

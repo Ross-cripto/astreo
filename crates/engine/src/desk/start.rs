@@ -12,6 +12,7 @@ use super::{
 	apart::{self, Runner},
 	bring::{Folders, Job},
 	guard::{Guard, Scene},
+	hosts::{self, Gate},
 };
 use crate::{
 	Agent, Conversation, Entry, ProjectId, QuestionId, Repository, TaskId, TaskState, WorkCopy,
@@ -20,7 +21,8 @@ use crate::{
 	audit::What,
 	board::places,
 	engine::State,
-	tools::Server,
+	sandbox::HostRule,
+	tools::{Call, Server},
 };
 
 /// What the person said, and the files they attached.
@@ -166,6 +168,7 @@ impl State {
 		};
 		let (bring, turn, agent) = (tools.bring, place.turn, known.agent);
 		let wall = Arc::downgrade(&walls.agent);
+		let gate = self.gate(task);
 		let runner = job.others.then(|| {
 			let back = self.back();
 			Arc::new(Runner {
@@ -187,11 +190,15 @@ impl State {
 					return Ok(None);
 				};
 				let command = brought(&wall).map_err(Halt::Wall)?;
-				let server = runner.map(|runner| {
-					let take = move |call| runner.take(call);
-					Server::open(wall.temporary(), vec![apart::tool()], take)
-				});
-				let server = server.transpose();
+				let mut tools = vec![hosts::tool(runner.is_some())];
+				tools.extend(runner.is_some().then(apart::tool));
+				let take = move |call: Call| match (&runner, &gate) {
+					(Some(runner), _) if call.tool == apart::TOOL => runner.take(call),
+					(_, Some(gate)) => gate.take(call),
+					// Nobody answers it, and the agent is told that it was not done.
+					_ => {}
+				};
+				let server = Server::open(wall.temporary(), tools, take);
 				Ok(Some((
 					command,
 					server.map_err(|error| Halt::Wall(error.into()))?,
@@ -207,6 +214,27 @@ impl State {
 				}
 			},
 		);
+	}
+
+	/// Where more hosts open for the agent that is at work in a task. Nothing while it has no wall.
+	fn gate(&self, task: TaskId) -> Option<Gate> {
+		let place = self.places.of.get(&task)?;
+		let (Barrier::Up(walls), Some(copy)) = (&place.wall, &place.kept.copy) else {
+			return None;
+		};
+		let project = self.data.world.task(task)?.project;
+		let others = self.is_of_others(task);
+		// What is its company is all that one with what others wrote gets into.
+		let wall = if others { &walls.code } else { &walls.agent };
+		Some(Gate {
+			wall: Arc::downgrade(wall),
+			guard: place.guard.clone(),
+			place: Scene::new(project, copy, &copy.root).place,
+			back: self.back_for_all(),
+			task,
+			turn: place.turn,
+			others,
+		})
 	}
 
 	/// Where the agent of a task is, for who judges what it does.
@@ -225,14 +253,7 @@ impl State {
 			.apart_in(self.is_of_others(task).then_some(folders.apart))
 	}
 
-	fn brought(
-		&mut self,
-		task: TaskId,
-		turn: u64,
-		agent: Agent,
-		command: Command,
-		server: Option<Server>,
-	) {
+	fn brought(&mut self, task: TaskId, turn: u64, agent: Agent, command: Command, server: Server) {
 		let back = self.back();
 		let project = self.data.world.task(task).map(|task| task.project);
 		let at = self.copy_at(task);
@@ -279,6 +300,7 @@ impl State {
 		let mut scene = self.scene(task, project, agent, &at.copy, &at.data);
 		let strange = self.is_of_others(task);
 		self.give_rules(task);
+		let gate = self.gate(task);
 		let Some(place) = self.at_turn(task, turn) else {
 			return;
 		};
@@ -290,6 +312,8 @@ impl State {
 		};
 		let temporary = walls.agent.temporary().to_owned();
 		scene.place.writable.push(temporary);
+		// In a project of others it reads no pages, whatever is open.
+		scene.wall = (!strange).then(|| Arc::downgrade(&walls.agent));
 		scene.before = {
 			let (project, copies, copy) =
 				(at.project.clone(), at.data.join("copies"), at.copy.clone());
@@ -338,7 +362,8 @@ impl State {
 				boxed: true,
 				judge: Some(judge),
 				instructions,
-				tools: server.as_ref().map(Server::door),
+				tools: Some(server.door()),
+				hosts: gate.map(|gate| Arc::new(gate) as _),
 				bare: false,
 				strange,
 				mode: place.kept.mode,
@@ -355,7 +380,7 @@ impl State {
 		);
 		place.noted = Spent::default();
 		(place.quota, place.cap) = (None, None);
-		place.tools = server;
+		place.tools = Some(server);
 		place.stage = Stage::On(session);
 		place.duty = duty;
 	}
@@ -366,10 +391,14 @@ impl State {
 		let harness = self.harness(project).ok();
 		let permissions = self.permissions(project);
 		let plan = self.plan(task);
-		let guard = &self.places.of.get(&task)?.guard;
+		let place = self.places.of.get(&task)?;
+		let refused = place.kept.refused_hosts.iter();
+		let refused = refused.filter_map(|host| HostRule::asked(host).ok());
+		let guard = &place.guard;
 		guard.change(|rules| {
 			(rules.harness, rules.plan) = (harness, plan);
 			(rules.searches, rules.starts_web) = (permissions.searches, permissions.starts_web);
+			rules.refused = refused.collect();
 		});
 		Some(guard.clone())
 	}

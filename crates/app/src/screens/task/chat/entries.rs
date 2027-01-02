@@ -21,7 +21,7 @@ use crate::{
 	bring::mention,
 	far, look,
 	screens::project::harness::pieces::made,
-	text::{agents, board as words, review, task as text, time},
+	text::{agents, board as words, reaching, review, task as text, time},
 };
 
 impl Chat {
@@ -367,12 +367,16 @@ impl Chat {
 						.child(code_text(code, &tokens, cx)),
 				)
 		});
+		let reaching = question.reaching.as_ref();
+		let (asks, why) = reaching::asks(&question.text, reaching, cx);
 		let answer = match &question.answer {
+			// Nobody waits for it any more.
+			Some(answer) if answer.is_empty() => None,
 			Some(answer) => Some(
 				div()
 					.mt(px(10.))
 					.text_color(theme.text_2)
-					.child(answer.clone())
+					.child(reaching::option(answer, reaching, cx))
 					.into_any_element(),
 			),
 			None if self.question_in_panel => None,
@@ -392,7 +396,8 @@ impl Chat {
 					div()
 						.type_size(14., 21.)
 						.text_pretty()
-						.child(question.text.clone()),
+						.child(asks)
+						.children(why.map(|why| div().text_color(theme.text_2).child(why))),
 				)
 				.children(answer),
 		)

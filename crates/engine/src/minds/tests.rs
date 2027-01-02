@@ -896,15 +896,10 @@ fn what_its_agent_obeys_is_sealed_and_it_reaches_only_who_thinks_for_it() {
 			assert_eq!(fs::read(&place).ok(), before, "{place:?}");
 			assert!(place.exists() && !place.join("mine").exists(), "{place:?}");
 		}
-		let refusals = wall.refusals();
-		let asks = ["-sS", "-m", "10", "https://registry.npmjs.org/"];
+		let asks = ["-sS", "-m", "10", "http://registry.npmjs.org/"];
 		let asked = wall.command("curl", asks).unwrap().output().unwrap();
-		assert!(!asked.status.success());
-		let refused = refusals.try_recv().unwrap();
-		assert_eq!(
-			(refused.host.as_str(), refused.why),
-			("registry.npmjs.org", crate::sandbox::Why::NotAllowed)
-		);
+		let said = String::from_utf8_lossy(&asked.stdout);
+		assert!(said.contains("is not in the list"), "{said}");
 	}
 }
 

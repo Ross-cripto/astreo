@@ -17,6 +17,9 @@ pub struct HostRule {
 	port: Option<u16>,
 }
 
+/// What fits whole where the person is asked, which cuts what is longer.
+const LONGEST_ASKED: usize = 64;
+
 /// The text isn't the name of a host. Addresses aren't either: a name can be read by a person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotAHost;
@@ -30,6 +33,56 @@ impl HostRule {
 			below: true,
 			port: None,
 		}
+	}
+
+	/// What an agent asks the person for, by its name or with the address of a page. It is only one host
+	/// of out there, in the ports of the web, and it reads the same as what it opens. Else, what to tell
+	/// the agent.
+	pub(crate) fn asked(text: &str) -> Result<Self, &'static str> {
+		let text = text.trim();
+		let address = match text.split_once("://") {
+			Some((scheme, rest)) => {
+				if !["http", "https"].contains(&&*scheme.to_ascii_lowercase()) {
+					return Err("Only hosts of the web, with http or https, can be asked for.");
+				}
+				rest
+			}
+			None => text,
+		};
+		let host = address.split(['/', '?', '#']).next().unwrap_or_default();
+		if !host.is_ascii() {
+			return Err(
+				"Write the host with the letters of ASCII, in its `xn--` form if it has others.",
+			);
+		}
+		let host = match host.rsplit_once(':') {
+			Some((host, "80" | "443")) => host,
+			Some(_) => {
+				return Err("Only a name can be asked for, with no other port than 80 or 443.");
+			}
+			None => host,
+		};
+		let Some(name) = host_name(host) else {
+			return Err(
+				"Only the exact name of one host can be asked for, such as docs.example.com.",
+			);
+		};
+		if is_local(&name) {
+			return Err("This computer and its network can't be asked for.");
+		}
+		if name.len() > LONGEST_ASKED {
+			return Err("The name of that host is too long for the person to check it.");
+		}
+		Ok(Self {
+			name,
+			below: false,
+			port: None,
+		})
+	}
+
+	/// The host, when it is one.
+	pub(crate) fn name(&self) -> &str {
+		&self.name
 	}
 
 	pub(super) fn allows(&self, host: &str, port: u16) -> bool {
@@ -185,6 +238,12 @@ pub(crate) fn host_name(text: &str) -> Option<String> {
 	Some(name.to_ascii_lowercase())
 }
 
+/// A name that this network gives, and not the internet.
+pub(crate) fn is_local(name: &str) -> bool {
+	let end = name.rsplit_once('.').map(|(_, end)| end);
+	end.is_none_or(|end| ["internal", "lan", "local", "localhost"].contains(&end))
+}
+
 /// Whether the address is out there, in the internet, and not in this computer or its network.
 pub(super) fn is_outside(address: IpAddr) -> bool {
 	let out = match address {
@@ -294,6 +353,55 @@ mod tests {
 			"a.com\n.b",
 		] {
 			assert_eq!(text.parse::<HostRule>(), Err(NotAHost), "{text:?}");
+		}
+	}
+
+	#[test]
+	fn what_an_agent_asks_for_is_one_host_that_reads_as_it_is() {
+		for (text, name) in [
+			("docs.example.com", "docs.example.com"),
+			(" Docs.Example.com. ", "docs.example.com"),
+			(
+				"https://docs.example.com/a?b=https://c.com#d",
+				"docs.example.com",
+			),
+			("HTTP://docs.example.com:80", "docs.example.com"),
+			("docs.example.com:443/a", "docs.example.com"),
+			("xn--80ak6aa92e.com", "xn--80ak6aa92e.com"),
+		] {
+			assert_eq!(HostRule::asked(text), Ok(rule(name)), "{text:?}");
+		}
+		let long = format!("{}.example.com", "a".repeat(60));
+		for text in [
+			"",
+			"*",
+			"*.example.com",
+			"com",
+			"localhost",
+			"http://localhost:3000",
+			"printer.local",
+			"metadata.google.internal",
+			"127.0.0.1",
+			"8.8.8.8",
+			"0x08080808",
+			"[::1]",
+			"[2001:4860::8]:443",
+			"example.com:22",
+			"example.com:0443",
+			"ssh://example.com",
+			"https:///example.com",
+			"https:example.com",
+			"https://example.com@evil.com/",
+			"https://example.com\\@evil.com/",
+			"https://example.com%2eevil.com/",
+			"example.com evil.com",
+			"example\n.com",
+			"ex\u{200b}ample.com",
+			"\u{0430}pple.com",
+			"example\u{3002}com",
+			&long,
+		] {
+			assert!(HostRule::asked(text).is_err(), "{text:?}");
 		}
 	}
 

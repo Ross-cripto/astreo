@@ -285,6 +285,8 @@ fn road(command: &Command) -> Road {
 		| Command::Review(..)
 		| Command::ChangeSettings { .. }
 		| Command::ChangePermissions { .. }
+		| Command::CloseHost { .. }
+		| Command::UndoCloseHost
 		| Command::Bot(_)
 		| Command::DeleteClosedCopies
 		| Command::StopConnecting

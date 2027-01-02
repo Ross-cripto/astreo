@@ -28,6 +28,7 @@ pub fn inbox(now: SystemTime) -> Inbox {
 			question: QuestionId(2),
 			text: "¿Una cita repetida se borra entera o solo ese día?".into(),
 			options: vec!["Entera".into(), "Solo ese día".into()],
+			reaching: None,
 			permission: false,
 			several: false,
 		},

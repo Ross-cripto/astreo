@@ -1,13 +1,13 @@
 //! When an agent has to hand in a plan, and what it may do without asking.
 
-use astreo_engine::{Origin, Permissions, limits::Scope, plan::Delicate};
+use astreo_engine::{Command, Origin, Permissions, ProjectId, limits::Scope, plan::Delicate};
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, button, edge, field_area, form_box, form_row, form_row_with,
-	section, switch, tile,
+	ActiveTheme, ButtonKind, Field, FieldEvent, button, edge, field_area, form_box, form_row,
+	form_row_with, section, switch, tile,
 };
 use gpui::{
-	App, Context, Entity, Focusable, Render, SharedString, Subscription, Window, div, prelude::*,
-	px,
+	App, Context, Entity, Focusable, Render, Role, SharedString, Subscription, Window, div,
+	prelude::*, px,
 };
 
 use super::{follow, page};
@@ -179,6 +179,51 @@ impl PermissionsPage {
 		)
 	}
 
+	/// The hosts that the person gave to all the tasks of a project, if there are any.
+	fn hosts(&self, project: ProjectId, cx: &App) -> Option<impl IntoElement + use<>> {
+		let hosts = self.state.read(cx).harnesses.hosts_of(project);
+		let rows = hosts.enumerate().map(|(index, host)| {
+			let (state, host) = (self.state.clone(), host.clone());
+			let remove = button(("remove-host", index), words::remove(cx))
+				.kind(ButtonKind::Bare)
+				.height(28.)
+				.color(cx.theme().bad_ink)
+				.name(words::remove_device(&host, cx));
+			form_row(host.clone()).child(div().mr(px(-10.)).child(remove.on_click(
+				move |_, _, cx| {
+					let host = host.clone();
+					state.read(cx).send(Command::CloseHost { project, host });
+				},
+			)))
+		});
+		let rows: Vec<_> = rows.collect();
+		(!rows.is_empty()).then(|| section(words::can_get_into(cx)).child(form_box().rows(rows)))
+	}
+
+	/// The last one that was taken away, while it can come back.
+	fn undo(&self, project: ProjectId, cx: &App) -> Option<impl IntoElement + use<>> {
+		let state = self.state.read(cx);
+		let (of, host) = state.harnesses.closed_host.as_ref()?;
+		let state = self.state.clone();
+		let undo = || {
+			div()
+				.id("removed-host")
+				.role(Role::Status)
+				.flex()
+				.items_center()
+				.gap(px(6.))
+				.text_color(cx.theme().text_3)
+				.child(words::removed_host(host, cx))
+				.child(
+					button("undo-host", words::undo(cx))
+						.kind(ButtonKind::Bare)
+						.height(28.)
+						.on_click(move |_, _, cx| state.read(cx).send(Command::UndoCloseHost)),
+				)
+		};
+		(*of == project).then(undo)
+	}
+
 	fn switch(
 		&self,
 		id: &'static str,
@@ -258,21 +303,35 @@ impl Render for PermissionsPage {
 		let of_project = page(format!("{} · {}", words::permissions(cx), project.name))
 			.mark(mark)
 			.action(
-				button("all-projects", words::all_projects(cx))
-					.height(28.)
-					.on_click(move |_, _, cx| {
-						back.update(cx, |state, cx| state.leave_project_permissions(cx));
-					}),
+				div()
+					.flex()
+					.items_center()
+					.gap(px(8.))
+					.children(self.undo(project.id, cx))
+					.child(
+						button("all-projects", words::all_projects(cx))
+							.height(28.)
+							.on_click(move |_, _, cx| {
+								back.update(cx, |state, cx| state.leave_project_permissions(cx));
+							}),
+					),
 			);
-		if let Some(Err(error)) = state.harnesses.permissions.get(&project.id) {
+		let broken = |error| {
 			let here = Scope::Project(project.id);
-			return of_project.child(unreadable(error, here, &self.state, cx).py(px(24.)));
+			unreadable(error, here, &self.state, cx).py(px(24.))
+		};
+		if let Some(Err(error)) = state.harnesses.permissions.get(&project.id) {
+			return of_project.child(broken(error));
 		}
+		let hosts = state.harnesses.hosts.get(&project.id);
+		let unread = hosts.and_then(|hosts| hosts.as_ref().err()).map(broken);
 		let permissions = permissions(&self.state, cx);
 		let is_own = project.origin == Origin::Own;
 		of_project
 			.child(self.plan(&permissions, cx))
 			.child(self.alone(&permissions, is_own, cx))
+			.children(self.hosts(project.id, cx))
+			.children(unread)
 	}
 }
 

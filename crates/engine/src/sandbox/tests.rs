@@ -484,44 +484,16 @@ fn it_reaches_only_the_hosts_of_the_list() {
 	})
 	.unwrap();
 
-	let refusals = wall.refusals();
-	for (arguments, host, port, why) in [
-		(
-			"http://other.example.com/",
-			"other.example.com",
-			80,
-			Why::NotAllowed,
-		),
-		(
-			"https://other.example.com/",
-			"other.example.com",
-			443,
-			Why::NotAllowed,
-		),
-		(
-			"http://allowed.example.com/",
-			"allowed.example.com",
-			80,
-			Why::Inside,
-		),
-		(
-			"https://allowed.example.com/",
-			"allowed.example.com",
-			443,
-			Why::Inside,
-		),
-		("https://93.184.215.14/", "93.184.215.14", 443, Why::Address),
+	for (arguments, why) in [
+		("http://other.example.com/", "is not in the list"),
+		("-f https://other.example.com/", "403"),
+		("http://allowed.example.com/", "leads to this computer"),
+		("-f https://allowed.example.com/", "403"),
+		("http://93.184.215.14/", "is an address"),
+		("-f https://93.184.215.14/", "403"),
 	] {
-		let (_, said) = curl(&scene, &wall, &format!("-f {arguments}"));
-		assert!(said.contains("403"), "{arguments}: {said}");
-		assert_eq!(
-			refusals.try_recv().unwrap(),
-			Refusal {
-				host: host.into(),
-				port,
-				why
-			}
-		);
+		let (_, said) = curl(&scene, &wall, arguments);
+		assert!(said.contains(why), "{arguments}: {said}");
 	}
 	let (_, said) = curl(
 		&scene,
@@ -940,7 +912,6 @@ fn npm_installs() {
 		&wall,
 		r#"npm init -y; npm install is-odd; node -e 'process.exit(require("is-odd")(3) ? 0 : 1)'"#,
 	);
-	assert!(wall.refusals().try_recv().is_err());
 }
 
 #[cfg(target_os = "linux")]

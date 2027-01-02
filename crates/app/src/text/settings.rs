@@ -209,6 +209,8 @@ texts! {
 	start_web_of_project = "Start the web of the project" / "Poner en marcha la web del proyecto";
 	start_web = "Start the web" / "Poner en marcha la web";
 	search_web = "Search the internet" / "Buscar en internet";
+	can_get_into = "It can get into" / "Puede entrar en";
+	removed_host(host: &str) = "{host} removed" / "{host} quitado";
 }
 
 texts! {

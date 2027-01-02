@@ -88,7 +88,8 @@ impl State {
 			remember::instructions(&self.data.bots.memory, task.project, private)
 		});
 		let keys = keys::INSTRUCTIONS.trim();
-		format!("{plan}\n\n{audit}\n\n{memory}\n\n{keys}")
+		let hosts = super::hosts::INSTRUCTIONS;
+		format!("{plan}\n\n{audit}\n\n{memory}\n\n{keys}\n\n{hosts}")
 	}
 
 	/// The private folder of a task, where its agent hands things in.

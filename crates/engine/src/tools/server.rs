@@ -306,9 +306,20 @@ impl Line {
 	}
 }
 
+impl fmt::Debug for Answer {
+	fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+		to.write_str("Answer")
+	}
+}
+
 impl Answer {
 	pub fn say(self, reply: &Reply) {
 		self.give(reply);
+	}
+
+	/// The same, for who can't wait for an agent that has stopped reading.
+	pub fn say_apart(self, reply: Reply) {
+		thread::spawn(move || self.give(&reply));
 	}
 
 	/// Whether somebody still waits for it.

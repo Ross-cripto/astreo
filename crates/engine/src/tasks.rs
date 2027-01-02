@@ -104,6 +104,10 @@ impl State {
 		if conversation.entries.iter().any(answered) {
 			return;
 		}
+		let is_of_host = |entry: &Arc<Entry>| matches!(&**entry, Entry::Question(asked) if asked.id == question && asked.reaching.is_some());
+		if conversation.entries.iter().any(is_of_host) {
+			return self.leave_asked_hosts(task);
+		}
 		let conversation = Arc::make_mut(conversation);
 		for entry in &mut conversation.entries {
 			if let Entry::Question(asked) = &**entry
