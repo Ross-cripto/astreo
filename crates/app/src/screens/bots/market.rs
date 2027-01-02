@@ -313,16 +313,10 @@ impl MarketScreen {
 		if !agents.helper_makes {
 			return None;
 		}
-		let bot = self
-			.state
-			.read(cx)
-			.world
-			.bots
-			.iter()
-			.find(|bot| bot.name == "Ayudante")?
-			.clone();
-		let go = self.go(Screen::Bot(bot.id));
-		let face = div().child(look::bot(&bot, 20., true));
+		let state = self.state.read(cx);
+		let bot = state.world.bot(state.helper()?)?;
+		let face = div().child(look::bot(bot, 20., true));
+		let state = self.state.clone();
 		Some(
 			side_card(
 				"helper",
@@ -331,7 +325,7 @@ impl MarketScreen {
 				Some(words::tell_helper(cx)),
 				cx.theme(),
 			)
-			.on_click(move |_, _, cx| go(cx))
+			.on_click(move |_, _, cx| state.update(cx, |state, cx| state.make_agent(None, cx)))
 			.into_any_element(),
 		)
 	}

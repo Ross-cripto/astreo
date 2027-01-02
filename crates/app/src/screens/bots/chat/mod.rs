@@ -1,6 +1,7 @@
 //! The conversation with a bot and, beside it once it is asked for, a panel with its tasks, its
 //! browser, its terminal and what it can do.
 
+mod agent;
 mod browser;
 mod face;
 mod jobs;

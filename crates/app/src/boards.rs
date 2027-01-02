@@ -491,6 +491,13 @@ fn agents() -> Vec<Board> {
 				.read(cx)
 				.send(Command::Agents(AgentRequest::Show(empty)));
 		}),
+		// It has no drawing.
+		Board {
+			data: sample::makes_agent,
+			..board("AgenteNuevo", |workspace, _, cx| {
+				show_bots(workspace, Screen::Bot(sample::AYUDANTE), cx)
+			})
+		},
 		board("Mercado", |workspace, _, cx| {
 			show_bots(workspace, Screen::Market(MarketPage::Front), cx)
 		}),

@@ -10,8 +10,8 @@ use std::{
 use astreo_engine::{
 	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
 	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Permissions,
-	Place, Project, ProjectId, Pull, Review, Settings, Task, TaskId, TaskState, Update, Usage,
-	Welcome, World, Writer, Written,
+	Place, Project, ProjectId, Pull, Review, Settings, Specialist, Task, TaskId, TaskState, Update,
+	Usage, Welcome, World, Writer, Written,
 	bots::{BotCommand, Face, Helping, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
 	link::{Connection, Folders, Invitation, Linking, There},
@@ -990,6 +990,23 @@ impl AppState {
 		self.send_bots(BotCommand::NewProject { bot, hello });
 		self.open(Screen::Bot(bot), cx);
 		true
+	}
+
+	/// Takes the person where an agent for one job is made by talking, or changed when it is one of those.
+	pub fn make_agent(&mut self, changes: Option<&Specialist>, cx: &mut Context<Self>) {
+		let Some(bot) = self.helper() else {
+			return;
+		};
+		let hello = match changes {
+			Some(agent) => text::agents::what_to_change(&text::agents::name_of(agent, cx), cx),
+			None => text::agents::what_for(cx).into(),
+		};
+		self.send_bots(BotCommand::NewAgent {
+			bot,
+			changes: changes.map(|agent| agent.id),
+			hello,
+		});
+		self.open(Screen::Bot(bot), cx);
 	}
 
 	/// Lets the person choose a folder of their computer to work in.

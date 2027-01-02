@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use super::{
+	agent::is_made,
 	browser::{self, address, control, image, live_dot},
 	inner_line,
 	jobs::schedule_menu,
@@ -51,11 +52,11 @@ impl TalkView {
 			Piece::Browser(steps) => {
 				!steps.did.is_empty() || state.inside(self.bot).browser.is_some()
 			}
-			Piece::Question(question) => question.answer.is_none(),
+			Piece::Question(question) => question.answer.is_none() || is_made(question),
 			Piece::Wants(request) => request.given != Some(false),
 			Piece::Task(task) => state.world.task(*task).is_some(),
 			Piece::Project { project, .. } => state.world.project(*project).is_some(),
-			Piece::NewProject => false,
+			Piece::NewProject | Piece::NewAgent { .. } => false,
 			_ => true,
 		}
 	}
@@ -80,7 +81,7 @@ impl TalkView {
 			Piece::Because(why) => {
 				note(text::because(cx), IconName::SearchCheck, why, cx).into_any_element()
 			}
-			Piece::NewProject => return None,
+			Piece::NewProject | Piece::NewAgent { .. } => return None,
 			Piece::Adding(adding) => self.adding(place, adding, last, cx).into_any_element(),
 			Piece::Upload(upload) => self.upload(place, upload, last, cx).into_any_element(),
 			Piece::Project { project, empty } => {
@@ -668,6 +669,9 @@ impl TalkView {
 				.child(div().min_w_0().child(self.says(power, cx)))
 		});
 		let bot = question.bot.as_ref().map(|bot| self.new_bot(bot, cx));
+		let waits = question.answer.is_none();
+		let agent = question.agent.as_ref();
+		let agent = agent.map(|agent| self.new_agent(agent, waits, cx));
 		div()
 			.id(("question", place.1))
 			.flex()
@@ -675,7 +679,8 @@ impl TalkView {
 			.gap(px(12.))
 			.children(lets)
 			.children(bot)
-			.child(answers)
+			.children(agent)
+			.when(waits, |question| question.child(answers))
 	}
 
 	fn says(&self, power: &Power, cx: &App) -> String {
@@ -886,7 +891,7 @@ impl TalkView {
 	}
 }
 
-fn row(glyph: IconName, label: String, cx: &App) -> Div {
+pub(super) fn row(glyph: IconName, label: String, cx: &App) -> Div {
 	let theme = cx.theme();
 	div()
 		.flex()

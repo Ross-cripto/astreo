@@ -44,7 +44,7 @@ texts! {
 	on_mac = "On your Mac, ready to use" / "En tu Mac, listos para usar";
 	on_pc = "On your PC, ready to use" / "En tu PC, listos para usar";
 	not_here = "Not the one you want?" / "¿No está el que buscas?";
-	tell_helper = "Tell Ayudante and it makes it" / "Cuéntaselo a Ayudante y te lo hace";
+	tell_helper = "Tell the helper and it makes it" / "Cuéntaselo a Ayudante y te lo hace";
 	unbroken = "So nothing breaks" / "Que no se rompa nada";
 	safe = "So nobody gets in" / "Que no se cuele nadie";
 	pleasant = "So it is a pleasure to use" / "Que dé gusto usarlo";
@@ -91,6 +91,15 @@ texts! {
 	loupe = "Only counts a mistake if it managed to cause it, and leaves the test written so it does not come back." / "Solo cuenta un fallo si ha conseguido provocarlo, y deja escrita la prueba para que no vuelva.";
 
 	today = "today" / "hoy";
+
+	new_agent = "New agent" / "Agente nuevo";
+	what_for = "What should it look at, and what should it tell you about?" / "¿Qué tiene que mirar, y de qué quieres que te avise?";
+	what_to_change(name: &str) = "What do I change in {name}?" / "¿Qué le cambio a {name}?";
+	change_by_talking = "Change it by talking" / "Cambiarlo hablando";
+	made_by(name: &str) = "Made by {name}" / "Hecho por {name}";
+	instead(name: &str) = "In place of {name} as it is now" / "En lugar de {name} como está ahora";
+	changes_files = "Can change the files of the task" / "Puede cambiar los archivos de la tarea";
+	is_told = "What it is told" / "Lo que se le dice";
 }
 
 pub fn in_places(count: usize, cx: &App) -> String {
