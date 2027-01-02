@@ -23,6 +23,26 @@ pub(super) struct HandedIn {
 	rested: Option<SystemTime>,
 	/// It is not told again that something is missing until the person says something.
 	told: bool,
+	pub planner: Planner,
+}
+
+/// Whether the plan that was handed in is only the draft of the one that writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Planner {
+	#[default]
+	Away,
+	/// It was asked for one, and has not begun.
+	Asked,
+	Plans,
+}
+
+/// What came of reading a plan.
+enum Taken {
+	Yes,
+	/// The agent was told something, and so it does not rest yet.
+	AndGoesOn,
+	/// It is looked at again then.
+	WhenItRests,
 }
 
 /// It is another file when it has another time or another size.
@@ -173,14 +193,27 @@ impl State {
 			None => Some(SystemTime::now()),
 			since => since,
 		};
+		if handed.planner == Planner::Asked && !rests {
+			handed.planner = Planner::Plans;
+		}
+		// Without another, the draft is the plan.
+		let has_planned = handed.planner == Planner::Plans && rests;
 		let mut wrong = None;
 		let plan = version(&folder, Plan::FILE);
-		if plan.is_some() && plan != handed.plan {
-			let read = self.read_plan(task, &folder);
-			// While it works, it may not have finished writing it.
-			if rests || read.is_ok() {
-				self.handed(task, |handed| handed.plan = plan);
-				wrong = read.err().map(|bad| (bad, Plan::FILE));
+		if plan.is_some() && (plan != handed.plan || has_planned) {
+			match self.read_plan(task, &folder, rests) {
+				Ok(Taken::Yes) => self.handed(task, |handed| handed.plan = plan),
+				Ok(Taken::AndGoesOn) => {
+					self.handed(task, |handed| handed.plan = plan);
+					return true;
+				}
+				// While it works, it may not have finished writing it.
+				Ok(Taken::WhenItRests) => {}
+				Err(_) if !rests => {}
+				Err(bad) => {
+					self.handed(task, |handed| handed.plan = plan);
+					wrong = Some((bad, Plan::FILE));
+				}
 			}
 		}
 		if !rests {
@@ -223,14 +256,34 @@ impl State {
 		self.handed(task, |handed| handed.told = true);
 	}
 
-	fn read_plan(&mut self, task: TaskId, folder: &Path) -> Result<(), BadHandIn> {
+	fn read_plan(&mut self, task: TaskId, folder: &Path, rests: bool) -> Result<Taken, BadHandIn> {
 		let json = handed_in(folder, Plan::FILE)?;
 		let before = self.plan(task);
 		let plan = Plan::read(&json, before.as_deref(), &self.plan_rule(task))?;
+		if self.is_for_planner(task, &plan, before.as_deref()) {
+			// It holds already, and the person sees the one that comes.
+			self.follow_plan(task, &Arc::new(plan));
+			if !rests {
+				return Ok(Taken::WhenItRests);
+			}
+			self.hand_to_planner(task, folder);
+			return Ok(Taken::AndGoesOn);
+		}
+		let place = self.places.of.get(&task);
+		let has_planner = place.is_some_and(|place| place.handed.planner != Planner::Away);
+		if has_planner && !rests {
+			return Ok(Taken::WhenItRests);
+		}
+		self.handed(task, |handed| handed.planner = Planner::Away);
+		let goes_on = has_planner && plan.state == PlanState::Free;
 		if before.is_none_or(|before| *before != plan) {
 			self.set_plan(task, plan);
 		}
-		Ok(())
+		if goes_on {
+			self.go_on_without_a_yes(task);
+			return Ok(Taken::AndGoesOn);
+		}
+		Ok(Taken::Yes)
 	}
 
 	fn read_audit(&mut self, task: TaskId, folder: &Path, at: SystemTime) -> Result<(), BadHandIn> {

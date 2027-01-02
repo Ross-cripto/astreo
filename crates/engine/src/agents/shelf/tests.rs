@@ -12,7 +12,7 @@ fn start(folder: &Folder) -> (Engine, Receiver<Update>) {
 	let home = folder.path().join("home");
 	// Before anything is asked, so the real home is never read.
 	let set = Message::Apply(Box::new(move |state| {
-		state.load_agents();
+		state.know_agents();
 		state.data.agents.home = Some(home);
 	}));
 	engine.inbox.try_send(set).unwrap();

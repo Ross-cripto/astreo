@@ -7,6 +7,7 @@
 
 mod bring;
 mod caps;
+mod duty;
 mod facts;
 mod guard;
 mod remember;
@@ -32,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use terminals::Held;
 
 use crate::{
-	Agent, Cap, Changes, Conversation, Entry, GitError, Need, ProjectId, QuestionId, Ready,
+	Agent, Cap, Changes, Conversation, Duty, Entry, GitError, Need, ProjectId, QuestionId, Ready,
 	Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
@@ -187,6 +188,8 @@ pub(crate) struct Place {
 	waiting: Vec<Waiting>,
 	watch: Watch,
 	guard: Guard,
+	/// What the session was last told that it does.
+	duty: Duty,
 	handed: HandedIn,
 	/// What its wall gives it while it is up.
 	keys: Option<Arc<TaskKeys>>,
@@ -290,6 +293,7 @@ impl State {
 				waiting: Vec::new(),
 				watch: Watch::Off,
 				guard: Guard::default(),
+				duty: Duty::default(),
 				handed: HandedIn::default(),
 				keys: None,
 				desk: Arc::new(desk),
@@ -361,6 +365,8 @@ impl State {
 		{
 			return false;
 		}
+		let duty = self.duty_for(task, &[text]);
+		self.serve(task, duty);
 		let source = self.source_of(task, text);
 		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
 			return false;
@@ -846,12 +852,13 @@ impl State {
 			.get(&task)
 			.map_or(0, |place| place.kept.unsent);
 		let (conversation, said) = take_unsent(&conversation, unsent);
+		let words: Vec<_> = said.iter().map(|(written, _)| written).collect();
+		let duty = self.duty_for(task, &words);
+		let doer = self.who(task, duty);
 		let said: Vec<_> = said
 			.into_iter()
 			.map(|(written, files)| (self.source_of(task, &written), written, files))
 			.collect();
-		let writes = &self.settings.roles.writes;
-		let writes = (writes.agent == agent).then(|| writes.clone());
 		let Some(place) = self.at_turn(task, turn) else {
 			return;
 		};
@@ -910,9 +917,9 @@ impl State {
 				judge: Some(judge),
 				instructions,
 				mode: place.kept.mode,
-				model: (place.kept.model.clone())
-					.or_else(|| writes.as_ref()?.model.as_deref().map(Into::into)),
-				effort: writes.map(|writes| writes.effort),
+				duty,
+				model: doer.model,
+				effort: doer.effort,
 				session: place.kept.session.clone(),
 				conversation,
 				answered: place.kept.answers.clone(),
@@ -924,6 +931,7 @@ impl State {
 		place.noted = Spent::default();
 		(place.quota, place.cap) = (None, None);
 		place.stage = Stage::On(session);
+		place.duty = duty;
 	}
 
 	/// The person changed what holds in the projects: for the agents at work, from now on.
@@ -982,8 +990,12 @@ impl State {
 		place.kept.session = live.session;
 		let ran = live.ran;
 		place.kept.unfinished = live.unfinished;
+		let has_planned = place.kept.mode == Mode::Plan && live.mode != Mode::Plan;
 		place.kept.mode = live.mode;
-		place.kept.model.clone_from(&live.model);
+		// The others have theirs only for what they do.
+		if live.duty == Duty::Writes {
+			place.kept.model.clone_from(&live.model);
+		}
 		// What was answered goes first.
 		place.kept.unsent = live.unsent.saturating_sub(place.kept.answers.len());
 		if live.unsent == 0 {
@@ -1007,6 +1019,11 @@ impl State {
 			desk.unsent = live.unsent;
 		});
 		self.note_runs(task, ran);
+		// It goes on with what it planned in the same turn.
+		if has_planned {
+			let duty = self.duty_for(task, &[]);
+			self.serve(task, duty);
+		}
 		let goes_on = self.read_hand_ins(task);
 		self.show_cap(task);
 		if self.set_ready(task) || is_new {

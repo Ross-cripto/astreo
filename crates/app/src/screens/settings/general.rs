@@ -1,8 +1,8 @@
 //! The accounts of the person, who does each part of the work and how Astreo behaves.
 
 use astreo_engine::{
-	Account, Command, Effort, ModelChoice, Opens, Other, Role as Work, Roles, Service, Settings,
-	Signing,
+	Account, Command, Duty, Effort, ModelChoice, Opens, Other, Role as Work, Roles, Service,
+	Settings, Signing,
 };
 use astreo_ui::{
 	ActiveTheme, AgentMark, HintAlign, HintSide, IconName, ServiceMark, TextExt, agent_mark,
@@ -229,25 +229,28 @@ impl GeneralPage {
 		}
 		let roles = &settings.roles;
 		let row = |icon_name, name, role, pick| self.role(icon_name, name, role, pick, models, cx);
+		// A task is of one agent, and who plans it and who reviews it are of the same.
+		let same: Vec<_> = (models.iter())
+			.filter(|model| model.agent == roles.writes.agent)
+			.cloned()
+			.collect();
+		let beside = |icon_name, name, duty, pick| {
+			let role = roles.of(duty, roles.writes.agent)?;
+			Some(self.role(icon_name, name, role, pick, &same, cx))
+		};
 		let rows = [
-			Some(row(
-				IconName::Tasks,
-				words::plans(cx),
-				&roles.plans,
-				|roles| &mut roles.plans,
-			)),
+			beside(IconName::Tasks, words::plans(cx), Duty::Plans, |roles| {
+				&mut roles.plans
+			}),
 			Some(row(
 				IconName::Code,
 				words::writes(cx),
 				&roles.writes,
 				|roles| &mut roles.writes,
 			)),
-			Some(row(
-				IconName::Eye,
-				words::reviews(cx),
-				&roles.reviews,
-				|roles| &mut roles.reviews,
-			)),
+			beside(IconName::Eye, words::reviews(cx), Duty::Reviews, |roles| {
+				&mut roles.reviews
+			}),
 			(!state.world.bots.is_empty()).then(|| {
 				row(IconName::Bot, words::bots(cx), &roles.bots, |roles| {
 					&mut roles.bots
@@ -284,8 +287,14 @@ impl GeneralPage {
 			words::effort_of(name, cx),
 			level,
 			levels.map(SharedString::from),
-			changes(&self.state, move |settings, level: usize| {
-				pick(&mut settings.roles).effort = Effort::ALL[level];
+			changes(&self.state, {
+				let role = role.clone();
+				move |settings, level: usize| {
+					*pick(&mut settings.roles) = Work {
+						effort: Effort::ALL[level],
+						..role.clone()
+					};
+				}
 			}),
 		);
 		let model = model_name(role, models);
@@ -306,9 +315,13 @@ impl GeneralPage {
 				.child(icon(IconName::ChevronDown).size(12.).color(theme.text_3))
 		};
 		let items = models.iter().enumerate().map(|(ix, model)| {
-			let choose = changes(&self.state, move |settings, (agent, id)| {
-				let role = pick(&mut settings.roles);
-				(role.agent, role.model) = (agent, id);
+			let effort = role.effort;
+			let choose = changes(&self.state, move |settings, (agent, model)| {
+				*pick(&mut settings.roles) = Work {
+					agent,
+					model,
+					effort,
+				};
 			});
 			let (agent, id) = (model.agent, model.id.clone());
 			let item = menu_item(model.name.clone(), move |window, cx| {
