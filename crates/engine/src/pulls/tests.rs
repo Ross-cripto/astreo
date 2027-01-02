@@ -393,9 +393,13 @@ fn a_task_of_a_project_that_says_no_opens_nothing() {
 	let mut trial = Trial::new();
 	trial.use_fake_agent();
 	trial.let_it_open(true);
-	trial.send(Command::SetPermissions {
+	trial.send(Command::ChangePermissions {
 		project: trial.world.projects[0].id,
-		own: Some(Permissions::default()),
+		was: Permissions {
+			opens_pull: true,
+			..Permissions::default()
+		},
+		to: Permissions::default(),
 	});
 	trial.say("print the recipes");
 	trial.until("its end", |it| it.state() == Some(REVIEW));

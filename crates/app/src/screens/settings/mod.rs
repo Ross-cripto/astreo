@@ -117,6 +117,7 @@ impl SettingsView {
 
 	fn go(&self, page: SettingsPage, cx: &mut Context<Self>) {
 		self.state.update(cx, |state, cx| {
+			state.leave_project_permissions(cx);
 			state.show_layer(Some(crate::Layer::Settings(page)), cx);
 		});
 	}

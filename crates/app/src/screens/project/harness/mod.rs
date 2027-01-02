@@ -306,7 +306,14 @@ pub fn unreadable(error: &StoreError, scope: Scope, state: &Entity<AppState>, cx
 			.max_w(px(420.))
 			.mt(px(12.))
 	});
-	let repair = list.is_some().then(|| {
+	let forgotten = match scope {
+		Scope::Project(project) => {
+			let own = &state.read(cx).harnesses.permissions;
+			matches!(own.get(&project), Some(Err(_)))
+		}
+		Scope::Everywhere => false,
+	};
+	let repair = (list.is_some() || forgotten).then(|| {
 		let state = state.clone();
 		div().mt(px(8.)).child(
 			button("repair-harness", text::repair(cx))
