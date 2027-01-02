@@ -306,9 +306,10 @@ pub(super) fn naming_previews(db: &Connection) -> Result<String, StoreError> {
 	Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Nothing is being written in what was left another day.
+/// Nothing is being done in what was left another day.
 fn as_left(mut entry: Entry) -> Entry {
 	if let Entry::Work(work) = &mut entry {
+		work.ended = true;
 		for step in &mut work.steps {
 			if let Step::Writing { path, .. } = step {
 				*step = Step::Other {

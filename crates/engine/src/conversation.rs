@@ -182,8 +182,11 @@ pub enum NotLooked {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Work {
-	/// Zero while it is still at it.
+	/// In whole ones, so also zero for what took a moment.
 	pub seconds: u64,
+	/// It has gone on to something else.
+	#[serde(default)]
+	pub ended: bool,
 	/// How many files it changed.
 	pub files: usize,
 	pub steps: Vec<Step>,

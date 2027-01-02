@@ -1201,7 +1201,7 @@ fn comes_back_to_the_session_of_another_day() {
 	let live = trial.until(|live| live.now == WELL);
 	let said = entries(&live);
 	assert_eq!((&said[0], &said[2]), (&person("Fix it"), &agent("Fixed.")));
-	assert!(matches!(&said[1], Entry::Work(work) if work.steps.len() == 1 && work.seconds == 0));
+	assert!(matches!(&said[1], Entry::Work(work) if work.steps.len() == 1 && work.ended));
 }
 
 #[test]

@@ -594,7 +594,7 @@ impl Chat {
 			.task(self.task)
 			.is_some_and(|task| matches!(task.state, TaskState::Working { .. }));
 		// Work still going on shows its steps, and has no time to sum up.
-		if work.seconds == 0 {
+		if working && !work.ended {
 			return div()
 				.flex()
 				.flex_col()
@@ -608,7 +608,11 @@ impl Chat {
 		} else {
 			IconName::ChevronRight
 		};
-		let time = common::lasted(work.seconds, cx);
+		// What an agent remembers of another day comes without its time.
+		let worked = match work.seconds {
+			0 => text::worked_untimed(cx).to_owned(),
+			seconds => text::worked(&common::lasted(seconds, cx), cx),
+		};
 		let line = div()
 			.id(("work", index))
 			.role(Role::Button)
@@ -625,11 +629,7 @@ impl Chat {
 			.text_color(theme.text_3)
 			.hover(|style| style.bg(theme.fill_1))
 			.child(icon(chevron).size(12.))
-			.child(
-				div()
-					.text_color(theme.text_2)
-					.child(text::worked(&time, cx)),
-			)
+			.child(div().text_color(theme.text_2).child(worked))
 			.when(work.files > 0, |line| {
 				line.child(text::files(work.files, cx))
 			})

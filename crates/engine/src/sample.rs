@@ -315,6 +315,7 @@ fn conversation(changes: &Changes) -> Conversation {
 		person("Quiero descargar cada receta en PDF, con la foto y los pasos numerados"),
 		Entry::Work(Work {
 			seconds: 31 * MINUTE,
+			ended: true,
 			files: 4,
 			steps: vec![
 				Step::Plan {
@@ -337,6 +338,7 @@ fn conversation(changes: &Changes) -> Conversation {
 		person("¿Y si la receta es larga?"),
 		Entry::Work(Work {
 			seconds: 7 * MINUTE,
+			ended: true,
 			files: 2,
 			steps: vec![
 				edit("src/receta/Pasos.tsx", 17, 5, 2.6),
