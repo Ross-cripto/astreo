@@ -211,14 +211,40 @@ fn checks(line: &str, place: &Place, exit: Option<i32>, output: &str) -> Vec<Che
 			let last = mine.iter().map(|(at, _)| *at).max()?;
 			let sure = read.clear && mine.iter().all(|(at, _)| read.calls[*at].sure);
 			let ended_well = exit == Some(0);
-			let seen = output::read(kind, output);
+			let calls = || mine.iter().map(|(at, _)| &read.calls[*at]);
+			let files: Vec<&Word> = calls().flat_map(|call| &call.writes).collect();
+			// What is written is of the check, and not of something else that looks like it.
+			let own = read.clear
+				&& !line.contains("<<")
+				&& read.calls.iter().enumerate().all(|(at, call)| {
+					mine.iter().any(|(own, _)| *own == at) || adds_nothing(call, kind, &files)
+				});
+			let mut seen = output::read(kind, output);
 			let good = match &seen {
 				Some(seen) if seen.is_nothing() => return None,
 				Some(seen) if !seen.good => false,
 				// It says that all went well. If the line ended badly, it was something after it.
-				Some(_) => ended_well || last + 1 < read.calls.len(),
+				Some(_) if own && exit.is_some() => ended_well || last + 1 < read.calls.len(),
+				Some(_) if ended_well && sure => {
+					seen = None;
+					true
+				}
+				Some(_) => return None,
 				None if !known => return None,
-				None if ended_well && sure => true,
+				None if ended_well && sure => {
+					let blank = output.trim().is_empty();
+					let absent = blank
+						&& calls().any(|call| call.args().iter().any(|arg| arg.is("--if-present")));
+					// A type check that finds nothing writes nothing. Tests always say something, and a
+					// script with that name can do anything.
+					let ran = !blank
+						&& files.is_empty()
+						&& mine.iter().all(|(_, aim)| aim.tool.is_some());
+					if absent || kind == CheckKind::Tests && !ran {
+						return None;
+					}
+					true
+				}
 				None if !ended_well && read.calls.len() == 1 => false,
 				None => return None,
 			};
@@ -246,6 +272,58 @@ fn checks(line: &str, place: &Place, exit: Option<i32>, output: &str) -> Vec<Che
 			})
 		})
 		.collect()
+}
+
+/// Whether what a command writes can't be taken for how a check went: it is nothing, something known, or
+/// what the check wrote in one of these files.
+fn adds_nothing(call: &Call, kind: CheckKind, files: &[&Word]) -> bool {
+	let args = call.args();
+	let first = args.first().map_or("", |arg| arg.text.as_str());
+	match call.program() {
+		":" | "[" | "[[" | "cd" | "cp" | "exit" | "export" | "false" | "kill" | "mkdir" | "mv"
+		| "popd" | "pushd" | "rm" | "set" | "sleep" | "test" | "touch" | "true" | "unset"
+		| "wait" => true,
+		"git" => matches!(
+			first,
+			"add"
+				| "checkout"
+				| "commit"
+				| "fetch"
+				| "pull"
+				| "push"
+				| "stash"
+				| "status"
+				| "switch"
+		),
+		"npm" | "pnpm" | "yarn" | "bun" if matches!(first, "add" | "ci" | "i" | "install") => true,
+		"echo" | "printf" => {
+			let words: Vec<&str> = args
+				.iter()
+				.map(|arg| {
+					if arg.whole {
+						arg.text.as_str()
+					} else if arg.written.is_empty() {
+						"$"
+					} else {
+						arg.written.as_str()
+					}
+				})
+				.collect();
+			// How the one before ended.
+			let text = words
+				.join(" ")
+				.replace("$?", "")
+				.replace("${PIPESTATUS[0]}", "")
+				.replace("\\n", "\n");
+			!text.contains(['$', '`', '%', '\\']) && output::read(kind, &text).is_none()
+		}
+		"cat" | "tail" => positionals(args, &["-n", "-c"])
+			.into_iter()
+			.chain(&call.reads)
+			.all(|file| files.iter().any(|own| own.whole && own.text == file.text)),
+		"tee" => true,
+		_ => !aims(&call.words).is_empty(),
+	}
 }
 
 /// Options that make a program say something and check nothing.
@@ -325,7 +403,7 @@ fn aims(words: &[Word]) -> Vec<Aim> {
 	{
 		return Vec::new();
 	}
-	let name = program.text.rsplit('/').next().unwrap_or_default();
+	let name = shell::name(&program.text);
 	let plain = positionals(
 		args,
 		&[
