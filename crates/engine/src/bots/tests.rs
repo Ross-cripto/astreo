@@ -12,6 +12,8 @@ use crate::{
 	browser::{Hands, Page, Sight},
 };
 
+mod powers;
+
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// An engine, and the last it told of each thing.
@@ -277,7 +279,8 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 		let (done, heard) = std::sync::mpsc::channel();
 		let apply = crate::engine::Message::Apply(Box::new(move |state| {
 			let title = "Quitar el carrito viejo";
-			let (verdict, _) = state.bot_opens_task(HELPER, project, title, SystemTime::now());
+			let (verdict, _) =
+				state.bot_opens_task(HELPER, project, title, "Falla", SystemTime::now());
 			done.send(verdict).unwrap();
 		}));
 		open.engine.inbox.try_send(apply).unwrap();
@@ -326,11 +329,11 @@ fn a_yes_is_for_one_time() {
 			let power = power.clone();
 			move |state| {
 				let inside = state.data.bots.insides.get_mut(&HELPER).unwrap();
-				Arc::make_mut(inside).abilities.push(Ability {
-					text: "Mirar la web".into(),
-					power: Some(power),
-					leave: Leave::Ask,
-				});
+				Arc::make_mut(inside).abilities.push(Ability::new(
+					"Mirar la web",
+					Some(power),
+					Leave::Ask,
+				));
 			}
 		})))
 		.unwrap();
@@ -564,6 +567,7 @@ fn making_one_by_talking_ends_with_a_yes() {
 			name: "Cronista".into(),
 			purpose: "Lo que cambia".into(),
 			sentence: "Contarte cada viernes lo que ha cambiado".into(),
+			never: Vec::new(),
 		},
 		text("¿Te gusta así?"),
 		Heard::Question {
