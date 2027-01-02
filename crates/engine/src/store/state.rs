@@ -203,6 +203,7 @@ impl State {
 	pub(crate) fn settings_asked(&mut self, settings: Settings) {
 		let photo = self.settings.photo.clone();
 		self.set_settings(Settings { photo, ..settings });
+		self.change_limits();
 		self.start_waiting();
 		self.settle_accounts(SystemTime::now());
 	}

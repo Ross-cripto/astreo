@@ -27,6 +27,7 @@ mod ids;
 mod keys;
 pub mod limits;
 mod notices;
+mod permissions;
 mod place;
 pub mod plan;
 pub mod project;
@@ -71,7 +72,7 @@ pub use desk::{Desk, Halt};
 pub use engine::{Command, Data, Engine, Update};
 pub use failure::Failure;
 pub use git::{BranchState, GitError, Repository, Start, Ticks, Watching, WorkCopy};
-pub use harnesses::{HarnessFailure, Harnesses, Softer};
+pub use harnesses::{Damaged, HarnessFailure, Harnesses, Softer};
 pub use ids::{BotId, JobId, LineId, NoteId, ProjectId, QuestionId, TaskId};
 pub use keys::{
 	AskedKey, Key, KeyCommand, KeyFailure, Keys, Secret, StorageFailure, key_host, key_hosts,
@@ -81,6 +82,7 @@ pub use notices::{
 	About, Alert, Channel, Channels, Inbox, Missed, Notice, NoticeCommand, Notices, Quiet, Say,
 	Stuck, TimeOfDay,
 };
+pub use permissions::Permissions;
 pub use place::Place;
 pub use pulls::{Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use reach::{Brought, Part, Reach, Reached, Written};

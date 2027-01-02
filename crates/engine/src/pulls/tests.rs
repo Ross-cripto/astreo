@@ -11,8 +11,8 @@ use std::{
 use async_channel::Receiver;
 
 use crate::{
-	Agent, Board, Command, Conversation, Engine, Entry, Need, Pull, PullCommand, Repository,
-	Settings, Start, TaskId, TaskState, Update, World,
+	Agent, Board, Command, Conversation, Engine, Entry, Need, Permissions, Pull, PullCommand,
+	Repository, Settings, Start, TaskId, TaskState, Update, World,
 	engine::Message,
 	forge::{GitHub, State},
 	project::testing::{Folder, git_in},
@@ -118,6 +118,26 @@ impl Trial {
 			);
 		});
 		trial
+	}
+
+	fn use_fake_agent(&self) {
+		let data = self.folder.path().join("data");
+		crate::desk::tests::use_fake_agent(self.engine.as_ref().unwrap(), data);
+	}
+
+	fn let_it_open(&self, opens_pull: bool) {
+		self.send(Command::SetSettings(Settings {
+			permissions: Permissions {
+				opens_pull,
+				..Permissions::default()
+			},
+			..Settings::default()
+		}));
+	}
+
+	fn say(&self, text: &str) {
+		let (task, text) = (self.task(), text.into());
+		self.send(Command::Say { task, text });
 	}
 
 	fn use_fake_gh(&self) {
@@ -354,4 +374,72 @@ fn a_key_does_not_go_out_even_when_a_later_commit_takes_it_away() {
 	trial.write_in_copy("more.txt");
 	assert_eq!(sent(&mut trial), None);
 	assert!(trial.server(&["for-each-ref"]).contains(&trial.branch));
+}
+
+const REVIEW: TaskState = TaskState::Waiting(Need::Review { question: false });
+
+#[test]
+fn a_task_that_ends_opens_its_pull_request_by_itself_if_the_person_lets_it() {
+	let mut trial = Trial::new();
+	trial.use_fake_agent();
+	trial.say("print the recipes");
+	trial.until("its end", |it| it.state() == Some(REVIEW));
+	// Letting it is for what ends from then on.
+	trial.let_it_open(true);
+	trial.until("the press to be there", |it| it.pull.step.is_none());
+	assert_eq!(trial.gh_was_asked("-X POST"), 0);
+
+	trial.say("and the photos");
+	trial.until("the pull request", |it| {
+		it.pull.opened.as_ref().is_some_and(|it| it.read.is_some()) || it.pull.trouble.is_some()
+	});
+	assert_eq!(trial.pull.trouble, None);
+	let branch = trial.branch.clone();
+	let commits = |trial: &Trial| {
+		trial
+			.server(&["log", "--format=%s", &branch])
+			.lines()
+			.count()
+	};
+	let before = commits(&trial);
+
+	// What comes later goes to the same one.
+	trial.say("and the names");
+	let start = Instant::now();
+	while commits(&trial) == before {
+		assert!(start.elapsed() < Duration::from_secs(20));
+		std::thread::sleep(Duration::from_millis(20));
+	}
+	trial.until("it to be sent", |it| it.pull.step.is_none());
+	assert_eq!(trial.gh_was_asked("-X POST"), 1);
+	assert_eq!(
+		trial.gh_was_asked("/merge") + trial.gh_was_asked("pr merge"),
+		0
+	);
+}
+
+#[test]
+fn a_task_of_a_project_that_says_no_opens_nothing() {
+	let mut trial = Trial::new();
+	trial.use_fake_agent();
+	trial.let_it_open(true);
+	trial.send(Command::SetPermissions {
+		project: trial.world.projects[0].id,
+		own: Some(Permissions::default()),
+	});
+	trial.say("print the recipes");
+	trial.until("its end", |it| it.state() == Some(REVIEW));
+	trial.say("and the photos");
+	let asked = trial.folder.path().join("data/account/asked");
+	let ends = || {
+		let asked = fs::read_to_string(&asked).unwrap_or_default();
+		asked.matches("does not tell what you changed").count()
+	};
+	trial.until("its second end", |it| {
+		ends() == 2 && it.state() == Some(REVIEW)
+	});
+	std::thread::sleep(Duration::from_millis(300));
+	trial.until("what came after", |it| it.updates.is_empty());
+	assert_eq!(trial.server(&["for-each-ref"]), "");
+	assert_eq!(trial.pull.trouble, None);
 }

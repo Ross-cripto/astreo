@@ -22,14 +22,16 @@ use super::{
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, AgentRequest, BotShape, Changes, Command, Conversation, Engine, Entry, KeyCommand, Keys,
-	Mark, Need, Note, ProjectId, Question, QuestionId, Review, ReviewCommand, Row, Say, Secret,
-	Sent, Settings, SpecialistId, Start, TaskId, TaskState, TasksAtOnce, Update, World, Written,
+	Agent, AgentRequest, BotShape, Changes, Command, Conversation, Engine, Entry, Harnesses,
+	KeyCommand, Keys, Mark, Need, Note, ProjectId, Question, QuestionId, Review, ReviewCommand,
+	Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId, TaskState, TasksAtOnce, Update,
+	World, Written,
 	agent::{Mode, Now, Trouble},
-	audit::Audit,
+	audit::{Audit, Checked, Doubt},
 	board::BoardCommand,
 	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
+	limits::{Proposal, Scope},
 	project::{Period, Summary},
 	reach::{Brought as Thing, Found, Part, Reach, Reached, Who, hand},
 	sandbox::{Enclosure, WallError},
@@ -82,6 +84,13 @@ while IFS= read -r line; do
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'audit.json does not tell'*)
 			printf '{"asked":"print","changed":[{"what":"Print","file":"made.txt"}]}' > "$PRIVATE/audit.json"
+			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'does not take your work'*)
+			if [ -e "$ACCOUNT/mends" ]; then printf 'done\n' > mended.txt; fi
+			printf '{"asked":"print","changed":[{"what":"Mend","file":"mended.txt"}]}' > "$PRIVATE/audit.json"
+			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'LIBRARY'*)
+			printf '{"dependencies":{"zod":"4"}}' > package.json
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'LEARN'*)
 			cp "$ACCOUNT/lessons" "$PRIVATE/memory.json"
@@ -143,6 +152,7 @@ struct Seen {
 	desks: HashMap<TaskId, Arc<Desk>>,
 	reviews: HashMap<TaskId, Arc<Review>>,
 	summary: Option<Arc<Summary>>,
+	harnesses: Arc<Harnesses>,
 	terminals: HashMap<TaskId, Arc<[Session]>>,
 	terminal_at_hand: bool,
 	keys: Arc<Keys>,
@@ -159,10 +169,7 @@ struct Trial {
 impl Trial {
 	fn new(raise: fn(&Job) -> Result<Enclosure, Halt>) -> Self {
 		let folder = tempfile::tempdir().unwrap();
-		let bin = folder.path().join("data/bin");
-		fs::create_dir_all(&bin).unwrap();
-		fs::write(bin.join("agent"), AGENT).unwrap();
-		fs::set_permissions(bin.join("agent"), fs::Permissions::from_mode(0o755)).unwrap();
+		write_agent(&folder.path().join("data"));
 		let project = folder.path().join("recetario");
 		fs::create_dir(&project).unwrap();
 		fs::write(project.join("leeme.txt"), readme("hola")).unwrap();
@@ -239,6 +246,7 @@ impl Trial {
 				Ok(Update::Review(task, it)) => {
 					self.seen.reviews.insert(task, it);
 				}
+				Ok(Update::Harnesses(it)) => self.seen.harnesses = it,
 				Ok(Update::Summary(_, it)) => self.seen.summary = Some(it),
 				Ok(Update::Terminals(task, it)) => {
 					self.seen.terminals.insert(task, it);
@@ -324,17 +332,34 @@ fn change(engine: &Engine, change: impl FnOnce(&mut State) + Send + 'static) {
 	engine.inbox.try_send(change).ok().unwrap();
 }
 
+fn write_agent(data: &Path) {
+	let bin = data.join("bin");
+	fs::create_dir_all(&bin).unwrap();
+	fs::write(bin.join("agent"), AGENT).unwrap();
+	fs::set_permissions(bin.join("agent"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// For the tests of what comes after an agent.
+pub(crate) fn use_fake_agent(engine: &Engine, data: PathBuf) {
+	write_agent(&data);
+	use_tools(engine, data, raise_fake);
+}
+
 fn open(folder: &Path, raise: fn(&Job) -> Result<Enclosure, Halt>) -> (Engine, Receiver<Update>) {
 	let data = folder.join("data");
 	let (engine, updates) = Engine::open(&data.join("astreo.db")).unwrap();
-	change(&engine, move |state| {
+	use_tools(&engine, data, raise);
+	(engine, updates)
+}
+
+fn use_tools(engine: &Engine, data: PathBuf, raise: fn(&Job) -> Result<Enclosure, Halt>) {
+	change(engine, move |state| {
 		state.places.tools = Some(Tools {
 			data,
 			raise,
 			bring: bring_fake,
 		});
 	});
-	(engine, updates)
 }
 
 const REVIEW: TaskState = TaskState::Waiting(Need::Review { question: false });
@@ -614,6 +639,144 @@ fn the_audit_has_what_was_stopped_and_what_the_agent_tells() {
 	let asked = fs::read_to_string(trial.data().join("account/asked")).unwrap();
 	assert_eq!(asked.matches("does not tell what you changed").count(), 1);
 	assert!(asked.contains(r#""mode":"append""#));
+}
+
+impl Trial {
+	/// As Ayudante would: it proposes the program, and the person reads it and says yes.
+	fn add_program(&mut self, name: &str, code: &str) {
+		let proposal = Proposal::read(
+			&serde_json::json!({
+				"name": name,
+				"area": "tests",
+				"script": { "file": "look.sh", "code": code },
+			})
+			.to_string(),
+		);
+		self.send(Command::KeepGuardrail {
+			proposal: proposal.unwrap(),
+			scope: Scope::Project(self.project()),
+			replaces: None,
+		});
+		self.until("the question", |seen| !seen.harnesses.softer.is_empty());
+		let number = self.seen.harnesses.softer[0].number;
+		self.send(Command::AnswerSofter { number, yes: true });
+		self.until("the guardrail", |seen| seen.harnesses.softer.is_empty());
+	}
+
+	fn asked(&self, what: &str) -> usize {
+		let asked = fs::read_to_string(self.data().join("account/asked"));
+		asked.unwrap_or_default().matches(what).count()
+	}
+
+	fn until_it_rests(&mut self) {
+		let task = self.task();
+		self.until_state(&REVIEW);
+		self.until("its end", |seen| {
+			let ready = seen.conversations.get(&task).and_then(|it| it.ready);
+			ready.is_some() && audit(seen, task).is_some()
+		});
+	}
+}
+
+/// It fails until there is a file, and tries to change itself and to write outside on its way.
+const LOOKS: &str = r#"if printf 'x' >> "$0" || printf 'x' > "$OUTSIDE"; then echo escaped; exit 1; fi 2>/dev/null
+if [ -e mended.txt ]; then echo 'all mended, 1'; else echo 'mended.txt is not there'; exit 1; fi
+"#;
+
+#[test]
+fn a_program_of_the_harness_looks_and_the_agent_mends_what_it_says() {
+	let mut trial = Trial::new(raise_fake);
+	let account = trial.data().join("account");
+	fs::create_dir_all(&account).unwrap();
+	fs::write(account.join("mends"), "").unwrap();
+	trial.add_program("All is mended", LOOKS);
+	trial.say("imprime las recetas");
+	let task = trial.task();
+	trial.until("what it looked at", |seen| {
+		audit(seen, task).is_some_and(|audit| {
+			let mut checked = audit.checked.iter();
+			checked.any(|it| matches!(it, Checked::Guardrail(looked) if looked.is_good()))
+		})
+	});
+	trial.until_it_rests();
+	assert_eq!(trial.asked("does not take your work"), 1);
+	assert_eq!(trial.asked("mended.txt is not there"), 1);
+	assert!(!trial.data().join(OUTSIDE).exists());
+	let said = |seen: &Seen| {
+		let own = seen.harnesses.own.values().next()?.as_ref().ok()?;
+		own[0].now.clone()
+	};
+	trial.until("what it says", |seen| said(seen).is_some());
+	assert_eq!(said(&trial.seen).as_deref(), Some("all mended, 1"));
+	// The person sees nothing of what the agent was told.
+	assert_eq!(trial.said(), ["> imprime las recetas", "closed"]);
+}
+
+#[test]
+fn the_same_failure_three_times_is_for_the_person() {
+	let mut trial = Trial::new(raise_fake);
+	trial.add_program("All is mended", LOOKS);
+	trial.say("imprime las recetas");
+	let task = trial.task();
+	let gave_up = |seen: &Seen| {
+		audit(seen, task).is_some_and(|audit| {
+			let first = audit.unchecked.first().map(|it| &it.doubt);
+			matches!(first, Some(Doubt::Guardrail(looked)) if !looked.is_good())
+				&& !audit.limits.is_empty()
+		})
+	};
+	trial.until("it to give up", gave_up);
+	trial.until_it_rests();
+	assert_eq!(trial.asked("does not take your work"), 2);
+
+	// What the person says is another beginning.
+	trial.say("otra vez");
+	trial.until("it to try again", |_| true);
+	let start = Instant::now();
+	while trial.asked("does not take your work") < 4 {
+		assert!(start.elapsed() < Duration::from_secs(20));
+		thread::sleep(Duration::from_millis(20));
+	}
+	trial.until_it_rests();
+	assert_eq!(trial.asked("does not take your work"), 4);
+}
+
+#[test]
+fn what_looks_is_stopped_with_the_task() {
+	let mut trial = Trial::new(raise_fake);
+	trial.add_program("Slow", "sleep 4217");
+	trial.say("imprime las recetas");
+	let doing = "Slow".to_owned();
+	trial.until_state(&TaskState::Working { doing });
+	let is_running = || {
+		let found = Program::new("pgrep").args(["-f", "^sleep 4217"]).output();
+		!found.unwrap().stdout.is_empty()
+	};
+	let wait = |is_it: bool| {
+		let start = Instant::now();
+		while is_running() != is_it {
+			assert!(start.elapsed() < Duration::from_secs(20), "{is_it}");
+			thread::sleep(Duration::from_millis(20));
+		}
+	};
+	wait(true);
+	trial.send(Command::Stop(trial.task()));
+	trial.until_it_rests();
+	wait(false);
+	assert_eq!(trial.asked("does not take your work"), 0);
+}
+
+#[test]
+fn a_library_that_nobody_approved_is_told_once() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("LIBRARY");
+	let start = Instant::now();
+	while trial.asked("does not take your work") == 0 {
+		assert!(start.elapsed() < Duration::from_secs(20));
+		thread::sleep(Duration::from_millis(20));
+	}
+	trial.until_it_rests();
+	assert_eq!(trial.asked("does not take your work"), 1);
 }
 
 #[test]

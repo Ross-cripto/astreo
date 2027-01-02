@@ -183,6 +183,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		used INTEGER,
 		removed INTEGER NOT NULL
 	);",
+	// What each project asks for besides what holds in all.
+	"CREATE TABLE permissions (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
 	// What was brought into a draft, in the place where it is. Without anything brought, it has none.
 	"ALTER TABLE drafts ADD COLUMN parts TEXT;",
 	// What the quiet hours hold back, in the order it came.

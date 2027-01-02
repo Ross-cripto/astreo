@@ -5,7 +5,7 @@ use std::{
 	time::{Duration, SystemTime},
 };
 
-use super::{Trial, change, raise_fake};
+use super::{Seen, Trial, change, raise_fake};
 use crate::{
 	Agent, Cap, Caps, Command, Entry, Halt, Mark, Quiet, Settings, TaskId, TaskState, Update,
 	WeekCaps,
@@ -38,6 +38,9 @@ while IFS= read -r line; do
 				*SPEND*) spends 600; spends 600 ;;
 				*FAIL*) fails "a$turn"; fails "b$turn"; fails "c$turn" ;;
 				*QUOTA*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32003,"message":"Quota exceeded"}}\n' "$(id "$line")" ;;
+				*EDIT*) printf "$turn" > made.txt ;;
+				*'not take your work'*) printf 'done' > mended.txt; reply "$line" '{"stopReason":"end_turn"}' ;;
+				*CHANGE*) printf "$turn" > made.txt; reply "$line" '{"stopReason":"end_turn"}' ;;
 				*WORK*) ;;
 				*) reply "$line" '{"stopReason":"end_turn"}' ;;
 			esac ;;
@@ -329,4 +332,58 @@ fn another_person_signing_in_starts_from_nothing() {
 	});
 	trial.until_said("continued");
 	trial.until_free();
+}
+
+/// It takes its time, and fails until there is a file.
+const LOOKS: &str = "sleep 1\n[ -e mended.txt ] || { echo 'mended.txt is not there'; exit 1; }\n";
+
+fn has_mended(seen: &Seen) -> bool {
+	let changes = seen.changes.values().next();
+	changes.is_some_and(|changes| changes.files.iter().any(|it| it.path == "mended.txt"))
+}
+
+#[test]
+fn what_is_cut_in_the_middle_is_not_looked_at_until_it_ends() {
+	let mut trial = trial(Caps::default());
+	trial.add_program("All is mended", LOOKS);
+	trial.say("EDIT");
+	trial.until_said("turn1");
+	trial.until("the change", |seen| {
+		let changes = seen.changes.values().next();
+		changes.is_some_and(|changes| !changes.files.is_empty())
+	});
+	trial.hears(week(96., 3 * DAY));
+	trial.until_capped(is_account);
+	thread::sleep(Duration::from_millis(1500));
+	trial.until_capped(is_account);
+	assert_eq!(
+		trial.prompts(),
+		1,
+		"nothing is asked of what it left half done"
+	);
+	assert_eq!(trial.asked("does not take your work"), 0);
+
+	trial.days_pass(4);
+	trial.until_said("continued");
+	trial.until_free();
+	trial.until("what it mended", has_mended);
+}
+
+#[test]
+fn what_a_program_says_to_a_stopped_task_waits_with_it() {
+	let mut trial = trial(Caps::default());
+	trial.add_program("All is mended", LOOKS);
+	trial.say("CHANGE");
+	let task = trial.task();
+	trial.until("the program", |seen| {
+		let state = &seen.world.task(task).unwrap().state;
+		matches!(state, TaskState::Working { doing } if doing == "All is mended")
+	});
+	trial.hears(week(96., 3 * DAY));
+	trial.until_capped(is_account);
+	assert_eq!(trial.asked("does not take your work"), 0);
+	trial.days_pass(4);
+	trial.until_free();
+	trial.until("what it mended", has_mended);
+	assert_eq!(trial.asked("does not take your work"), 1);
 }

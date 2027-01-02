@@ -164,7 +164,7 @@ impl State {
 			Reason::Plan => Say::Plan {
 				why: self.data.reviews.get(&id).and_then(|review| {
 					let plan = review.plan.as_ref()?;
-					plan.reasons(&self.plan_rule(id)).into_iter().next()
+					self.why_plan(id, plan).into_iter().next()
 				}),
 			},
 			Reason::Ready | Reason::Bot(_) | Reason::Mark(..) => Say::Ready {

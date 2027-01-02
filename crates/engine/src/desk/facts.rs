@@ -10,7 +10,7 @@ use crate::{
 	audit::{BadHandIn, HandIn, Run, What, handed_in},
 	engine::State,
 	keys,
-	plan::{Plan, PlanRule, PlanState},
+	plan::{Plan, PlanRule, PlanState, Reason},
 };
 
 /// What is known of the files that an agent hands in.
@@ -20,9 +20,9 @@ pub(super) struct HandedIn {
 	audit: Option<Version>,
 	memory: Option<Version>,
 	/// When the agent came to rest, while it does.
-	rested: Option<SystemTime>,
+	pub rested: Option<SystemTime>,
 	/// It is not told again that something is missing until the person says something.
-	told: bool,
+	pub told: bool,
 	pub planner: Planner,
 }
 
@@ -104,6 +104,16 @@ impl State {
 		project
 			.and_then(|project| self.harness(project).ok())
 			.map_or_else(PlanRule::default, |harness| harness.plan)
+	}
+
+	/// Why a plan needs a yes.
+	pub(crate) fn why_plan(&self, task: TaskId, plan: &Plan) -> Vec<Reason> {
+		let reasons = plan.reasons(&self.plan_rule(task));
+		if reasons.is_empty() {
+			// It was asked for before the person changed what needs one.
+			return plan.reasons(&PlanRule::default());
+		}
+		reasons
 	}
 
 	/// The plan that holds from now on.
@@ -249,11 +259,17 @@ impl State {
 	/// The person said something: what was missing before it does not count, and what will be does.
 	pub(super) fn expect_hand_ins(&mut self, task: TaskId) {
 		self.handed(task, |handed| (handed.rested, handed.told) = (None, false));
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.finish.expect();
+		}
 	}
 
 	/// The person stopped it, so it is left alone.
 	pub(super) fn expect_nothing(&mut self, task: TaskId) {
 		self.handed(task, |handed| handed.told = true);
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.finish.expect_nothing();
+		}
 	}
 
 	fn read_plan(&mut self, task: TaskId, folder: &Path, rests: bool) -> Result<Taken, BadHandIn> {
@@ -325,7 +341,7 @@ impl State {
 		let Stage::On(session) = &place.stage else {
 			return false;
 		};
-		if place.handed.told || place.desk.unsent > 0 {
+		if place.handed.told || place.desk.unsent > 0 || place.kept.unfinished {
 			return false;
 		}
 		place.handed.told = true;

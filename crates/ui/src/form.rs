@@ -55,6 +55,8 @@ impl RenderOnce for Section {
 					.relative()
 					.flex()
 					.items_baseline()
+					// The lines of the note are a little taller than the ones of the name.
+					.when(self.note.is_some(), |head| head.h(px(16.5)))
 					.mb(px(7.))
 					.ml(px(2.))
 					.child(spot(self.title.clone()).inset(-4.))
