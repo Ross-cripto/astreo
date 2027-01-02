@@ -84,8 +84,12 @@ pub(super) fn guard(command: &mut Command, start: &Start, searches: bool) {
 		.env("CODEX_ACP_PROMPT_SUGGESTIONS", "false");
 }
 
-/// What it writes code with, for one that has nothing to write.
+/// What it writes code with, for one that has nothing to write, and its own ways to ask the person,
+/// who would not see it.
 const HANDS: &[&str] = &[
+	// Some models have helpers whatever the features say.
+	"agents.enabled",
+	"tools.experimental_request_user_input.enabled",
 	"features.shell_tool",
 	"features.unified_exec",
 	"features.multi_agent",

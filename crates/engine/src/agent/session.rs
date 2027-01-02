@@ -393,7 +393,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.phase = Phase::Starting {
 					until: Instant::now() + self.limits.start,
 				};
-				let id = link.ask("initialize", &hello());
+				let id = link.ask("initialize", &hello(self.start.bare));
 				self.expected.insert(id, Expected::Hello);
 				self.link = Some(link);
 			}
@@ -1436,8 +1436,8 @@ fn allowed(mode: Mode, boxed: bool) -> Mode {
 	}
 }
 
-fn hello() -> Value {
-	json!({
+fn hello(bare: bool) -> Value {
+	let mut hello = json!({
 		"protocolVersion": 1,
 		"clientInfo": { "name": "astreo", "title": "Astreo", "version": env!("CARGO_PKG_VERSION") },
 		"clientCapabilities": {
@@ -1446,7 +1446,12 @@ fn hello() -> Value {
 			"session": { "tokenUsage": {} },
 			"_meta": { "terminal_output": true, "terminal_output_delta": true },
 		},
-	})
+	});
+	if bare {
+		// Else a warning of the program comes as words of who is speaking.
+		hello["clientCapabilities"]["session"]["notices"] = json!({});
+	}
+	hello
 }
 
 /// The only no that Codex takes to a change of files. What is said to it after that is lost, until
