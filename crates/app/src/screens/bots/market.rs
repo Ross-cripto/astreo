@@ -205,7 +205,7 @@ impl MarketScreen {
 							.line_clamp(2)
 							.line_height(px(17.))
 							.text_color(theme.text_2)
-							.child(no_orphan(words::summary(&listing.title, cx))),
+							.child(no_orphan(words::line(&listing.title, cx))),
 					),
 			)
 			.child(self.take(listing, cx))
@@ -488,6 +488,7 @@ impl MarketScreen {
 						&[
 							&words::name(title, cx),
 							&words::summary(title, cx),
+							&words::line(title, cx),
 							&words::pitch(title, cx),
 						],
 					)

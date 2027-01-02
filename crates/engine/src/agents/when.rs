@@ -59,10 +59,16 @@ impl When {
 impl Included {
 	fn when(self) -> When {
 		match self {
-			Self::Reviewer => When::AfterEach,
-			Self::Security => When::Touches(Concern::Access),
-			Self::Interface => When::Touches(Concern::Seen),
-			Self::Tests | Self::Documentation | Self::Performance => When::Called,
+			Self::Reviewer | Self::Loupe | Self::Tribunal => When::AfterEach,
+			Self::Security | Self::Deadbolt => When::Touches(Concern::Access),
+			Self::Interface | Self::Contrast => When::Touches(Concern::Seen),
+			Self::Archivist => When::Touches(Concern::Data),
+			// The ones that write, and what takes long or is only wanted now and then.
+			Self::Tests
+			| Self::Documentation
+			| Self::Proofreader
+			| Self::Performance
+			| Self::Lockpick => When::Called,
 		}
 	}
 }
@@ -120,16 +126,24 @@ fn opens(line: &str) -> bool {
 		matches!(
 			word.as_str(),
 			"login"
-				| "logout" | "signin"
-				| "signup" | "password"
+				| "logout"
+				| "signin"
+				| "signup"
+				| "password"
 				| "passwords"
-				| "passwd" | "contrasena"
+				| "passwd"
+				| "contrasena"
 				| "contrasenas"
-				| "jwt" | "oauth"
-				| "oauth2" | "saml"
-				| "csrf" | "cors"
-				| "bcrypt" | "argon2"
-				| "apikey" | "credential"
+				| "jwt"
+				| "oauth"
+				| "oauth2"
+				| "saml"
+				| "csrf"
+				| "cors"
+				| "bcrypt"
+				| "argon2"
+				| "apikey"
+				| "credential"
 				| "credentials"
 				| "credenciales"
 				| "authenticate"
@@ -138,7 +152,8 @@ fn opens(line: &str) -> bool {
 				| "authorized"
 				| "authorization"
 				| "unauthorized"
-				| "paypal" | "iban"
+				| "paypal"
+				| "iban"
 		)
 	}) || pair(
 		&words,
@@ -161,24 +176,41 @@ fn is_seen(path: &str) -> bool {
 	if matches!(
 		end,
 		"css"
-			| "scss" | "sass"
-			| "less" | "styl"
-			| "html" | "htm"
-			| "vue" | "svelte"
-			| "astro" | "jsx"
-			| "tsx" | "hbs"
-			| "ejs" | "pug"
-			| "njk" | "liquid"
-			| "twig" | "erb"
-			| "haml" | "xaml"
+			| "scss"
+			| "sass"
+			| "less"
+			| "styl"
+			| "html"
+			| "htm"
+			| "vue"
+			| "svelte"
+			| "astro"
+			| "jsx"
+			| "tsx"
+			| "hbs"
+			| "ejs"
+			| "pug"
+			| "njk"
+			| "liquid"
+			| "twig"
+			| "erb"
+			| "haml"
+			| "xaml"
 			| "storyboard"
-			| "xib" | "qml"
-			| "svg" | "png"
-			| "jpg" | "jpeg"
-			| "webp" | "avif"
-			| "gif" | "ico"
-			| "woff" | "woff2"
-			| "ttf" | "otf"
+			| "xib"
+			| "qml"
+			| "svg"
+			| "png"
+			| "jpg"
+			| "jpeg"
+			| "webp"
+			| "avif"
+			| "gif"
+			| "ico"
+			| "woff"
+			| "woff2"
+			| "ttf"
+			| "otf"
 	) {
 		return true;
 	}
