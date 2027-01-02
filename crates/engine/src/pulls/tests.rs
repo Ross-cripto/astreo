@@ -181,6 +181,7 @@ impl Trial {
 
 	/// Closes Astreo and opens it again.
 	fn another_day(&mut self) {
+		let task = self.task();
 		let closing = self.engine.take().unwrap().close();
 		let mut closing = std::pin::pin!(closing);
 		let mut context = std::task::Context::from_waker(std::task::Waker::noop());
@@ -194,6 +195,7 @@ impl Trial {
 		self.world = Arc::default();
 		self.pull = Arc::default();
 		self.use_fake_gh();
+		self.apply(move |state| state.follow_pull(task));
 	}
 
 	fn write_in_copy(&self, name: &str) {
@@ -277,6 +279,36 @@ fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_da
 			.iter()
 			.any(|closed| closed.task.id == task && closed.card.merged)
 	});
+}
+
+#[test]
+fn one_that_was_closed_and_is_opened_again_is_followed_again() {
+	let mut trial = Trial::new();
+	let task = trial.task();
+	let closed = STATUS.replacen(r#""state": "OPEN""#, r#""state": "CLOSED""#, 1);
+	assert_ne!(closed, STATUS);
+	let is = |closed| {
+		move |it: &Trial| {
+			let opened = it.pull.opened.as_ref();
+			opened.is_some_and(|it| it.read.is_some() && (it.state == State::Closed) == closed)
+		}
+	};
+	trial.send(Command::Pull(PullCommand::Send(task)));
+	trial.until("the pull request", is(false));
+	trial.folder.write("status", &closed);
+	trial.send(Command::Pull(PullCommand::Refresh(task)));
+	trial.until("it to be closed", is(true));
+	// The person goes to the task.
+	trial.folder.write("status", STATUS);
+	trial.send(Command::OpenTask(task));
+	trial.until("it to be open again", is(false));
+
+	trial.folder.write("status", &closed);
+	trial.send(Command::Pull(PullCommand::Refresh(task)));
+	trial.until("it to be closed again", is(true));
+	trial.folder.write("status", STATUS);
+	trial.another_day();
+	trial.until("it to be open another day", is(false));
 }
 
 #[test]
