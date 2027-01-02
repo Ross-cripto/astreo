@@ -217,6 +217,8 @@ pub(super) fn start(mut command: Command) -> io::Result<(Child, Line, Ear)> {
 		.process_group(0)
 		.apart();
 	let (from, to) = (reads.as_raw_fd(), writes.as_raw_fd());
+	#[cfg(target_os = "linux")]
+	let as_before = std::env::var_os("LOOK_AS_BEFORE").is_some();
 	// SAFETY: only async-signal-safe calls between fork and exec, on descriptors open until then.
 	unsafe {
 		command.pre_exec(move || {
@@ -224,7 +226,9 @@ pub(super) fn start(mut command: Command) -> io::Result<(Child, Line, Ear)> {
 				return Err(io::Error::last_os_error());
 			}
 			#[cfg(target_os = "linux")]
-			leave_no_memory();
+			if !as_before {
+				leave_no_memory();
+			}
 			Ok(())
 		});
 	}
