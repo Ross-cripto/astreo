@@ -5,7 +5,7 @@ use std::{
 	collections::VecDeque,
 	env,
 	fmt::Write,
-	fs,
+	fs, io,
 	path::{Path, PathBuf},
 	sync::{
 		atomic::{AtomicBool, Ordering},
@@ -19,8 +19,8 @@ use serde_json::Value;
 use super::{
 	act::Hands,
 	inputs::{
-		AddProject, FindFolder, Guardrails, Lets, MakeBot, Overview, RemoveGuardrail, SetGuardrail,
-		read,
+		AddProject, FindFolder, Guardrails, Lets, MakeBot, NewProject, Overview, RemoveGuardrail,
+		SetGuardrail, read,
 	},
 	look::{hide, short},
 	scene::date,
@@ -32,6 +32,7 @@ use crate::{
 	bots::{Ability, Heard, Leave, NewBot, Piece, Power, Verdict, Voice, Why},
 	engine::State,
 	forge,
+	git::{self, GitError},
 	harnesses::Change,
 	limits::{Check, Guardrail, GuardrailId, Name, Proposal, Scope, Starting},
 	pulls::{Pull, Waits},
@@ -46,6 +47,7 @@ const MOST_LOOKED_AT: usize = 20_000;
 const LONGEST_LOOK: Duration = Duration::from_secs(8);
 const DEEPEST: usize = 5;
 const MOST_POWERS: usize = 12;
+const LONGEST_NAME: usize = 60;
 
 const NO_PERSON: &str =
 	"Only when the person asks for it in this conversation, and now nobody did.";
@@ -70,6 +72,10 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Result<String, Str
 			hands.step(&asked.step, || find_folder(hands, &asked.name))
 		}
 		"add_project" => add_project(hands, read(input)?),
+		"new_project" => {
+			let asked: NewProject = read(input)?;
+			new_project(hands, &asked.name)
+		}
 		"guardrails" => {
 			let asked: Guardrails = read(input)?;
 			let (project, _) = hands.project(&asked.project)?;
@@ -394,6 +400,56 @@ fn add_project(hands: &Hands, asked: AddProject) -> Result<String, String> {
 		}
 	}
 	let empty = is_empty(&path);
+	added(hands, path, empty)
+}
+
+/// Begins a project in a folder of its own. What is already there is never touched.
+fn new_project(hands: &Hands, name: &str) -> Result<String, String> {
+	if hands.why != Why::Person {
+		return Err(NO_PERSON.into());
+	}
+	let name = new_name(name)?;
+	let place = &hands.nest.projects;
+	let folder = place.join(name);
+	let made = fs::create_dir_all(place).and_then(|()| fs::create_dir(&folder));
+	made.map_err(|error| match error.kind() {
+		io::ErrorKind::AlreadyExists => format!(
+			"There is already something called {name} in {}. Use another name, or ask the person if it is \
+			 that one.",
+			place.display()
+		),
+		_ => format!("No folder could be made in {}.", place.display()),
+	})?;
+	if let Err(error) = git::begin(&folder) {
+		// It was made right now, so there is nothing of anybody in it.
+		fs::remove_dir_all(&folder).ok();
+		return Err(match error {
+			GitError::NoGit => {
+				"There is no git in this computer, and a project needs it: tell the person.".into()
+			}
+			_ => "Git could not begin in its folder.".into(),
+		});
+	}
+	added(hands, folder, true)
+}
+
+/// A name that is also the one of a folder.
+fn new_name(name: &str) -> Result<&str, String> {
+	let name = name.trim();
+	let fits = |letter: char| letter.is_alphanumeric() || " -_.".contains(letter);
+	let begins_well = name.starts_with(char::is_alphanumeric);
+	if begins_well && !name.ends_with('.') && name.len() <= LONGEST_NAME && name.chars().all(fits) {
+		Ok(name)
+	} else {
+		Err(
+			"Its name has only letters, numbers, spaces and `-`, `_` or `.`, and it is short."
+				.into(),
+		)
+	}
+}
+
+/// Adds a folder and shows it in the conversation.
+fn added(hands: &Hands, path: PathBuf, empty: bool) -> Result<String, String> {
 	let (answer, answered) = mpsc::channel();
 	let asked = hands.voice.ask(move |state, _| {
 		state.add_project_apart(path, move |state, added| {

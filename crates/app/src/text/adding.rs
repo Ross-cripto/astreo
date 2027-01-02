@@ -16,6 +16,7 @@ use super::{
 texts! {
 	new_project = "New project" / "Proyecto nuevo";
 	which = "Which project do we add? Tell me what you want to do, or paste me the link." / "¿Qué proyecto añadimos? Cuéntame qué quieres hacer, o pégame el enlace.";
+	what = "What do you want to do? Tell me in your own words." / "¿Qué quieres hacer? Cuéntamelo con tus palabras.";
 
 	looking(project: &Slug) = "Looking at {project}" / "Mirando {project}";
 	copying = "Making the copy in your account" / "Haciendo la copia en tu cuenta";

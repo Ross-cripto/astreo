@@ -26,10 +26,12 @@ pub(super) struct Nest {
 	pub folder: PathBuf,
 	/// Its home in the box.
 	home: PathBuf,
+	/// Where the projects that begin here go, out of the folder of Astreo.
+	pub projects: PathBuf,
 }
 
 impl Nest {
-	pub fn new(data: &Path, bot: BotId, harness: Option<ProjectId>) -> Self {
+	pub fn new(data: &Path, projects: &Path, bot: BotId, harness: Option<ProjectId>) -> Self {
 		let own = Self::of(data, bot);
 		// Two sessions at once do not share a home.
 		let apart = match harness {
@@ -40,6 +42,7 @@ impl Nest {
 			data: data.to_owned(),
 			folder: apart.join("work"),
 			home: apart.join("home"),
+			projects: projects.to_owned(),
 			own,
 		}
 	}

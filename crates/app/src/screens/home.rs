@@ -1,12 +1,13 @@
 //! Where a task starts: what to do, in which project and with which agent.
 
 pub mod empty_project;
+mod first_words;
 pub mod starter;
 
 use std::sync::Arc;
 
 use astreo_engine::Bot;
-use astreo_ui::{IconName, TextExt, agent_mark, composer, pane, pill};
+use astreo_ui::{IconName, TextExt, pane};
 use gpui::{
 	AnyElement, App, Context, Entity, FocusHandle, Focusable, Render, Role, Subscription, Window,
 	div, prelude::*, px,
@@ -14,11 +15,12 @@ use gpui::{
 
 use self::{
 	empty_project::{centered, column, heading},
-	starter::{Starter, send_button, way_in, ways_in, with_actions},
+	first_words::FirstWords,
+	starter::{Starter, way_in, ways_in},
 };
 use crate::{
 	AppState, Changed, Screen,
-	chrome::{blank_screen, is_drawing, panes, top_bar},
+	chrome::{blank_screen, panes, top_bar},
 	look,
 	text::home as text,
 };
@@ -29,12 +31,18 @@ const FACE: f32 = 112.;
 pub struct HomeScreen {
 	state: Entity<AppState>,
 	starter: Entity<Starter>,
+	/// Instead of it while there are no projects.
+	first_words: Entity<FirstWords>,
 	_subscription: Subscription,
 }
 
 impl Focusable for HomeScreen {
 	fn focus_handle(&self, cx: &App) -> FocusHandle {
-		self.starter.focus_handle(cx)
+		if self.state.read(cx).world.projects.is_empty() {
+			self.first_words.focus_handle(cx)
+		} else {
+			self.starter.focus_handle(cx)
+		}
 	}
 }
 
@@ -47,6 +55,7 @@ impl HomeScreen {
 		});
 		Self {
 			starter: cx.new(|cx| Starter::new(None, state.clone(), window, cx)),
+			first_words: cx.new(|cx| FirstWords::new(state.clone(), window, cx)),
 			state,
 			_subscription: subscription,
 		}
@@ -67,11 +76,12 @@ impl HomeScreen {
 		}));
 		let mut ways = vec![bring];
 		if helper.is_some() {
-			// Nobody can start one from nothing yet, so it is only in the drawings.
-			ways.extend(is_drawing(cx).then(|| {
-				let words = text::from_scratch(cx);
-				way_in("from-scratch", IconName::Plus, 16., words, cx)
-			}));
+			let words = text::from_scratch(cx);
+			let begin = way_in("from-scratch", IconName::Plus, 16., words, cx);
+			let begin = begin.debug_selector(|| "from-scratch".into());
+			ways.push(begin.on_click(cx.listener(|this, _, _, cx| {
+				this.state.update(cx, |state, cx| state.begin_project(cx));
+			})));
 			let words = text::fix_others(cx);
 			let fix = way_in("fix-others", IconName::PullRequest, 16., words, cx);
 			ways.push(fix.on_click(cx.listener(|this, _, _, cx| {
@@ -105,15 +115,9 @@ impl HomeScreen {
 					})),
 			)
 		});
-		// It is written to in its conversation, and this field is only in the drawings.
-		let writer = is_drawing(cx).then(|| {
-			let mark = agent_mark(astreo_ui::AgentMark::Claude, 13., false, cx).into_any_element();
-			let writer = composer(text::first_placeholder(cx))
-				.child(pill("model", "Opus 5.6", Some(mark), cx).ml(px(-4.)));
-			div()
-				.mt(px(26.))
-				.child(with_actions(writer, cx).action(send_button(cx)))
-		});
+		let writer = helper
+			.is_some()
+			.then(|| div().mt(px(26.)).child(self.first_words.clone()));
 		div()
 			.size_full()
 			.flex()

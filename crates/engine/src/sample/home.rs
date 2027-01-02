@@ -56,6 +56,11 @@ pub fn first_day(now: SystemTime) -> World {
 	}
 }
 
+/// The first day, with the one who answers at hand.
+pub fn begins(now: SystemTime) -> Data {
+	talks(first_day(now), Vec::new(), now)
+}
+
 /// One project, without tasks.
 pub fn empty_project(now: SystemTime) -> World {
 	World {

@@ -17,10 +17,7 @@ pub fn boards() -> Vec<Board> {
 	vec![
 		board("VacioInicio", |workspace, _, cx| {
 			let state = workspace.read(cx).state().clone();
-			state.update(cx, |state, cx| {
-				let world = sample::first_day(state.now);
-				state.apply(Update::World(Arc::new(world)), cx);
-			});
+			state.update(cx, |state, _| state.show(sample::begins(state.now)));
 		}),
 		board("VacioProyecto", empty_project),
 		board("Anadir", |workspace, _, cx| {

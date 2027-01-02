@@ -445,6 +445,13 @@ pub(super) struct AddProject {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct NewProject {
+	/// What it is called, in one to three words. It is also the name of its folder.
+	pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct MakeBot {
 	/// One word, two at most.
 	pub name: String,
@@ -743,6 +750,11 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				"add_project",
 				"Make a folder of this computer a project. If the person did not write its path, ask first with \
 				 `ask` and its `add_project`.",
+			),
+			tool::<NewProject>(
+				"new_project",
+				"Begin a project from nothing: an empty folder with git, in the folder Astreo of the person's \
+				 home. It stays in this computer.",
 			),
 			tool::<MakeBot>(
 				"make_bot",

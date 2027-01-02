@@ -289,7 +289,8 @@ impl App {
 		let data = folder.path().join("data");
 		fs::create_dir_all(&data).unwrap();
 		let (engine, updates) = Engine::open(&data.join("astreo.db")).unwrap();
-		engine.set_mind(Arc::new(Minds::with(data, bring, browse, QUICK)));
+		let projects = folder.path().join("Astreo");
+		engine.set_mind(Arc::new(Minds::with(data, projects, bring, browse, QUICK)));
 		Self {
 			folder,
 			engine,
@@ -319,7 +320,8 @@ impl App {
 	}
 
 	fn nest(&self, bot: BotId, harness: Option<ProjectId>) -> Nest {
-		Nest::new(&self.folder.path().join("data"), bot, harness)
+		let folder = self.folder.path();
+		Nest::new(&folder.join("data"), &folder.join("Astreo"), bot, harness)
 	}
 
 	fn place(&self, bot: BotId) -> PathBuf {
@@ -800,7 +802,7 @@ fn it_sees_nothing_out_of_its_projects() {
 fn it_never_reaches_the_folders_of_the_accounts() {
 	let app = App::new();
 	let data = app.folder.path().join("data").canonicalize().unwrap();
-	let nest = Nest::new(&data, BotId(9), None);
+	let nest = Nest::new(&data, &data.join("Astreo"), BotId(9), None);
 	let accounts = [data.join("accounts/other"), data.join("bots/2/home")];
 	for account in &accounts {
 		fs::create_dir_all(account).unwrap();
@@ -859,6 +861,47 @@ fn what_another_wrote_is_not_the_person() {
 	app.ask("And the one that has it");
 	assert!(app.answers()[2].starts_with("The person did not write that path"));
 	assert_eq!(app.world.projects.len(), 2);
+}
+
+#[test]
+fn a_project_begins_from_nothing() {
+	let mut app = App::new();
+	let new = |name: &str| uses("new_project", json!({ "name": name }));
+	let place = app.folder.path().join("Astreo");
+	let taken = place.join("taken");
+	fs::create_dir_all(&taken).unwrap();
+	fs::write(taken.join("mine"), "mine").unwrap();
+	let tries = ["../out", "/tmp/out", ".hidden", "-rf", "", "a\nb", "taken"];
+	let mut turn: Vec<_> = tries.iter().map(|name| new(name)).collect();
+	turn.extend([
+		say("Done."),
+		new("riego"),
+		say("Do I make a first version?"),
+	]);
+	app.does(json!([turn]));
+	app.ask("A page to write down when I water the plants");
+	let answers = app.answers();
+	for answer in &answers[..6] {
+		assert!(answer.starts_with("Its name has only"), "{answers:?}");
+	}
+	assert!(answers[6].starts_with("There is already"), "{answers:?}");
+	assert!(
+		answers[7].starts_with("Done: it is the project"),
+		"{answers:?}"
+	);
+	app.until("the project", |app| app.world.projects.len() == 2);
+	let riego = app
+		.world
+		.projects
+		.iter()
+		.find(|it| it.name == "riego")
+		.unwrap();
+	assert!(riego.git);
+	assert_eq!(riego.path, place.join("riego").canonicalize().unwrap());
+	assert_eq!(fs::read_to_string(taken.join("mine")).unwrap(), "mine");
+	assert_eq!(fs::read_dir(&place).unwrap().count(), 2);
+	let shown = |piece: &Arc<Piece>| matches!(**piece, Piece::Project { project, empty: true } if project == riego.id);
+	assert!(app.pieces().iter().any(shown), "{:?}", app.pieces());
 }
 
 // Its life.

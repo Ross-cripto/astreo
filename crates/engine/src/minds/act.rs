@@ -121,6 +121,7 @@ pub(super) fn is_slow(tool: &str) -> bool {
 			| "overview"
 			| "find_folder"
 			| "add_project"
+			| "new_project"
 			| "guardrails"
 			| "set_guardrail"
 			| "show_pictures"
@@ -210,8 +211,8 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 			ends: false,
 		},
 		"make_bot" => hands.ending(read(input).and_then(|asked| helper::make_bot(hands, asked))),
-		"overview" | "find_folder" | "add_project" | "guardrails" | "set_guardrail"
-		| "remove_guardrail" => helper::act(hands, tool, input).into(),
+		"overview" | "find_folder" | "add_project" | "new_project" | "guardrails"
+		| "set_guardrail" | "remove_guardrail" => helper::act(hands, tool, input).into(),
 		"find_projects" | "study_project" | "find_work" | "bring_project" => {
 			others::act(hands, tool, input).into()
 		}

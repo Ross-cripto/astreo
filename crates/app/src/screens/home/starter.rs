@@ -18,7 +18,6 @@ use gpui::{
 use crate::{
 	AppState, Changed, Screen,
 	bring::{self, Bring, mention},
-	chrome::is_drawing,
 	look,
 	projects::told_apart,
 	screens::task::branch_name,
@@ -529,43 +528,40 @@ impl Render for Starter {
 		let writer = bring::actions(writer, &self.bring, cx).action(
 			send_button(cx).on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
 		);
-		let room = window.viewport_size().height - self.bottom.get() - px(24.);
-		let bottom = self.bottom.clone();
-		let measure = canvas(
-			move |bounds, _, _| bottom.set(bounds.bottom()),
-			|_, (), _, _| {},
-		);
-		let menu = div()
-			.absolute()
-			.top_full()
-			.left_0()
-			.right_0()
-			.pt(px(8.))
-			.max_h(room.max(px(LEAST_ROOM)))
-			.flex()
-			.flex_col()
-			.child(self.bring.clone());
-		bring::takes_files(div(), &self.bring)
-			.relative()
-			.child(measure.absolute().inset_0())
-			.child(bring::lit_by_files(div(), cx).child(writer))
-			.child(deferred(menu).with_priority(1))
+		over_its_menu(writer, &self.bring, &self.bottom, window, cx)
 	}
 }
 
-/// What brings things to the message, where there is nothing to write in: only in the drawings.
-pub fn with_actions(writer: Composer, cx: &App) -> Composer {
-	if !is_drawing(cx) {
-		return writer;
-	}
-	let action = |id: &'static str, glyph, name| {
-		icon_button(id, glyph, name)
-			.size(30., 14.)
-			.hint(HintSide::Above, HintAlign::Right)
-	};
-	writer
-		.action(action("bring", IconName::Mention, task::bring(cx)).key("@"))
-		.action(action("dictate", IconName::Microphone, task::dictate(cx)))
+/// A composer in the middle of a page: what can be brought opens under it. `bottom` is where the
+/// composer ends, which says the room there is.
+pub fn over_its_menu(
+	writer: Composer,
+	bring: &Entity<Bring>,
+	bottom: &Rc<Cell<Pixels>>,
+	window: &Window,
+	cx: &App,
+) -> Div {
+	let room = window.viewport_size().height - bottom.get() - px(24.);
+	let bottom = bottom.clone();
+	let measure = canvas(
+		move |bounds, _, _| bottom.set(bounds.bottom()),
+		|_, (), _, _| {},
+	);
+	let menu = div()
+		.absolute()
+		.top_full()
+		.left_0()
+		.right_0()
+		.pt(px(8.))
+		.max_h(room.max(px(LEAST_ROOM)))
+		.flex()
+		.flex_col()
+		.child(bring.clone());
+	bring::takes_files(div(), bring)
+		.relative()
+		.child(measure.absolute().inset_0())
+		.child(bring::lit_by_files(div(), cx).child(writer))
+		.child(deferred(menu).with_priority(1))
 }
 
 pub fn send_button(cx: &App) -> astreo_ui::IconButton {

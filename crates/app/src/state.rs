@@ -929,12 +929,25 @@ impl AppState {
 
 	/// Adds a project by talking with the bot that does it. Without one, by choosing its folder.
 	pub fn add_project(&mut self, cx: &mut Context<Self>) {
+		if !self.ask_about_project(text::adding::which(cx), cx) {
+			self.choose_project(cx);
+		}
+	}
+
+	/// Takes the person where a project that does not exist yet begins, which is also by talking.
+	pub fn begin_project(&mut self, cx: &mut Context<Self>) {
+		self.ask_about_project(text::adding::what(cx), cx);
+	}
+
+	/// Whether there is someone to ask it.
+	fn ask_about_project(&mut self, question: &str, cx: &mut Context<Self>) -> bool {
 		let Some(bot) = self.helper() else {
-			return self.choose_project(cx);
+			return false;
 		};
-		let hello = text::adding::which(cx).into();
+		let hello = question.into();
 		self.send_bots(BotCommand::NewProject { bot, hello });
 		self.open(Screen::Bot(bot), cx);
+		true
 	}
 
 	/// Lets the person choose a folder of their computer to work in.

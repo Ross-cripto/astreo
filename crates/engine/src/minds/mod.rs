@@ -19,6 +19,7 @@ mod tests;
 
 use std::{
 	collections::HashMap,
+	env,
 	path::PathBuf,
 	sync::{
 		Arc, Mutex,
@@ -40,6 +41,8 @@ use crate::{
 pub struct Minds {
 	/// The folder of Astreo.
 	data: PathBuf,
+	/// Where the projects that begin with the helper go.
+	projects: PathBuf,
 	bring: Bring,
 	/// How each one opens its browser.
 	browse: Option<Opener>,
@@ -60,15 +63,23 @@ impl Minds {
 		let browse: Opener = Arc::new(web::open);
 		Self::with(
 			data.into(),
+			env::home_dir().unwrap_or_default().join("Astreo"),
 			Arc::new(place::bring),
 			Some(browse),
 			Times::default(),
 		)
 	}
 
-	fn with(data: PathBuf, bring: Bring, browse: Option<Opener>, times: Times) -> Self {
+	fn with(
+		data: PathBuf,
+		projects: PathBuf,
+		bring: Bring,
+		browse: Option<Opener>,
+		times: Times,
+	) -> Self {
 		Self {
 			data,
+			projects,
 			bring,
 			browse,
 			times,
@@ -83,7 +94,7 @@ impl Minds {
 		};
 		let (notes, _) = seats.of.entry(key).or_insert_with(|| {
 			let (own, notes) = mpsc::channel();
-			let nest = Nest::new(&self.data, key.0, key.1);
+			let nest = Nest::new(&self.data, &self.projects, key.0, key.1);
 			// Where a harness is made there is nothing to look for in the web.
 			let browse = self.browse.clone().filter(|_| key.1.is_none());
 			let web = browse.map(|browse| Arc::new(Web::new(nest.clone(), browse)));

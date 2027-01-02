@@ -6,7 +6,7 @@ use std::{
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::{VIGIA, computer, first_day};
+use super::{VIGIA, computer, home::first_day};
 use crate::{
 	AccountUse, Agent, BotId, BotState, Data, ProjectId, RecentTask, Spender, Spending, TaskId,
 	TaskState, Usage, add_up,
