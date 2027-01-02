@@ -60,7 +60,7 @@ impl Hands {
 
 impl Trial {
 	/// Something of the place where the task is.
-	fn place<T: Send + 'static>(
+	pub(super) fn place<T: Send + 'static>(
 		&self,
 		look: impl FnOnce(&crate::desk::Place) -> T + Send + 'static,
 	) -> T {
