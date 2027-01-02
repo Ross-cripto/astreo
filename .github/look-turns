@@ -2,4 +2,10 @@ all
 all
 all
 browser::tests
+browser::tests
+browser::tests
+browser::tests
+browser::tests
+browser::tests
 web::tests
+desk::tests

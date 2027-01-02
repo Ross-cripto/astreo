@@ -47,8 +47,10 @@ jobs:
             | jq -r 'select(.executable != null and .target.name == "astreo_engine") | .executable' | tail -n 1 >binary
           cat binary
       - name: Many times
+        timeout-minutes: 25
         env:
           RUSTC_BOOTSTRAP: 1
+          CARGO_PKG_NAME: astreo-engine
         run: |
           mkdir -p logs
           binary=$(cat binary)
@@ -57,9 +59,20 @@ jobs:
             filter=$(echo "$turn" | tr ',' ' ')
             [ "$filter" = all ] && filter=
             n=$((n + 1))
-            "$binary" $filter -Z unstable-options --report-time >"$GITHUB_WORKSPACE/logs/$n.log" 2>&1 || true
+            log="$GITHUB_WORKSPACE/logs/$n.log"
+            "$binary" $filter -Z unstable-options --report-time >"$log" 2>&1 &
+            tests=$!
+            for second in $(seq 240); do
+              kill -0 $tests 2>/dev/null || break
+              sleep 1
+            done
+            if kill -0 $tests 2>/dev/null; then
+              echo "== it does not end" | tee -a "$log"
+              ps -eo pid,ppid,pgid,etime,stat,args | cut -c1-200 >>"$log"
+              kill -9 $tests
+            fi
             echo "== $n $turn"
-            grep -E '^test .*FAILED|^test result|panicked at' "$GITHUB_WORKSPACE/logs/$n.log" || true
+            grep -E '^test .*FAILED|^test result|panicked at' "$log" || true
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
