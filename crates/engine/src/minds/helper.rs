@@ -624,6 +624,9 @@ pub(super) fn guardrails(state: &State, project: ProjectId) -> Result<String, St
 			}
 			Check::Script(script) => {
 				_ = write!(text, " Checked by the script {}.", short(&script.file, 80));
+				if let Some(show) = &guardrail.show {
+					_ = write!(text, " Its picture: {}.", show.as_handed_in());
+				}
 			}
 			Check::Ends(kind) => _ = write!(text, " A task does not end until {kind:?} goes well."),
 		}
