@@ -84,7 +84,10 @@ impl SettingsView {
 		});
 		let subscriptions = [
 			cx.subscribe(&state, |this, _, event, cx| {
-				if matches!(event, Changed::Computer | Changed::Settings) {
+				if matches!(
+					event,
+					Changed::Computer | Changed::Settings | Changed::There
+				) {
 					// In the language there is now.
 					let find = words::find(cx);
 					this.find
@@ -666,7 +669,7 @@ fn follow<V: 'static>(state: &Entity<AppState>, cx: &mut Context<V>) -> Subscrip
 	cx.subscribe(state, |_, _, event, cx| {
 		if matches!(
 			event,
-			Changed::Settings | Changed::Computer | Changed::World | Changed::Time
+			Changed::Settings | Changed::Computer | Changed::World | Changed::Time | Changed::There
 		) {
 			cx.notify();
 		}

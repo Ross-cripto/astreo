@@ -269,8 +269,13 @@ fn power(
 }
 
 pub(super) fn settings(state: &Entity<AppState>, cx: &App) -> Vec<SharedString> {
-	let computer = &state.read(cx).computer;
-	let mut names = vec![words::installed(cx), words::restart(cx)];
+	let state = state.read(cx);
+	let computer = &state.computer;
+	let mut names = vec![words::installed(cx)];
+	// It is this app that opens again, and not the one of the computer in sight.
+	if !state.is_device() {
+		names.push(words::restart(cx));
+	}
 	if computer.updates_itself {
 		names.push(words::update_alone(cx));
 	}
@@ -291,13 +296,15 @@ impl Render for ComputerPage {
 		let (computer, settings) = (state.computer.clone(), state.settings.clone());
 		page(name(state, cx))
 			.mark(dot(theme.ok, 8.))
-			.action(
-				div()
-					.relative()
-					.mr(px(2.))
-					.child(spot(words::restart(cx)).inset(-4.))
-					.child(self.restart(cx)),
-			)
+			.when(!state.is_device(), |page| {
+				page.action(
+					div()
+						.relative()
+						.mr(px(2.))
+						.child(spot(words::restart(cx)).inset(-4.))
+						.child(self.restart(cx)),
+				)
+			})
 			.children(
 				computer
 					.load

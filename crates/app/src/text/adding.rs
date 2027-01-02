@@ -20,12 +20,12 @@ texts! {
 
 	looking(project: &Slug) = "Looking at {project}" / "Mirando {project}";
 	copying = "Making the copy in your account" / "Haciendo la copia en tu cuenta";
-	bringing = "Bringing it to this computer, inside a box" / "Bajándola al PC, dentro de una caja";
+	bringing = "Bringing it to this computer, inside a box" / "Bajándola a este equipo, dentro de una caja";
 	reading = "Reading how they ask for changes" / "Leyendo cómo piden ellos los cambios";
-	bringing_own = "Bringing it to this computer" / "Bajándolo al PC";
-	did_bring_own = "Brought it to this computer" / "Lo bajó al PC";
+	bringing_own = "Bringing it to this computer" / "Bajándolo a este equipo";
+	did_bring_own = "Brought it to this computer" / "Lo bajó a este equipo";
 	did_copy = "Made the copy in your account" / "Hizo la copia en tu cuenta";
-	did_bring = "Brought it to this computer, inside a box" / "La bajó al PC, dentro de una caja";
+	did_bring = "Brought it to this computer, inside a box" / "La bajó a este equipo, dentro de una caja";
 	did_read = "Read how they ask for changes" / "Leyó cómo piden ellos los cambios";
 	is_here = "It is in the sidebar." / "Ya está en la barra.";
 
@@ -38,7 +38,7 @@ texts! {
 	only_read = "Private: you can read it, and nothing is sent there" / "Privado: lo puedes leer, y ahí no se manda nada";
 	change = "Change" / "Cambiar";
 
-	brings_own(project: &Slug) = "Bring {project} to this computer" / "Traer {project} al PC";
+	brings_own(project: &Slug) = "Bring {project} to this computer" / "Traer {project} a este equipo";
 	brings_it(project: &Slug) = "Bring {project}, in a box" / "Traer {project}, en una caja";
 	brings_with_yours(project: &Slug) = "Bring {project}, in a box, with the copy you have on GitHub" / "Traer {project}, en una caja, con la copia que tienes en GitHub";
 	copies_it(project: &Slug, login: &str) = "Copy {project} to your GitHub account, {login}, and bring it in a box" / "Copiar {project} en tu cuenta de GitHub, {login}, y traerlo en una caja";

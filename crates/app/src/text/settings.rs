@@ -20,11 +20,11 @@ texts! {
 	limits = "Limits" / "Límites";
 	memory = "Memory" / "Memoria";
 	secrets = "Keys" / "Claves";
-	computer = "This computer" / "Este PC";
+	computer = "This computer" / "Este equipo";
 	devices = "Devices" / "Dispositivos";
 	agents_group = "Agents" / "Agentes";
 	two(one: &str, other: &str) = "{one} and {other}" / "{one} y {other}";
-	computer_and_devices = "Computer and devices" / "PC y dispositivos";
+	computer_and_devices = "Computer and devices" / "Equipo y dispositivos";
 }
 
 texts! {
@@ -176,7 +176,7 @@ texts! {
 	delete = "Delete" / "Borrar";
 	deleting = "Deleting" / "Borrando";
 	power = "Power" / "Encendido";
-	start_with_computer = "Start with the computer" / "Arrancar con el PC";
+	start_with_computer = "Start with the computer" / "Arrancar con el equipo";
 	keep_awake = "Don't sleep while they work" / "Que no se duerma mientras trabajan";
 
 	connected = "Connected" / "Conectado";
