@@ -78,8 +78,8 @@ pub struct Chat {
 	offer: Option<Draft>,
 	/// Where the ruler was last drawn.
 	ruler: Rc<Cell<Bounds<Pixels>>>,
-	/// The option of the open question the keyboard is on.
-	chosen: usize,
+	/// The option the keyboard is on, and of which question.
+	chosen: Option<(QuestionId, usize)>,
 	/// The task as it was last drawn, to tell whether the world changed it.
 	seen: Option<Arc<Task>>,
 	/// What the person is writing. It stays there while they look at another task.
@@ -188,7 +188,7 @@ impl Chat {
 			plan,
 			offer: None,
 			ruler: Rc::default(),
-			chosen: 0,
+			chosen: None,
 			seen: None,
 			field,
 			bring,
@@ -297,13 +297,20 @@ impl Chat {
 		self.plan.read(cx).waits() || self.asks().is_some()
 	}
 
+	/// What the keyboard is on in a question: its first option, until the person moves in it.
+	fn chosen(&self, question: &Question) -> usize {
+		let chosen = self.chosen.filter(|(of, _)| *of == question.id);
+		chosen.map_or(0, |(_, option)| option)
+	}
+
 	/// Moves to another option of the open question.
 	pub fn choose(&mut self, option: impl FnOnce(usize) -> usize, cx: &mut Context<Self>) {
 		let Some(question) = self.asks() else {
 			return;
 		};
 		let last = question.options.len().saturating_sub(1);
-		self.chosen = option(self.chosen).min(last);
+		let chosen = option(self.chosen(question)).min(last);
+		self.chosen = Some((question.id, chosen));
 		self.list.remeasure();
 		cx.notify();
 	}
@@ -313,7 +320,7 @@ impl Chat {
 		if self.plan.read(cx).waits() {
 			self.plan.update(cx, |plan, cx| plan.approve(cx));
 		} else if let Some(question) = self.asks()
-			&& let Some(option) = question.options.get(self.chosen)
+			&& let Some(option) = question.options.get(self.chosen(question))
 		{
 			self.state.read(cx).send(Command::Answer {
 				task: self.task,
@@ -411,7 +418,8 @@ impl Chat {
 			Entry::Called(called) => self.called(index, called, cx).into_any_element(),
 			Entry::Work(work) => self.work(index, work, cx),
 			Entry::Question(question) if !question.details.is_empty() => {
-				live::options(self.task, question, self.chosen, &self.state, cx).into_any_element()
+				let chosen = self.chosen(question);
+				live::options(self.task, question, chosen, &self.state, cx).into_any_element()
 			}
 			Entry::Result {
 				name,
