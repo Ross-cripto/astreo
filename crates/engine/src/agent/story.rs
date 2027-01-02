@@ -299,13 +299,23 @@ impl Story {
 	}
 
 	/// What the turn left to see, unless the person has said something after `before` entries.
-	pub fn shows(&mut self, name: String, previews: Vec<Preview>, before: usize) {
+	pub fn shows(
+		&mut self,
+		name: String,
+		previews: Vec<Preview>,
+		paths: Vec<String>,
+		before: usize,
+	) {
 		let after = self.conversation.entries.get(before..).unwrap_or_default();
 		if after.iter().any(|it| matches!(**it, Entry::Person { .. })) {
 			return;
 		}
 		self.close_work();
-		self.push(Entry::Result { name, previews });
+		self.push(Entry::Result {
+			name,
+			previews,
+			paths,
+		});
 	}
 
 	pub fn turn_began(&self) -> Option<SystemTime> {

@@ -345,6 +345,7 @@ fn conversation(changes: &Changes) -> Conversation {
 		),
 		Entry::Result {
 			name: "cocido.pdf".into(),
+			paths: vec!["cocido.pdf".into()],
 			previews: vec![
 				Preview::Page {
 					photo: true,

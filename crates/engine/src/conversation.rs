@@ -68,6 +68,10 @@ pub enum Entry {
 	Result {
 		name: String,
 		previews: Vec<Preview>,
+		/// The file of each preview, from the folder of the project. Without previews, the one the
+		/// name says.
+		#[serde(default)]
+		paths: Vec<String>,
 	},
 	Question(Question),
 	/// What the person attached to the message that comes before.

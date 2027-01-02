@@ -890,7 +890,7 @@ fn what_a_turn_made_is_under_its_answer_and_what_was_opened_proves_it() {
 	let shown = |seen: &Seen| {
 		let entries = &seen.conversations.get(&task)?.entries;
 		entries.iter().find_map(|entry| match &**entry {
-			Entry::Result { name, previews } => Some((name.clone(), previews.clone())),
+			Entry::Result { name, previews, .. } => Some((name.clone(), previews.clone())),
 			_ => None,
 		})
 	};

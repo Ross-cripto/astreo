@@ -126,11 +126,20 @@ impl State {
 					1 => file.to_owned(),
 					count => format!("{file} +{}", count - 1),
 				};
-				let previews = found.into_iter().flat_map(|(_, previews)| previews);
+				let first = first.clone();
+				let (mut previews, mut paths) = (Vec::new(), Vec::new());
+				for (path, drawn) in found {
+					paths.extend(drawn.iter().map(|_| path.clone()));
+					previews.extend(drawn);
+				}
+				// Nothing here could draw them, and the name still leads to the first.
+				if paths.is_empty() {
+					paths.push(first);
+				}
 				if let Some(place) = state.places.of.get(&task)
 					&& let Stage::On(session) = &place.stage
 				{
-					session.shows(name, previews.collect(), due.before);
+					session.shows(name, previews, paths, due.before);
 				}
 			},
 		);
