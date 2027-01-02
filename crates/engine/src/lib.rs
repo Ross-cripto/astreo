@@ -60,8 +60,8 @@ pub use agents::{
 };
 pub use background::{Background, PhotoFailure};
 pub use board::{
-	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, Places, SideBySide,
-	TasksAtOnce, places,
+	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, LastRun, Places,
+	SideBySide, TasksAtOnce, places,
 };
 pub use changes::{Changes, Fate, FileChange, LineChange, Numbers, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};

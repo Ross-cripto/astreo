@@ -343,7 +343,7 @@ fn does(
 }
 
 /// The page, if the bot may be where it is now.
-fn on_page(hands: &Hands, web: &Web) -> Result<Arc<Page>, String> {
+pub(super) fn on_page(hands: &Hands, web: &Web) -> Result<Arc<Page>, String> {
 	let page = web.page().ok_or(CLOSED)?;
 	tell(hands, &page);
 	if page.hands() == browser::Hands::Person {
@@ -451,7 +451,7 @@ fn may_go(hands: &Hands, web: &Web, host: &str) -> Result<(), String> {
 }
 
 /// Why something could not be done, for the bot.
-fn refused(hands: &Hands, page: &Page, why: Refusal) -> String {
+pub(super) fn refused(hands: &Hands, page: &Page, why: Refusal) -> String {
 	match why {
 		Refusal::Taken => {
 			hands.voice.tell(Heard::NeedsBrowser);

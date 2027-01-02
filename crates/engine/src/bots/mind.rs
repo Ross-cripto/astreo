@@ -136,6 +136,8 @@ pub enum Heard {
 		#[serde(default)]
 		see: Option<String>,
 	},
+	/// The tasks and the button of the card about this.
+	About(Vec<TaskId>, Option<String>),
 	/// What the task it is doing measured.
 	Measured(Measure),
 	/// What the task it is doing looks at is not as it should be.

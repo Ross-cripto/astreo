@@ -13,7 +13,8 @@ use super::{
 	Ability, Asked, Brings, Browser, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Inside,
 	Job, Keeps, Leave, Line, Measure, Memory, Mind, NewBot, NewJob, Owner, Piece, Point, Power,
 	Ran, Request, Run, Said, Snag, Source, Steps, Talk, Tells, Turn, Verdict, View, Voice, What,
-	Why, bring::says_yes, clock::Clock, in_harness::InHarness, keep, may,
+	Why, about::About, bring::says_yes, clock::Clock, in_harness::InHarness, keep, may,
+	mornings::Morning, view,
 };
 use crate::{
 	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Role, Start, TaskId, Update,
@@ -116,6 +117,8 @@ pub enum BotCommand {
 		bot: BotId,
 		job: JobId,
 	},
+	/// Gives Ayudante, once, the jobs that tell what waits.
+	Mornings(Vec<Morning>),
 	Control {
 		bot: BotId,
 		control: Control,
@@ -194,6 +197,7 @@ pub(super) struct Now {
 	/// Where in the conversation it is being written.
 	place: Option<usize>,
 	brings: Option<Brings>,
+	about: About,
 	measured: Option<Measure>,
 	good: bool,
 	/// It waits for the person.
@@ -299,6 +303,7 @@ impl State {
 					});
 				}
 			}
+			BotCommand::Mornings(mornings) => self.give_mornings(mornings, now),
 			BotCommand::Make { name, hello, face } => {
 				let face = face.unwrap_or_else(|| self.next_face());
 				self.new_bot(name, String::new(), hello, face, now);
@@ -503,6 +508,10 @@ impl State {
 	pub(crate) fn change_memory(&mut self, change: impl FnOnce(&mut Memory)) {
 		change(Arc::make_mut(&mut self.data.bots.memory));
 		self.tell_memory();
+	}
+
+	pub(super) fn is_open(&self, bot: BotId) -> bool {
+		self.bots.open.values().any(|open| *open == bot)
 	}
 
 	fn read_bot(&mut self, bot: BotId) {
@@ -1058,6 +1067,7 @@ impl State {
 				pieces: pieces.unwrap_or_default(),
 				place,
 				brings: None,
+				about: About::default(),
 				measured: None,
 				good: true,
 				asks: false,
@@ -1231,6 +1241,10 @@ impl State {
 					tasks: Vec::new(),
 					at: now,
 				});
+			}
+			Heard::About(tasks, see) => {
+				let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
+				turn.about = About { tasks, see };
 			}
 			Heard::Measured(measure) => {
 				let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
@@ -1476,7 +1490,18 @@ impl State {
 			let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
 			turn.pieces.push(Arc::new(Piece::Chart(chart)));
 		}
+		self.cut_to_view(bot, id);
 		news
+	}
+
+	fn cut_to_view(&mut self, bot: BotId, id: JobId) {
+		let inside = self.inside(bot);
+		let Some(job) = inside.jobs.iter().find(|job| job.id == id) else {
+			return;
+		};
+		if let Some(turn) = self.bots.turns.get_mut(&bot) {
+			view::cut(&mut turn.pieces, job.view, turn.asks, &mut turn.brings);
+		}
 	}
 
 	/// Leaves a bot as it is after saying something.
@@ -1527,6 +1552,10 @@ impl State {
 				at: now,
 			});
 			let brings = Brings { question, ..brings };
+			let brings = match &said.what {
+				What::Bot { pieces } => self.with_about(brings, turn.about, pieces),
+				_ => brings,
+			};
 			self.change_inside(bot, |inside| inside.brings = Some(brings));
 		}
 		self.change_bot(bot, |bot| {
@@ -1575,7 +1604,8 @@ impl State {
 			});
 		}
 		// What it has said so far stays, and it goes on when the other answers.
-		if matches!(self.bots.turns[&bot].why, Why::Job(_)) {
+		if let Why::Job(job) = self.bots.turns[&bot].why {
+			self.cut_to_view(bot, job);
 			self.put_turn(bot, now);
 		}
 		let turn = self.bots.turns.remove(&bot).expect("it is this turn");
@@ -1604,7 +1634,7 @@ impl State {
 		});
 	}
 
-	fn add_job(&mut self, bot: BotId, new: NewJob, now: SystemTime) -> bool {
+	pub(super) fn add_job(&mut self, bot: BotId, new: NewJob, now: SystemTime) -> bool {
 		if new.name.trim().is_empty() {
 			return false;
 		}
@@ -1629,7 +1659,7 @@ impl State {
 		true
 	}
 
-	fn change_job(&mut self, bot: BotId, id: JobId, change: impl FnOnce(&mut Job)) {
+	pub(super) fn change_job(&mut self, bot: BotId, id: JobId, change: impl FnOnce(&mut Job)) {
 		self.change_inside(bot, |inside| {
 			if let Some(job) = inside.jobs.iter_mut().find(|job| job.id == id) {
 				change(Arc::make_mut(job));
@@ -1639,6 +1669,10 @@ impl State {
 	}
 
 	fn run_job(&mut self, bot: BotId, id: JobId) {
+		if let Some(tally) = self.tally_of(bot, id) {
+			let now = SystemTime::now();
+			return self.tell_waiting(bot, id, &tally, now);
+		}
 		let inside = self.inside(bot);
 		if let Some(job) = inside.jobs.iter().find(|job| job.id == id) {
 			self.give_turn(bot, Why::Job(id), job.what.as_str().into());
@@ -1650,41 +1684,42 @@ impl State {
 		if let Some(clock) = &mut self.bots.clock {
 			clock.rang();
 		}
-		if self.bots.mind.is_some() {
-			let due: Vec<(BotId, JobId)> = self
-				.data
-				.world
-				.bots
-				.iter()
-				.flat_map(|bot| {
-					let inside = self.inside(bot.id);
-					let due = inside
-						.jobs
-						.iter()
-						.filter(|job| job.on && job.next.is_some_and(|at| at <= now));
-					due.map(|job| (bot.id, job.id)).collect::<Vec<_>>()
-				})
-				.collect();
-			for (bot, id) in due {
-				self.change_job(bot, id, |job| job.next = next(job, now));
-				self.run_job(bot, id);
+		let due: Vec<(BotId, JobId)> = self
+			.data
+			.world
+			.bots
+			.iter()
+			.flat_map(|bot| {
+				let inside = self.inside(bot.id);
+				let due = inside
+					.jobs
+					.iter()
+					.filter(|job| job.on && job.next.is_some_and(|at| at <= now));
+				due.map(|job| (bot.id, job.id)).collect::<Vec<_>>()
+			})
+			.collect();
+		for (bot, id) in due {
+			if self.bots.mind.is_none() && self.tally_of(bot, id).is_none() {
+				continue;
 			}
+			self.change_job(bot, id, |job| job.next = next(job, now));
+			self.run_job(bot, id);
 		}
 		self.set_clock();
 	}
 
 	/// With nobody to do them, the tasks wait until there is.
 	fn set_clock(&mut self) {
+		let thinks = self.bots.mind.is_some();
 		let next = self
 			.data
 			.bots
 			.insides
-			.values()
-			.flat_map(|inside| &inside.jobs)
-			.filter(|job| job.on)
-			.filter_map(|job| job.next)
-			.min()
-			.filter(|_| self.bots.mind.is_some());
+			.iter()
+			.flat_map(|(bot, inside)| inside.jobs.iter().map(|job| (*bot, job)))
+			.filter(|(bot, job)| job.on && (thinks || self.tally_of(*bot, job.id).is_some()))
+			.filter_map(|(_, job)| job.next)
+			.min();
 		if let Some(clock) = &mut self.bots.clock {
 			clock.set(next);
 		}

@@ -3,6 +3,7 @@
 //! is decided here and not by the model.
 
 mod act;
+mod card;
 mod helper;
 mod inputs;
 mod look;
