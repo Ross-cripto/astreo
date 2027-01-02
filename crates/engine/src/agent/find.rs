@@ -230,6 +230,10 @@ impl Account {
 			Agent::Codex => &["login", "status"],
 			Agent::Cursor => return SignIn::Unknown,
 		};
+		// Codex answers with an error, which says nothing of who is signed in.
+		if !self.folder.exists() {
+			return SignIn::Out;
+		}
 		let mut command = ask(program);
 		let Ok(output) = run(command.args(steps).envs([self.variable()]), None, ANSWER) else {
 			return SignIn::Unknown;

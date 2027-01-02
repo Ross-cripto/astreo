@@ -269,6 +269,7 @@ mod tests {
 	use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
 
 	use super::*;
+	use crate::agent::find::SignIn;
 
 	fn program(folder: &Path, script: &str) -> std::path::PathBuf {
 		let program = folder.join("claude");
@@ -289,6 +290,20 @@ mod tests {
 		assert!(account(Agent::Claude).sign_in(&claude, &go).unwrap());
 		assert!(folder.path().join("accounts/claude/signed").exists());
 		assert!(!account(Agent::Codex).sign_in(&claude, &go).unwrap());
+	}
+
+	#[test]
+	fn nobody_is_signed_in_to_an_account_that_is_not_there_yet() {
+		let data = tempfile::tempdir().unwrap();
+		let codex = program(
+			data.path(),
+			"test -d \"$CODEX_HOME\" || { echo 'Error loading configuration' >&2; exit 1; }\necho 'Logged in using ChatGPT'",
+		);
+		let account = Account::of(Agent::Codex, data.path());
+		assert_eq!(account.status(&codex), SignIn::Out);
+		assert!(!account.folder.exists());
+		account.settle().unwrap();
+		assert_eq!(account.status(&codex), SignIn::In { plan: None });
 	}
 
 	#[test]
