@@ -1,13 +1,13 @@
-//! The conversation where the harness of a project is made and changed.
-//!
-//! It is there only while the state has one for the project: see `AppState::harness_talk`.
+//! The conversation where the harness of a project is made and changed, with the helper.
 
 use std::{collections::HashMap, sync::Arc};
 
-use astreo_engine::{Command, Conversation, Entry, ProjectId, limits::Area};
+use astreo_engine::{
+	Command, Conversation, Entry, ProjectId, bots::Helping, limits::Area, reach::Beside,
+};
 use astreo_ui::{
-	ActiveTheme, AgentMark, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
-	agent_mark, composer, icon, icon_button, pane, pill,
+	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt, can_dictate,
+	composer, icon, icon_button, pane, sheen,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, ListAlignment, ListState,
@@ -17,9 +17,14 @@ use gpui::{
 use super::pieces::{area_icon, made};
 use crate::{
 	AppState, Changed,
-	bring::mention::text_of,
+	actions::{StopAgent, TASK},
+	bring::{self, Bring},
 	look,
-	text::{harness as text, task},
+	screens::bots::{
+		snag::trouble,
+		writer::{self, bubble},
+	},
+	text::{bots, harness as text, task},
 };
 
 pub struct Talk {
@@ -31,8 +36,13 @@ pub struct Talk {
 	/// The heading and, after it, what was said.
 	list: ListState,
 	said: HashMap<usize, Entity<Markdown>>,
+	/// What goes on after the last thing that was said.
+	now: Helping,
 	field: Entity<Field>,
-	_subscriptions: [Subscription; 2],
+	bring: Entity<Bring>,
+	/// It goes as soon as what was pasted in it is there.
+	is_going: bool,
+	_subscriptions: [Subscription; 3],
 }
 
 impl Focusable for Talk {
@@ -57,10 +67,23 @@ impl Talk {
 				.enter_sends()
 				.triggers("@/")
 		});
+		let beside = Beside::Project(project);
+		let bring = cx.new(|cx| Bring::new(state.clone(), field.clone(), beside, window, cx));
 		let subscriptions = [
+			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
+				if std::mem::take(&mut this.is_going) {
+					this.say(window, cx);
+				}
+				cx.notify();
+			}),
 			cx.subscribe(&state, |this: &mut Self, _, event, cx| match event {
 				Changed::Harness => this.load(cx),
-				Changed::World => cx.notify(),
+				Changed::World | Changed::Bot(_) => cx.notify(),
+				// What it is stuck for can be over.
+				Changed::Writers | Changed::Usage => {
+					this.list.remeasure();
+					cx.notify();
+				}
 				Changed::Settings => this.name_field(cx),
 				_ => {}
 			}),
@@ -77,7 +100,10 @@ impl Talk {
 			area: None,
 			list: ListState::new(1, ListAlignment::Bottom, px(600.)),
 			said: HashMap::new(),
+			now: Helping::Idle,
 			field,
+			bring,
+			is_going: false,
 			_subscriptions: subscriptions,
 		};
 		this.load(cx);
@@ -85,9 +111,16 @@ impl Talk {
 	}
 
 	fn load(&mut self, cx: &mut Context<Self>) {
-		let Some(new) = self.state.read(cx).harness_talk(self.project) else {
-			return;
-		};
+		let state = self.state.read(cx);
+		let now = state.helping(self.project);
+		let new = state.harness_talk(self.project);
+		if now != self.now {
+			let at = self.conversation.entries.len() + 1;
+			let rows = |now: &Helping| usize::from(*now != Helping::Idle);
+			self.list.splice(at..at + rows(&self.now), rows(&now));
+			self.now = now;
+			cx.notify();
+		}
 		if Arc::ptr_eq(&new, &self.conversation) {
 			return;
 		}
@@ -135,7 +168,12 @@ impl Talk {
 	}
 
 	fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let text = self.field.read(cx).text().trim().to_owned();
+		let bring = self.bring.read(cx);
+		if bring.is_waiting() {
+			self.is_going = true;
+			return;
+		}
+		let text = bring.written(cx);
 		if text.is_empty() {
 			return;
 		}
@@ -150,7 +188,8 @@ impl Talk {
 	fn row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
 		let content = match index.checked_sub(1) {
 			None => self.heading(cx),
-			Some(index) => self.entry(index, cx),
+			Some(index) if index < self.conversation.entries.len() => self.entry(index, cx),
+			Some(_) => self.going_on(cx),
 		};
 		div()
 			.w_full()
@@ -161,6 +200,29 @@ impl Talk {
 			.justify_center()
 			.child(content.w_full().max_w(px(680.)))
 			.into_any_element()
+	}
+
+	fn going_on(&self, cx: &App) -> Div {
+		match &self.now {
+			Helping::Idle => div(),
+			Helping::Thinking { doing } => {
+				let doing = match doing.as_str() {
+					"" => bots::thinking(cx).to_owned(),
+					doing => doing.to_owned(),
+				};
+				let line = div()
+					.max_w(px(620.))
+					.type_size(14., 21.)
+					.text_color(cx.theme().text_3)
+					.child(sheen(div().truncate().child(doing)));
+				self.spoken(line, cx)
+			}
+			Helping::Stuck { why, detail } => {
+				let project = self.project;
+				let again = move |state: &AppState| state.send(Command::RetryOfHarness(project));
+				self.spoken(trouble(why, detail, Some(again), &self.state, cx), cx)
+			}
+		}
 	}
 
 	/// What is talked about.
@@ -189,7 +251,7 @@ impl Talk {
 			return div();
 		};
 		match &*entry {
-			Entry::Person { text } => bubble(text_of(text), cx),
+			Entry::Person { text } => bubble(text, cx),
 			Entry::Agent { text } => {
 				let said = self.said(index, text, cx);
 				self.spoken(said, cx)
@@ -221,9 +283,10 @@ impl Talk {
 			.child(view.clone())
 	}
 
-	/// Something that Ayudante says, with its face beside it. It is always the first bot.
+	/// Something that the helper says, with its face beside it.
 	fn spoken(&self, what: Div, cx: &App) -> Div {
-		let bot = self.state.read(cx).world.bots.first();
+		let state = self.state.read(cx);
+		let bot = state.helper().and_then(|bot| state.world.bot(bot));
 		div()
 			.relative()
 			.children(bot.map(|bot| {
@@ -238,52 +301,73 @@ impl Talk {
 
 	fn writer(&self, cx: &mut Context<Self>) -> Div {
 		let theme = cx.theme();
-		let model = self.conversation.model.clone();
-		let mark = agent_mark(AgentMark::Claude, 13., false, cx).into_any_element();
-		let field = self.field.clone();
+		let state = self.state.read(cx);
+		let model = state.helper().and_then(|bot| {
+			let inside = state.inside(bot);
+			let name = Some(self.conversation.model.clone()).filter(|name| !name.is_empty());
+			let now = inside.agent.zip(name.or_else(|| inside.model.clone()));
+			writer::model(bot, now, &self.state, cx)
+		});
+		let works = matches!(self.now, Helping::Thinking { .. });
+		let stops = works && self.field.read(cx).is_empty();
+		let go = if stops {
+			icon_button("stop", IconName::Stop, task::stop(cx)).key("esc")
+		} else {
+			icon_button("send", IconName::Enter, task::send(cx))
+		};
 		let writer = composer(self.placeholder(cx))
 			.field(&self.field)
-			.when(!model.is_empty(), |composer| {
-				composer.child(pill("model", model, Some(mark), cx).ml(px(-4.)))
+			.children(model)
+			.action(bring::button(&self.bring, cx))
+			.when(can_dictate(), |composer| {
+				composer.action(
+					icon_button("dictate", IconName::Microphone, task::dictate(cx))
+						.size(30., 14.)
+						.hint(HintSide::Above, HintAlign::Right)
+						.on_click(cx.listener(|this, _, window, cx| {
+							this.field.update(cx, |field, cx| field.dictate(window, cx));
+						})),
+				)
 			})
 			.action(
-				icon_button("bring", IconName::Mention, task::bring(cx))
-					.size(30., 14.)
-					.key("@")
-					.hint(HintSide::Above, HintAlign::Right)
-					.on_click(move |_, window, cx| {
-						field.update(cx, |field, cx| field.insert_text("@", window, cx));
-						field.focus_handle(cx).focus(window, cx);
-					}),
-			)
-			.action(
-				icon_button("dictate", IconName::Microphone, task::dictate(cx))
-					.size(30., 14.)
-					.hint(HintSide::Above, HintAlign::Right),
-			)
-			.action(
-				icon_button("send", IconName::Enter, task::send(cx))
-					.size(30., 14.)
+				go.size(30., 14.)
 					.radius(15.)
 					.background(theme.fill_3)
 					.color(theme.text_1)
 					.hint(HintSide::Above, HintAlign::Right)
-					.on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
+					.on_click(cx.listener(move |this, _, window, cx| {
+						if stops {
+							this.stop(cx);
+						} else {
+							this.say(window, cx);
+						}
+					})),
 			);
-		div()
-			.flex_none()
-			.flex()
-			.justify_center()
-			.px(px(28.))
-			.pt(px(16.))
+		let above = if self.bring.read(cx).is_open() {
+			8.
+		} else {
+			16.
+		};
+		column(bring::lit_by_files(div(), cx).child(writer))
+			.pt(px(above))
 			.pb(px(14.))
-			.child(div().w_full().max_w(px(720.)).child(writer))
+	}
+
+	fn stop(&self, cx: &App) {
+		let state = self.state.read(cx);
+		state.send(Command::StopOfHarness(self.project));
 	}
 }
 
 impl Render for Talk {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		pane(true, cx)
+		let menu = column(div().min_h_0().flex().flex_col().child(self.bring.clone()))
+			.flex_shrink_1()
+			.min_h_0()
+			.when(self.bring.read(cx).is_open(), |menu| menu.pt(px(14.)));
+		bring::takes_files(pane(true, cx), &self.bring)
+			.key_context(TASK)
+			.on_action(cx.listener(|this, _: &StopAgent, _, cx| this.stop(cx)))
 			.size_full()
 			.child(
 				list(
@@ -293,24 +377,17 @@ impl Render for Talk {
 				.flex_1()
 				.min_h_0(),
 			)
+			.child(menu)
 			.child(self.writer(cx))
 	}
 }
 
-fn bubble(text: String, cx: &App) -> Div {
-	div().flex().justify_end().child(
-		div()
-			.min_w_0()
-			.max_w(px(440.))
-			.mt(px(8.))
-			.mb(px(4.))
-			.px(px(16.))
-			.py(px(10.))
-			.rounded(px(18.))
-			.rounded_br(px(6.))
-			.bg(cx.theme().bubble)
-			.type_size(14., 20.)
-			.text_pretty()
-			.child(text),
-	)
+/// What sits under the conversation, as wide as it reads well.
+fn column(content: Div) -> Div {
+	div()
+		.flex_none()
+		.flex()
+		.justify_center()
+		.px(px(28.))
+		.child(content.w_full().min_w_0().max_w(px(720.)))
 }

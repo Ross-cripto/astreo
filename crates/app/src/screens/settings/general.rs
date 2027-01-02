@@ -463,7 +463,7 @@ fn service_icon(service: Service, size: f32, cx: &App) -> AnyElement {
 }
 
 /// What the person calls the model of a role, also when it is not among what can be chosen now.
-fn model_name(role: &Work, models: &[ModelChoice]) -> String {
+pub fn model_name(role: &Work, models: &[ModelChoice]) -> String {
 	let known = models
 		.iter()
 		.find(|model| model.agent == role.agent && model.id == role.model);

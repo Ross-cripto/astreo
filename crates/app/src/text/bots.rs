@@ -1,8 +1,8 @@
 use std::time::SystemTime;
 
 use astreo_engine::{
-	BotShape,
-	bots::{Day, Hour, Measure, Schedule},
+	BotShape, ProjectId, World,
+	bots::{Day, Hour, Measure, Power, Schedule},
 };
 use gpui::App;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -68,7 +68,6 @@ texts! {
 	remove_sure = "Remove it with all it knows" / "Quitarlo con todo lo que sabe";
 	keep_it = "Keep it" / "Dejarlo como está";
 	change_face = "Change its name or face" / "Cambiar nombre o cara";
-	bring = "Bring something" / "Traer algo";
 	dictate = "Dictate" / "Dictar";
 	send = "Send" / "Enviar";
 	stop = "Stop" / "Parar";
@@ -84,10 +83,18 @@ texts! {
 	new_job = "New task" / "Tarea nueva";
 	remembers = "Remembers" / "Recuerda";
 	tonight = "last night" / "esta noche";
-	retry = "Try again" / "Probar otra vez";
 	not_finished = "It could not finish" / "No ha podido terminar";
 	per_day = "How many it can open in a day" / "Las que puede abrir en un día";
 	any_number = "Any" / "Las que quiera";
+	thinks_with = "What it thinks with" / "Con qué piensa";
+	waits_its_turn = "Waiting for another bot to finish" / "Espera a que acabe otro bot";
+	reads(project: &str) = "Read {project}" / "Leer {project}";
+	runs(project: &str) = "Run commands in {project}" / "Ejecutar órdenes en {project}";
+	opens_tasks(project: &str) = "Open tasks in {project}" / "Abrir tareas en {project}";
+	browses(host: &str) = "Look at the pages of {host}" / "Mirar las páginas de {host}";
+	uses(tool: &str) = "Use {tool}" / "Usar {tool}";
+	adds_project(path: &str) = "Add the project {path}" / "Añadir el proyecto {path}";
+	gone_project = "a project that is gone" / "un proyecto que ya no está";
 	give_yes = "Yes, do it" / "Sí, hazlo tú";
 	give_no = "Keep asking" / "Sigue preguntando";
 
@@ -159,6 +166,22 @@ texts! {
 	what_for = "What it is for" / "Para qué está";
 	color = "Colour" / "Color";
 	shape = "Shape" / "Forma";
+}
+
+/// What a bot is let to do. These words are ours, as those of a bot can say something else.
+pub fn power(power: &Power, world: &World, cx: &App) -> String {
+	let name = |project: ProjectId| match world.project(project) {
+		Some(project) => project.name.clone(),
+		None => gone_project(cx).to_owned(),
+	};
+	match power {
+		Power::Read { project } => reads(&name(*project), cx),
+		Power::Run { project } => runs(&name(*project), cx),
+		Power::OpenTasks { project } => opens_tasks(&name(*project), cx),
+		Power::Browse { host } => browses(host, cx),
+		Power::Tool { name } => uses(name, cx),
+		Power::AddProject { path } => adds_project(&path.to_string_lossy(), cx),
+	}
 }
 
 /// Its name as people say it, for who can't see the drawing.

@@ -143,6 +143,15 @@ impl Bring {
 		}
 	}
 
+	/// What can be brought is of something else.
+	pub fn set_beside(&mut self, beside: Beside) {
+		if self.beside != beside {
+			self.beside = beside;
+			self.has_asked_for_all = false;
+			self.places = None;
+		}
+	}
+
 	pub fn is_open(&self) -> bool {
 		self.lines.is_some()
 			|| self.asked.is_some() && (self.tab != Tab::All || !self.groups.is_empty())

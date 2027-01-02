@@ -123,7 +123,12 @@ fn open_engine() -> Result<Started, StoreError> {
 	let path = astreo_engine::default_database().ok_or(StoreError::Other {
 		detail: "HOME".into(),
 	})?;
-	Engine::open(&path)
+	let started = Engine::open(&path)?;
+	if let Some(data) = path.parent() {
+		let minds = astreo_engine::Minds::new(data.to_owned());
+		started.0.set_mind(std::sync::Arc::new(minds));
+	}
+	Ok(started)
 }
 
 /// The drawings are in Spanish, whatever the language of the computer.

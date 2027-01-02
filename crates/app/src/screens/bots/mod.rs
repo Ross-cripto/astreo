@@ -9,7 +9,9 @@ pub mod chat;
 mod ideas;
 pub mod market;
 pub mod sidebar;
+pub mod snag;
 pub mod today;
+pub mod writer;
 
 /// A line inside the edge of a box.
 fn inner_line(color: Hsla, width: f32) -> Vec<BoxShadow> {
