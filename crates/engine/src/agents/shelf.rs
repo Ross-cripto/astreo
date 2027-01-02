@@ -13,10 +13,10 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-	Agents, Found, Installed, Source, Specialist, SpecialistId, Title, When, catalog,
+	Agents, Found, Installed, Listing, Source, Specialist, SpecialistId, Title, When, catalog,
 	read::{self, Place},
 };
-use crate::{Agent, Look, ProjectId, StoreError, Update, engine::State};
+use crate::{Agent, Look, ProjectId, StoreError, TaskId, Update, engine::State};
 
 /// What the window asks about agents.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +37,13 @@ pub enum AgentRequest {
 	When(SpecialistId, When),
 	/// Stop using one. Its original file is not touched.
 	Remove(SpecialistId),
+	/// See what an agent of the market finds in a task where the one that it does the job of looked. If
+	/// it has not looked there it does, on the account of the person, who was told.
+	Try { listing: String, task: TaskId },
+	/// Leave the trial that goes on, or why the last one failed.
+	LeaveTrial,
+	/// Never recommend this one of the market again.
+	Decline(String),
 	/// Put this in place of what there is, to draw the design.
 	#[cfg(feature = "sample")]
 	Show(Box<Agents>),
@@ -86,6 +93,9 @@ impl State {
 			}
 			AgentRequest::When(id, when) => self.choose_when(id, when),
 			AgentRequest::Remove(id) => self.remove_agent(id),
+			AgentRequest::Try { listing, task } => self.try_agent(&listing, task),
+			AgentRequest::LeaveTrial => self.leave_trial(),
+			AgentRequest::Decline(listing) => self.decline_agent(&listing),
 			#[cfg(feature = "sample")]
 			AgentRequest::Show(agents) => self.data.agents = *agents,
 		}
@@ -211,17 +221,7 @@ impl State {
 		let Some(listing) = agents.market.iter().find(|listing| listing.key == key) else {
 			return;
 		};
-		let agent = Specialist {
-			id: SpecialistId::default(),
-			title: listing.title.clone(),
-			face: listing.face,
-			manual: listing.manual.clone(),
-			source: Source::Included,
-			listing: Some(listing.key.clone()),
-			when: None,
-			uses: None,
-			doing: None,
-		};
+		let agent = of_market(listing);
 		let original = catalog::original(key).map(|text| (Arc::from(text), "md"));
 		self.add_agent(agent, original);
 	}
@@ -333,6 +333,21 @@ impl State {
 			}
 		}
 		self.data.agents.mine.retain(|mine| mine.id != id);
+	}
+}
+
+/// One of the market as it is when it is taken, before it has a number.
+pub(crate) fn of_market(listing: &Listing) -> Specialist {
+	Specialist {
+		id: SpecialistId::default(),
+		title: listing.title.clone(),
+		face: listing.face,
+		manual: listing.manual.clone(),
+		source: Source::Included,
+		listing: Some(listing.key.clone()),
+		when: None,
+		uses: None,
+		doing: None,
 	}
 }
 

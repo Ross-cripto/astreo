@@ -237,6 +237,26 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		at INTEGER NOT NULL
 	);
 	CREATE INDEX findings_of_task ON findings (task);",
+	// What is proved of an agent: what it saw and said each time, and what got away from it. An agent of
+	// the market that is only tried has no row of its own, and the ones that the person does not want
+	// to hear of are not recommended again.
+	"ALTER TABLE visits ADD COLUMN glance TEXT;
+	CREATE TABLE trials (
+		listing TEXT NOT NULL,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		glance TEXT NOT NULL,
+		at INTEGER NOT NULL,
+		PRIMARY KEY (listing, task)
+	) WITHOUT ROWID;
+	CREATE TABLE escapes (
+		agent INTEGER NOT NULL REFERENCES specialists (id) ON DELETE CASCADE,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		what TEXT NOT NULL,
+		proof TEXT NOT NULL,
+		at INTEGER NOT NULL,
+		PRIMARY KEY (agent, task, what)
+	) WITHOUT ROWID;
+	CREATE TABLE declined (listing TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

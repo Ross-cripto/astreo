@@ -22,6 +22,7 @@ mod shell;
 mod terminals;
 #[cfg(test)]
 pub(crate) mod tests;
+mod trial;
 mod visit;
 
 use std::{
@@ -47,7 +48,7 @@ use round::Rounds;
 use serde::{Deserialize, Serialize};
 use terminals::Held;
 pub use visit::Visiting;
-use visit::Visits;
+use visit::{Visit, Visits};
 
 use crate::{
 	Agent, Cap, Changes, Conversation, Duty, Entry, GitError, Need, Origin, ProjectId, QuestionId,
@@ -160,6 +161,8 @@ pub(crate) struct Places {
 	/// Without it nothing starts: what is said only goes to the conversation.
 	pub(crate) tools: Option<Tools>,
 	pub(crate) of: HashMap<TaskId, Place>,
+	/// An agent of the market that the person wants to see at work, and the task it looks at.
+	trial: Option<(TaskId, Visit)>,
 	turns: u64,
 	sessions: u64,
 	/// Which opening of Astreo this is, for what it leaves if it dies.
@@ -630,6 +633,7 @@ impl State {
 
 	/// Ends what runs in a task and stops looking at its copy, which stays where it is.
 	pub(crate) fn leave_place(&mut self, task: TaskId) {
+		self.leave_trial_of(task);
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
@@ -678,6 +682,9 @@ impl State {
 
 	/// Waits until nothing of any task runs.
 	pub(crate) fn leave_places(&mut self) {
+		if let Some((_, visit)) = self.places.trial.take() {
+			self.places.end(visit.leave());
+		}
 		for (_, mut place) in self.places.of.drain() {
 			self.places.ending.push(thread::spawn(place.leave()));
 		}

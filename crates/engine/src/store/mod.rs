@@ -9,6 +9,7 @@ mod models;
 #[cfg_attr(not(target_os = "macos"), path = "linux.rs")]
 mod place;
 mod projects;
+mod proof;
 mod records;
 mod schema;
 mod settings;
@@ -34,6 +35,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use projects::Ids;
 pub use projects::ProjectFailure;
+pub(crate) use proof::Seen;
 pub(crate) use records::{stamp, time};
 pub use settings::{Appearance, Language, Motion, Opens, Settings};
 

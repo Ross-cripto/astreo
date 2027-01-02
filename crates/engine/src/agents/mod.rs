@@ -9,12 +9,14 @@ pub(crate) mod catalog;
 mod compare;
 mod counts;
 mod parse;
+pub(crate) mod proof;
 mod read;
 mod shelf;
 mod types;
 mod when;
 
 pub use compare::{Side, compare};
+pub(crate) use shelf::of_market;
 pub use shelf::{AgentRequest, read_own_agents, see_own_agents};
 pub use types::*;
 pub use when::{Concern, When};

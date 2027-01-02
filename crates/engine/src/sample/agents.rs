@@ -7,9 +7,9 @@ use std::{
 };
 
 use crate::{
-	Agent, Agents, BotShape, Concern, Face, Finding, FindingStatus, Found, Installed, Listing,
-	Look, Machine, Manual, ProjectId, Section, Source, Specialist, SpecialistId, Spotlight, Title,
-	Touch, Trial, TrialRow, When,
+	Agent, Agents, BotShape, Concern, Escaped, Face, Finding, FindingStatus, Found, Installed,
+	Listing, Look, Machine, Manual, ProjectId, Section, Source, Specialist, SpecialistId,
+	Spotlight, TaskId, Title, ToTry, Touch, Trial, TrialRow, When, Witness,
 };
 
 const MINUTE: u64 = 60;
@@ -180,7 +180,7 @@ fn lupa() -> Listing {
 		byline: Some("de ojofino, versión 1.4".into()),
 		trial: Some(Trial {
 			task: "Exportar recetas a PDF".into(),
-			rival: ("Revisor".into(), face(BotShape::Egg, ORANGE)),
+			rival: (own("Revisor", "", None), face(BotShape::Egg, ORANGE)),
 			rows: vec![
 				row(
 					"Con una foto de más de 5 MB, el PDF sale sin ella",
@@ -542,10 +542,28 @@ pub fn sample(now: SystemTime) -> Agents {
 		spotlight: Some(Spotlight {
 			project: "recetario".into(),
 			look: Look::ALL[0],
-			headline: "A Revisor se le han escapado dos fallos".into(),
-			body: "Los encontraste tú. Lupa intenta romperlo antes de darlo por bueno.".into(),
+			from: own("Revisor", "", None),
+			missed: vec![
+				Escaped {
+					task: "Exportar recetas a PDF".into(),
+					what: "Con una foto grande, el PDF sale sin ella".into(),
+					by: Witness::Person,
+				},
+				Escaped {
+					task: "Modo sin conexión".into(),
+					what: "Al volver la red se pierde lo último que se apuntó".into(),
+					by: Witness::Person,
+				},
+			],
 			listing: "lupa".into(),
+			promise: Some("Lupa intenta romperlo antes de darlo por bueno.".into()),
 		}),
+		to_try: vec![ToTry {
+			listing: "lupa".into(),
+			task: TaskId(1),
+			title: "Exportar recetas a PDF".into(),
+			is_tried: true,
+		}],
 		helper_makes: true,
 		..Agents::default()
 	}

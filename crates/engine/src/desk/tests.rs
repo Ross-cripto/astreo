@@ -2,6 +2,7 @@
 
 mod caps;
 mod others;
+mod proof;
 mod visits;
 
 use std::{

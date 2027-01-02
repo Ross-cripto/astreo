@@ -394,6 +394,7 @@ impl State {
 				}),
 			}
 		}
+		self.note_asked(task, &pending);
 		let sent = pending.iter().map(|note| message::sent(note)).collect();
 		self.ask(task, Sent::Notes(sent), message::message(&pending));
 	}

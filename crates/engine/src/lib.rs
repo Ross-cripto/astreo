@@ -54,9 +54,10 @@ mod welcome;
 mod world;
 
 pub use agents::{
-	AgentRequest, Agents, Concern, Face, Finding, FindingStatus, Found, Included, Installed,
-	Listing, Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title,
-	Touch, Trial, TrialRow, When, compare, read_own_agents, see_own_agents,
+	AgentRequest, Agents, Concern, Escaped, Face, Finding, FindingStatus, Found, Included,
+	Installed, Listing, Machine, Manual, Section, Side, Source, Specialist, SpecialistId,
+	Spotlight, Title, ToTry, Touch, Trial, TrialRow, Trying, Untried, When, Witness, compare,
+	read_own_agents, see_own_agents,
 };
 pub use background::{Background, PhotoFailure};
 pub use board::{
