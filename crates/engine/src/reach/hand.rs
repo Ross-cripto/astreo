@@ -11,6 +11,7 @@ use super::{Brought, Dropped, Part, Who, Written, keep};
 use crate::{
 	Changes, Conversation, Entry, LineChange, Manual, Row, SpecialistId, Task, TaskId,
 	browser::Page,
+	conversation::said_last,
 	project::{Content, read_file},
 };
 
@@ -323,15 +324,12 @@ pub(crate) fn of_task(task: &Task, conversation: Option<&Conversation>) -> Strin
 		Entry::Person { text } => Some(hand(text, |_| Found::Named).text),
 		_ => None,
 	});
-	let said = entries().rev().find_map(|entry| match &**entry {
-		Entry::Agent { text } => Some(text),
-		_ => None,
-	});
+	let said = conversation.and_then(|it| said_last(it.entries.iter()));
 	if let Some(asked) = asked {
 		_ = writeln!(text, "What was asked first: {}", cut(&asked));
 	}
 	if let Some(said) = said {
-		_ = writeln!(text, "The last its agent said: {}", cut(said));
+		_ = writeln!(text, "The last its agent said: {}", cut(&said));
 	}
 	text
 }
@@ -348,6 +346,13 @@ pub(super) fn of_agent(manual: &Manual) -> String {
 		with its instructions.{limit}\n\n{}",
 		manual.instructions.trim()
 	)
+}
+
+/// The same of one that only looks, which comes when this agent ends.
+pub(super) fn of_looker() -> &'static str {
+	"The person calls this agent too. It looks at your work from a place of its own when you end your \
+	turn, and you are told what it says. Do not do its part: do only what the message asks for besides \
+	that, and if there is nothing, end your turn with one short line."
 }
 
 #[cfg(test)]

@@ -126,6 +126,13 @@ impl Repository {
 		})
 	}
 
+	/// The commit that the changes of a copy are counted from.
+	pub(crate) fn base(&self, copy: &WorkCopy) -> Result<String, GitError> {
+		let mut reader = Reader::new(self.tree(copy)?, Ticks::new());
+		reader.find_base()?;
+		Ok(reader.base)
+	}
+
 	/// A file of a copy with all its lines, also when it did not change.
 	pub fn file(&self, copy: &WorkCopy, path: &str) -> Result<FileChange, GitError> {
 		let mut reader = Reader::new(self.tree(copy)?, Ticks::new());

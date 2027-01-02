@@ -388,7 +388,7 @@ mod tests {
 		let mut data = super::super::data(SystemTime::now());
 		each_text(&mut data, |text| {
 			assert!(
-				WORDS.iter().any(|(spanish, _)| spanish == text),
+				text.is_empty() || WORDS.iter().any(|(spanish, _)| spanish == text),
 				"{text} has no English"
 			);
 		});

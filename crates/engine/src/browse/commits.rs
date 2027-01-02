@@ -1,8 +1,16 @@
 //! Who made each commit, and what the engine can tell of it.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+	collections::{HashMap, HashSet},
+	path::Path,
+	sync::Arc,
+};
 
-use super::{Author, FileBlame, Signed, Written, place::Place};
+use super::{
+	Author, FileBlame, Signed, Written,
+	kept::{self, Found, Kept},
+	place::Place,
+};
 use crate::{
 	Agent, TaskId,
 	project::{
@@ -11,9 +19,6 @@ use crate::{
 	},
 };
 
-/// A task longer than this is not looked at whole: only its last commits are known as its own.
-const MOST_OF_TASK: &str = "--max-count=2000";
-
 /// A task that is open in the project, and the branch it works on.
 #[derive(Clone, Debug)]
 pub(super) struct Worker {
@@ -21,6 +26,16 @@ pub(super) struct Worker {
 	pub(super) title: String,
 	pub(super) agent: Agent,
 	pub(super) branch: String,
+	/// The commit it began at.
+	pub(super) base: Option<String>,
+}
+
+/// A task that some commit is of.
+#[derive(Debug)]
+struct Of {
+	task: TaskId,
+	title: String,
+	agent: Agent,
 }
 
 /// What it takes to say who made a commit.
@@ -28,49 +43,84 @@ pub(super) struct Worker {
 pub(super) struct Authors {
 	/// The email the person signs with, in lowercase.
 	person: Option<String>,
-	workers: Vec<Worker>,
-	/// Which worker made each commit that is only in the branch of its task.
+	tasks: Vec<Of>,
+	/// Which of them made each commit.
 	made: HashMap<String, usize>,
 }
 
 impl Authors {
-	pub(super) fn find(place: &Place, workers: Vec<Worker>) -> Self {
+	/// `kept` is what was known of the commits of the tasks. What git tells now and was not there is
+	/// given back, to be kept.
+	pub(super) fn find(place: &Place, workers: Vec<Worker>, kept: Vec<Kept>) -> (Self, Found) {
 		let email = git(&place.folder, &["config", "--get", "user.email"]).unwrap_or_default();
 		let email = String::from_utf8_lossy(&email).trim().to_lowercase();
-		let mut made = HashMap::new();
-		for (at, worker) in workers.iter().enumerate() {
-			let branch = format!("refs/heads/{}", worker.branch);
-			let mut args = vec!["rev-list", MOST_OF_TASK, &branch];
-			if let Some(main) = &place.main {
-				args.extend(["--not", main]);
-			} else {
-				// Without a main branch, nothing tells its commits from those before it.
-				continue;
-			}
-			// A task without its branch has no commits of its own.
-			let own = git(&place.folder, &args).unwrap_or_default();
-			for id in String::from_utf8_lossy(&own).lines() {
-				made.entry(id.to_owned()).or_insert(at);
-			}
-		}
-		Self {
+		let mut authors = Self {
 			person: Some(email).filter(|email| !email.is_empty()),
-			workers,
-			made,
+			..Self::default()
+		};
+		let mut found = Found::default();
+		let mut known = HashSet::new();
+		for one in &kept {
+			known.insert((one.task, one.commit.as_str()));
+			authors.note(&one.commit, one.task, &one.title, one.agent);
 		}
+		// Without a main branch, nothing tells the commits of a task from those before it.
+		if let Some(main) = &place.main {
+			for worker in &workers {
+				let base = worker.base.as_deref();
+				for noted in kept::own(&place.folder, &worker.branch, main, base) {
+					authors.note(&noted.commit, worker.task, &worker.title, worker.agent);
+					found.add(&known, worker.task, noted);
+				}
+			}
+		}
+		for merged in kept.iter().filter(|one| one.merged) {
+			let of_kept = kept
+				.iter()
+				.filter(|one| one.task == merged.task)
+				.filter_map(|one| one.stamp.as_deref());
+			let of_found = found
+				.iter()
+				.filter(|(task, _)| *task == merged.task)
+				.map(|(_, noted)| noted.stamp.as_str());
+			let stamps: Vec<&str> = of_kept.chain(of_found).collect();
+			let landed = kept::landed(&place.folder, &merged.commit, &stamps);
+			for noted in landed.into_iter().flatten() {
+				authors.note(&noted.commit, merged.task, &merged.title, merged.agent);
+				found.add_landed(merged.task, noted);
+			}
+		}
+		(authors, found)
+	}
+
+	/// The first task that had it keeps it.
+	fn note(&mut self, commit: &str, task: TaskId, title: &str, agent: Agent) {
+		if self.made.contains_key(commit) {
+			return;
+		}
+		let at = self.tasks.iter().position(|of| of.task == task);
+		let at = at.unwrap_or_else(|| {
+			self.tasks.push(Of {
+				task,
+				title: title.to_owned(),
+				agent,
+			});
+			self.tasks.len() - 1
+		});
+		self.made.insert(commit.to_owned(), at);
 	}
 
 	pub(super) fn of(&self, commit: &str, name: &str, email: &str, body: &str) -> Author {
-		let worker = self.made.get(commit).map(|at| &self.workers[*at]);
+		let of = self.made.get(commit).map(|at| &self.tasks[*at]);
 		let email = email.to_lowercase();
 		Author {
 			name: name.to_owned(),
 			is_person: self.person.as_ref() == Some(&email),
-			agent: worker
-				.map(|worker| worker.agent)
+			agent: of
+				.map(|of| of.agent)
 				.or_else(|| agent_of(&email))
 				.or_else(|| signed_by(body)),
-			task: worker.map(|worker| (worker.task, worker.title.clone())),
+			task: of.map(|of| (of.task, of.title.clone())),
 		}
 	}
 }

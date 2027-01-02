@@ -140,6 +140,7 @@ mod tests {
 			}),
 			job: None,
 			bot: None,
+			agent: None,
 			answer: None,
 		});
 		let said = Said {

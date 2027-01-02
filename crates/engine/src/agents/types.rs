@@ -2,7 +2,8 @@ use std::{path::PathBuf, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, BotShape, Look, ProjectId};
+use super::When;
+use crate::{Agent, BotShape, Called, Look, ProjectId, Said};
 
 #[derive(
 	Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
@@ -10,7 +11,8 @@ use crate::{Agent, BotShape, Look, ProjectId};
 #[serde(transparent)]
 pub struct SpecialistId(pub i64);
 
-/// The agents that come with the app. Their names are words of the interface.
+/// The agents that come with the app. What each one is called is in the words of the window: here it
+/// is its job, which is how it is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Included {
@@ -20,6 +22,55 @@ pub enum Included {
 	Tests,
 	Documentation,
 	Performance,
+	Loupe,
+	Tribunal,
+	Archivist,
+	Lockpick,
+	Deadbolt,
+	Contrast,
+	Proofreader,
+}
+
+impl Included {
+	pub const ALL: [Self; 13] = [
+		Self::Reviewer,
+		Self::Security,
+		Self::Interface,
+		Self::Tests,
+		Self::Documentation,
+		Self::Performance,
+		Self::Loupe,
+		Self::Tribunal,
+		Self::Archivist,
+		Self::Lockpick,
+		Self::Deadbolt,
+		Self::Contrast,
+		Self::Proofreader,
+	];
+
+	/// In English and in Spanish. They are here and not with the other words because nobody can make
+	/// another agent with one of them, whatever the language was then.
+	pub const fn names(self) -> [&'static str; 2] {
+		match self {
+			Self::Reviewer => ["Reviewer", "Revisor"],
+			Self::Security => ["Security", "Seguridad"],
+			Self::Interface => ["Interface", "Interfaz"],
+			Self::Tests => ["Taster", "Catador"],
+			Self::Documentation => ["Wording", "Textos"],
+			Self::Performance => ["Stopwatch", "Cronómetro"],
+			Self::Loupe => ["Loupe", "Lupa"],
+			Self::Tribunal => ["Tribunal", "Tribunal"],
+			Self::Archivist => ["Archivist", "Archivero"],
+			Self::Lockpick => ["Lockpick", "Ganzúa"],
+			Self::Deadbolt => ["Deadbolt", "Cerrojo"],
+			Self::Contrast => ["Contrast", "Contraste"],
+			Self::Proofreader => ["Proofreader", "Corrector"],
+		}
+	}
+
+	pub(crate) fn name(self) -> &'static str {
+		self.names()[0]
+	}
 }
 
 /// What an agent is called and what it does.
@@ -62,6 +113,27 @@ impl Manual {
 		let writes = |tools: &Vec<String>| tools.iter().any(|tool| WRITES.contains(&&**tool));
 		self.read_only || self.tools.as_ref().is_some_and(|tools| !writes(tools))
 	}
+
+	/// It can ask for a shell.
+	pub(crate) fn runs(&self) -> bool {
+		let shell = |tools: &Vec<String>| tools.iter().any(|tool| tool.starts_with("Bash"));
+		self.tools.as_ref().is_none_or(shell)
+	}
+
+	/// What it is held to while it works. Nothing for one that writes, which has what the task has.
+	pub(crate) fn touches(&self) -> Vec<Touch> {
+		if !self.only_looks() {
+			return Vec::new();
+		}
+		let all = [
+			Touch::ReadsCode,
+			Touch::ChangesNothing,
+			Touch::RunsTests,
+			Touch::StaysOffline,
+		];
+		let held = |touch: &Touch| *touch != Touch::RunsTests || self.runs();
+		all.into_iter().filter(held).collect()
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +162,8 @@ pub enum Source {
 		shown: String,
 		machine: Machine,
 	},
+	/// The bot of Astreo made it for the person. What it is told is only in its manual.
+	Made,
 }
 
 /// An agent the person uses.
@@ -105,14 +179,43 @@ pub struct Specialist {
 	/// The agent of the market it is the same as.
 	#[serde(default)]
 	pub listing: Option<String>,
-	/// When it is called by itself. Nothing calls agents by itself yet.
+	/// When it comes, if the person chose it. [`Specialist::when`] says it for all.
 	#[serde(default)]
-	pub when: Option<String>,
+	pub when: Option<When>,
+	/// In how many tasks it has looked. Nothing while it has not.
 	#[serde(default)]
 	pub uses: Option<u32>,
-	/// What it is doing now.
-	#[serde(skip)]
+	/// The task where it is now, and since when.
+	#[serde(default)]
 	pub doing: Option<(String, SystemTime)>,
+}
+
+impl Specialist {
+	/// Its name for other agents. People read [`Called::included`] in their language.
+	pub(crate) fn name(&self) -> &str {
+		match &self.title {
+			Title::Included(which) => which.name(),
+			Title::Own { name, .. } => name,
+		}
+	}
+
+	/// What it said, with its face, for a conversation.
+	pub(crate) fn says(&self, said: Vec<Said>) -> Called {
+		Called {
+			name: self.name().to_owned(),
+			included: self.included(),
+			shape: self.face.shape,
+			color: self.face.color,
+			said,
+		}
+	}
+
+	pub(crate) fn included(&self) -> Option<Included> {
+		match self.title {
+			Title::Included(which) => Some(which),
+			Title::Own { .. } => None,
+		}
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,7 +252,7 @@ pub struct Listing {
 	/// Who made it and which version, when it is not ours.
 	pub byline: Option<String>,
 	pub trial: Option<Trial>,
-	/// What it is held to. Empty while nothing holds agents to it.
+	/// What it is held to. Empty for one that writes, which has what the task has.
 	pub touches: Vec<Touch>,
 }
 

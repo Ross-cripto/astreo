@@ -4,9 +4,10 @@
 
 use std::{
 	fs,
-	io::{Cursor, Read},
+	io::{self, Cursor, Read},
 	os::unix::fs::{MetadataExt, OpenOptionsExt},
 	path::{Path, PathBuf},
+	sync::{Mutex, PoisonError},
 };
 
 use sha2::{Digest, Sha256};
@@ -81,6 +82,9 @@ impl Making {
 			.iter()
 			.map(|byte| format!("{byte:02x}"))
 			.collect();
+		// What a turn made is often what its agent looked at too, and both are drawn when it ends.
+		static DRAWING: Mutex<()> = Mutex::new(());
+		let _drawing = DRAWING.lock().unwrap_or_else(PoisonError::into_inner);
 		let first = self.into.join(format!("{name}.png"));
 		let second = self.into.join(format!("{name}-2.png"));
 		if !first.is_file() && fs::create_dir_all(&self.into).is_ok() {
@@ -159,7 +163,14 @@ fn shrink(bytes: &[u8], into: &Path) -> Option<()> {
 	} else {
 		picture
 	};
-	small.save_with_format(into, image::ImageFormat::Png).ok()
+	// What is there is taken for whole.
+	let half = into.with_extension("half");
+	small
+		.save_with_format(&half, image::ImageFormat::Png)
+		.map_err(io::Error::other)
+		.and_then(|()| fs::rename(&half, into))
+		.inspect_err(|_| _ = fs::remove_file(&half))
+		.ok()
 }
 
 /// A file of the folder, never one that a link takes out of it.

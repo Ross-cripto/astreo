@@ -529,6 +529,7 @@ impl State {
 		}
 		self.read_harnesses();
 		self.read_permissions();
+		self.count_visits();
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
@@ -757,6 +758,8 @@ impl State {
 		self.forget_web(id);
 		self.leave_place(id);
 		self.leave_pull(id);
+		// While it is still among the open ones, which say where its branch is.
+		self.note_commits(id);
 		for known in &mut self.data.world.projects {
 			if let Some(position) = known.tasks.iter().position(|task| task.id == id) {
 				let task = Arc::make_mut(known).tasks.remove(position);
@@ -765,10 +768,10 @@ impl State {
 				self.closed = Some(Closed {
 					project,
 					position,
-					task,
+					task: task.clone(),
 				});
 				self.tell_world();
-				self.note_closing(id, how);
+				self.note_closing(&task, how);
 				return;
 			}
 		}
@@ -819,6 +822,9 @@ impl State {
 	pub(crate) fn say(&mut self, task: TaskId, text: Written) {
 		let text = text.trimmed();
 		if text.is_empty() || !self.load_conversation(task) {
+			return;
+		}
+		if self.say_to_called(task, &text) {
 			return;
 		}
 		self.note_changes_asked(task);

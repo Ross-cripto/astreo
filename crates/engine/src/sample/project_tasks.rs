@@ -20,6 +20,7 @@ pub fn pull_request(now: SystemTime) -> PullRequest {
 		state: State::Merged { at: now - DAY },
 		base: "main".into(),
 		head: "3".repeat(40),
+		merge_commit: None,
 		merging: Merging::Unknown,
 		checks: vec![forge::Check {
 			name: "test".into(),

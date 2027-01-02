@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
 	Failure, OwnPermissions, ProjectId, StoreError, Update,
 	engine::State,
-	limits::{Area, Check, Guardrail, GuardrailId, Harness, Name, Place, Problem, Proposal, Scope},
+	limits::{
+		Area, Check, Guardrail, GuardrailId, Harness, Name, Place, Problem, Proposal, Reviewer,
+		Scope,
+	},
 };
 
 /// What holds in each project.
@@ -27,6 +30,9 @@ pub struct Harnesses {
 	pub own: HashMap<ProjectId, Result<Vec<Guardrail>, StoreError>>,
 	/// What its agents have to ask otherwise than [`Settings::permissions`](crate::Settings) says.
 	pub permissions: HashMap<ProjectId, Result<OwnPermissions, StoreError>>,
+	/// The agents that look at the tasks of each project. One with none is not here.
+	#[serde(default)]
+	pub(crate) reviewers: HashMap<ProjectId, Vec<Reviewer>>,
 	/// Changes that are not made until the person says yes in the window.
 	pub softer: Vec<Softer>,
 	/// What is kept and can't be read, which is why one of the above is an error.
@@ -110,6 +116,7 @@ impl Harnesses {
 			everywhere,
 			own,
 			permissions: HashMap::new(),
+			reviewers: HashMap::new(),
 			softer: Vec::new(),
 			damaged: Vec::new(),
 			given: 0,
@@ -124,6 +131,9 @@ impl Harnesses {
 			let mut all = own.clone()?;
 			all.append(&mut harness.guardrails);
 			harness.guardrails = all;
+		}
+		if let Some(reviewers) = self.reviewers.get(&project) {
+			harness.reviewers.clone_from(reviewers);
 		}
 		Ok(harness)
 	}
@@ -359,6 +369,7 @@ impl State {
 		self.read_permissions();
 		let harnesses = &mut self.data.harnesses;
 		harnesses.softer = before.softer;
+		harnesses.reviewers = before.reviewers;
 		harnesses.given = harnesses.given.max(before.given);
 		harnesses.asked = before.asked;
 		self.tell_harnesses();

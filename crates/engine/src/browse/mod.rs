@@ -5,6 +5,7 @@
 
 mod commits;
 mod files;
+mod kept;
 mod place;
 mod state;
 
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(all(test, feature = "sample"))]
 pub(crate) use files::bars;
+pub(crate) use place::main_branch;
 pub(crate) use state::Browsing;
 
 use crate::{

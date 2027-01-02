@@ -12,6 +12,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use crate::computer::leave_no_memory;
+
 const TIME: Duration = Duration::from_secs(10);
 const MEMORY: u64 = 1 << 30;
 /// The longest file it can write.
@@ -160,7 +162,7 @@ fn limit(command: &mut Command) {
 					return Err(io::Error::last_os_error());
 				}
 			}
-			Ok(())
+			leave_no_memory()
 		});
 	}
 }

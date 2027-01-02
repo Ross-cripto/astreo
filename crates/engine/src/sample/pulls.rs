@@ -26,6 +26,7 @@ fn read(state: forge::State, checks: Vec<Check>) -> PullRequest {
 		state,
 		base: "main".into(),
 		head: "4f1c2ab".into(),
+		merge_commit: None,
 		merging: Merging::Blocked,
 		checks,
 		more_checks: false,

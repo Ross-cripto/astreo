@@ -1,8 +1,8 @@
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, collections::HashSet, path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BotShape, CodeText, LineId, QuestionId, Written, limits::Area};
+use crate::{BotShape, CodeText, Included, LineId, QuestionId, Written, limits::Area};
 
 /// Everything said and done in a task, from the first message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -95,14 +95,66 @@ pub enum Entry {
 	},
 }
 
+impl Entry {
+	/// What an agent said: the one of the task, or one that was called.
+	pub fn said(&self) -> Option<Cow<'_, str>> {
+		match self {
+			Entry::Agent { text } => Some(text.into()),
+			Entry::Called(called) => Some(called.text()),
+			_ => None,
+		}
+	}
+
+	/// The same, while it is being said.
+	pub(crate) fn said_mut(&mut self) -> Option<&mut String> {
+		match self {
+			Entry::Agent { text } => Some(text),
+			Entry::Called(called) => called.said.iter_mut().rev().find_map(|said| match said {
+				Said::Text(text) => Some(text),
+				_ => None,
+			}),
+			_ => None,
+		}
+	}
+}
+
+/// The last that was said in some entries by the one that writes. Those that were called look at what
+/// it did, so what they said is only the last when it said nothing.
+pub(crate) fn said_last<'a>(
+	entries: impl DoubleEndedIterator<Item = &'a Arc<Entry>> + Clone,
+) -> Option<Cow<'a, str>> {
+	let is_said = |text: &Cow<'_, str>| !text.trim().is_empty();
+	let own = entries
+		.clone()
+		.rev()
+		.filter(|it| matches!(***it, Entry::Agent { .. }));
+	let own = own.filter_map(|entry| entry.said()).find(is_said);
+	own.or_else(|| entries.rev().filter_map(|entry| entry.said()).find(is_said))
+}
+
 /// How the bot looks is kept with what it said, because it may be gone when this is read.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Called {
 	pub name: String,
+	/// It is one of the app, whose name is in the words of the window.
+	#[serde(default)]
+	pub included: Option<Included>,
 	pub shape: BotShape,
 	/// As 0xRRGGBB.
 	pub color: u32,
 	pub said: Vec<Said>,
+}
+
+impl Called {
+	/// All that it said, without the pictures.
+	pub fn text(&self) -> Cow<'_, str> {
+		let mut texts = self.said.iter().filter_map(|said| match said {
+			Said::Text(text) => Some(text.as_str()),
+			_ => None,
+		});
+		let first = texts.next().unwrap_or_default();
+		texts.fold(first.into(), |all, text| format!("{all}\n\n{text}").into())
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -110,6 +162,22 @@ pub struct Called {
 pub enum Said {
 	Text(String),
 	Picture(Preview),
+	/// It was called, and could not look.
+	NotLooked(NotLooked),
+}
+
+/// Why an agent that was called said nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotLooked {
+	/// The person is not signed in to the company of its model.
+	SignedOut,
+	/// Its account, or the task, has nothing left to spend.
+	NothingLeft,
+	/// It did not end in the time it has.
+	TooLong,
+	/// It did not start, or broke.
+	Failed,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

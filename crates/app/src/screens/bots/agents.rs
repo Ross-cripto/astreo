@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use astreo_engine::{
 	AgentRequest, Command, Finding, FindingStatus, Listing, Machine, Source, Specialist,
-	SpecialistId,
+	SpecialistId, When,
 };
 use astreo_ui::{
 	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, agent_mark, button, card,
@@ -75,9 +75,19 @@ impl AgentsScreen {
 			.rounded(px(7.))
 			.hover(|style| style.bg(theme.fill_1))
 			.child(icon(IconName::Swap).size(15.).color(theme.text_3));
+		let app = self.state.read(cx);
+		let helper = app.helper().and_then(|bot| app.world.bot(bot));
+		let changes = agent.source == Source::Made && app.agents.helper_makes && helper.is_some();
+		let change = changes.then(|| {
+			let (state, agent) = (self.state.clone(), agent.clone());
+			menu_item(words::change_by_talking(cx), move |_, cx| {
+				state.update(cx, |state, cx| state.make_agent(Some(&agent), cx));
+			})
+		});
 		let menu = menu(("swap-menu", id), words::swap(cx), swap)
 			.place(HintSide::Below, HintAlign::Right)
 			.item(menu_item(words::find_another(cx), move |_, cx| find(cx)))
+			.items(change)
 			.item(
 				menu_item(words::stop_using(cx), move |_, cx| {
 					state
@@ -86,18 +96,13 @@ impl AgentsScreen {
 				})
 				.danger(),
 			);
-		let second = match (&agent.doing, &agent.when) {
-			(Some((task, _)), _) => div()
+		let second = match &agent.doing {
+			Some((task, _)) => div()
 				.min_w_0()
 				.text_color(theme.text_3)
 				.child(sheen(div().truncate().child(words::looking_at(task, cx))))
 				.into_any_element(),
-			(None, when) => div()
-				.min_w_0()
-				.truncate()
-				.text_color(theme.text_2)
-				.children(when.clone())
-				.into_any_element(),
+			None => self.when(agent, cx),
 		};
 		let count = match &agent.doing {
 			Some((_, since)) => Some(common::ago(*since, now, cx)),
@@ -118,6 +123,9 @@ impl AgentsScreen {
 			Source::Included => foot
 				.child(icon(IconName::Box).size(13.))
 				.child(words::comes_with(cx)),
+			Source::Made => foot
+				.children(helper.map(|bot| look::bot(bot, 14., true)))
+				.children(helper.map(|bot| words::made_by(&bot.name, cx))),
 			Source::Found {
 				tool,
 				shown,
@@ -207,6 +215,32 @@ impl AgentsScreen {
 					})),
 			)
 			.child(foot)
+			.into_any_element()
+	}
+
+	/// When it comes, in words that open what there is to choose.
+	fn when(&self, agent: &Specialist, cx: &Context<Self>) -> AnyElement {
+		let theme = cx.theme();
+		let (id, now) = (agent.id, agent.when());
+		let number = id.0 as u64;
+		let words = div()
+			.id(("when", number))
+			.min_w_0()
+			.truncate()
+			.text_color(theme.text_2)
+			.hover(|style| style.text_color(theme.text_1))
+			.child(words::comes(agent, cx));
+		let choice = |when: When| {
+			let state = self.state.clone();
+			let choose = move |_: &mut Window, cx: &mut App| {
+				let request = AgentRequest::When(id, when);
+				state.read(cx).send(Command::Agents(request));
+			};
+			menu_item(words::comes_when(when, cx), choose).chosen(when == now)
+		};
+		menu(("when-menu", number), words::when_it_comes(cx), words)
+			.by_keyboard()
+			.items(When::ALL.into_iter().map(choice))
 			.into_any_element()
 	}
 

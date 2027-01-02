@@ -17,6 +17,7 @@ use std::{
 };
 
 use super::system::{self, Crowd};
+use crate::computer::leave_no_memory;
 
 const GIB: u64 = 1 << 30;
 const PAUSE: Duration = Duration::from_millis(250);
@@ -139,7 +140,7 @@ impl Watch {
 						return Err(io::Error::last_os_error());
 					}
 				}
-				Ok(())
+				leave_no_memory()
 			});
 		}
 		// It fails only when the thread is gone, and the wall with it.

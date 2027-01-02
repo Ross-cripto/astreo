@@ -381,6 +381,10 @@ impl System {
 		}
 	}
 
+	pub(super) fn mark(&self) -> Option<&str> {
+		Some(&self.members.name)
+	}
+
 	pub(super) fn own_tools(&self) -> Option<PathBuf> {
 		Some(self.tools.clone())
 	}
@@ -674,6 +678,16 @@ unsafe extern "C" {
 	fn sandbox_check(process: libc::pid_t, operation: *const c_char, kind: c_int, ...) -> c_int;
 }
 
+/// How the name of the service of each wall begins.
+const MARK: &str = "astreo.wall.";
+
+/// Ends what is inside of a wall of an Astreo that is gone.
+pub(super) fn end_left(mark: &str) {
+	if mark.starts_with(MARK) {
+		Members::named(mark.to_owned()).kill();
+	}
+}
+
 /// Everything that runs inside, whoever started it and however it tried to detach itself.
 ///
 /// The profile lets in a service with a name that only this wall has. Who can look for it and can't look
@@ -694,7 +708,10 @@ struct TcpSocket {
 
 impl Members {
 	fn new() -> Self {
-		let name = format!("astreo.wall.{:016x}", unique());
+		Self::named(format!("{MARK}{:016x}", unique()))
+	}
+
+	fn named(name: String) -> Self {
 		let other = format!("{name}.other");
 		let plain = |name: &str| CString::new(name).unwrap_or_default();
 		Self {

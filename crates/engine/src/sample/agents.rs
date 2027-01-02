@@ -7,9 +7,9 @@ use std::{
 };
 
 use crate::{
-	Agent, Agents, BotShape, Face, Finding, FindingStatus, Found, Installed, Listing, Look,
-	Machine, Manual, ProjectId, Section, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
-	Trial, TrialRow,
+	Agent, Agents, BotShape, Concern, Face, Finding, FindingStatus, Found, Installed, Listing,
+	Look, Machine, Manual, ProjectId, Section, Source, Specialist, SpecialistId, Spotlight, Title,
+	Touch, Trial, TrialRow, When,
 };
 
 const MINUTE: u64 = 60;
@@ -59,32 +59,27 @@ fn found_at(tool: Agent, shown: &str, machine: Machine) -> Source {
 
 fn mine(now: SystemTime) -> Vec<Arc<Specialist>> {
 	let mut id = 0;
-	let mut agent = |name: &str,
-	                 summary: &str,
-	                 face,
-	                 when: Option<&str>,
-	                 uses: Option<u32>,
-	                 source,
-	                 listing: &str| {
-		id += 1;
-		Specialist {
-			id: SpecialistId(id),
-			title: own(name, summary, None),
-			face,
-			manual: Manual::default(),
-			source,
-			listing: Some(listing.into()),
-			when: when.map(Into::into),
-			uses,
-			doing: None,
-		}
-	};
+	let mut agent =
+		|name: &str, summary: &str, face, when, uses: Option<u32>, source, listing: &str| {
+			id += 1;
+			Specialist {
+				id: SpecialistId(id),
+				title: own(name, summary, None),
+				face,
+				manual: Manual::default(),
+				source,
+				listing: Some(listing.into()),
+				when: Some(when),
+				uses,
+				doing: None,
+			}
+		};
 	let mut all = vec![
 		agent(
 			"Revisor",
 			"Busca fallos",
 			face(BotShape::Egg, ORANGE),
-			Some("Al terminar cada tarea"),
+			When::AfterEach,
 			Some(31),
 			Source::Included,
 			"reviewer",
@@ -93,7 +88,7 @@ fn mine(now: SystemTime) -> Vec<Arc<Specialist>> {
 			"Seguridad",
 			"Accesos, pagos y claves",
 			face(BotShape::Box, GREEN),
-			Some("Solo si la tarea los toca"),
+			When::Touches(Concern::Access),
 			Some(9),
 			Source::Included,
 			"security",
@@ -102,7 +97,7 @@ fn mine(now: SystemTime) -> Vec<Arc<Specialist>> {
 			"Interfaz",
 			"Lo que se ve",
 			face(BotShape::Capsule, BLUE),
-			None,
+			When::Touches(Concern::Seen),
 			None,
 			found_at(Agent::Claude, "~/.claude/agents/interfaz.md", Machine::Mac),
 			"interface",
@@ -111,7 +106,7 @@ fn mine(now: SystemTime) -> Vec<Arc<Specialist>> {
 			"Datos",
 			"Lo que está guardado",
 			face(BotShape::Hexagon, VIOLET),
-			Some("Solo si cambia su forma"),
+			When::Touches(Concern::Data),
 			Some(4),
 			found_at(Agent::Codex, "~/.codex/agents/datos.toml", Machine::Pc),
 			"data",
@@ -120,7 +115,7 @@ fn mine(now: SystemTime) -> Vec<Arc<Specialist>> {
 			"Textos",
 			"Que se entienda",
 			face(BotShape::Drop, ROSE),
-			Some("Cuando lo llamas"),
+			When::Called,
 			Some(6),
 			found_at(Agent::Cursor, "~/.cursor/agents/textos.md", Machine::Mac),
 			"texts",
@@ -556,26 +551,11 @@ pub fn sample(now: SystemTime) -> Agents {
 	}
 }
 
-/// The agents of the app, as a reviewer that is called when each task ends would be described.
-fn newcomer_market() -> Vec<Arc<Listing>> {
-	let mut market = crate::agents::catalog::listings();
-	for listing in &mut market {
-		if listing.key == "reviewer" {
-			Arc::make_mut(listing).title = own(
-				"Revisor",
-				"Busca fallos",
-				Some("Busca fallos al terminar cada tarea"),
-			);
-		}
-	}
-	market
-}
-
 /// Someone who has not used an agent yet, with two coding tools.
 pub fn newcomer() -> Agents {
 	Agents {
 		ready: true,
-		market: newcomer_market(),
+		market: crate::agents::catalog::listings(),
 		installed: installed(&TOOLS[..2])
 			.into_iter()
 			.map(|installed| Installed {

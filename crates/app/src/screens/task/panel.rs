@@ -10,6 +10,7 @@ use gpui::{
 	KeyDownEvent, MouseButton, Pixels, Render, Role, StyleRefinement, Subscription, Window, div,
 	prelude::*, px,
 };
+use serde::{Deserialize, Serialize};
 
 use super::{
 	audit::{AuditEvent, AuditView},
@@ -32,7 +33,8 @@ const LEAST: Pixels = px(110.);
 const STEP: Pixels = px(19.);
 
 /// What the panel can show. Each has its own file beside this one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PanelView {
 	#[default]
 	Changes,
@@ -170,14 +172,40 @@ impl Panel {
 		}
 	}
 
+	/// What it shows, for the next time the app opens. The terminals don't live until then.
+	pub(super) fn left(&self) -> (PanelView, Option<PanelView>) {
+		let lasts = |view: &PanelView| *view != PanelView::Terminal;
+		let view = Some(self.view).filter(lasts).unwrap_or(self.last);
+		(
+			view,
+			self.below.filter(lasts).filter(|below| *below != view),
+		)
+	}
+
+	/// Shows again what it did, with the keyboard where it is.
+	pub(super) fn bring_back(
+		&mut self,
+		view: PanelView,
+		below: Option<PanelView>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		let shown = [Some(view), below];
+		if shown.contains(&Some(PanelView::Files)) {
+			self.files(window, cx);
+		}
+		if shown.contains(&Some(PanelView::Preview)) {
+			self.preview(window, cx);
+		}
+		(self.view, self.below, self.last) = (view, below, view);
+		self.moved(cx);
+	}
+
 	/// Puts a view in sight, in the place of the one on top, and the keyboard in it if it is one to
 	/// write in.
 	pub fn show(&mut self, view: PanelView, window: &mut Window, cx: &mut Context<Self>) {
 		if view == PanelView::Files {
-			let (task, state) = (self.task, self.state.clone());
-			let files = self
-				.files
-				.get_or_insert_with(|| cx.new(|cx| TaskFiles::new(task, state, window, cx)));
+			let files = self.files(window, cx);
 			window.focus(&files.focus_handle(cx), cx);
 		}
 		if view == PanelView::Preview {
@@ -203,6 +231,13 @@ impl Panel {
 			self.last = view;
 		}
 		self.moved(cx);
+	}
+
+	fn files(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TaskFiles> {
+		let (task, state) = (self.task, self.state.clone());
+		self.files
+			.get_or_insert_with(|| cx.new(|cx| TaskFiles::new(task, state, window, cx)))
+			.clone()
 	}
 
 	/// The web of the task.

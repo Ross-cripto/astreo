@@ -8,19 +8,23 @@
 
 mod apart;
 mod bring;
+mod call;
 mod caps;
 mod duty;
 mod facts;
 mod finish;
 mod guard;
+mod nest;
 mod project_terminals;
 mod remember;
 mod results;
+mod round;
 mod script;
 mod shell;
 mod terminals;
 #[cfg(test)]
 pub(crate) mod tests;
+mod visit;
 
 use std::{
 	collections::HashMap,
@@ -37,16 +41,19 @@ use apart::{Runner, Walls};
 
 pub(crate) use bring::{APART, Brought, own_hosts, private_folder};
 use bring::{Folders, Job, bring, raise};
+use call::{Call, Overheard};
 use facts::{HandedIn, Planner};
 use finish::Finish;
 use guard::{Guard, Scene};
+use round::Rounds;
 use serde::{Deserialize, Serialize};
 use terminals::Held;
+pub use visit::Visiting;
+use visit::Visits;
 
 use crate::{
-	Agent, Cap, Changes, Conversation, Duty, Entry, GitError, Need, Origin, Permissions, ProjectId,
-	QuestionId, Ready, Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy,
-	Written,
+	Agent, Cap, Changes, Conversation, Duty, Entry, GitError, Need, Origin, ProjectId, QuestionId,
+	Ready, Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
 		Quota, Session, Spent, Start, Told, Trouble,
@@ -77,6 +84,12 @@ pub struct Desk {
 	pub halt: Option<Halt>,
 	/// It starts when another task ends: the person says how many work at once.
 	pub waits: bool,
+	/// The agent that is looking at the task.
+	#[serde(default)]
+	pub visit: Option<Visiting>,
+	/// Others were looking at it when Astreo was closed, and have not ended.
+	#[serde(default)]
+	pub is_half_seen: bool,
 }
 
 impl Default for Desk {
@@ -90,6 +103,8 @@ impl Default for Desk {
 			unsent: 0,
 			halt: None,
 			waits: false,
+			visit: None,
+			is_half_seen: false,
 		}
 	}
 }
@@ -132,6 +147,13 @@ pub(crate) struct Kept {
 	unfinished: bool,
 	/// What it had spent when the person last let it go on past its cap.
 	tokens_from: u64,
+	rounds: Rounds,
+	/// The agents that the person called and have not come.
+	calls: Vec<Call>,
+	/// What the ones that came said, until the one that writes has it.
+	overheard: Vec<Overheard>,
+	/// What was only said to them, while the one that writes has something to receive.
+	aside: Vec<Written>,
 }
 
 /// The places of the tasks that were opened, or had something said to them.
@@ -143,6 +165,8 @@ pub(crate) struct Places {
 	projects: project_terminals::ProjectPlaces,
 	turns: u64,
 	sessions: u64,
+	/// Which opening of Astreo this is, for what it leaves if it dies.
+	opening: String,
 	/// What is still ending, which goes before the engine does.
 	ending: Vec<JoinHandle<()>>,
 }
@@ -155,12 +179,16 @@ impl Places {
 			let data = data.to_owned();
 			thread::spawn(move || bring::find_tools(&data));
 		}
+		let opening = visit::this_opening();
+		let (visits, now) = (data.join(nest::VISITS), opening.clone());
+		thread::spawn(move || nest::sweep(&visits, now.as_ref()));
 		Self {
 			tools: Some(Tools {
 				data: data.to_owned(),
 				raise,
 				bring,
 			}),
+			opening,
 			..Self::default()
 		}
 	}
@@ -216,6 +244,7 @@ pub(crate) struct Place {
 	handed: HandedIn,
 	finish: Finish,
 	results: results::Results,
+	visits: Visits,
 	/// What its wall gives it while it is up.
 	keys: Option<Arc<TaskKeys>>,
 	desk: Arc<Desk>,
@@ -268,7 +297,9 @@ impl Place {
 		let stage = mem::replace(&mut self.stage, Stage::Off);
 		let tools = self.tools.take();
 		let terminals = mem::take(&mut self.terminals);
+		let visit = self.visits.leave();
 		move || {
+			visit();
 			drop(stage);
 			drop(tools);
 			terminals::end(terminals.into_iter().map(|held| held.shown.stage).collect());
@@ -305,6 +336,7 @@ impl State {
 				model: kept.model.clone(),
 				unsent: kept.unsent,
 				halt: kept.cap.clone().map(Halt::Cap),
+				is_half_seen: kept.rounds.was_cut(),
 				..Desk::default()
 			};
 			let place = Place {
@@ -325,12 +357,14 @@ impl State {
 				duty: Duty::default(),
 				handed: HandedIn::default(),
 				finish: Finish::default(),
+				visits: Visits::default(),
 				keys: None,
 				desk: Arc::new(desk),
 				saved: kept.clone(),
 				kept,
 			};
 			self.places.of.insert(task, place);
+			self.forget_calls(task);
 		}
 		self.places.of.get_mut(&task)
 	}
@@ -395,9 +429,11 @@ impl State {
 		{
 			return false;
 		}
-		let duty = self.duty_for(task, &[text]);
+		let duty = self.duty_for(task);
 		self.serve(task, duty);
 		let source = self.source_of(task, text);
+		let voice = self.voice_of(task, text);
+		let aside = self.tell_overheard(task);
 		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
 			return false;
 		};
@@ -405,6 +441,8 @@ impl State {
 			written: text.clone(),
 			source,
 			attachments: Vec::new(),
+			voice,
+			aside,
 		});
 		self.expect_hand_ins(task);
 		self.lift_cap(task);
@@ -435,10 +473,20 @@ impl State {
 		base: crate::Start,
 		model: Option<Arc<str>>,
 	) {
-		if let Some(place) = self.place(task) {
-			place.kept.base = Some(base);
-			place.kept.model.clone_from(&model);
-			self.show_desk(task, |desk| desk.model = model);
+		let Some(place) = self.place(task) else {
+			return;
+		};
+		place.kept.base = Some(base);
+		place.kept.model.clone_from(&model);
+		self.show_desk(task, |desk| desk.model = model);
+		let first = self.data.conversations.get(&task);
+		let first = first.and_then(|it| match &**it.entries.last()? {
+			Entry::Person { text } => Some(text.clone()),
+			_ => None,
+		});
+		if first.is_some_and(|first| self.call(task, &first)) {
+			self.next_visit(task);
+		} else {
 			self.start_agent(task);
 		}
 	}
@@ -472,7 +520,8 @@ impl State {
 	}
 
 	pub(crate) fn stop_agent(&mut self, task: TaskId) {
-		let was_looking = (self.places.of.get(&task)).is_some_and(|place| place.finish.is_busy());
+		let was_looking = (self.places.of.get(&task))
+			.is_some_and(|place| place.finish.is_busy() || place.visits.is_on());
 		self.expect_nothing(task);
 		if was_looking {
 			if self.set_ready(task) {
@@ -611,7 +660,9 @@ impl State {
 			desk.now = Now::Gone { trouble: None };
 			desk.ask = None;
 			desk.waits = false;
+			desk.visit = None;
 		});
+		self.forget_calls(task);
 		let state = self.data.world.task(task).map(|task| &task.state);
 		if matches!(state, Some(TaskState::Working { .. })) {
 			self.set_state(task, TaskState::Paused);
@@ -690,6 +741,7 @@ impl State {
 			desk.ask = None;
 			desk.halt = None;
 			desk.waits = !fits;
+			desk.is_half_seen = false;
 		});
 		if !fits {
 			return;
@@ -835,6 +887,7 @@ impl State {
 			keys,
 			others,
 			packages,
+			objects: None,
 		};
 		let Some(raise) = self.places.tools.as_ref().map(|tools| tools.raise) else {
 			return;
@@ -918,6 +971,7 @@ impl State {
 			keys: None,
 			others: self.is_of_others(task),
 			packages: Vec::new(),
+			objects: None,
 		};
 		let (bring, turn, agent) = (tools.bring, place.turn, known.agent);
 		let wall = Arc::downgrade(&walls.agent);
@@ -990,9 +1044,6 @@ impl State {
 	) {
 		let back = self.back();
 		let project = self.data.world.task(task).map(|task| task.project);
-		let harness = project.and_then(|project| self.harness(project).ok());
-		let permissions = project.map_or_else(Permissions::default, |it| self.permissions(it));
-		let plan = self.plan(task);
 		let at = self.copy_at(task);
 		let instructions = at.as_ref().map(|at| {
 			let private = Folders::new(at.data.clone(), task).private;
@@ -1004,27 +1055,47 @@ impl State {
 			.get(&task)
 			.cloned()
 			.unwrap_or_default();
-		let unsent = self
-			.places
-			.of
-			.get(&task)
-			.map_or(0, |place| place.kept.unsent);
-		let (conversation, said) = take_unsent(&conversation, unsent);
-		let words: Vec<_> = said.iter().map(|(written, _)| written).collect();
-		let duty = self.duty_for(task, &words);
+		let (unsent, aside) = (self.places.of.get(&task)).map_or((0, Vec::new()), |it| {
+			(it.kept.unsent, it.kept.aside.clone())
+		});
+		let (conversation, said) = take_unsent(&conversation, unsent, &aside);
+		let duty = self.duty_for(task);
 		let doer = self.who(task, duty);
-		let said: Vec<_> = said
+		let mut said: Vec<_> = said
 			.into_iter()
-			.map(|(written, files)| (self.source_of(task, &written), written, files))
+			.map(|(written, files)| {
+				let told = Told {
+					source: self.source_of(task, &written),
+					voice: self.voice_of(task, &written),
+					written,
+					..Told::default()
+				};
+				(told, files)
+			})
 			.collect();
+		if let Some(place) = self.places.of.get_mut(&task) {
+			// Another session has nothing of it.
+			place
+				.kept
+				.overheard
+				.iter_mut()
+				.for_each(|it| it.is_told = false);
+		}
+		if let Some((last, _)) = said.last_mut() {
+			last.aside = self.tell_overheard(task);
+		}
 		let Some((at, project)) = at.zip(project) else {
 			return;
 		};
 		let mut scene = self.scene(task, project, agent, &at.copy, &at.data);
 		let strange = self.is_of_others(task);
+		self.give_rules(task);
 		let Some(place) = self.at_turn(task, turn) else {
 			return;
 		};
+		if place.kept.rounds.was_cut() {
+			place.finish.go_on();
+		}
 		let Barrier::Up(walls) = &place.wall else {
 			return;
 		};
@@ -1038,10 +1109,6 @@ impl State {
 				repository.before(&copy, path).ok()?
 			})
 		};
-		place.guard.change(|rules| {
-			(rules.harness, rules.plan) = (harness, plan);
-			(rules.searches, rules.starts_web) = (permissions.searches, permissions.starts_web);
-		});
 		let adds = move || {
 			let repository = Repository::open(&at.project, &at.data.join("copies"))?;
 			let files = repository.additions(&at.copy)?;
@@ -1069,10 +1136,9 @@ impl State {
 		};
 		let said = said
 			.into_iter()
-			.map(|(source, written, files)| Told {
-				written,
-				source,
+			.map(|(told, files)| Told {
 				attachments: attached(files),
+				..told
 			})
 			.collect();
 		let session = Session::open(
@@ -1103,6 +1169,20 @@ impl State {
 		place.tools = server;
 		place.stage = Stage::On(session);
 		place.duty = duty;
+	}
+
+	/// What holds in a task, for who judges what its agents do. Gives who does.
+	fn give_rules(&mut self, task: TaskId) -> Option<Guard> {
+		let project = self.data.world.task(task)?.project;
+		let harness = self.harness(project).ok();
+		let permissions = self.permissions(project);
+		let plan = self.plan(task);
+		let guard = &self.places.of.get(&task)?.guard;
+		guard.change(|rules| {
+			(rules.harness, rules.plan) = (harness, plan);
+			(rules.searches, rules.starts_web) = (permissions.searches, permissions.starts_web);
+		});
+		Some(guard.clone())
 	}
 
 	/// The person changed what holds in the projects: for the agents at work, from now on.
@@ -1199,7 +1279,10 @@ impl State {
 		place.kept.unsent = live.unsent.saturating_sub(place.kept.answers.len());
 		if live.unsent == 0 {
 			place.kept.answers.clear();
+			place.kept.aside.clear();
+			place.kept.overheard.retain(|it| !it.is_told);
 		}
+		self.leave_round(task);
 		let old = self.data.conversations.get(&task);
 		let is_new = old.is_none_or(|old| !same(old, &live.conversation));
 		if is_new {
@@ -1224,10 +1307,11 @@ impl State {
 		self.note_opened(task, opened);
 		// It goes on with what it planned in the same turn.
 		if has_planned {
-			let duty = self.duty_for(task, &[]);
+			let duty = self.duty_for(task);
 			self.serve(task, duty);
 		}
-		let goes_on = self.read_hand_ins(task) || self.finish(task);
+		let goes_on = self.goes_on(task);
+		self.leave_voice(task);
 		if !goes_on {
 			self.end_results(task);
 		}
@@ -1258,7 +1342,9 @@ impl State {
 		if tokens > 0 || (rests && !worked.is_zero()) {
 			place.noted = spent;
 			place.spent = place.spent.saturating_add(tokens);
-			self.record_use(task, tokens, worked);
+			if let Some(agent) = self.data.world.task(task).map(|task| task.agent) {
+				self.record_use(task, agent, tokens, worked);
+			}
 			if rests {
 				self.refresh_page();
 			}
@@ -1326,7 +1412,7 @@ impl State {
 			Ok(changes) => {
 				self.note_edits(task, &changes);
 				self.set_changes(task, changes);
-				let goes_on = self.read_hand_ins(task) || self.finish(task);
+				let goes_on = self.goes_on(task);
 				if self.set_ready(task) {
 					self.tell_conversation(task);
 				}
@@ -1347,6 +1433,12 @@ impl State {
 			// It is tried again with the next change.
 			Err(_) => {}
 		}
+	}
+
+	/// Does what comes after the agent of a task, if it has come to rest. False when it is for the
+	/// person.
+	fn goes_on(&mut self, task: TaskId) -> bool {
+		self.read_hand_ins(task) || self.bring_called(task) || self.finish(task)
 	}
 
 	/// What there is to review, once the agent rests. Says whether it is not the same.
@@ -1387,6 +1479,9 @@ impl State {
 
 	/// Puts the task in the state its agent is in.
 	fn follow_agent(&mut self, task: TaskId) {
+		if self.follow_visit(task) {
+			return;
+		}
 		let pull = self.pull_says(task);
 		let Some(place) = self.places.of.get(&task) else {
 			return;
@@ -1469,6 +1564,7 @@ impl State {
 		}
 		// What it is doing changes all the time, and it has been working since it began.
 		let is_same_kind = mem::discriminant(&known.state) == mem::discriminant(&state);
+		let stops = !is_same_kind && matches!(known.state, TaskState::Working { .. });
 		self.change_task(task, |task| {
 			if !is_same_kind {
 				task.changed_at = SystemTime::now();
@@ -1477,6 +1573,9 @@ impl State {
 		});
 		if !is_same_kind {
 			self.start_waiting();
+		}
+		if stops {
+			self.note_commits(task);
 		}
 	}
 
@@ -1511,10 +1610,12 @@ fn same(one: &Conversation, other: &Conversation) -> bool {
 /// What the person said, and the files they attached.
 type Message = (Written, Vec<PathBuf>);
 
-/// Takes the last messages of the person from a conversation, with what was attached to them.
+/// Takes the last messages of the person from a conversation, with what was attached to them. Those
+/// of `aside` are for others.
 fn take_unsent(
 	conversation: &Arc<Conversation>,
 	count: usize,
+	aside: &[Written],
 ) -> (Arc<Conversation>, Vec<Message>) {
 	if count == 0 {
 		return (conversation.clone(), Vec::new());
@@ -1522,7 +1623,7 @@ fn take_unsent(
 	let mut rest = Conversation::clone(conversation);
 	let mut messages = Vec::new();
 	while messages.len() < count {
-		let is_person = |entry: &Arc<Entry>| matches!(**entry, Entry::Person { .. });
+		let is_person = |entry: &Arc<Entry>| matches!(&**entry, Entry::Person { text } if !aside.contains(text));
 		let Some(at) = rest.entries.iter().rposition(is_person) else {
 			break;
 		};

@@ -93,10 +93,25 @@ pub(super) fn scene(
 			Err(why) => format!("\n{why}"),
 		});
 	}
-	if turn.is_some_and(|turn| turn.why == Why::Person) && state.tells_which_project(bot) {
-		card.push_str(
-			"\nThe person pressed «new project», and you asked which one. What they say now answers that.",
-		);
+	if turn.is_some_and(|turn| turn.why == Why::Person)
+		&& let Some(asked) = state.answers_first(bot)
+	{
+		card.push_str(&match asked {
+			Piece::NewAgent { changes: None } => {
+				"\nThe person wants an agent that is not in the market, and you asked what for. What they say \
+				 now answers that. It ends in `make_agent`."
+					.to_owned()
+			}
+			Piece::NewAgent { changes: Some(id) } => format!(
+				"\nThe person wants something changed in the agent {}, which you made, and you asked what. What \
+				 they say now answers that. `agents` says how it is, and it ends in `make_agent`.",
+				id.0
+			),
+			_ => {
+				"\nThe person pressed «new project», and you asked which one. What they say now answers that."
+					.to_owned()
+			}
+		});
 	}
 	let chosen = inside.role.as_ref().unwrap_or(&state.settings.roles.bots);
 	let thinks = thinks(state, chosen);
@@ -139,13 +154,6 @@ fn thinks(state: &State, chosen: &Role) -> Vec<Role> {
 			None | Some(crate::welcome::WriterState::Ready { .. })
 		)
 	};
-	let could = |agent| {
-		use crate::welcome::WriterState::{Broken, Missing, SignedOut, TooOld};
-		!matches!(
-			state.writer(agent),
-			Some(Broken | Missing | SignedOut { .. } | TooOld { .. })
-		)
-	};
 	let others = [Agent::Claude, Agent::Codex]
 		.into_iter()
 		.filter(|agent| *agent != chosen.agent && can(*agent))
@@ -156,7 +164,11 @@ fn thinks(state: &State, chosen: &Role) -> Vec<Role> {
 			effort: chosen.effort,
 		});
 	let mut all: Vec<Role> = others.collect();
-	let first = if could(chosen.agent) { 0 } else { all.len() };
+	let first = if state.could_think(chosen.agent) {
+		0
+	} else {
+		all.len()
+	};
 	all.insert(first, chosen.clone());
 	all
 }
@@ -415,6 +427,10 @@ fn told(piece: &Piece) -> Option<String> {
 		Piece::Task(task) => format!("[you opened the task {}]", task.0),
 		Piece::Because(why) => format!("[because: {why}]"),
 		Piece::NewProject => "[the person wants to add a project]".into(),
+		Piece::NewAgent { changes: None } => "[the person wants one more agent]".into(),
+		Piece::NewAgent { changes: Some(id) } => {
+			format!("[the person wants the agent {} changed]", id.0)
+		}
 		Piece::Adding(adding) => match adding.stage {
 			Stage::Added(id) => format!("[you brought {}: project {}]", adding.project, id.0),
 			Stage::Failed(_) => format!("[{} could not be brought]", adding.project),
@@ -437,12 +453,13 @@ fn told(piece: &Piece) -> Option<String> {
 		Piece::Chart(chart) => format!("[you showed the chart «{}»]", chart.title),
 		Piece::Pictures { title, .. } => format!("[you showed the pictures «{title}»]"),
 		Piece::NewJob(name) => format!("[you made your task «{name}»]"),
-		Piece::Question(question) => {
-			format!(
+		Piece::Question(question) => match &question.agent {
+			Some(agent) => format!("[you proposed the agent {}]", name(&agent.name)),
+			None => format!(
 				"[you asked with these answers: {}]",
 				question.options.join(" / ")
-			)
-		}
+			),
+		},
 		Piece::Wants(request) => format!(
 			"[you asked to be let: {}. {}]",
 			request.title,
@@ -498,6 +515,10 @@ fn before_in_harness(state: &State, project: ProjectId, turn: bool) -> String {
 		let (who, text) = match &***entry {
 			Entry::Person { text } => ("The person", hand(text, |_| Found::Named).text),
 			Entry::Agent { text } => ("You", text.clone()),
+			Entry::Called(called) => (
+				"Another agent",
+				format!("{} said: {}", called.name, called.text()),
+			),
 			Entry::Guardrail { name, .. } => ("You", format!("[you made the guardrail «{name}»]")),
 			_ => return None,
 		};

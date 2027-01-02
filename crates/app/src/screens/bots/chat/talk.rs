@@ -22,7 +22,7 @@ use gpui::{
 use super::{
 	browser::Page,
 	face::Maker,
-	project::{is_about_new, is_bringing, new_project},
+	project::{is_beginning, is_bringing},
 	widths,
 };
 use crate::{
@@ -248,8 +248,8 @@ impl TalkView {
 		self.list.remeasure_items(same..same + kept);
 		self.list
 			.splice(same + kept..old.len(), new.len() - same - kept);
-		let asks_which = self.talk.said.last().is_some_and(|said| is_about_new(said));
-		if asks_which && new.len() > old.len() {
+		let begins = self.talk.said.last().is_some_and(|said| is_beginning(said));
+		if begins && new.len() > old.len() {
 			self.list.scroll_to_end();
 		}
 		self.rows = new;
@@ -394,9 +394,9 @@ impl TalkView {
 				.text_color(theme.text_3)
 				.child(when)
 		});
-		let pause = match &row {
-			Row::Said(_, entry) if is_about_new(entry) => Some(new_project(cx)),
-			_ => pause,
+		let begins = match &row {
+			Row::Said(_, entry) => self.begins(entry, cx),
+			_ => None,
 		};
 		div()
 			.id(("row", index))
@@ -415,7 +415,7 @@ impl TalkView {
 					.w_full()
 					.min_w_0()
 					.max_w(px(680.))
-					.children(pause)
+					.children(begins.or(pause))
 					.child(content),
 			)
 			.into_any_element()

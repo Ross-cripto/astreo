@@ -257,6 +257,7 @@ pub fn lines() -> Vec<Vec<Heard>> {
 			runs: Vec::new(),
 		}),
 		bot: None,
+		agent: None,
 	});
 	let mut keeps = text("Hecho. ");
 	keeps.push(Heard::Remember {
@@ -341,6 +342,7 @@ fn question(id: i64, yes: &str, no: &str) -> Piece {
 		power: None,
 		job: None,
 		bot: None,
+		agent: None,
 		answer: None,
 	})
 }
@@ -352,6 +354,7 @@ fn answered(id: i64, answer: &str) -> Piece {
 		power: None,
 		job: None,
 		bot: None,
+		agent: None,
 		answer: Some(answer.into()),
 	})
 }
@@ -719,6 +722,7 @@ fn making(clock: &Times) -> Vec<Said> {
 					power: None,
 					job: Some(weekly),
 					bot: None,
+					agent: None,
 					answer: None,
 				}),
 			],

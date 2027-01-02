@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use astreo_engine::{
-	Command, TaskId,
+	BoardCommand, Command, TaskId, Written,
 	browse::{CodeCommand, CodeFile, CodeOf, FileContent, Signed},
 	project::{Error, FileStat},
 };
@@ -21,6 +21,7 @@ use super::{
 	history::{author, author_mark},
 	picture::PictureView,
 	quiet, send_button,
+	starts::Starts,
 };
 use crate::{AppState, Changed, Screen, text::code as text};
 
@@ -80,7 +81,12 @@ impl CommitView {
 		let subscriptions = [
 			cx.subscribe(&state, move |this, _, event, cx| match event {
 				Changed::Code(changed) if *changed == of => this.load(cx),
-				Changed::World | Changed::Time => cx.notify(),
+				// Which tasks and agents there are says whether the box is there.
+				Changed::World | Changed::Start => {
+					this.arrange(cx);
+					cx.notify();
+				}
+				Changed::Time => cx.notify(),
 				_ => {}
 			}),
 			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
@@ -211,7 +217,7 @@ impl CommitView {
 	}
 
 	fn arrange(&self, cx: &mut Context<Self>) {
-		let below = if self.task(cx).is_some() { BOX } else { 0. };
+		let below = if self.asks(cx) { BOX } else { 0. };
 		if let Some(diff) = &self.diff {
 			let in_two = self.in_two;
 			diff.update(cx, |diff, cx| {
@@ -221,15 +227,29 @@ impl CommitView {
 		}
 	}
 
-	/// The task that made it, while it can still be asked.
+	/// The task that made it, while it is open.
 	fn task(&self, cx: &App) -> Option<TaskId> {
 		let (task, _) = self.signed.as_ref()?.by.task.as_ref()?;
 		let world = &self.state.read(cx).world;
 		world.task(*task).map(|task| task.id)
 	}
 
+	/// The task that is begun about it, when it has none that is open.
+	fn starts(&self, cx: &App) -> Option<Starts> {
+		let state = self.state.read(cx);
+		// The branch whose history it was found in has it.
+		let history = state.code(self.of).and_then(|code| code.history.as_ref());
+		let branch = history.and_then(|history| history.as_ref().ok()?.branch.clone());
+		Starts::find(state, self.of, branch)
+	}
+
+	/// There is someone to ask about the commit in sight.
+	fn asks(&self, cx: &App) -> bool {
+		self.task(cx).is_some() || self.starts(cx).is_some()
+	}
+
 	fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let (Some(task), Some(signed)) = (self.task(cx), &self.signed) else {
+		let Some(signed) = &self.signed else {
 			return;
 		};
 		let asked = self.field.read(cx).text();
@@ -238,11 +258,19 @@ impl CommitView {
 		}
 		let commit = &signed.commit;
 		let short = commit.id.get(..10).unwrap_or(&commit.id);
-		let text = format!("`{short}` {}\n\n{}", commit.summary, asked.trim());
-		self.state.read(cx).send(Command::Say {
-			task,
-			text: text.into(),
-		});
+		let about = format!("`{short}` {}", commit.summary);
+		let command = match (self.task(cx), self.starts(cx)) {
+			(Some(task), _) => Command::Say {
+				task,
+				text: format!("{about}\n\n{}", asked.trim()).into(),
+			},
+			// A new task takes its name from how it begins: what is asked.
+			(None, Some(starts)) => {
+				starts.command(Written::from(format!("{}\n\n{about}", asked.trim())))
+			}
+			(None, None) => return,
+		};
+		self.state.read(cx).send(command);
 		self.field.update(cx, |field, cx| field.clear(window, cx));
 	}
 
@@ -250,12 +278,19 @@ impl CommitView {
 		let theme = cx.theme();
 		let now = self.state.read(cx).now;
 		let by = author(&signed.by, cx);
-		let who = match self.task(cx) {
+		let who = match signed.by.task.as_ref().map(|(task, _)| *task) {
 			Some(task) => {
 				let ink = theme.text_1;
 				let open = cx.listener(move |this: &mut Self, _, _, cx| {
-					this.state
-						.update(cx, |state, cx| state.open(Screen::Task(task), cx));
+					let is_open = this.task(cx) == Some(task);
+					this.state.update(cx, |state, cx| {
+						if is_open {
+							state.open(Screen::Task(task), cx);
+						} else {
+							// As the list of the tasks of the project does with a closed one.
+							state.send(Command::Board(BoardCommand::Reopen(task)));
+						}
+					});
 				});
 				div()
 					.id("task")
@@ -458,7 +493,7 @@ impl Render for CommitView {
 			(Shown::Image(picture), _) => picture.clone().into_any_element(),
 			_ => div().into_any_element(),
 		};
-		let asks = self.task(cx).is_some();
+		let asks = self.asks(cx);
 		all.track_focus(&self.focus)
 			.child(self.head(&signed, cx))
 			.child(self.files(&signed, cx))

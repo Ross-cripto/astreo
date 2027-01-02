@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use astreo_engine::{Included, Specialist, Title};
+use astreo_engine::{Concern, Included, NotLooked, Specialist, Title, When};
 use gpui::App;
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -21,6 +21,12 @@ texts! {
 	what_they_saw = "What they have seen" / "Lo que han visto";
 	fixed = "fixed" / "arreglado";
 	asks_you = "asks you" / "te lo pregunta";
+	when_it_comes = "When it comes" / "Cuándo viene";
+
+	signed_out = "I couldn't look: you are not signed in" / "No he podido mirar: no tienes la sesión iniciada";
+	nothing_left = "I couldn't look: there is nothing left to spend" / "No he podido mirar: no queda nada que gastar";
+	too_long = "I didn't finish in time" / "No he terminado a tiempo";
+	not_looked = "I couldn't look" / "No he podido mirar";
 
 	bring_yours = "Bring the agents you already have" / "Trae los agentes que ya tienes";
 	choose_which = "Choose which" / "Elegir cuáles";
@@ -38,7 +44,7 @@ texts! {
 	on_mac = "On your Mac, ready to use" / "En tu Mac, listos para usar";
 	on_pc = "On your PC, ready to use" / "En tu PC, listos para usar";
 	not_here = "Not the one you want?" / "¿No está el que buscas?";
-	tell_helper = "Tell Ayudante and it makes it" / "Cuéntaselo a Ayudante y te lo hace";
+	tell_helper = "Tell the helper and it makes it" / "Cuéntaselo a Ayudante y te lo hace";
 	unbroken = "So nothing breaks" / "Que no se rompa nada";
 	safe = "So nobody gets in" / "Que no se cuele nadie";
 	pleasant = "So it is a pleasure to use" / "Que dé gusto usarlo";
@@ -82,7 +88,18 @@ texts! {
 	not_now = "Not now" / "Ahora no";
 	bring_them = "Bring them" / "Traerlos";
 
+	loupe = "Only counts a mistake if it managed to cause it, and leaves the test written so it does not come back." / "Solo cuenta un fallo si ha conseguido provocarlo, y deja escrita la prueba para que no vuelva.";
+
 	today = "today" / "hoy";
+
+	new_agent = "New agent" / "Agente nuevo";
+	what_for = "What should it look at, and what should it tell you about?" / "¿Qué tiene que mirar, y de qué quieres que te avise?";
+	what_to_change(name: &str) = "What do I change in {name}?" / "¿Qué le cambio a {name}?";
+	change_by_talking = "Change it by talking" / "Cambiarlo hablando";
+	made_by(name: &str) = "Made by {name}" / "Hecho por {name}";
+	instead(name: &str) = "In place of {name} as it is now" / "En lugar de {name} como está ahora";
+	changes_files = "Can change the files of the task" / "Puede cambiar los archivos de la tarea";
+	is_told = "What it is told" / "Lo que se le dice";
 }
 
 pub fn in_places(count: usize, cx: &App) -> String {
@@ -95,14 +112,7 @@ pub fn in_places(count: usize, cx: &App) -> String {
 }
 
 pub fn included_name(which: Included, cx: &App) -> &'static str {
-	let (english, spanish) = match which {
-		Included::Reviewer => ("Reviewer", "Revisor"),
-		Included::Security => ("Security", "Seguridad"),
-		Included::Interface => ("Interface", "Interfaz"),
-		Included::Tests => ("Tests", "Pruebas"),
-		Included::Documentation => ("Documentation", "Documentación"),
-		Included::Performance => ("Performance", "Rendimiento"),
-	};
+	let [english, spanish] = which.names();
 	pick(english, spanish, cx)
 }
 
@@ -114,35 +124,67 @@ fn included_summary(which: Included, cx: &App) -> &'static str {
 		Included::Tests => ("The missing tests", "Las pruebas que faltan"),
 		Included::Documentation => ("Easy to understand", "Que se entienda"),
 		Included::Performance => ("What got slow", "Lo que va lento"),
+		Included::Loupe => ("Only what it made fail", "Solo lo que ha hecho fallar"),
+		Included::Tribunal => ("What three looks agree on", "En lo que coinciden tres"),
+		Included::Archivist => ("Data with no way back", "Datos sin vuelta atrás"),
+		Included::Lockpick => ("Ways to break in", "Por dónde colarse"),
+		Included::Deadbolt => ("Who can get in", "Quién puede pasar"),
+		Included::Contrast => ("Easy to read and to use", "Que se lea y se use bien"),
+		Included::Proofreader => ("Mistakes and long sentences", "Faltas y frases largas"),
 	};
 	pick(english, spanish, cx)
 }
 
-fn included_pitch(which: Included, cx: &App) -> &'static str {
+fn included_line(which: Included, cx: &App) -> &'static str {
 	let (english, spanish) = match which {
 		Included::Reviewer => (
-			"Looks for mistakes in what changed",
-			"Busca fallos en lo que ha cambiado",
+			"Looks for mistakes at the end of each task",
+			"Busca fallos al terminar cada tarea",
 		),
 		Included::Security => (
-			"Checks access, payments and keys",
+			"Looks at access, payments and keys",
 			"Mira accesos, pagos y claves",
 		),
 		Included::Interface => (
-			"Looks at how what changed is seen",
-			"Mira cómo se ve lo que ha cambiado",
+			"Looks at what people see in each change",
+			"Mira lo que se ve en cada cambio",
 		),
 		Included::Tests => (
 			"Writes the tests a task is missing",
 			"Escribe las pruebas que le faltan a la tarea",
 		),
-		Included::Documentation => (
-			"So messages and notes are understood",
-			"Que los avisos y las notas se entiendan",
-		),
+		Included::Documentation => ("So messages are understood", "Que los avisos se entiendan"),
 		Included::Performance => (
-			"Says what got slower, and why",
-			"Dice qué va más lento, y por qué",
+			"Says what is slow, how much and since which change",
+			"Dice qué tarda, cuánto y desde qué cambio",
+		),
+		Included::Loupe => (
+			"Only counts a mistake if it managed to cause it",
+			"Solo cuenta un fallo si ha conseguido provocarlo",
+		),
+		Included::Tribunal => (
+			"Three looks, and it keeps what they agree on",
+			"Tres miradas, y se queda en lo que coinciden",
+		),
+		Included::Archivist => (
+			"Warns of changes to the data with no way back",
+			"Avisa de cambios en los datos sin vuelta atrás",
+		),
+		Included::Lockpick => (
+			"Tries to break into your site, inside the box",
+			"Intenta colarse en tu web, dentro de la caja",
+		),
+		Included::Deadbolt => (
+			"Goes through each way in and who can pass",
+			"Repasa cada entrada y quién puede pasar",
+		),
+		Included::Contrast => (
+			"So it reads well and works with the keyboard",
+			"Que se lea bien y se use con el teclado",
+		),
+		Included::Proofreader => (
+			"Short sentences, no mistakes and in your words",
+			"Frases cortas, sin faltas y con tus palabras",
 		),
 	};
 	pick(english, spanish, cx)
@@ -171,15 +213,80 @@ pub fn summary(title: &Title, cx: &App) -> String {
 }
 
 /// What it does, where there is room for a sentence.
+pub fn line(title: &Title, cx: &App) -> String {
+	match title {
+		Title::Included(which) => included_line(*which, cx).into(),
+		Title::Own { summary, .. } => summary.clone(),
+	}
+}
+
+/// The same with what makes it different, where it is looked at alone.
 pub fn pitch(title: &Title, cx: &App) -> String {
 	match title {
-		Title::Included(which) => included_pitch(*which, cx).into(),
-		Title::Own { summary, pitch, .. } => pitch.as_ref().unwrap_or(summary).clone(),
+		Title::Included(Included::Loupe) => loupe(cx).into(),
+		Title::Own {
+			pitch: Some(pitch), ..
+		} => pitch.clone(),
+		title => line(title, cx),
 	}
 }
 
 pub fn name_of(agent: &Specialist, cx: &App) -> String {
 	name(&agent.title, cx)
+}
+
+/// The name of the one that said something, which may be gone.
+pub fn named(name: &str, included: Option<Included>, cx: &App) -> String {
+	included.map_or_else(|| name.to_owned(), |which| included_name(which, cx).into())
+}
+
+/// When an agent comes, at the side of what it does, which says part of it.
+pub fn comes(agent: &Specialist, cx: &App) -> &'static str {
+	let about = |key: &str| agent.listing.as_deref() == Some(key);
+	match agent.when() {
+		When::Touches(Concern::Access) if about("security") => pick(
+			"Only if the task touches them",
+			"Solo si la tarea los toca",
+			cx,
+		),
+		When::Touches(Concern::Data) if about("data") || about("archivist") => {
+			pick("Only if its shape changes", "Solo si cambia su forma", cx)
+		}
+		when => comes_when(when, cx),
+	}
+}
+
+/// The same with nothing at its side.
+pub fn comes_when(when: When, cx: &App) -> &'static str {
+	let (english, spanish) = match when {
+		When::AfterEach => ("After each task", "Al terminar cada tarea"),
+		When::Touches(Concern::Access) => (
+			"If it touches access, payments or keys",
+			"Si toca accesos, pagos o claves",
+		),
+		When::Touches(Concern::Seen) => ("If what is seen changes", "Si cambia lo que se ve"),
+		When::Touches(Concern::Data) => (
+			"If the shape of the data changes",
+			"Si cambia la forma de los datos",
+		),
+		When::Called => ("When you call it", "Cuando lo llamas"),
+	};
+	pick(english, spanish, cx)
+}
+
+/// What one that looks at a task does, until it says something.
+pub fn looks(cx: &App) -> &'static str {
+	pick("Looking at it", "Mirándolo", cx)
+}
+
+/// Why one that was called said nothing.
+pub fn not_looked_because(why: NotLooked, cx: &App) -> &'static str {
+	match why {
+		NotLooked::SignedOut => signed_out(cx),
+		NotLooked::NothingLeft => nothing_left(cx),
+		NotLooked::TooLong => too_long(cx),
+		NotLooked::Failed => not_looked(cx),
+	}
 }
 
 /// When a file was last changed: «hoy», «ayer», «lunes», «12 dic».
@@ -221,5 +328,53 @@ pub fn changed(at: SystemTime, now: SystemTime, cx: &App) -> String {
 			}
 		}
 		_ => common::on(at, cx),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gpui::TestAppContext;
+
+	use super::*;
+	use crate::text::set_language;
+
+	#[gpui::test]
+	fn every_agent_of_the_app_has_its_words_in_both_languages(cx: &mut TestAppContext) {
+		cx.update(|cx| {
+			let words = |cx: &App| {
+				Included::ALL.map(|which| {
+					let title = Title::Included(which);
+					[
+						name(&title, cx),
+						summary(&title, cx),
+						line(&title, cx),
+						pitch(&title, cx),
+					]
+				})
+			};
+			set_language(Language::English, cx);
+			let english = words(cx);
+			set_language(Language::Spanish, cx);
+			let spanish = words(cx);
+			for (which, (english, spanish)) in
+				Included::ALL.iter().zip(english.iter().zip(&spanish))
+			{
+				assert!(
+					english.iter().chain(spanish).all(|words| !words.is_empty()),
+					"{which:?}"
+				);
+				// A name can be the same word in both.
+				assert!(
+					(1..4).all(|index| english[index] != spanish[index]),
+					"{which:?}"
+				);
+			}
+			for all in [english, spanish] {
+				let mut lines = all.map(|[.., line, _]| line).to_vec();
+				lines.sort();
+				lines.dedup();
+				assert_eq!(lines.len(), Included::ALL.len(), "no two do the same");
+			}
+		});
 	}
 }

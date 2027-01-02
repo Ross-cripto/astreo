@@ -215,6 +215,7 @@ impl State {
 		};
 		self.data.world.projects.push(Arc::new(project));
 		self.tell_world();
+		self.count_visits();
 		id
 	}
 

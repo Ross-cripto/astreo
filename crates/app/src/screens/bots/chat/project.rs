@@ -18,7 +18,7 @@ use super::{
 use crate::{
 	look,
 	screens::{bots::snag, project::settings::project_settings},
-	text::adding as text,
+	text::{adding as text, agents},
 };
 
 /// Whether a project is on its way in what was said, which says by itself what is being done.
@@ -33,26 +33,13 @@ pub(super) fn is_bringing(said: &Said) -> bool {
 	}
 }
 
-/// Whether what was said begins with the person asking for one more project.
-pub(super) fn is_about_new(said: &Said) -> bool {
-	match &said.what {
-		What::Bot { pieces } => matches!(pieces.first().map(|it| &**it), Some(Piece::NewProject)),
-		What::Person { .. } => false,
-	}
-}
-
-/// From here on it is about a new project.
-pub(super) fn new_project(cx: &App) -> Div {
-	div()
-		.flex()
-		.items_center()
-		.justify_center()
-		.gap(px(5.))
-		.mb(px(16.))
-		.type_size(12., 18.)
-		.text_color(cx.theme().text_2)
-		.child(icon(IconName::Plus).size(13.))
-		.child(text::new_project(cx))
+/// Whether what was said begins with something the person wants.
+pub(super) fn is_beginning(said: &Said) -> bool {
+	let What::Bot { pieces } = &said.what else {
+		return false;
+	};
+	let first = pieces.first().map(|piece| &**piece);
+	matches!(first, Some(Piece::NewProject | Piece::NewAgent { .. }))
 }
 
 /// What is done of something, and what is being done now.
@@ -72,6 +59,31 @@ pub(super) fn under_way(steps: &Steps, now: Option<String>, cx: &App) -> Div {
 }
 
 impl TalkView {
+	/// What it is about from here on, when what was said begins with something the person wants.
+	pub(super) fn begins(&self, said: &Said, cx: &App) -> Option<Div> {
+		let What::Bot { pieces } = &said.what else {
+			return None;
+		};
+		let (glyph, about) = match &**pieces.first()? {
+			Piece::NewProject => (IconName::Plus, text::new_project(cx).to_owned()),
+			Piece::NewAgent { changes: None } => (IconName::Plus, agents::new_agent(cx).to_owned()),
+			Piece::NewAgent { changes: Some(id) } => (IconName::Swap, self.agent_name(*id, cx)?),
+			_ => return None,
+		};
+		Some(
+			div()
+				.flex()
+				.items_center()
+				.justify_center()
+				.gap(px(5.))
+				.mb(px(16.))
+				.type_size(12., 18.)
+				.text_color(cx.theme().text_2)
+				.child(icon(glyph).size(13.))
+				.child(about),
+		)
+	}
+
 	/// The button that tries something again, when it is the last thing that was said.
 	pub(super) fn again(
 		&self,
@@ -279,7 +291,7 @@ pub(super) mod tests {
 			.update(desk.cx, |state, cx| state.add_project(cx));
 		let asks_which = |state: &AppState| {
 			let talk = state.talk(AYUDANTE);
-			talk.said.last().is_some_and(|said| is_about_new(said))
+			talk.said.last().is_some_and(|said| is_beginning(said))
 		};
 		desk.hear_until(asks_which);
 		let screen = desk.state.read_with(desk.cx, |state, _| state.screen);

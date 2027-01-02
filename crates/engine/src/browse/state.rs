@@ -6,6 +6,7 @@ use super::{
 	CodeCommand, CodeFile, CodeFiles, CodeOf, CodeUpdate, CommitList, Signed,
 	commits::{Authors, Worker, signed, written},
 	files,
+	kept::Kept,
 	place::{Place, Source},
 };
 use crate::{
@@ -29,6 +30,8 @@ struct Open {
 	time: u64,
 	source: Source,
 	workers: Vec<Worker>,
+	/// What was known of the commits of the tasks of the project when this was opened.
+	kept: Vec<Kept>,
 	/// None until it is found. All but finding it waits for it.
 	place: Option<Arc<Place>>,
 	authors: Option<Arc<Authors>>,
@@ -169,7 +172,7 @@ impl State {
 
 	/// Starts again with a place, keeping what was told of it and what is still to be answered.
 	fn open_code(&mut self, of: CodeOf) {
-		let Some((source, workers)) = self.source(of) else {
+		let Some((source, workers, kept)) = self.source(of) else {
 			self.browsing.open.remove(&of);
 			self.tell(Update::Code(of, CodeUpdate::Files(Err(Error::NotFound))));
 			return;
@@ -181,6 +184,7 @@ impl State {
 			time,
 			source,
 			workers,
+			kept,
 			place: None,
 			authors: None,
 			files: None,
@@ -213,7 +217,7 @@ impl State {
 		self.browsing.open.insert(of, open);
 	}
 
-	fn source(&self, of: CodeOf) -> Option<(Source, Vec<Worker>)> {
+	fn source(&self, of: CodeOf) -> Option<(Source, Vec<Worker>, Vec<Kept>)> {
 		let projects = &self.data.world.projects;
 		let (project, branch) = match of {
 			CodeOf::Project(id) => (projects.iter().find(|project| project.id == id)?, None),
@@ -228,10 +232,17 @@ impl State {
 				title: task.title.clone(),
 				agent: task.agent,
 				branch: task.branch.clone()?,
+				base: self.copy_of(task.id).ok().flatten().map(|copy| copy.base),
 			})
 		});
 		let folder = project.path.clone();
-		Some((Source { folder, branch }, workers.collect()))
+		let kept = self
+			.store
+			.as_ref()
+			.map(|store| store.kept_commits(project.id));
+		// History is worth seeing even if what was kept can't be read.
+		let kept = kept.and_then(Result::ok).unwrap_or_default();
+		Some((Source { folder, branch }, workers.collect(), kept))
 	}
 
 	/// Starts what waits in a lane, if it can already.
@@ -372,9 +383,20 @@ impl Open {
 	) -> impl FnOnce() -> Arc<Authors> + Send + use<> {
 		let (known, place) = (self.authors.clone(), place.clone());
 		let (workers, teller) = (self.workers.clone(), teller.clone());
+		let kept_before = self.kept.clone();
 		move || {
 			known.unwrap_or_else(|| {
-				let found = Arc::new(Authors::find(&place, workers));
+				let (authors, new) = Authors::find(&place, workers, kept_before);
+				if !new.is_empty() {
+					teller.back.apply(move |state| {
+						if let Some(store) = &state.store
+							&& let Err(error) = store.keep_commits(new.iter())
+						{
+							state.tell(Update::Failed(error.into()));
+						}
+					});
+				}
+				let found = Arc::new(authors);
 				let kept = found.clone();
 				teller.tell(|open| {
 					open.authors = Some(kept);

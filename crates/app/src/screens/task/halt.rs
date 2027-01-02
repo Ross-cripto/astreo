@@ -18,6 +18,7 @@ use crate::{
 
 pub fn is_at_work(desk: &Desk) -> bool {
 	desk.waits
+		|| desk.visit.is_some()
 		|| matches!(
 			desk.now,
 			Now::Starting | Now::Working { .. } | Now::Asking | Now::Stopping
@@ -59,6 +60,9 @@ pub fn row(
 			text::say_trouble(it, name, state.read(cx).now, cx)
 		}
 		(None, Now::Gone { trouble: None }) if desk.unsent > 0 => text::say_unsent(name, cx),
+		(None, Now::Gone { trouble: None }) if desk.is_half_seen && desk.visit.is_none() => {
+			text::say_half_seen(cx)
+		}
 		_ => return None,
 	};
 	let is_signed_out = desk.halt.is_none()

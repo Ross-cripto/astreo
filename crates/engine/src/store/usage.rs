@@ -126,6 +126,24 @@ impl Store {
 		Ok(())
 	}
 
+	/// Whether its agent ever did anything.
+	pub(crate) fn has_worked(&self, task: TaskId) -> Result<bool, StoreError> {
+		Ok(self
+			.db
+			.prepare_cached("SELECT 1 FROM task_use WHERE task = ?1")?
+			.exists([task.0])?)
+	}
+
+	/// What the person closed came to nothing, unless they have opened it again meanwhile.
+	pub(crate) fn note_discarded(&self, task: TaskId) -> Result<(), StoreError> {
+		self.db
+			.prepare_cached(
+				"UPDATE tasks SET closed_how = ?2 WHERE id = ?1 AND closed_at IS NOT NULL",
+			)?
+			.execute(params![task.0, to_json(&Closing::Discarded)])?;
+		Ok(())
+	}
+
 	/// It closed by itself once, and the person wanted it back.
 	pub(crate) fn was_brought_back(&self, task: TaskId) -> Result<bool, StoreError> {
 		Ok(self
@@ -260,9 +278,9 @@ mod tests {
 			state.change_task(read, |task| {
 				task.state = TaskState::Waiting(Need::Review { question: false });
 			});
-			state.record_use(read, 1_000, Duration::from_secs(60));
-			state.record_use(read, 500, Duration::from_secs(30));
-			state.record_use(left, 200, Duration::from_secs(30));
+			state.record_use(read, Agent::Claude, 1_000, Duration::from_secs(60));
+			state.record_use(read, Agent::Claude, 500, Duration::from_secs(30));
+			state.record_use(left, Agent::Claude, 200, Duration::from_secs(30));
 			state.say(read, "another colour".into());
 			state.close(read, Closing::ByPerson);
 			state.close(left, Closing::Discarded);

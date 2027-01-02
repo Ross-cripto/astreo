@@ -5,11 +5,10 @@ use std::{path::Path, sync::Arc};
 
 use super::{Place, Stage, facts::Planner};
 use crate::{
-	Duty, Effort, TaskId, Written,
+	Duty, Effort, TaskId,
 	agent::Mode,
 	engine::State,
 	plan::{Plan, PlanState},
-	reach::{Brought, Part, Who},
 };
 
 pub(super) struct Doer {
@@ -18,11 +17,8 @@ pub(super) struct Doer {
 }
 
 impl State {
-	/// What the agent of a task is about to do when the person says this to it.
-	pub(super) fn duty_for(&mut self, task: TaskId, said: &[&Written]) -> Duty {
-		if said.iter().any(|said| self.calls_a_reviewer(said)) {
-			return Duty::Reviews;
-		}
+	/// What the agent of a task is about to do with what the person says to it.
+	pub(super) fn duty_for(&mut self, task: TaskId) -> Duty {
 		let plan = self.plan(task).map(|plan| plan.state);
 		let plans = self.places.of.get(&task).is_some_and(|place| {
 			place.kept.mode == Mode::Plan || place.handed.planner != Planner::Away
@@ -32,21 +28,6 @@ impl State {
 			Some(PlanState::Waiting | PlanState::Later | PlanState::Returned) => Duty::Plans,
 			_ => Duty::Writes,
 		}
-	}
-
-	fn calls_a_reviewer(&mut self, said: &Written) -> bool {
-		said.parts().iter().any(|part| {
-			let Part::Brought(Brought::Bot {
-				who: Who::Agent(id),
-				..
-			}) = part
-			else {
-				return false;
-			};
-			self.know_agents();
-			let mut mine = self.data.agents.mine.iter();
-			mine.any(|agent| agent.id == *id && agent.manual.only_looks())
-		})
 	}
 
 	/// The model and the effort for it, where the ones of a task that writes are its own.

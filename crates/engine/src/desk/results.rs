@@ -142,7 +142,7 @@ impl State {
 				if let Some(place) = state.places.of.get(&task)
 					&& let Stage::On(session) = &place.stage
 				{
-					session.shows(name, previews, paths, due.before);
+					session.leaves(name, previews, paths, due.before);
 				}
 			},
 		);
