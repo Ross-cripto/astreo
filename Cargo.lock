@@ -391,6 +391,7 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol-schema",
  "alacritty_terminal",
+ "astreo-syntax",
  "async-channel",
  "base64 0.23.1",
  "brush-parser",
@@ -433,6 +434,20 @@ dependencies = [
  "tokio-rustls",
  "toml 1.2.3+spec-1.1.0",
  "tree-sitter",
+ "tree-sitter-rust",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "unicode-width",
+ "zeroize",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "astreo-syntax"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-c",
  "tree-sitter-c-sharp",
@@ -455,11 +470,6 @@ dependencies = [
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
- "unicode-normalization",
- "unicode-segmentation",
- "unicode-width",
- "zeroize",
- "zune-jpeg",
 ]
 
 [[package]]

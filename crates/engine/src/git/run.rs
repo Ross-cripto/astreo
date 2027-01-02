@@ -18,6 +18,7 @@ use std::{
 };
 
 use super::GitError;
+use crate::computer::Apart;
 
 /// What git is told in each run, whatever the project or the person say.
 const ALWAYS: &[(&str, &str)] = &[
@@ -285,7 +286,7 @@ impl Git {
 		} else {
 			Stdio::piped()
 		});
-		let mut child = command.spawn().map_err(|error| self.not_started(error))?;
+		let mut child = (command.apart().spawn()).map_err(|error| self.not_started(error))?;
 		let stdin = child.stdin.take();
 		thread::scope(|scope| {
 			// Both at once: git writes before it has read all.
@@ -311,7 +312,7 @@ impl Git {
 		let mut command = self.command(["cat-file", "--batch"])?;
 		command.stdin(Stdio::piped()).stdout(Stdio::piped());
 		command.stderr(Stdio::null());
-		let mut child = command.spawn().map_err(|error| self.not_started(error))?;
+		let mut child = (command.apart().spawn()).map_err(|error| self.not_started(error))?;
 		let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
 		let input = names.join("\n") + "\n";
 		let objects = thread::scope(|scope| {
@@ -399,7 +400,7 @@ fn program() -> Result<&'static Path, GitError> {
 	let mut command = Command::new("git");
 	command.arg("--exec-path").stdin(Stdio::null());
 	clean(&mut command);
-	let output = command.output().map_err(|_| GitError::NoGit)?;
+	let output = command.apart().output().map_err(|_| GitError::NoGit)?;
 	if !output.status.success() {
 		// Without the developer tools, macOS has a `git` that only asks to install them.
 		return Err(GitError::NoGit);

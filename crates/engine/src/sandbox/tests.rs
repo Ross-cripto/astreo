@@ -353,7 +353,9 @@ fn nothing_it_leaves_leads_git_out_of_its_branch() {
 	);
 	_ = repository.additions(&copy);
 	_ = repository.snapshot(&copy);
-	assert!(repository.commit_all(&copy, "text").is_err());
+	// On Linux nothing of git is written from inside, and its branch is still its own.
+	let done = repository.commit_all(&copy, "text");
+	assert_eq!(done.is_ok(), cfg!(target_os = "linux"), "{done:?}");
 	assert_eq!(git(&folder, &["rev-parse", "main"]), main);
 	assert_eq!(
 		fs::read_to_string(scene.root.join("key")).unwrap(),
@@ -1142,7 +1144,36 @@ for address in ['127.0.0.1', '::1', '0.0.0.0', '::']:
 		assert_eq!(listens(wall.ports()[0]), "yes\n".repeat(4));
 		let free = of_person[0].local_addr().unwrap().port();
 		drop(of_person);
-		assert_eq!(listens(free), "yes\n".repeat(4));
+		// A program that another test starts in that moment still has it, until it is on its own.
+		let limit = Instant::now() + Duration::from_secs(60);
+		while listens(free) != "yes\n".repeat(4) {
+			assert!(Instant::now() < limit, "the port is still taken");
+		}
+	}
+
+	/// As nginx does: who listened first is gone when somebody comes.
+	#[test]
+	fn a_server_that_went_to_the_background_is_still_of_the_task() {
+		let scene = Scene::new();
+		let wall = scene.raise();
+		let port = wall.ports()[0];
+		let script = "
+import os, sys
+from http.server import *
+server = HTTPServer(('127.0.0.1', int(sys.argv[1])), SimpleHTTPRequestHandler)
+if os.fork() == 0:
+	server.serve_forever()";
+		let arguments = ["-c", script, &port.to_string()];
+		let mut command = wall.command("/usr/bin/python3", arguments).unwrap();
+		command.stdout(Stdio::null()).stderr(Stdio::null());
+		assert!(command.status().unwrap().success());
+		assert_eq!(wall.servers(), [port]);
+		for _ in 0..3 {
+			assert_eq!(
+				curl(&scene, &wall, &format!("http://localhost:{port}/a.txt")),
+				(true, "one\n".into())
+			);
+		}
 	}
 
 	#[test]

@@ -2,7 +2,12 @@
 use std::ffi::c_int;
 use std::{io, os::unix::process::CommandExt, process::Command};
 
-/// For the programs that stay: they start with no open file of Astreo but the ones they are given.
+/// How every program is started: with no open file of Astreo but the ones it is given.
+///
+/// It also makes it go through `fork`. When there is nothing to do before `exec`, the library starts it in
+/// one step of macOS that has a mistake: if any program of the computer looks at the sockets of the one
+/// that is being born, as those that list ports do, the same sockets are broken for Astreo, and who waits
+/// in one of them is told that it is closed.
 ///
 /// macOS makes a pipe in one step and keeps it from other programs in a second one. What starts
 /// between the two has it too, and then who reads from it waits until that program ends: a git that
@@ -13,6 +18,7 @@ pub(crate) trait Apart {
 
 impl Apart for Command {
 	fn apart(&mut self) -> &mut Self {
+		prepare_to_fork();
 		let leave = || {
 			leave_open_files();
 			io::Result::Ok(())
@@ -21,6 +27,24 @@ impl Apart for Command {
 		unsafe { self.pre_exec(leave) }
 	}
 }
+
+/// Before a `fork`, in whoever does it.
+///
+/// The first thing that a new process does in macOS is to look at the notices of the system. If another
+/// thread was looking at them for the first time in that moment, as it does to know the hour, they stay
+/// halfway for the new one, and it ends right there without a word.
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_to_fork() {
+	unsafe extern "C" {
+		/// In `notify.h`. Here it is for what it does before it answers.
+		fn notify_is_valid_token(token: c_int) -> bool;
+	}
+	// SAFETY: a call with a number.
+	unsafe { notify_is_valid_token(0) };
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn prepare_to_fork() {}
 
 /// Every open file but the first three is closed when the program starts. To be called between
 /// `fork` and `exec`.

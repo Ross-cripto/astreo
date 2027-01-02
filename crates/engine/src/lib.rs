@@ -15,11 +15,13 @@ pub mod browse;
 pub mod browser;
 mod changes;
 mod clients;
-mod code;
+#[cfg(test)]
+mod colours_tests;
 mod computer;
 mod conversation;
 mod desk;
 mod engine;
+pub mod example;
 mod failure;
 pub mod forge;
 mod git;
@@ -49,7 +51,7 @@ pub mod sample;
 pub mod sandbox;
 mod start;
 mod store;
-mod syntax;
+use astreo_syntax as syntax;
 pub mod terminal;
 pub mod tools;
 mod untrusted;
@@ -64,13 +66,13 @@ pub use agents::{
 	Spotlight, Title, ToTry, Touch, Trial, TrialRow, Trying, Untried, When, Witness, compare,
 	read_own_agents, see_own_agents,
 };
+pub use astreo_syntax::{CodeText, Span, Token};
 pub use background::{Background, PhotoFailure};
 pub use board::{
 	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, LastRun, Places,
 	SideBySide, TasksAtOnce, places,
 };
 pub use changes::{Changes, Fate, FileChange, LineChange, Numbers, Row, RowLine, Unshown};
-pub use code::{CodeText, Span, Token};
 pub use computer::{
 	Account, Computer, ComputerFailure, Copies, Device, DeviceId, DeviceKind, Load, ModelChoice,
 	Other, Program, ProgramTrouble, Service, Share, Signing, WITHOUT_WINDOW,

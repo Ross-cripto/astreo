@@ -15,7 +15,7 @@ use tree_sitter::{Node, Parser};
 use super::talk::PROTOCOL;
 
 /// The number, and a digest of what travels with it.
-const KNOWN: (u32, &str) = (1, "ff81694ab8e3a794");
+const KNOWN: (u32, &str) = (1, "58aa43f73fbafc50");
 
 #[derive(Default)]
 struct Written {
@@ -94,7 +94,9 @@ fn what_travels_changes_with_its_number() {
 		.unwrap();
 	let mut all = HashMap::new();
 	let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-	for file in sources(&folder) {
+	// What colours the code is apart, and travels too.
+	let syntax = folder.join("../../syntax/src");
+	for file in sources(&folder).into_iter().chain(sources(&syntax)) {
 		let source = fs::read_to_string(&file).unwrap();
 		let tree = parser.parse(&source, None).unwrap();
 		types(tree.root_node(), &file, &source, &mut all);
@@ -114,7 +116,12 @@ fn what_travels_changes_with_its_number() {
 			}
 		}
 	}
-	for known in ["enum Command {", "enum Update {", "struct World {"] {
+	for known in [
+		"enum Command {",
+		"enum Update {",
+		"struct World {",
+		"struct CodeText {",
+	] {
 		assert!(travels.iter().any(|it| it.contains(known)), "{known}");
 	}
 	travels.sort_unstable();

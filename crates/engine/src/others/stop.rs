@@ -14,7 +14,7 @@ use std::{
 
 use rustix::process::{Pid, Signal, kill_process_group};
 
-use crate::GitError;
+use crate::{GitError, computer::Apart};
 
 const LOOKS: Duration = Duration::from_millis(20);
 
@@ -36,10 +36,13 @@ impl Stop {
 		let failed = |error: std::io::Error| GitError::Failed(error.to_string());
 		command.stdin(Stdio::null()).stdout(Stdio::null());
 		command.stderr(Stdio::piped()).process_group(0);
-		let mut child = command.spawn().map_err(|error| match error.kind() {
-			std::io::ErrorKind::NotFound => GitError::NoGit,
-			_ => failed(error),
-		})?;
+		let mut child = command
+			.apart()
+			.spawn()
+			.map_err(|error| match error.kind() {
+				std::io::ErrorKind::NotFound => GitError::NoGit,
+				_ => failed(error),
+			})?;
 		let pipe = child.stderr.take();
 		let said = thread::spawn(move || {
 			let mut said = Vec::new();
