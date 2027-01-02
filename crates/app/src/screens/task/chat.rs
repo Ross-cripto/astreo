@@ -139,7 +139,11 @@ impl Chat {
 					this.list.remeasure();
 					cx.notify();
 				}
-				Changed::Settings => this.name_field(cx),
+				Changed::Settings => {
+					// The code in it may be of another size.
+					this.list.remeasure();
+					this.name_field(cx);
+				}
 				_ => {}
 			}),
 			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {

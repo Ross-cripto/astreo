@@ -145,3 +145,30 @@ impl RenderOnce for Rich {
 		StyledText::new(text).with_runs(runs)
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use gpui::{Context, ListAlignment, ListState, Render, TestAppContext, div, list};
+
+	use super::*;
+
+	struct Lines(ListState);
+
+	impl Render for Lines {
+		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+			let line = |_, _: &mut Window, _: &mut App| div().h(rems(1.)).into_any_element();
+			list(self.0.clone(), line).size_full()
+		}
+	}
+
+	#[gpui::test]
+	fn a_list_is_as_tall_as_its_text_of_now(cx: &mut TestAppContext) {
+		let state = ListState::new(9, ListAlignment::Top, px(0.)).measure_all();
+		let (_, cx) = cx.add_window_view(|_, _| Lines(state.clone()));
+		let line = |at| state.bounds_for_item(at).map(|bounds| bounds.size.height);
+		assert_eq!(line(3), Some(px(16.)));
+		cx.update(|window, _| set_text_size(TEXT * 2., window));
+		cx.run_until_parked();
+		assert_eq!(line(3), Some(px(32.)));
+	}
+}
