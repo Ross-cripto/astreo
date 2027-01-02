@@ -182,19 +182,6 @@ pub fn branches(folder: &Path) -> Result<Vec<String>, Error> {
 		.collect())
 }
 
-/// When the last commit was made, without reading what it changed.
-pub(super) fn last_commit(folder: &Path) -> Result<Option<SystemTime>, Error> {
-	let Some(tip) = resolve(folder, None)? else {
-		return Ok(None);
-	};
-	let said = git(
-		folder,
-		&["log", "-n1", "--format=%ct", "--end-of-options", &tip],
-	)?;
-	let seconds = String::from_utf8_lossy(&said).trim().parse().ok();
-	Ok(seconds.map(date))
-}
-
 /// The commit a revision stands for, or none in a repository without commits.
 fn resolve(folder: &Path, revision: Option<&str>) -> Result<Option<String>, Error> {
 	let name = format!(

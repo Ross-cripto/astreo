@@ -118,14 +118,6 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
 
 const MANIFEST_LIMIT: u64 = 64 * 1024;
 
-/// Brings the newest release if it is newer than what runs, and puts it in its place. Says which
-/// version is in place; `None` when there is nothing newer.
-pub fn update(releases: &Releases) -> Result<Option<String>, ReleaseError> {
-	newest(releases)?
-		.map(|found| install_found(releases, found))
-		.transpose()
-}
-
 /// Held while this process is the one that unpacks: a window beside one without a window updates
 /// the same copy, and the install script too, and they must not do it in the same place.
 struct Alone(fs::File);

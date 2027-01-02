@@ -100,11 +100,6 @@ impl GitHub {
 		self.gh.is_some()
 	}
 
-	/// The account that is signed in, or why there is none to use.
-	pub fn account(&self) -> Result<String, Error> {
-		text(&self.get("user")?, "login")
-	}
-
 	/// The repository the remote of `folder` that `branch` goes to is.
 	pub fn repository(&self, folder: &Path, branch: Option<&str>) -> Result<Repository, Error> {
 		let (name, slug) = super::push::remote_of(folder, branch)?;

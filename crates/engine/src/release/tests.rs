@@ -136,6 +136,13 @@ impl Release {
 	}
 }
 
+/// What the watch does once it is to bring the newest.
+fn update(releases: &Releases) -> Result<Option<String>, ReleaseError> {
+	newest(releases)?
+		.map(|found| install_found(releases, found))
+		.transpose()
+}
+
 #[test]
 fn a_newer_signed_release_takes_the_place_of_the_program() {
 	let release = Release::new();
