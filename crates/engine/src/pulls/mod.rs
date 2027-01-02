@@ -63,6 +63,9 @@ pub struct Pull {
 	pub unsent: bool,
 	/// What would leave to a project of others, until the person says.
 	pub offer: Option<Arc<Offer>>,
+	/// When its task, once merged, closes by itself. Not for one the person brought back.
+	#[serde(default)]
+	pub closes: Option<SystemTime>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

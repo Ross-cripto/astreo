@@ -135,6 +135,8 @@ impl State {
 
 	/// Closes the task of a merged pull request some days after, unless it has work not sent.
 	fn close_when_due(&mut self, task: TaskId) {
+		let closes = self.closes_by_itself(task);
+		self.change_pull(task, |pull| pull.closes = closes);
 		let Some(held) = self.pulls.of.get_mut(&task) else {
 			return;
 		};
@@ -164,6 +166,16 @@ impl State {
 				}
 			})
 			.expect("the system can start a thread");
+	}
+
+	/// When the task of a merged pull request is to close, if it is still going to.
+	fn closes_by_itself(&self, task: TaskId) -> Option<SystemTime> {
+		let record = self.pulls.of.get(&task)?.record.as_ref()?;
+		let at = record.merged_at().filter(|_| !record.closed_task)?;
+		// When that can't be read, the task stays.
+		let back = (self.store.as_ref()).map(|store| store.was_brought_back(task));
+		matches!(back, Some(Ok(false)))
+			.then(|| forge::closes_at(at, self.settings.close_after_days))
 	}
 
 	fn close_merged(&mut self, task: TaskId) {
