@@ -191,7 +191,7 @@ pub fn pass_on(terminal: &Terminal, input: TerminalInput, cx: &mut App) {
 			cell_height,
 		}),
 		TerminalInput::Focus(focused) => terminal.focus(focused),
-		// The engine only finds links of the web and of mail.
+		// The view only gives addresses of the web and of mail.
 		TerminalInput::OpenLink(url) => cx.open_url(&url),
 	}
 }
