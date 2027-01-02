@@ -76,7 +76,16 @@ fn nothing_is_read_until_allowed_and_using_one_keeps_a_copy() {
 	assert_eq!(again.mine.len(), 1);
 
 	ask(AgentRequest::Remove(again.mine[0].id));
-	until(&updates, |agents| agents.mine.is_empty());
+	let gone = until(&updates, |agents| agents.mine.is_empty());
+	assert!(gone.removed.is_some());
+	assert_eq!(fs::read_to_string(&copy).unwrap(), AGENT);
+
+	// Closed meanwhile, it does not come back.
+	drop(engine);
+	while updates.recv_blocking().is_ok() {}
+	let (engine, updates) = start(&folder);
+	engine.send(Command::Agents(AgentRequest::Open));
+	until(&updates, |agents| agents.ready && agents.mine.is_empty());
 	settled(&copy, None);
 	assert_eq!(fs::read_to_string(original).unwrap(), AGENT);
 }
@@ -129,4 +138,38 @@ fn when_an_agent_comes_is_what_the_person_says() {
 	let (engine, updates) = start(&folder);
 	engine.send(Command::Agents(AgentRequest::Open));
 	until(&updates, |agents| when(agents) == Some(When::AfterEach));
+}
+
+#[test]
+fn an_agent_that_was_taken_out_comes_back_with_what_it_had() {
+	let folder = Folder::new();
+	let (engine, updates) = start(&folder);
+	let ask = |request| engine.send(Command::Agents(request));
+	ask(AgentRequest::Add("reviewer".into()));
+	ask(AgentRequest::Add("tests".into()));
+	let both = until(&updates, |agents| agents.mine.len() == 2);
+	let first = both.mine[0].id;
+	ask(AgentRequest::When(first, When::AfterEach));
+
+	ask(AgentRequest::Remove(first));
+	until(&updates, |agents| agents.mine.len() == 1);
+	ask(AgentRequest::UndoRemove);
+	let back = until(&updates, |agents| agents.mine.len() == 2);
+	assert!(back.removed.is_none());
+	assert_eq!(back.mine[0].id, first);
+
+	// Another one that goes leaves no way back for the one before.
+	ask(AgentRequest::Remove(first));
+	ask(AgentRequest::Remove(both.mine[1].id));
+	until(&updates, |agents| agents.mine.is_empty());
+	ask(AgentRequest::UndoRemove);
+	let back = until(&updates, |agents| !agents.mine.is_empty());
+	assert_eq!(back.mine[0].id, both.mine[1].id);
+
+	drop(engine);
+	while updates.recv_blocking().is_ok() {}
+	let (engine, updates) = start(&folder);
+	engine.send(Command::Agents(AgentRequest::Open));
+	let again = until(&updates, |agents| agents.ready);
+	assert_eq!(again.mine.len(), 1);
 }

@@ -18,8 +18,8 @@ use crate::{
 	sandbox::{KeyId, StandIn, WallKey, random},
 };
 
-/// For how long a key that was taken out can come back.
-const UNDO: Duration = Duration::from_secs(10);
+/// For how long a key that was taken out can come back, or an agent.
+pub(crate) const UNDO: Duration = Duration::from_secs(10);
 
 pub(crate) struct KeyState {
 	vault: Arc<dyn Vault>,

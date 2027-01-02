@@ -34,7 +34,7 @@ impl BotsSidebar {
 	pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
 		let subscription = cx.subscribe(&state, |_, _, event, cx| match event {
 			Changed::World | Changed::Screen | Changed::Time | Changed::Failure => cx.notify(),
-			Changed::There => cx.notify(),
+			Changed::There | Changed::Agents => cx.notify(),
 			_ => {}
 		});
 		Self {
@@ -474,6 +474,7 @@ impl Render for BotsSidebar {
 					.children(self.section(text::others(cx), &others, window, cx))
 					.children(none),
 			)
+			.children(Sidebar::agent_notice(&self.state, cx))
 			.children(Sidebar::failed_notice(&self.state, cx))
 			.children(Sidebar::silent_notice(&self.state, cx))
 			.child(Sidebar::settings_row(&self.state, cx))

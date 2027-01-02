@@ -275,6 +275,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		PRIMARY KEY (agent, task, what)
 	) WITHOUT ROWID;
 	CREATE TABLE declined (listing TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;",
+	// An agent that was taken out is deleted once it can't come back.
+	"ALTER TABLE specialists ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
