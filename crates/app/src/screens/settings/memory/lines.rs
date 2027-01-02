@@ -304,7 +304,9 @@ impl MemoryPage {
 				.note(before)
 				.over(theme.fill_2)
 				.hint(HintSide::Above, HintAlign::Right)
-				.on_click(cx.listener(move |this, _, _, cx| {
+				.on_click(cx.listener(move |this, _, window, cx| {
+					// This button goes away with what it takes back.
+					window.focus(&this.rows[index].holder, cx);
 					this.state.read(cx).send_bots(BotCommand::Undo(change));
 				}))
 		});

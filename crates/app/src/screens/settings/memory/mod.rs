@@ -21,14 +21,16 @@ use astreo_ui::{
 };
 use gpui::{
 	Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle,
-	Focusable, KeyDownEvent, Modifiers, Render, Role, ScrollHandle, SharedString, Stateful,
-	Subscription, Window, div, prelude::*, px, relative,
+	Focusable, KeyDownEvent, Render, Role, ScrollHandle, SharedString, Stateful, Subscription,
+	Window, div, prelude::*, px, relative,
 };
 
 use self::lines::Row;
 use super::page;
 use crate::{
-	AppState, Changed, Screen, look,
+	AppState, Changed, Screen,
+	actions::UndoClose,
+	look,
 	text::{bots as bot_words, common, project::grouped, settings as words},
 };
 
@@ -39,6 +41,10 @@ pub(super) const BUILT: bool = true;
 const READ: Duration = Duration::from_secs(1);
 /// How full a memory has to be for its bar to say so.
 const NEARLY_FULL: f32 = 0.9;
+/// The tabs that fit at once. With more, the last in sight is cut in half, to tell that there are.
+const TABS: usize = 10;
+/// The letters of a name that fit under its picture.
+const FITS: usize = 10;
 const FILLS: Duration = Duration::from_millis(250);
 const FADES: Duration = Duration::from_millis(160);
 
@@ -49,6 +55,7 @@ pub(super) fn settings(cx: &App) -> Vec<SharedString> {
 
 pub(super) struct MemoryPage {
 	state: Entity<AppState>,
+	focus: FocusHandle,
 	owner: Owner,
 	/// Since when the memory of that owner is in sight.
 	since: Instant,
@@ -166,6 +173,7 @@ impl MemoryPage {
 		let (opened, keeps) = (now.now, now.memory.keeps);
 		let mut page = Self {
 			state,
+			focus: cx.focus_handle(),
 			owner: Owner::Person,
 			since: Instant::now(),
 			opened,
@@ -317,23 +325,16 @@ impl MemoryPage {
 		)
 	}
 
-	/// Takes back the last thing the person did here.
-	fn undo_last(&mut self, cx: &mut Context<Self>) {
+	/// Takes back the last thing the person did here. With nothing left, the key is of the app again.
+	fn undo_last(&mut self, _: &UndoClose, _: &mut Window, cx: &mut Context<Self>) {
 		let state = self.state.read(cx);
 		let mut changes = state.memory.changes.iter();
 		let last = changes
 			.find(|it| it.owner == self.owner && !it.is_news && it.at >= self.opened)
 			.map(|it| it.id);
-		if let Some(last) = last {
-			state.send_bots(BotCommand::Undo(last));
-		}
-	}
-
-	fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-		let keys = &event.keystroke;
-		if keys.key == "z" && keys.modifiers == Modifiers::secondary_key(cx) {
-			self.undo_last(cx);
-			cx.stop_propagation();
+		match last {
+			Some(last) => state.send_bots(BotCommand::Undo(last)),
+			None => cx.propagate(),
 		}
 	}
 
@@ -509,7 +510,7 @@ impl MemoryPage {
 			.track_focus(&handle.tab_index(0).tab_stop(here))
 			.relative()
 			.flex_1()
-			.min_w(px(68.))
+			.min_w(px(if self.tabs.len() > TABS { 77. } else { 60. }))
 			.max_w(px(96.))
 			.h(px(68.))
 			.pt(px(8.))
@@ -517,7 +518,6 @@ impl MemoryPage {
 			.flex()
 			.flex_col()
 			.items_center()
-			.gap(px(7.))
 			.rounded(px(10.))
 			.type_size(12., 16.)
 			.map(|tab| {
@@ -529,15 +529,29 @@ impl MemoryPage {
 				}
 			})
 			.focus_visible(|style| style.shadow(focus(theme.accent)))
-			.child(
-				div()
-					.h(px(30.))
+			.child(div().w_full().map(|place| {
+				let is_cut = name.chars().count() > FITS;
+				let inside = div()
+					.w_full()
 					.flex()
+					.flex_col()
 					.items_center()
-					.justify_center()
-					.child(face),
-			)
-			.child(div().max_w_full().truncate().child(name))
+					.gap(px(7.))
+					.child(
+						div()
+							.h(px(30.))
+							.flex()
+							.items_center()
+							.justify_center()
+							.child(face),
+					)
+					.child(div().max_w_full().truncate().child(name.clone()));
+				if is_cut {
+					place.child(hint("whole-name", name).child(inside))
+				} else {
+					place.child(inside)
+				}
+			}))
 			.when(has_news, |tab| {
 				let around = BoxShadow::new(px(0.), px(0.), theme.pane).spread_radius(px(2.));
 				tab.child(
@@ -690,7 +704,8 @@ impl Render for MemoryPage {
 			.on("fades", FADES, body, |body, at| body.opacity(at), cx);
 		div()
 			.size_full()
-			.on_key_down(cx.listener(Self::key_down))
+			.track_focus(&self.focus)
+			.on_action(cx.listener(Self::undo_last))
 			.child(
 				page(words::memory(cx))
 					.action(when)
