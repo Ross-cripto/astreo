@@ -14,8 +14,8 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use copies::{BIGGEST, bring as keep, read_whole};
 pub use copies::{CopyFailure, Dropped};
-pub(crate) use copies::{bring as keep, read_whole};
 pub use files::{ProjectFile, is_text};
 pub(crate) use hand::of_task;
 pub use hand::{Found, Handed, MOST_OF_ALL, MOST_OF_ONE, Source, hand, is_address};

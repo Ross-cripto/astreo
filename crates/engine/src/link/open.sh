@@ -8,7 +8,14 @@ main() {
 			return 1
 			;;
 	esac
-	to=astreo://@ADDRESS@/$1/@KEY@
+	# It is given on as it came, and is only letters and digits.
+	case "$2" in
+		'' | *[!0-9a-f]*)
+			printf '%s\n' @NO_CODE@ >&2
+			return 1
+			;;
+	esac
+	to=astreo://@ADDRESS@/$1/@KEY@/$2
 	# Its installed app first, then the program.
 	if command -v open >/dev/null && open -b io.github.ross-cripto.astreo "$to" 2>/dev/null; then
 		return 0
@@ -27,4 +34,4 @@ main() {
 	return 1
 }
 # At the end, so that half of it does nothing.
-main "$1"
+main "$1" "$2"

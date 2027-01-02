@@ -23,20 +23,19 @@ impl State {
 		}
 		self.tell_changes(task);
 		let review = self.data.reviews.entry(task).or_default();
-		let mut moved = Vec::new();
+		let mut hidden = Vec::new();
 		for note in &mut review.notes {
 			let mut now = (**note).clone();
 			now.follow(&changes);
 			if now != **note {
 				*note = Arc::new(now);
-				moved.push(note.clone());
+				if note.standing == Standing::Hidden {
+					hidden.push(note.clone());
+				}
 			}
 		}
-		for note in &moved {
-			self.save_review(task, |store| records::save_note(store.db(), task, note));
-			if note.standing == Standing::Hidden {
-				self.uncover(task, note);
-			}
+		for note in &hidden {
+			self.uncover(task, note);
 		}
 		self.tell_review(task);
 	}
@@ -135,7 +134,6 @@ impl State {
 			ReviewCommand::RemoveNote(id) => {
 				let review = self.data.reviews.entry(task).or_default();
 				review.notes.retain(|note| note.id != id);
-				self.save_review(task, |store| records::remove_note(store.db(), task, id));
 				self.tell_review(task);
 			}
 			ReviewCommand::SendNotes => self.send_notes(task),
@@ -224,6 +222,13 @@ impl State {
 			What::Looked(looked) => self.data.harnesses.has(&looked.guardrail),
 			_ => true,
 		});
+		for fact in &mut facts.log {
+			if let What::Looked(looked) = &mut fact.what
+				&& self.data.harnesses.is_outdated(looked)
+			{
+				Arc::make_mut(looked).outdated = true;
+			}
+		}
 		(!facts.log.is_empty()).then(|| facts.audit(&changes))
 	}
 
@@ -262,12 +267,14 @@ impl State {
 		if self.data.reviews.contains_key(&task) || self.data.world.task(task).is_none() {
 			return;
 		}
-		let Some(store) = &self.store else {
+		let Some(store) = &mut self.store else {
 			self.data.reviews.entry(task).or_default();
 			return;
 		};
-		match records::read(store.db(), task) {
+		let mut unread = None;
+		match records::read(store.db(), task, &mut unread) {
 			Ok(mut review) => {
+				store.has_notes(task, review.notes.clone());
 				if let Some(changes) = self.data.changes.get(&task) {
 					for note in &mut review.notes {
 						Arc::make_mut(note).follow(changes);
@@ -277,8 +284,11 @@ impl State {
 			}
 			Err(error) => {
 				self.data.reviews.entry(task).or_default();
-				self.tell(Update::Failed(error.into()));
+				unread = Some(error);
 			}
+		}
+		if let Some(error) = unread {
+			self.tell(Update::Failed(error.into()));
 		}
 	}
 
@@ -336,16 +346,22 @@ impl State {
 		if note.text.trim().is_empty() || self.data.world.task(task).is_none() {
 			return;
 		}
+		// The table knows of the ones that were removed and of the ones that could not be read.
+		let stored =
+			(self.store.as_ref()).map_or(Ok(0), |store| records::last_note(store.db(), task));
+		let stored = match stored {
+			Ok(stored) => stored,
+			Err(error) => return self.tell(Update::Failed(error.into())),
+		};
 		let review = self.data.reviews.entry(task).or_default();
-		let last = review.notes.iter().map(|note| note.id.0).max();
-		note.id = NoteId(last.unwrap_or(0) + 1);
+		let here = review.notes.iter().map(|note| note.id.0).max();
+		review.last_note = review.last_note.max(stored).max(here.unwrap_or(0)) + 1;
+		note.id = NoteId(review.last_note);
 		note.sent = false;
 		if let Some(changes) = self.data.changes.get(&task) {
 			note.follow(changes);
 		}
-		let note = Arc::new(note);
-		review.notes.push(note.clone());
-		self.save_review(task, |store| records::save_note(store.db(), task, &note));
+		review.notes.push(Arc::new(note));
 		self.tell_review(task);
 	}
 
@@ -355,8 +371,6 @@ impl State {
 			return;
 		};
 		change(Arc::make_mut(note));
-		let note = note.clone();
-		self.save_review(task, |store| records::save_note(store.db(), task, &note));
 		self.tell_review(task);
 	}
 
@@ -378,15 +392,7 @@ impl State {
 				Arc::make_mut(note).sent = true;
 			}
 		}
-		let kept: Vec<Arc<Note>> = review
-			.notes
-			.iter()
-			.filter(|note| pending.iter().any(|sent| sent.id == note.id))
-			.cloned()
-			.collect();
-		for note in kept {
-			self.save_review(task, |store| records::save_note(store.db(), task, &note));
-		}
+		self.note_asked(task, &pending);
 		let sent = pending.iter().map(|note| message::sent(note)).collect();
 		let answered_in = self
 			.private_of(task)
@@ -418,6 +424,7 @@ impl State {
 			.collect();
 		self.add_fact(task, SystemTime::now(), What::AskedToCheck { key });
 		self.ask(task, Sent::Check(names), message);
+		self.guard_again(task);
 	}
 
 	/// Changes the plan with what the person decided, and tells the agent.

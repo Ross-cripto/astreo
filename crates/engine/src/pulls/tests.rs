@@ -15,6 +15,7 @@ use async_channel::Receiver;
 use crate::{
 	Agent, Board, Command, Conversation, Engine, Entry, Need, Permissions, Pull, PullCommand,
 	Repository, Settings, Start, TaskId, TaskState, Update, World,
+	agents::proof::files_of,
 	engine::Message,
 	forge::{GitHub, State},
 	project::testing::{Folder, git_in},
@@ -56,7 +57,11 @@ impl Trial {
 		// What ssh would do with the server, here.
 		folder.write(
 			"ssh",
-			format!("exec git receive-pack '{}/server.git'\n", path.display()),
+			format!(
+				"case \"$2\" in *upload-pack*) does=upload-pack ;; *) does=receive-pack ;; esac\n\
+				exec git $does '{}/server.git'\n",
+				path.display()
+			),
 		);
 		fs::create_dir(path.join("project")).unwrap();
 		let project = path.join("project");
@@ -128,13 +133,16 @@ impl Trial {
 	}
 
 	fn let_it_open(&self, opens_pull: bool) {
-		self.send(Command::SetSettings(Settings {
-			permissions: Permissions {
-				opens_pull,
-				..Permissions::default()
+		self.send(Command::ChangeSettings {
+			was: Arc::default(),
+			to: Settings {
+				permissions: Permissions {
+					opens_pull,
+					..Permissions::default()
+				},
+				..Settings::default()
 			},
-			..Settings::default()
-		}));
+		});
 	}
 
 	fn say(&self, text: &str) {
@@ -150,6 +158,24 @@ impl Trial {
 	fn apply(&self, change: impl FnOnce(&mut crate::engine::State) + Send + 'static) {
 		let inbox = &self.engine.as_ref().unwrap().inbox;
 		inbox.try_send(Message::Apply(Box::new(change))).unwrap();
+	}
+
+	/// What the engine knows, once it does.
+	fn ask<T: Send + 'static>(
+		&self,
+		what: impl Fn(&crate::engine::State) -> Option<T> + Send + Clone + 'static,
+	) -> T {
+		let start = Instant::now();
+		loop {
+			let (tell, told) = std::sync::mpsc::channel();
+			let what = what.clone();
+			self.apply(move |state| _ = tell.send(what(state)));
+			if let Some(told) = told.recv().unwrap() {
+				return told;
+			}
+			assert!(start.elapsed() < Duration::from_secs(30));
+			std::thread::sleep(Duration::from_millis(20));
+		}
 	}
 
 	fn send(&self, command: Command) {
@@ -276,13 +302,20 @@ fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_da
 	trial
 		.folder
 		.write("status", MERGED.replace(MERGED_AT, "2026-01-02T00:00:00Z"));
-	let after = |close_after_days| {
-		Command::SetSettings(Settings {
-			close_after_days,
+	let after = |was: u32, close_after_days| {
+		let was = Settings {
+			close_after_days: was,
 			..Settings::default()
-		})
+		};
+		Command::ChangeSettings {
+			was: was.into(),
+			to: Settings {
+				close_after_days,
+				..Settings::default()
+			},
+		}
 	};
-	trial.send(after(10_000));
+	trial.send(after(3, 10_000));
 	trial.another_day();
 	trial.until("the merge", |it| {
 		let opened = it.pull.opened.as_ref();
@@ -295,7 +328,7 @@ fn it_is_followed_another_day_and_the_task_closes_once_it_has_been_merged_for_da
 		it.pull.closes == Some(crate::forge::closes_at(merged, 10_000))
 	});
 	// Fewer days count at once.
-	trial.send(after(3));
+	trial.send(after(10_000, 3));
 	trial.until("the task to close", |it| {
 		!it.world.projects.is_empty() && it.state().is_none()
 	});
@@ -365,6 +398,8 @@ fn a_key_does_not_go_out_even_when_a_later_commit_takes_it_away() {
 		"ghp_", "a8Kq2LmZ7xWc4VtB9nRy3PdF6gHjS5uE1oTi"
 	);
 	let copy = trial.copy();
+	// The project says that it is no text.
+	fs::write(copy.join(".gitattributes"), "*.txt -diff\n").unwrap();
 	fs::write(copy.join("with key.txt"), &key).unwrap();
 	let sent = |trial: &mut Trial| {
 		trial.send(Command::Pull(PullCommand::Send(task)));
@@ -378,14 +413,76 @@ fn a_key_does_not_go_out_even_when_a_later_commit_takes_it_away() {
 	assert_eq!(sent(&mut trial), trouble);
 	git_in(&copy, &["add", "."]);
 	git_in(&copy, &["commit", "-q", "-m", "with it"]);
+	git_in(&copy, &["branch", "other"]);
 	fs::remove_file(copy.join("with key.txt")).unwrap();
 	assert_eq!(sent(&mut trial), trouble);
 	assert_eq!(trial.server(&["for-each-ref"]), "");
 
+	// Nor in what a commit says, nor as the name of a file.
+	let token = key.trim().trim_start_matches("TOKEN=");
 	git_in(&copy, &["reset", "-q", "--hard", "main"]);
-	trial.write_in_copy("more.txt");
+	git_in(&copy, &["commit", "-q", "--allow-empty", "-m", token]);
+	let trouble = |file: String| Some(super::Trouble::Secret { file });
+	assert_eq!(sent(&mut trial), trouble(String::new()));
+	git_in(&copy, &["reset", "-q", "--hard", "main"]);
+	let name = format!("{token}.txt");
+	trial.write_in_copy(&name);
+	assert_eq!(sent(&mut trial), trouble(name.clone()));
+	assert_eq!(trial.server(&["for-each-ref"]), "");
+
+	fs::rename(copy.join(name), copy.join("more.txt")).unwrap();
 	assert_eq!(sent(&mut trial), None);
 	assert!(trial.server(&["for-each-ref"]).contains(&trial.branch));
+}
+
+#[test]
+fn what_is_sent_after_it_was_merged_goes_in_a_new_one() {
+	let mut trial = Trial::new();
+	let task = trial.task();
+	let sent = |trial: &mut Trial| {
+		trial.send(Command::Pull(PullCommand::Send(task)));
+		trial.until("it to begin", |it| it.pull.step.is_some());
+		trial.until("it to end", |it| it.pull.step.is_none());
+		assert_eq!(trial.pull.trouble, None);
+		trial.gh_was_asked("-X POST")
+	};
+	assert_eq!(sent(&mut trial), 1);
+	// Nobody has looked since.
+	trial.folder.write("status", MERGED);
+	trial.write_in_copy("more.txt");
+	assert_eq!(sent(&mut trial), 2);
+}
+
+#[test]
+fn what_is_asked_while_it_is_being_sent_is_done_after() {
+	let mut trial = Trial::new();
+	trial.use_fake_agent();
+	let task = trial.task();
+	// Git notes there what it brings, and the agent can write there too.
+	let theirs = trial.folder.path().join("theirs");
+	fs::write(&theirs, "of the person\n").unwrap();
+	let own = (trial.folder.path().join("project/.git/worktrees")).join(&trial.branch);
+	std::os::unix::fs::symlink(&theirs, own.join("FETCH_HEAD")).unwrap();
+	trial.send(Command::Pull(PullCommand::Send(task)));
+	let text = "mend the checks".into();
+	trial.send(Command::Pull(PullCommand::Mend { task, text }));
+	let asked = trial.folder.path().join("data/account/asked");
+	trial.until("its agent to be asked", |_| {
+		let asked = fs::read_to_string(&asked).unwrap_or_default();
+		asked.contains("mend the checks")
+	});
+	assert!(trial.server(&["for-each-ref"]).contains(&trial.branch));
+	assert_eq!(fs::read_to_string(theirs).unwrap(), "of the person\n");
+}
+
+/// Whether the engine has still to say if a task opens one without the person. What it told before is
+/// in the updates.
+fn may_open_alone(engine: &Engine, task: TaskId) -> bool {
+	let (say, said) = std::sync::mpsc::channel();
+	crate::others::tests::apply(engine, move |state| {
+		say.send(state.may_open_alone(task)).unwrap();
+	});
+	said.recv().unwrap()
 }
 
 const REVIEW: TaskState = TaskState::Waiting(Need::Review { question: false });
@@ -430,6 +527,65 @@ fn a_task_that_ends_opens_its_pull_request_by_itself_if_the_person_lets_it() {
 	);
 }
 
+/// What goes out can't be taken back.
+#[test]
+fn only_what_the_guardrails_take_is_opened_without_the_person() {
+	let mut trial = Trial::new();
+	trial.use_fake_agent();
+	trial.say("print the recipes");
+	trial.until("its end", |it| it.state() == Some(REVIEW));
+	let project = trial.world.projects[0].id;
+	let look = r#"{"name":"mended","area":"tests","script":{"file":"look.sh","code":"[ -e mended.txt ] || { echo no; exit 1; }\n"}}"#;
+	let proposal = crate::limits::Proposal::read(look).unwrap();
+	trial.apply(move |state| {
+		let scope = crate::limits::Scope::Project(project);
+		state.keep_guardrail(proposal, scope, None, |_, _| {});
+	});
+	let number = trial.ask(|state| state.data.harnesses.softer.first().map(|it| it.number));
+	trial.send(Command::AnswerSofter { number, yes: true });
+	trial.ask(|state| state.data.harnesses.softer.is_empty().then_some(()));
+	trial.let_it_open(true);
+
+	let is_at_work = |it: &Trial| matches!(it.state(), Some(TaskState::Working { .. }));
+	for said in ["and the photos", "LEARN nothing, it is well"] {
+		trial.say(said);
+		trial.until("it to begin", is_at_work);
+		trial.until("its end", |it| it.state() == Some(REVIEW));
+		std::thread::sleep(Duration::from_millis(200));
+		assert_eq!(trial.server(&["for-each-ref"]), "", "{said}");
+	}
+
+	trial.folder.write("data/account/mends", "");
+	trial.say("and the names");
+	trial.until("the pull request", |it| {
+		it.pull.opened.is_some() || it.pull.trouble.is_some()
+	});
+	assert_eq!(trial.pull.trouble, None);
+	let sent = trial.server(&["ls-tree", "--name-only", &trial.branch]);
+	assert!(sent.contains("mended.txt"), "{sent}");
+}
+
+#[test]
+fn what_changed_since_it_was_looked_at_waits_for_the_person() {
+	let mut trial = Trial::new();
+	trial.use_fake_agent();
+	trial.say("print the recipes");
+	trial.until("its end", |it| it.state() == Some(REVIEW));
+	let task = trial.task();
+	let looked = trial.ask(move |state| Some(files_of(state.data.changes.get(&task)?)));
+	trial.write_in_copy("later.txt");
+	let alone = looked.clone();
+	trial.apply(move |state| _ = state.send_alone(task, alone));
+	trial.until("it to be looked at", |it| it.pull.step.is_some());
+	trial.until("it to be left", |it| it.pull.step.is_none());
+	assert_eq!(trial.server(&["for-each-ref"]), "");
+	assert_eq!(trial.pull.trouble, None);
+
+	fs::remove_file(trial.copy().join("later.txt")).unwrap();
+	trial.apply(move |state| _ = state.send_alone(task, looked));
+	trial.until("the pull request", |it| it.pull.opened.is_some());
+}
+
 #[test]
 fn a_task_of_a_project_that_says_no_opens_nothing() {
 	let mut trial = Trial::new();
@@ -454,8 +610,11 @@ fn a_task_of_a_project_that_says_no_opens_nothing() {
 	trial.until("its second end", |it| {
 		ends() == 2 && it.state() == Some(REVIEW)
 	});
-	std::thread::sleep(Duration::from_millis(300));
-	trial.until("what came after", |it| it.updates.is_empty());
+	let task = trial.task();
+	trial.until("it to be decided", |it| {
+		!may_open_alone(it.engine.as_ref().unwrap(), task)
+	});
+	trial.until("what was told", |it| it.updates.is_empty());
+	assert_eq!(*trial.pull, Pull::default());
 	assert_eq!(trial.server(&["for-each-ref"]), "");
-	assert_eq!(trial.pull.trouble, None);
 }

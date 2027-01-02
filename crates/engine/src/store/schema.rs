@@ -255,6 +255,53 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		merged INTEGER NOT NULL,
 		PRIMARY KEY (task, commit_id)
 	) WITHOUT ROWID;",
+	// What is proved of an agent: what it saw and said each time, and what got away from it. An agent of
+	// the market that is only tried has no row of its own, and the ones that the person does not want
+	// to hear of are not recommended again.
+	"ALTER TABLE visits ADD COLUMN glance TEXT;
+	CREATE TABLE trials (
+		listing TEXT NOT NULL,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		glance TEXT NOT NULL,
+		at INTEGER NOT NULL,
+		PRIMARY KEY (listing, task)
+	) WITHOUT ROWID;
+	CREATE TABLE escapes (
+		agent INTEGER NOT NULL REFERENCES specialists (id) ON DELETE CASCADE,
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		what TEXT NOT NULL,
+		proof TEXT NOT NULL,
+		at INTEGER NOT NULL,
+		PRIMARY KEY (agent, task, what)
+	) WITHOUT ROWID;
+	CREATE TABLE declined (listing TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;",
+	// An agent that was taken out is deleted once it can't come back.
+	"ALTER TABLE specialists ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;",
+	// What the person was writing in each task, one of each kind, as JSON.
+	"CREATE TABLE task_drafts (
+		task INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+		kind TEXT NOT NULL,
+		draft TEXT NOT NULL,
+		PRIMARY KEY (task, kind)
+	) WITHOUT ROWID;",
+	// The one that can still come back.
+	"ALTER TABLE projects ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;",
+	// What the bots were doing and what waited, for when Astreo is closed before it ends.
+	"CREATE TABLE bot_left (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		content TEXT NOT NULL
+	);",
+	// What the windows of other computers asked and was heard, by the run of each one. The last that
+	// asked is the last row.
+	"CREATE TABLE asked (
+		id INTEGER PRIMARY KEY,
+		run INTEGER NOT NULL UNIQUE,
+		numbers TEXT NOT NULL
+	);",
+	// The last number given to a note of each task. An answer to one that was removed is not for
+	// another.
+	"ALTER TABLE tasks ADD COLUMN last_note INTEGER NOT NULL DEFAULT 0;
+	UPDATE tasks SET last_note = (SELECT coalesce(max(id), 0) FROM notes WHERE task = tasks.id);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

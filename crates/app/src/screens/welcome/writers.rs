@@ -24,11 +24,12 @@ const COPIED_LASTS: Duration = Duration::from_millis(1600);
 
 /// What the person sees of an agent: what it is called, and its folder.
 pub fn named(agent: Agent) -> (&'static str, &'static str) {
-	match agent {
-		Agent::Claude => ("Claude Code", "~/.claude"),
-		Agent::Codex => ("Codex", "~/.codex"),
-		Agent::Cursor => ("Cursor", "~/.cursor"),
-	}
+	let folder = match agent {
+		Agent::Claude => "~/.claude",
+		Agent::Codex => "~/.codex",
+		Agent::Cursor => "~/.cursor",
+	};
+	(agent.program(), folder)
 }
 
 pub fn is_ready(writer: &Writer) -> bool {

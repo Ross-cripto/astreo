@@ -30,6 +30,8 @@ mod keys;
 pub mod limits;
 pub mod link;
 mod minds;
+#[cfg(test)]
+mod needs;
 mod notices;
 pub mod others;
 mod permissions;
@@ -50,15 +52,17 @@ mod store;
 mod syntax;
 pub mod terminal;
 pub mod tools;
+mod untrusted;
 mod usage;
 pub mod web;
 mod welcome;
 mod world;
 
 pub use agents::{
-	AgentRequest, Agents, Concern, Face, Finding, FindingStatus, Found, Included, Installed,
-	Listing, Machine, Manual, NewAgent, Section, Side, Source, Specialist, SpecialistId, Spotlight,
-	Title, Touch, Trial, TrialRow, When, compare, read_own_agents, see_own_agents,
+	AgentRequest, Agents, Concern, Escaped, Face, Finding, FindingStatus, Found, Included,
+	Installed, Listing, Machine, Manual, NewAgent, Section, Side, Source, Specialist, SpecialistId,
+	Spotlight, Title, ToTry, Touch, Trial, TrialRow, Trying, Untried, When, Witness, compare,
+	read_own_agents, see_own_agents,
 };
 pub use background::{Background, PhotoFailure};
 pub use board::{
@@ -99,7 +103,7 @@ pub use review::{
 	Columns, Exchange, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };
 pub use roles::{Duty, Effort, Role, Roles};
-pub use start::{Available, Bases};
+pub use start::{Available, Bases, TaskDraft};
 pub use store::{
 	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,
 };

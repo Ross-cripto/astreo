@@ -9,6 +9,7 @@ mod models;
 #[cfg_attr(not(target_os = "macos"), path = "linux.rs")]
 mod place;
 mod projects;
+mod proof;
 mod records;
 mod schema;
 mod settings;
@@ -34,10 +35,11 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use projects::Ids;
 pub use projects::ProjectFailure;
-pub(crate) use records::{stamp, time};
+pub(crate) use proof::Seen;
+pub(crate) use records::{from_json, readable, stamp, time};
 pub use settings::{Appearance, Language, Motion, Opens, Settings};
 
-use crate::{Changes, Conversation, Data, TaskId, Ticks, World};
+use crate::{Changes, Conversation, Data, Note, TaskId, Ticks, World};
 
 /// Why what Astreo knows could not be read or written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,8 +48,10 @@ pub enum StoreError {
 	Newer { found: u32, known: u32 },
 	/// Another Astreo has it open.
 	InUse,
-	/// It is not a database, or part of it can't be read.
+	/// It is not a database, or not a whole one.
 	Damaged { detail: String },
+	/// Something in it can't be read. It was left as it was, and the rest goes on.
+	Unread { detail: String },
 	/// There is no room on the disk.
 	Full,
 	/// The system does not let Astreo read or write there.
@@ -65,7 +69,7 @@ impl From<rusqlite::Error> for StoreError {
 				| rusqlite::Error::InvalidColumnType(..)
 				| rusqlite::Error::IntegralValueOutOfRange(..)
 		) {
-			return Self::Damaged { detail };
+			return Self::Unread { detail };
 		}
 		match error.sqlite_error_code() {
 			Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Self::InUse,
@@ -104,6 +108,8 @@ pub(crate) struct Store {
 	saved: Saved,
 	/// Conversations that could not be read, which nothing may write over.
 	unreadable: HashSet<TaskId>,
+	/// Why something of what it opened with could not be read, until it is told.
+	unread: Option<StoreError>,
 	/// The last save failed and the window was told.
 	failing: bool,
 	/// The last field, so the database is closed before another Astreo can open it.
@@ -123,12 +129,19 @@ impl Drop for Lock {
 /// What was last written. Holding these `Arc`s makes any change to the state a new one.
 #[derive(Default)]
 struct Saved {
+	settings: Settings,
 	world: World,
 	conversations: HashMap<TaskId, Arc<Conversation>>,
 	changes: HashMap<TaskId, Arc<Changes>>,
+	notes: HashMap<TaskId, Vec<Arc<Note>>>,
 }
 
 impl Store {
+	/// The notes of a task as they are in the tables.
+	pub(crate) fn has_notes(&mut self, task: TaskId, notes: Vec<Arc<Note>>) {
+		self.saved.notes.insert(task, notes);
+	}
+
 	/// For the parts that keep tables of their own, added as migrations in `schema.rs`.
 	pub(crate) fn db(&self) -> &Connection {
 		&self.db
@@ -191,19 +204,25 @@ impl Store {
 		}
 		db.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
 		db.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
+		if found > 0 && found < known {
+			keep_before(&db, path)?;
+		}
 		schema::migrate(&mut db, schema::MIGRATIONS)?;
 
-		let world = records::world(&db)?;
-		let settings = records::settings(&db)?;
+		let mut unread = None;
+		let world = records::world(&db, &mut unread)?;
+		let settings = records::settings(&db, &mut unread)?;
 		let ids = records::last_ids(&db)?;
 		let store = Self {
 			folder: path.parent().map(Path::to_path_buf).unwrap_or_default(),
 			db,
 			saved: Saved {
+				settings: settings.clone(),
 				world: world.clone(),
 				..Saved::default()
 			},
 			unreadable: HashSet::new(),
+			unread,
 			failing: false,
 			_lock: lock,
 		};
@@ -213,6 +232,24 @@ impl Store {
 		};
 		Ok((store, data, settings, ids))
 	}
+}
+
+/// Leaves a copy of the database at its side, in place of the one of the last time, before its tables
+/// change.
+fn keep_before(db: &Connection, path: &Path) -> Result<(), StoreError> {
+	// What is still in the other file of SQLite goes to this one.
+	let is_busy = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+	if is_busy {
+		return Err(StoreError::InUse);
+	}
+	let [half, before] = [".half", ".before"].map(|end| {
+		let mut name = path.as_os_str().to_owned();
+		name.push(end);
+		PathBuf::from(name)
+	});
+	fs::copy(path, &half)?;
+	fs::rename(half, before)?;
+	Ok(())
 }
 
 fn private_file(path: &Path) -> io::Result<File> {

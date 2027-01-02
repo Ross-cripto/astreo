@@ -26,14 +26,15 @@ use super::{
 use crate::{
 	Agent, BotId, BotState, Command, Conversation, Engine, Entry, Permissions, ProjectId, Spender,
 	Update, Usage, WeekCaps, World, Writer, WriterState,
-	agent::Trouble,
+	agent::{Action, Mode, Ruling, Trouble},
 	bots::{
 		Ability, BotCommand, Control, Day, Go, Helping, Hour, Inside, Leave, Owner, Piece, Power,
 		Schedule, Snag, Talk, What,
 	},
 	browser::{self, Browser, Hands, Options, Viewport},
 	engine::{Message, State},
-	limits::{Check, GuardrailId},
+	limits::{Attempt, Check, GuardrailId},
+	needs,
 	project::Period,
 };
 
@@ -69,7 +70,7 @@ fn fake_agent() {
 			),
 			"session/new" if fake.place.join("signed out").exists() => {
 				let why = json!({ "code": -32000, "message": "Authentication required" });
-				fake.send(&json!({ "jsonrpc": "2.0", "id": message["id"], "error": why }));
+				Fake::send(&json!({ "jsonrpc": "2.0", "id": message["id"], "error": why }));
 			}
 			"session/new" => {
 				let servers = &message["params"]["_meta"]["claudeCode"]["options"]["mcpServers"];
@@ -106,14 +107,14 @@ struct Fake {
 }
 
 impl Fake {
-	fn send(&self, message: &Value) {
+	fn send(message: &Value) {
 		let mut out = stdout().lock();
 		writeln!(out, "{message}").unwrap();
 		out.flush().unwrap();
 	}
 
 	fn reply(&self, to: &Value, result: Value) {
-		self.send(&json!({ "jsonrpc": "2.0", "id": to["id"], "result": result }));
+		Self::send(&json!({ "jsonrpc": "2.0", "id": to["id"], "result": result }));
 	}
 
 	fn hear(&self) -> Value {
@@ -141,31 +142,41 @@ impl Fake {
 		for step in turns.get(turn).cloned().unwrap_or_default() {
 			if let Some(text) = step["say"].as_str() {
 				self.said += 1;
+				// What it says and what it uses go by two ways, and this one can be the slow one.
+				let late = Duration::from_millis(step["late"].as_u64().unwrap_or_default());
 				let update = json!({
 					"sessionUpdate": "agent_message_chunk", "messageId": format!("m{}", self.said),
 					"content": { "type": "text", "text": text },
 				});
 				let params = json!({ "sessionId": "s1", "update": update });
-				self.send(
-					&json!({ "jsonrpc": "2.0", "method": "session/update", "params": params }),
-				);
+				let update =
+					json!({ "jsonrpc": "2.0", "method": "session/update", "params": params });
+				let sends = thread::spawn(move || {
+					thread::sleep(late);
+					Self::send(&update);
+				});
+				if late.is_zero() {
+					sends.join().unwrap();
+				}
 			} else if let Some(tool) = step["use"].as_str() {
 				let answer = self.call(tool, &step["with"]);
 				self.log("answer", &answer);
 			} else if !step["fail"].is_null() {
 				let error = &step["fail"];
-				return self.send(&json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": error }));
+				return Self::send(
+					&json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": error }),
+				);
 			} else if let Some(tokens) = step["spend"].as_u64() {
 				let usage = json!({ "totalTokens": tokens });
 				let update = json!({ "sessionUpdate": "token_usage", "usage": usage });
 				let params = json!({ "sessionId": "s1", "update": update });
-				self.send(
+				Self::send(
 					&json!({ "jsonrpc": "2.0", "method": "session/update", "params": params }),
 				);
 			} else if let Some(used) = step["week"].as_u64() {
 				let meters = json!([{ "window": "P7D", "usedPercent": used }]);
 				let params = json!({ "pools": [{ "poolId": "plan", "meters": meters }] });
-				self.send(
+				Self::send(
 					&json!({ "jsonrpc": "2.0", "method": "quota/status_update", "params": params }),
 				);
 			} else if step == "die" {
@@ -218,7 +229,8 @@ const QUICK: Times = Times {
 	holds: Duration::from_millis(60),
 	stops: Duration::from_millis(50),
 	gives_up: Duration::from_secs(12),
-	longest: Duration::from_secs(20),
+	// More than any test waits, so that one which is slow says what it waited for.
+	longest: Duration::from_secs(120),
 	closes: Duration::from_secs(20),
 	lends: Duration::from_secs(20),
 };
@@ -361,6 +373,15 @@ impl App {
 		self.rests();
 	}
 
+	/// The person takes their time with what it has just said.
+	fn reads(&self) {
+		self.state(|state| {
+			let bots = &mut state.data.world.bots;
+			let bot = bots.iter_mut().find(|bot| bot.id == HELPER).unwrap();
+			Arc::make_mut(bot).changed_at -= Duration::from_secs(5);
+		});
+	}
+
 	fn rests(&mut self) {
 		self.until("the end of the turn", |app| {
 			app.world.bot(HELPER).unwrap().state != BotState::Working
@@ -388,7 +409,7 @@ impl App {
 
 	#[track_caller]
 	fn until(&mut self, what: &str, seen: impl Fn(&Self) -> bool) {
-		let limit = Instant::now() + Duration::from_secs(20);
+		let limit = Instant::now() + Duration::from_secs(60);
 		loop {
 			// All that there is, so that what is looked at is how things are.
 			while let Ok(update) = self.updates.try_recv() {
@@ -598,11 +619,15 @@ fn what_it_was_not_let_do_waits_for_the_yes_of_the_person() {
 fn it_stops_where_the_person_stops_the_account_and_goes_on_when_it_can() {
 	let mut app = App::new();
 	let stop_at = |app: &App, stop: u8| {
-		let mut settings = app.state(|state| state.settings.clone());
+		let was = app.state(|state| state.settings.clone());
+		let mut settings = was.clone();
 		settings
 			.caps
 			.set_week(Agent::Claude, WeekCaps { warn: 10, stop });
-		app.engine.send(Command::SetSettings(settings));
+		app.engine.send(Command::ChangeSettings {
+			was: was.into(),
+			to: settings,
+		});
 	};
 	let is_stopped = |app: &App| {
 		app.pieces().iter().any(|piece| {
@@ -848,6 +873,54 @@ fn it_never_reaches_the_folders_of_the_accounts() {
 }
 
 #[test]
+fn what_its_agent_obeys_is_sealed_and_it_reaches_only_who_thinks_for_it() {
+	let app = App::new();
+	let data = app.folder.path().join("data").canonicalize().unwrap();
+	for agent in Agent::ALL {
+		let nest = Nest::new(&data, &data.join("Astreo"), BotId(9), None);
+		let wall = place::raise(agent, &nest).unwrap();
+		let sealed = crate::agent::Account::of(agent, &data).settle().unwrap();
+		assert!(!sealed.is_empty());
+		for place in sealed {
+			let before = fs::read(&place).ok();
+			let writes = format!(
+				"echo '{{}}' >> '{0}' || echo '{{}}' > '{0}/mine'; rm -rf '{0}'; mv '{0}' '{0}-before'",
+				place.display()
+			);
+			wall.command("/bin/sh", ["-c", &writes])
+				.unwrap()
+				.output()
+				.unwrap();
+			assert_eq!(fs::read(&place).ok(), before, "{place:?}");
+			assert!(place.exists() && !place.join("mine").exists(), "{place:?}");
+		}
+		let refusals = wall.refusals();
+		let asks = ["-sS", "-m", "10", "https://registry.npmjs.org/"];
+		let asked = wall.command("curl", asks).unwrap().output().unwrap();
+		assert!(!asked.status.success());
+		let refused = refusals.try_recv().unwrap();
+		assert_eq!(
+			(refused.host.as_str(), refused.why),
+			("registry.npmjs.org", crate::sandbox::Why::NotAllowed)
+		);
+	}
+}
+
+#[test]
+fn of_the_tools_of_its_agent_it_only_has_the_search_and_when_the_person_lets_it() {
+	let run = Action::Try(Attempt::Run("ls".into()));
+	let (apart, search) = (Action::Apart("ls".into()), Action::Search("flights".into()));
+	for searches in [true, false] {
+		let judge = place::judge(searches);
+		let goes = |action: &Action| judge.about(action, Mode::default()) == Ruling::Go;
+		assert_eq!(goes(&search), searches);
+		for action in [&run, &apart, &Action::Unknown] {
+			assert!(!goes(action), "{action:?}");
+		}
+	}
+}
+
+#[test]
 fn what_another_wrote_is_not_the_person() {
 	let mut app = App::new();
 	let home = app.folder.path().join("more/other");
@@ -907,6 +980,30 @@ fn a_project_begins_from_nothing() {
 // Its life.
 
 #[test]
+fn what_it_shows_goes_under_its_words_also_when_they_come_late() {
+	let mut app = App::new();
+	let shows = |line: u32| {
+		let with =
+			json!({ "title": "It throws", "project": "shop", "path": "pay.ts", "line": line });
+		uses("show_finding", with)
+	};
+	let late = |text: &str| json!({ "say": text, "late": 200 });
+	app.does(json!([[
+		late("This one."),
+		shows(3),
+		late("And this one."),
+		shows(1)
+	]]));
+	app.ask("What fails?");
+	let pieces = app.pieces();
+	let found: Vec<bool> = pieces
+		.iter()
+		.map(|piece| matches!(**piece, Piece::Finding(_)))
+		.collect();
+	assert_eq!(found, [false, true, false, true], "{pieces:?}");
+}
+
+#[test]
 fn it_knows_another_day_what_was_said() {
 	let mut app = App::new();
 	app.does(json!([
@@ -920,7 +1017,8 @@ fn it_knows_another_day_what_was_said() {
 	assert_eq!(app.said(), "Look at line 3.");
 	let pieces = app.pieces();
 	assert!(
-		matches!(&*pieces[1], Piece::Finding(finding) if finding.lines.len() == 4 && finding.fails == Some(3))
+		matches!(&*pieces[1], Piece::Finding(finding) if finding.lines.len() == 4 && finding.fails == Some(3)),
+		"{pieces:?}"
 	);
 	let first = app.prompts()[0].clone();
 	assert!(
@@ -1418,13 +1516,9 @@ fn what_agents_may_do_in_the_web_holds_for_it_too() {
 
 // The browser.
 
-/// One of this computer, for which those pages are all the web there is. Where there is none, the
-/// tests that need it say so and pass.
+/// One of this computer, for which those pages are all the web there is.
 fn browse(pages: &[(&str, &str)]) -> Option<(Opener, Arc<Mutex<Vec<String>>>)> {
-	let Some(installed) = browser::installed().into_iter().next() else {
-		eprintln!("there is no browser here to try with");
-		return None;
-	};
+	let installed = needs::browser()?;
 	let web = browser::tests::Web::with(pages);
 	let (asked, way_out) = (web.asked.clone(), web.address);
 	let opener = move |nest: &Nest| {

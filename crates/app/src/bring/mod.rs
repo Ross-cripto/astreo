@@ -67,6 +67,8 @@ pub struct Bring {
 	has_asked_for_all: bool,
 	/// What was pasted and is still being copied, in order.
 	waiting: VecDeque<u64>,
+	/// What the message said when the person sent it, while it waits for what was pasted.
+	sent: Option<String>,
 	_subscriptions: [Subscription; 2],
 }
 
@@ -145,6 +147,7 @@ impl Bring {
 			scroll: ScrollHandle::new(),
 			has_asked_for_all: false,
 			waiting: VecDeque::new(),
+			sent: None,
 			_subscriptions: subscriptions,
 		}
 	}
@@ -164,10 +167,24 @@ impl Bring {
 		!self.waiting.is_empty()
 	}
 
+	/// The person sends the message. False while it has to wait for what was pasted: it goes by
+	/// itself once that is there, which [`goes_now`](Self::goes_now) says.
+	pub fn may_go(&mut self, cx: &App) -> bool {
+		self.sent = self.is_waiting().then(|| self.field.read(cx).text());
+		self.sent.is_none()
+	}
+
+	/// Whether the message that waited goes now. Not if the person has written something else since,
+	/// or what was pasted could not be kept: then it has to be sent again.
+	pub fn goes_now(&mut self, cx: &App) -> bool {
+		!self.is_waiting() && self.sent.take() == Some(self.field.read(cx).text())
+	}
+
 	/// What can be brought is of something else, like the project a task would start in.
 	pub fn set_beside(&mut self, beside: Beside, cx: &mut Context<Self>) {
 		if self.beside != beside {
 			self.beside = beside;
+			self.sent = None;
 			self.places = None;
 			self.has_asked_for_all = false;
 			cx.notify();
@@ -270,11 +287,14 @@ impl Bring {
 				return;
 			};
 			self.waiting.pop_front();
+			let sent = self.sent.take();
 			if let Some(brought) = brought {
 				let mention = mention::mention(&brought, cx);
-				self.field.update(cx, |field, cx| {
+				self.sent = self.field.update(cx, |field, cx| {
+					let is_same = sent == Some(field.text());
 					field.end_query(cx);
 					field.insert_mention(mention, window, cx);
+					is_same.then(|| field.text())
 				});
 			}
 			cx.notify();

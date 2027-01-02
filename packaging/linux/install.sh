@@ -28,16 +28,18 @@ fi
 
 mkdir -p "$program" "$HOME/.local/bin" "$data/applications" "$data/metainfo"
 cp "$from/LICENSE" "$from/notices.txt" "$from/bwrap.apparmor" "$from/install.sh" "$program/"
-# Renamed into place: an Astreo that is running can't be written over.
-cp "$from/astreo" "$program/astreo.new"
-mv -f "$program/astreo.new" "$program/astreo"
 : >"$program/self-update"
-ln -sfn "$program/astreo" "$command"
 # The menu of the desktop may not have ~/.local/bin in its PATH.
 sed "s|^Exec=astreo |Exec=\"$program/astreo\" |" "$from/share/applications/astreo.desktop" \
 	>"$data/applications/astreo.desktop"
 cp "$from/share/metainfo/astreo.metainfo.xml" "$data/metainfo/"
 cp -R "$from/share/icons" "$data/"
+# Renamed into place, as an Astreo that is running can't be written over; and the last, as it is
+# what says which version is here.
+cp "$from/astreo" "$program/astreo.new"
+sync "$program/astreo.new"
+mv -f "$program/astreo.new" "$program/astreo"
+ln -sfn "$program/astreo" "$command"
 echo "Astreo is installed: it is in your applications, and as $command."
 if ! command -v bwrap >/dev/null; then
 	echo "Install bubblewrap with your package manager: without it no task can be fenced in."

@@ -29,6 +29,7 @@ texts! {
 
 	keep = "Save" / "Guardar";
 	downloading = "Downloading" / "Descargando";
+	not_kept = "Could not be saved" / "No se ha podido guardar";
 	not_downloaded = "Could not be downloaded" / "No se ha podido descargar";
 
 	button = "Button" / "Botón";

@@ -279,8 +279,7 @@ impl Sidebar {
 			menu_item(
 				text::remove(cx),
 				act(|this, id, _, cx| {
-					this.state
-						.update(cx, |state, cx| state.remove_project(id, cx));
+					this.state.update(cx, |state, _| state.remove_project(id));
 				}),
 			)
 			.danger(),

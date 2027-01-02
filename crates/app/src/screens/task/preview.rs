@@ -535,6 +535,7 @@ impl Preview {
 						.child(dot(theme.ok, 6.)),
 				),
 		)
+		.by_keyboard()
 		.items(self.choices(true, cx));
 		box_.shadow(ring(theme.line_1))
 			.child(state)
@@ -737,6 +738,7 @@ impl Preview {
 					.child(run_name(run))
 					.child(icon(IconName::ChevronDown).size(12.)),
 			)
+			.by_keyboard()
 			.items(self.choices(false, cx)),
 		)
 	}

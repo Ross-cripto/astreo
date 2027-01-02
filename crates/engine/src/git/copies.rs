@@ -3,20 +3,22 @@
 use std::{
 	collections::HashSet,
 	ffi::OsStr,
-	fs,
-	io::{self, Write},
+	fs, io,
 	os::unix::ffi::OsStrExt,
 	path::{Component, Path, PathBuf},
-	sync::atomic::{AtomicU64, Ordering},
+	sync::{PoisonError, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use super::{GitError, run::Git};
+use super::{GitError, run::Git, snapshots::Snapshot};
+use crate::untrusted;
 
-/// What is kept of a copy, in the folder where git keeps what is its own. It goes away with it.
+/// What is kept of a copy, in a folder of ours in the repository, where no task writes.
 const ORIGIN: &str = "astreo.json";
+const NOTES: &str = "astreo";
+const LARGEST_NOTE: u64 = 64 * 1024;
 /// How a folder that is being deleted starts.
 const REMOVED: &str = ".removed-";
 const LONGEST_NAME: usize = 40;
@@ -59,8 +61,7 @@ pub struct WorkCopy {
 	pub onto: Option<String>,
 }
 
-/// What Astreo writes about a copy. An agent can change it, so nothing of it is believed unless it
-/// has the shape it must have.
+/// What Astreo writes about a copy. Nothing of it is believed unless it has the shape it must have.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Origin {
 	pub(super) branch: String,
@@ -78,8 +79,13 @@ pub(super) struct Tree {
 	pub(super) root: PathBuf,
 	/// Where git keeps what is only of this copy.
 	pub(super) own: PathBuf,
+	/// Where we keep what is only of this copy, which the task can't change.
+	pub(super) notes: PathBuf,
 	pub(super) origin: Origin,
 }
+
+/// A copy is not brought back while one is being deleted: it can be the same one.
+static DELETING: RwLock<()> = RwLock::new(());
 
 impl Repository {
 	/// The repository where a project is. `copies` is the folder of Astreo for the copies of all
@@ -180,19 +186,32 @@ impl Repository {
 				moved: None,
 			};
 			let root = parent.join(&branch);
+			// Who makes the folder has the name, and what is there if something fails is only of this one.
+			match fs::create_dir(&root) {
+				Err(error) if error.kind() == io::ErrorKind::AlreadyExists && tries < 5 => {
+					tries += 1;
+					continue;
+				}
+				made => made?,
+			}
 			let mut command =
 				self.git
 					.command(["worktree", "add", "--quiet", "--no-track", "-b"])?;
 			command.arg(&branch).arg(&root).arg(&base);
 			match self.git.finish(command, &[]) {
 				Ok(_) => break self.register(&root, origin)?,
-				// Another one took the name in between.
-				Err(GitError::Failed(said)) if said.contains("already exists") && tries < 5 => {
+				// Another one took the name in between, and the branch is of that one.
+				Err(GitError::Failed(said)) if said.contains("already exists") => {
+					_ = fs::remove_dir(&root);
 					tries += 1;
+					if tries > 5 {
+						return Err(GitError::Failed(said));
+					}
 				}
 				Err(error) => {
 					_ = self.delete(&root, None);
-					_ = self.git.ask(["branch", "--quiet", "-D", &branch]);
+					let branch = format!("refs/heads/{branch}");
+					_ = self.git.ask(["update-ref", "-d", &branch, &base]);
 					return Err(error);
 				}
 			}
@@ -242,16 +261,28 @@ impl Repository {
 	}
 
 	/// Deletes the folder of a copy nobody is using. [`Self::recover`] brings it back as it was, without
-	/// what git ignores.
-	pub fn put_away(&self, copy: &WorkCopy) -> Result<(), GitError> {
+	/// what git ignores. It says no when there is something else that would not come back, or when it is
+	/// not `unused` at the last moment.
+	pub fn put_away(&self, copy: &WorkCopy, unused: impl FnOnce() -> bool) -> Result<(), GitError> {
+		let _deleting = DELETING.write().unwrap_or_else(PoisonError::into_inner);
+		if !unused() {
+			return Err(GitError::Busy);
+		}
 		let tree = self.tree(copy)?;
-		self.snapshot(copy)?;
+		let index = tree.index_to_snapshot()?;
+		let files = index.left.len() + tree.inner_repositories(&index)?;
+		if files > 0 {
+			return Err(GitError::OnlyHere { files, commits: 0 });
+		}
+		self.keep(&tree, &index)?;
+		drop(index);
 		self.delete(&copy.root, Some(&tree.own))
 	}
 
-	/// Brings back what somebody deleted by hand, or was put away: the folder, with what it had at the last snapshot, or
-	/// the branch. Says whether something was missing.
+	/// Brings back what somebody deleted by hand, or was put away: the folder, with what it had at the last
+	/// snapshot, or the branch. Says whether something was missing.
 	pub fn recover(&self, copy: &WorkCopy) -> Result<bool, GitError> {
+		let _bringing = DELETING.read().unwrap_or_else(PoisonError::into_inner);
 		self.check_place(&copy.root)?;
 		let tree = self.find(copy)?;
 		let mut missing = false;
@@ -261,21 +292,37 @@ impl Repository {
 			None => {
 				missing = true;
 				let tip = self.last_commit(copy, tree.as_ref())?;
-				self.git.run(["update-ref", &branch, &tip])?;
+				self.move_branch(&copy.branch, &tip, None)?;
 				tip
 			}
 		};
 		if !copy.root.is_dir() {
+			let last = self.last_snapshot(&copy.branch)?;
+			// It can have been at a commit that its branch does not have, as in the middle of a rebase.
+			let apart = match &last {
+				Some(last)
+					if last.branch != branch && !self.git.is_ancestor(&last.head, &tip)? =>
+				{
+					Some(&last.head)
+				}
+				_ => None,
+			};
+			let files = match &last {
+				Some(last) => Some(self.files_after(last, apart.unwrap_or(&tip))?),
+				None => None,
+			};
 			let mut command = self
 				.git
 				.command(["worktree", "add", "--quiet", "--force"])?;
-			command.arg(&copy.root).arg(&copy.branch);
+			if apart.is_some() {
+				command.arg("--detach");
+			}
+			command.arg(&copy.root).arg(apart.unwrap_or(&copy.branch));
 			self.git.finish(command, &[])?;
 			let tree = self.register(&copy.root, self.origin(copy, tree))?;
-			if let Some(last) = self.last_snapshot(&copy.branch)?
-				&& last.head == tip
-			{
-				tree.put(&last.id)?;
+			if let Some(files) = files {
+				let index = tree.index_to_snapshot()?;
+				index.run(["read-tree", "--reset", "-u", &files])?;
 			}
 			return Ok(true);
 		}
@@ -287,6 +334,17 @@ impl Repository {
 			}
 		}
 		Ok(missing)
+	}
+
+	/// What a copy had at a snapshot, over the commit where it is now. What was in no commit is put over
+	/// the commits that came after, and where both changed the same, both are left to choose between.
+	fn files_after(&self, last: &Snapshot, head: &str) -> Result<String, GitError> {
+		if last.head == head {
+			return Ok(last.id.clone());
+		}
+		let now = self.git.files_of(head)?;
+		let now = (self.git).commit_files(&now, &[&last.head], ("Astreo", ""), "now")?;
+		Ok(self.git.merge(&now, &last.id)?.0)
 	}
 
 	/// The copy, as git has it. It is an error when its folder is not there.
@@ -388,8 +446,8 @@ impl Repository {
 			.flatten()
 			.filter_map(|entry| {
 				let own = entry.path();
-				let origin = Origin::read(&own)?;
-				let link = fs::read(own.join("gitdir")).ok()?;
+				let origin = Origin::of(&self.notes(&own), &own)?;
+				let link = untrusted::read(&own, "gitdir", LARGEST_NOTE).ok()?;
 				// Since 2.48 git can write it from its own folder.
 				let link = own.join(OsStr::from_bytes(link.trim_ascii_end()));
 				let root = resolve(link.parent()?);
@@ -410,9 +468,16 @@ impl Repository {
 		Tree {
 			git: Git::of_copy(&root, &self.common, &own),
 			root,
+			notes: self.notes(&own),
 			own,
 			origin,
 		}
+	}
+
+	fn notes(&self, own: &Path) -> PathBuf {
+		self.common
+			.join(NOTES)
+			.join(own.file_name().unwrap_or_default())
 	}
 
 	/// Git in a copy whose folder can be missing.
@@ -423,13 +488,13 @@ impl Repository {
 	/// Notes what a new copy is, next to what git knows of it.
 	fn register(&self, root: &Path, origin: Origin) -> Result<Tree, GitError> {
 		let own = self.own_folder(root)?;
-		origin.write(&own)?;
+		origin.write(&self.notes(&own))?;
 		Ok(self.make_tree(root.to_owned(), own, origin))
 	}
 
 	/// Where git keeps what is its own of a folder that it just made.
 	fn own_folder(&self, root: &Path) -> Result<PathBuf, GitError> {
-		let link = fs::read(root.join(".git")).map_err(|_| GitError::Gone)?;
+		let link = untrusted::read(root, ".git", LARGEST_NOTE).map_err(|_| GitError::Gone)?;
 		let own = link
 			.trim_ascii_end()
 			.strip_prefix(b"gitdir: ")
@@ -506,6 +571,7 @@ impl Repository {
 		}
 		if let Some(own) = own {
 			fs::remove_dir_all(own).map_err(failed)?;
+			_ = fs::remove_dir_all(self.notes(own));
 		}
 		// And those that could not be finished another time.
 		for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
@@ -524,11 +590,7 @@ impl Repository {
 
 	/// The last commit that is known of a branch that is not there any more.
 	fn last_commit(&self, copy: &WorkCopy, tree: Option<&Tree>) -> Result<String, GitError> {
-		let history = tree.and_then(|tree| fs::read_to_string(tree.own.join("logs/HEAD")).ok());
-		let from_history = history.as_deref().and_then(|history| {
-			let last = history.lines().next_back()?;
-			last.split(' ').nth(1).map(str::to_owned)
-		});
+		let from_history = tree.and_then(Tree::last_in_history);
 		let from_snapshot = self.last_snapshot(&copy.branch)?.map(|last| last.head);
 		let known = [from_history, from_snapshot, Some(copy.base.clone())];
 		for commit in known.into_iter().flatten().filter(|name| is_commit(name)) {
@@ -566,7 +628,7 @@ impl Repository {
 		command.arg(&empty).arg(&copy.branch);
 		self.git.finish(command, &[])?;
 		let own = self.own_folder(&empty)?;
-		self.origin(copy, None).write(&own)?;
+		self.origin(copy, None).write(&self.notes(&own))?;
 		let tree = self.make_tree(copy.root.clone(), own, self.origin(copy, None));
 		tree.join()?;
 		fs::remove_dir_all(&empty).map_err(failed)?;
@@ -594,7 +656,7 @@ impl Tree {
 				return Ok(false);
 			}
 			let text = [before, to.as_os_str().as_bytes(), b"\n"].concat();
-			fs::write(path, text).map(|()| true)
+			untrusted::put(&path, &text).map(|()| true)
 		};
 		let there = link(self.own.join("gitdir"), b"", &self.root.join(".git"));
 		let back = link(self.root.join(".git"), b"gitdir: ", &self.own);
@@ -605,17 +667,32 @@ impl Tree {
 	}
 
 	fn points(&self, file: &Path, before: &[u8], to: &Path) -> bool {
-		let text = fs::read(file).unwrap_or_default();
+		let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+			return false;
+		};
+		let text = untrusted::read(folder, name, LARGEST_NOTE).unwrap_or_default();
 		text.trim_ascii_end()
 			.strip_prefix(before)
-			.zip(file.parent())
+			.zip(Some(folder))
 			.is_some_and(|(path, from)| resolve(&from.join(OsStr::from_bytes(path))) == to)
 	}
 }
 
 impl Origin {
-	fn read(own: &Path) -> Option<Self> {
-		let origin: Self = serde_json::from_slice(&fs::read(own.join(ORIGIN)).ok()?).ok()?;
+	/// What is noted of a copy. Before it was where its task writes, in `own`: what only says how its
+	/// changes are counted is not taken from there, and it is not read there again.
+	fn of(notes: &Path, own: &Path) -> Option<Self> {
+		Self::read(notes).or_else(|| {
+			let mut origin = Self::read(own)?;
+			origin.moved = None;
+			origin.write(notes).ok()?;
+			Some(origin)
+		})
+	}
+
+	fn read(folder: &Path) -> Option<Self> {
+		let text = untrusted::read(folder, ORIGIN, LARGEST_NOTE).ok()?;
+		let origin: Self = serde_json::from_slice(&text).ok()?;
 		let inside = origin
 			.inside
 			.components()
@@ -629,17 +706,11 @@ impl Origin {
 		is_sound.then_some(origin)
 	}
 
-	pub(super) fn write(&self, own: &Path) -> Result<(), GitError> {
-		static TIMES: AtomicU64 = AtomicU64::new(0);
+	pub(super) fn write(&self, notes: &Path) -> Result<(), GitError> {
 		let text = serde_json::to_vec(self).map_err(|error| GitError::Failed(error.to_string()))?;
-		let time = TIMES.fetch_add(1, Ordering::Relaxed);
-		let fresh = own.join(format!("{ORIGIN}.{}.{time}", std::process::id()));
-		_ = fs::remove_file(&fresh);
+		fs::create_dir_all(notes)?;
 		// Whole or not at all: for who reads half of it the copy is gone.
-		fs::File::create_new(&fresh)
-			.and_then(|mut file| file.write_all(&text))
-			.and_then(|()| fs::rename(&fresh, own.join(ORIGIN)))
-			.map_err(|error| GitError::Failed(error.to_string()))
+		Ok(untrusted::put(&notes.join(ORIGIN), &text)?)
 	}
 }
 

@@ -48,7 +48,7 @@ impl Judge {
 		Self(Arc::new(rule))
 	}
 
-	pub(super) fn about(&self, action: &Action, mode: Mode) -> Ruling {
+	pub(crate) fn about(&self, action: &Action, mode: Mode) -> Ruling {
 		(self.0)(action, mode)
 	}
 

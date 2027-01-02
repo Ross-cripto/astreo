@@ -150,6 +150,13 @@ pub(super) fn wait(process: u32) -> Option<Exit> {
 	}
 }
 
+/// Whether there is more in its session than the shell and what closes it in.
+pub(super) fn started_something(process: u32) -> bool {
+	let mut members = members::of_session(process as libc::pid_t);
+	members.retain(|&member| !members::is_wall(member));
+	members.len() > 1
+}
+
 fn signal_session(process: u32, signal: libc::c_int) {
 	let leader = process as libc::pid_t;
 	// A job may have its own group, so each member is named, not only the leader's group.

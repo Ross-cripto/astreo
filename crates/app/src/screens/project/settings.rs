@@ -225,7 +225,7 @@ fn remove(
 	cx: &App,
 ) -> AnyElement {
 	let theme = cx.theme();
-	let (keep, state) = (asking.clone(), state.clone());
+	let (keep, asking, state) = (asking.clone(), asking.clone(), state.clone());
 	div()
 		.flex()
 		.flex_col()
@@ -260,8 +260,9 @@ fn remove(
 					button("remove-project", text::remove_do(cx))
 						.kind(ButtonKind::Danger)
 						.height(28.)
-						.on_click(move |_, _, cx| {
-							state.read(cx).send(Command::RemoveProject(project));
+						.on_click(move |_, window, cx| {
+							asking.update(cx, |asking, cx| asking.close(window, cx));
+							state.update(cx, |state, _| state.remove_project(project));
 						}),
 				),
 		)

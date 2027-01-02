@@ -13,6 +13,7 @@ mod clock;
 mod in_harness;
 mod job;
 mod keep;
+mod left;
 mod lower;
 mod memory;
 mod mind;
@@ -32,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use ability::is_never;
 pub use ability::{Ability, Deed, Leave, Power, Verdict, may};
+pub(crate) use bring::begins_with_yes;
 pub use in_harness::Helping;
 pub use job::{Job, Measure, Run, Tells, View};
 pub use keep::Kept;
@@ -70,6 +72,8 @@ pub struct Inside {
 	pub helper: bool,
 	/// The person is still deciding what it is for and how it looks.
 	pub making: bool,
+	/// It has said what it takes care of, so the next yes ends making it.
+	pub(crate) introduced: bool,
 	/// The person wants nothing of it for now. Its tasks have no next time.
 	pub paused: bool,
 	/// What the person said of what it may do. [`Self::all_abilities`] has what nobody had to say.
@@ -93,8 +97,6 @@ pub struct Inside {
 	/// Nobody keeps this: it is gone when Astreo closes.
 	#[serde(skip)]
 	pub browser: Option<Browser>,
-	/// What the person said yes to for one time and it has not done yet.
-	pub(crate) once: Vec<Power>,
 	/// What it has done of what it may do, and when.
 	pub(crate) done: Vec<(Power, SystemTime)>,
 	/// What the person took back, and when.
@@ -115,6 +117,27 @@ impl Inside {
 		};
 		let all = world.projects.iter().map(|project| project.id);
 		all.filter(reads).collect()
+	}
+
+	/// Whether it may do something now. `once` is what the person has just said yes to for one time.
+	fn may(&self, once: Option<&Power>, power: &Power, now: SystemTime) -> Verdict {
+		let (abilities, today) = (self.all_abilities(), self.today(now));
+		let verdict = may(
+			&abilities,
+			once.map_or(&[], std::slice::from_ref),
+			&today,
+			power,
+		);
+		// What it runs in a project reads all of it.
+		let Power::Run { project } = *power else {
+			return verdict;
+		};
+		let read = Power::Read { project };
+		match may(&abilities, &[], &today, &read) {
+			_ if ability::is_never(&abilities, &read) => Verdict::No,
+			Verdict::Ask if once != Some(power) => verdict.most_careful(Verdict::Ask),
+			_ => verdict,
+		}
 	}
 
 	/// What it has done since midnight of what it may do.
@@ -141,6 +164,7 @@ impl Default for Inside {
 			purpose: String::new(),
 			helper: false,
 			making: false,
+			introduced: false,
 			paused: false,
 			abilities: Vec::new(),
 			jobs: Vec::new(),
@@ -152,7 +176,6 @@ impl Default for Inside {
 			role: None,
 			queued: false,
 			browser: None,
-			once: Vec::new(),
 			done: Vec::new(),
 			mornings: None,
 			taken: Vec::new(),

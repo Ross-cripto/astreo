@@ -51,7 +51,7 @@ impl Default for Permissions {
 
 impl Permissions {
 	/// What holds when nobody knows what the person said.
-	fn strictest() -> Self {
+	pub(crate) fn strictest() -> Self {
 		Self {
 			opens_pull: false,
 			starts_web: false,

@@ -12,7 +12,7 @@ texts! {
 	other_device = "Another device" / "Otro dispositivo";
 	your_device = "Your device" / "Tu dispositivo";
 	paste_in_mac = "Paste it in the Mac’s terminal" / "Pégalo en la terminal del Mac";
-	point_the_camera = "Point the camera or open" / "Apunta con la cámara o abre";
+	point_the_camera = "Point the camera, or write it in Astreo" / "Apunta con la cámara o escríbelo en Astreo";
 	another_network = "Use another address" / "Usar otra dirección";
 	another_code = "Another code" / "Otro código";
 	look_again = "Try again" / "Probar otra vez";
@@ -20,6 +20,9 @@ texts! {
 	not_open = "Other computers can’t come in" / "Los demás no pueden entrar";
 	code_late = "That code has expired" / "Ese código ha caducado";
 	code_tried = "That code was tried too many times" / "Ese código se ha probado demasiadas veces";
+	code_left = "That device went away" / "Ese dispositivo se ha ido";
+	wants_in(name: &str) = "Let {name} in?" / "¿Dejas entrar a {name}?";
+	let_in = "Let it in" / "Dejar entrar";
 
 	brought(count: usize) = "All {count} are here" / "Ya están aquí los {count}";
 	brought_one = "Its agent is here" / "Ya está aquí su agente";
@@ -36,12 +39,13 @@ texts! {
 	use_another = "Use another computer" / "Usar otro ordenador";
 	use_this_one = "Use the projects of another computer?" / "¿Usar los proyectos de otro ordenador?";
 	same_code = "The code has to be the one you see on that computer." / "El código tiene que ser el que ves en ese ordenador.";
+	say_yes_there = "Now say yes on that computer." / "Ahora di que sí en ese ordenador.";
 	address_and_code = "Its address and its code" / "Su dirección y su código";
 	use_it = "Use it" / "Usarlo";
 	connecting = "Connecting" / "Conectando";
 	not_now = "Not now" / "Ahora no";
 	stops_here = "The agents that work here now will stop." / "Los agentes que trabajan aquí ahora se pararán.";
-	not_an_address = "An address and a code are needed, like 192.168.1.20:46916/482-916" / "Hacen falta una dirección y un código, como 192.168.1.20:46916/482-916";
+	not_an_address = "An address and a code are needed, like 192.168.1.20:46916 482-916" / "Hacen falta una dirección y un código, como 192.168.1.20:46916 482-916";
 
 	silent(name: &str) = "{name} doesn’t answer" / "{name} no responde";
 	not_let_in(name: &str) = "{name} doesn’t let this computer in" / "{name} no deja entrar a este ordenador";
@@ -78,6 +82,8 @@ pub fn why_not(failure: PairFailure, cx: &App) -> &'static str {
 		}
 		(PairFailure::NotTheCode, false) => "That isn’t its code",
 		(PairFailure::NotTheCode, true) => "Ese no es su código",
+		(PairFailure::NotLetIn, false) => "That computer didn’t let this one in",
+		(PairFailure::NotLetIn, true) => "Ese ordenador no ha dejado entrar a este",
 		(PairFailure::Disk, false) => "It could not be saved on this computer",
 		(PairFailure::Disk, true) => "No se ha podido guardar en este ordenador",
 	}
@@ -87,6 +93,7 @@ pub fn ended(end: CodeEnd, cx: &App) -> &'static str {
 	match end {
 		CodeEnd::Late => code_late(cx),
 		CodeEnd::Tried => code_tried(cx),
+		CodeEnd::Left => code_left(cx),
 	}
 }
 
@@ -96,22 +103,20 @@ pub fn words(language: Language) -> Words {
 		Language::English => Words {
 			language: "en".into(),
 			title: "Use this computer from another".into(),
-			open: "Open Astreo".into(),
-			by_hand: "Or look for “Use another computer” in Astreo and write:".into(),
+			by_hand: "Look for “Use another computer” in Astreo and write the code of that computer after this address:".into(),
 			get: "If you don’t have Astreo yet:".into(),
 			phone: "Astreo isn’t on phones yet.".into(),
 			missing: "Astreo isn’t installed on this computer. Get it here:".into(),
-			no_code: "The command has to end with the code of the other computer.".into(),
+			no_code: "That isn’t the whole command. Copy it again in the other computer.".into(),
 		},
 		Language::Spanish => Words {
 			language: "es".into(),
 			title: "Usa este ordenador desde otro".into(),
-			open: "Abrir Astreo".into(),
-			by_hand: "O busca «Usar otro ordenador» en Astreo y escribe:".into(),
+			by_hand: "Busca «Usar otro ordenador» en Astreo y escribe el código de ese ordenador detrás de esta dirección:".into(),
 			get: "Si aún no tienes Astreo:".into(),
 			phone: "Astreo todavía no está en el teléfono.".into(),
 			missing: "Astreo no está instalado en este ordenador. Consíguelo aquí:".into(),
-			no_code: "La orden tiene que acabar con el código del otro ordenador.".into(),
+			no_code: "Esa no es la orden entera. Cópiala otra vez en el otro ordenador.".into(),
 		},
 	}
 }
@@ -125,7 +130,13 @@ pub struct Terminal {
 	pub yours: &'static str,
 	pub open_it: &'static str,
 	pub or_paste: &'static str,
+	pub code: &'static str,
 	pub once: &'static str,
+	/// After the name of who comes.
+	pub wants_in: &'static str,
+	pub yes_or_no: &'static str,
+	pub yes: &'static [&'static str],
+	pub nobody: &'static str,
 	pub joined: &'static str,
 	pub late: &'static str,
 	pub no_network: &'static str,
@@ -134,6 +145,7 @@ pub struct Terminal {
 	pub has_window: &'static str,
 	pub not_opened: &'static str,
 	pub ended: &'static str,
+	pub failed: &'static str,
 	pub silent: &'static str,
 	pub not_set_up: &'static str,
 }
@@ -148,7 +160,12 @@ pub fn terminal(language: Language) -> &'static Terminal {
 			yours: "It only opens from your computers",
 			open_it: "Done. Open it here:",
 			or_paste: "Or paste this in the terminal of the other computer:",
+			code: "with the code",
 			once: "It works once, for 10 minutes.",
+			wants_in: "wants to come in. Is it yours?",
+			yes_or_no: "[y/N]",
+			yes: &["y", "yes"],
+			nobody: "Nobody can say yes here. Paste the command in that computer, or start astreo --serve in a terminal",
 			joined: "It can be used from",
 			late: "That code is of no use any more. For another one: astreo --serve",
 			no_network: "This computer isn’t in any network",
@@ -157,6 +174,7 @@ pub fn terminal(language: Language) -> &'static Terminal {
 			has_window: "Astreo is open in this computer, with its window. Devices are added in its settings.",
 			not_opened: "Your data can’t be opened",
 			ended: "Astreo was closed",
+			failed: "Astreo has stopped: something failed inside",
 			silent: "Astreo doesn’t answer. See why with: systemctl --user status astreo",
 			not_set_up: "It could not be set to keep running",
 		},
@@ -168,7 +186,12 @@ pub fn terminal(language: Language) -> &'static Terminal {
 			yours: "Solo se abre desde tus máquinas",
 			open_it: "Ya está. Ábrelo aquí:",
 			or_paste: "O pega esto en la terminal del otro ordenador:",
+			code: "con el código",
 			once: "Sirve una vez, durante 10 minutos.",
+			wants_in: "quiere entrar. ¿Es tuyo?",
+			yes_or_no: "[s/N]",
+			yes: &["s", "si", "sí"],
+			nobody: "Aquí nadie puede decir que sí. Pega la orden en ese ordenador, o abre astreo --serve en una terminal",
 			joined: "Ya se puede usar desde",
 			late: "Ese código ya no sirve. Para otro: astreo --serve",
 			no_network: "Este ordenador no está en ninguna red",
@@ -177,6 +200,7 @@ pub fn terminal(language: Language) -> &'static Terminal {
 			has_window: "Astreo está abierto en este ordenador, con su ventana. Los dispositivos se añaden en sus ajustes.",
 			not_opened: "No se pueden abrir tus datos",
 			ended: "Astreo se ha cerrado",
+			failed: "Astreo se ha parado: algo ha fallado por dentro",
 			silent: "Astreo no responde. Mira por qué con: systemctl --user status astreo",
 			not_set_up: "No se ha podido dejar en marcha",
 		},

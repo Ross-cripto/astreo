@@ -1,10 +1,7 @@
 //! The one-line install, run as it is published, against a release of this computer and a home
 //! that is thrown away. What it asks of the system (systemd, bubblewrap) is stood in for.
 
-use std::{
-	os::unix::fs::PermissionsExt,
-	process::{Command, Output, Stdio},
-};
+use std::process::{Command, Output, Stdio};
 
 use super::*;
 
@@ -203,6 +200,32 @@ fn it_installs_serves_updates_and_is_taken_away() {
 			.noted("systemctl")
 			.contains("--user stop astreo.service")
 	);
+}
+
+#[test]
+fn it_waits_for_an_update_that_is_at_it() {
+	let computer = Computer::new();
+	computer.publish("1.2.0");
+	assert!(computer.run(&computer.published(), &[]).status.success());
+	computer.publish("1.3.0");
+	let program = computer.home().join(".local/lib/astreo/astreo");
+	let releases = Releases {
+		from: computer.from.clone(),
+		key: computer.keys.pk.to_base64(),
+		current: "1.2.0".into(),
+		installed: Installed::Program(program.clone()),
+	};
+	let at_it = alone(&releases).unwrap();
+	thread::scope(|scope| {
+		let script = scope.spawn(|| computer.run(&computer.published(), &[]));
+		// Time for it to get there; it has nothing else to wait for.
+		thread::sleep(Duration::from_secs(2));
+		assert!(!script.is_finished());
+		write(&program, &program_of("1.4.0"), 0o755);
+		drop(at_it);
+		assert!(script.join().unwrap().status.success());
+	});
+	assert_eq!(computer.installed(), Some(program_of("1.4.0")));
 }
 
 #[test]

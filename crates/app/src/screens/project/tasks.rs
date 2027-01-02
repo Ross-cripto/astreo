@@ -43,8 +43,6 @@ pub struct ProjectTasksScreen {
 	every_closed: bool,
 	field: Entity<Field>,
 	bring: Entity<Bring>,
-	/// It goes as soon as what was pasted is there.
-	is_going: bool,
 	/// Who the next task is for, if the person chose.
 	agent: Option<Agent>,
 	/// What there is while it has no tasks.
@@ -174,8 +172,8 @@ impl ProjectTasksScreen {
 				FieldEvent::Changed => cx.notify(),
 				_ => {}
 			}),
-			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
-				if std::mem::take(&mut this.is_going) {
+			cx.observe_in(&bring, window, |this: &mut Self, bring, window, cx| {
+				if bring.update(cx, |bring, cx| bring.goes_now(cx)) {
 					this.start(window, cx);
 				}
 				cx.notify();
@@ -191,7 +189,6 @@ impl ProjectTasksScreen {
 			every_closed: false,
 			field,
 			bring,
-			is_going: false,
 			agent: None,
 			empty,
 			_subscriptions: subscriptions,
@@ -246,12 +243,10 @@ impl ProjectTasksScreen {
 	}
 
 	fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let bring = self.bring.read(cx);
-		if bring.is_waiting() {
-			self.is_going = true;
+		if !self.bring.update(cx, |bring, cx| bring.may_go(cx)) {
 			return;
 		}
-		let text = bring.written(cx);
+		let text = self.bring.read(cx).written(cx);
 		if text.is_empty() {
 			return;
 		}

@@ -190,7 +190,7 @@ mod tests {
 		};
 		World {
 			projects: projects.iter().map(project).collect(),
-			bots: Vec::new(),
+			..World::default()
 		}
 	}
 

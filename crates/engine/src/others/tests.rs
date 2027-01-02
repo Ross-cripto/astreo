@@ -34,6 +34,7 @@ case "$*" in
 	*repos/ada/trazos*)
 		[ -e "$here/forked" ] || missing
 		echo '{"full_name":"ada/trazos","default_branch":"main","private":false,"size":1,"parent":{"full_name":"Trazos/trazos"}}' ;;
+	*repos/bea/*) missing ;;
 	*viewer*) cat "$here/status" ;;
 	*headRefName*) echo '{"data":{"repository":{"pullRequests":{"nodes":[]}}}}' ;;
 	*" user") cat "$here/user" ;;

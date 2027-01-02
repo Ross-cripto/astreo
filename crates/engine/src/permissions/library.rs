@@ -1,15 +1,20 @@
 //! Knows when a project gets a library that it did not have: by the command that brings it, and by
 //! what the file where a project says its libraries has now and did not have before.
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{collections::BTreeSet, io::ErrorKind, path::Path};
 
 use serde_json::Value;
 
-use crate::limits::{
-	Place,
-	programs::{behind, positionals},
-	shell::{self, Word},
+use crate::{
+	limits::{
+		Place,
+		programs::{behind, positionals},
+		shell::{self, Word},
+	},
+	untrusted,
 };
+
+const LARGEST: u64 = 64 * 1024 * 1024;
 
 /// True when the line asks for a library by its name. What only brings the ones that the project
 /// already says is not that.
@@ -117,8 +122,15 @@ pub(crate) fn in_copy(
 ) -> bool {
 	lists.into_iter().any(|path| {
 		let path = path.as_ref();
-		fs::read_to_string(root.join(path))
-			.is_ok_and(|now| is_new(path, before(path).as_deref(), &now))
+		match untrusted::read(root, path, LARGEST) {
+			Ok(now) => is_new(
+				path,
+				before(path).as_deref(),
+				&String::from_utf8_lossy(&now),
+			),
+			// One that is a link, or that can't be read, could have any.
+			Err(error) => error.kind() != ErrorKind::NotFound,
+		}
 	})
 }
 

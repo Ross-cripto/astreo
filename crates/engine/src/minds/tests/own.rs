@@ -493,6 +493,7 @@ fn everybody_sees_it_only_when_the_person_says_so_there() {
 			app.answers_upload(answer, true);
 		} else {
 			// With their words, which are for the question as it is at the start.
+			app.reads();
 			app.say(answer);
 		}
 		let upload = app.uploads();

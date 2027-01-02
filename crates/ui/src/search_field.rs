@@ -9,6 +9,7 @@ use gpui::{
 	SharedString, TextAlign, TextRun, UTF16Selection, Window, canvas, div, fill, point, prelude::*,
 	px, size,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::ActiveTheme;
 
@@ -38,16 +39,16 @@ impl Line {
 
 	fn before(&self, at: usize) -> usize {
 		self.text[..at]
-			.char_indices()
+			.grapheme_indices(true)
 			.next_back()
 			.map_or(0, |(at, _)| at)
 	}
 
 	fn after(&self, at: usize) -> usize {
 		self.text[at..]
-			.chars()
+			.graphemes(true)
 			.next()
-			.map_or(at, |next| at + next.len_utf8())
+			.map_or(at, |next| at + next.len())
 	}
 
 	/// Puts `new` in place of `range`, as one line.
@@ -423,5 +424,11 @@ mod tests {
 		assert_eq!(line.at_utf16(99), end);
 		line.replace(line.before(end)..end, "");
 		assert_eq!(line.text, "a é");
+		// Several characters that are seen as one.
+		for whole in ["e\u{301}", "👨‍👩‍👧", "🇪🇸"] {
+			line.replace(0..line.text.len(), &format!("a{whole}"));
+			let end = line.text.len();
+			assert_eq!((line.before(end), line.after(1)), (1, end), "{whole}");
+		}
 	}
 }

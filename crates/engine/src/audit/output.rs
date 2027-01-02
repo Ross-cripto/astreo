@@ -67,6 +67,8 @@ struct Tests {
 	/// Something says how it went without a number.
 	good: bool,
 	bad: bool,
+	/// Something says that there were none.
+	none: bool,
 	tools: Vec<&'static str>,
 }
 
@@ -142,15 +144,33 @@ const SKIPPED: &[&str] = &[
 	"expected failures",
 ];
 
+/// What they write when they end without running one, which for some is to end well.
+const NONE: &[&str] = &[
+	"no tests found",
+	"no test files",
+	"no tests to run",
+	"no tests ran",
+	"no test suites found",
+	"no specs found",
+	"no test specified",
+	"collected 0 items",
+];
+
 fn tests(output: &str) -> Option<Seen> {
 	let mut all = Tests::default();
 	// Written once for each part and once more for all of them: only the last one counts.
 	let (mut swift, mut flutter, mut ran) = (None, None, None);
 	for full in output.lines() {
 		let line = full.trim();
+		let lower = line.to_lowercase();
+		all.none |= NONE.iter().any(|none| lower.contains(none));
 		let first_number = || numbers(line).first().map_or(0, |(_, number)| *number);
 		if let Some(rest) = line.strip_prefix("test result: ") {
 			all.each("cargo", rest);
+		} else if line.starts_with("error: could not compile") {
+			// The ones that were already built may have gone well.
+			all.add("cargo", 0, 0, 0);
+			all.bad = true;
 		} else if line.starts_with("Tests:") && line.contains(" total") {
 			all.each("jest", line);
 		} else if line.starts_with("Tests:") && line.ends_with("assertions)") {
@@ -181,6 +201,10 @@ fn tests(output: &str) -> Option<Seen> {
 			all.each("playwright", line);
 		} else if is_counted(line, &["pass", "fail", "skip", "todo"]) {
 			all.each("bun", line);
+		} else if is_counted(line, &["test passed", "tests passed"]) {
+			all.add("ava", first_number(), 0, 0);
+		} else if is_counted(line, &["test failed", "tests failed"]) {
+			all.add("ava", 0, first_number(), 0);
 		} else if let Some(rest) = line.strip_prefix("# ").or_else(|| line.strip_prefix("ℹ ")) {
 			if let Some((word, number)) = rest.split_once(' ')
 				&& ["pass", "fail", "cancelled", "skipped", "todo"].contains(&word)
@@ -275,7 +299,7 @@ fn tests(output: &str) -> Option<Seen> {
 		};
 		all.add("flutter", of('+'), of('-'), of('~'));
 	}
-	if all.tools.is_empty() {
+	if all.tools.is_empty() && !all.none {
 		return None;
 	}
 	let counted = all.passed + all.failed + all.skipped > 0;

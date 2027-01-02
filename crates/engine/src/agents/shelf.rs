@@ -7,16 +7,18 @@ use std::{
 	os::unix::fs::{DirBuilderExt, OpenOptionsExt},
 	path::{Path, PathBuf},
 	sync::Arc,
+	thread,
+	time::Instant,
 };
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-	Agents, Found, Installed, Source, Specialist, SpecialistId, Title, When, catalog,
+	Agents, Found, Installed, Listing, Source, Specialist, SpecialistId, Title, When, catalog,
 	read::{self, Place},
 };
-use crate::{Agent, Look, ProjectId, StoreError, Update, engine::State};
+use crate::{Agent, Look, ProjectId, StoreError, TaskId, Update, engine::State, keys::UNDO};
 
 /// What the window asks about agents.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +39,15 @@ pub enum AgentRequest {
 	When(SpecialistId, When),
 	/// Stop using one. Its original file is not touched.
 	Remove(SpecialistId),
+	/// See what an agent of the market finds in a task where the one that it does the job of looked. If
+	/// it has not looked there it does, on the account of the person, who was told.
+	Try { listing: String, task: TaskId },
+	/// Leave the trial that goes on, or why the last one failed.
+	LeaveTrial,
+	/// Never recommend this one of the market again.
+	Decline(String),
+	/// Use again the last one that was taken out, with all it had found.
+	UndoRemove,
 	/// Put this in place of what there is, to draw the design.
 	#[cfg(feature = "sample")]
 	Show(Box<Agents>),
@@ -81,11 +92,16 @@ impl State {
 					.iter()
 					.any(|mine| mine.id != old && mine.listing.as_deref() == Some(with.as_str()))
 				{
-					self.remove_agent(old);
+					self.data.agents.mine.retain(|mine| mine.id != old);
+					self.forget_agent(old);
 				}
 			}
 			AgentRequest::When(id, when) => self.choose_when(id, when),
 			AgentRequest::Remove(id) => self.remove_agent(id),
+			AgentRequest::Try { listing, task } => self.try_agent(&listing, task),
+			AgentRequest::LeaveTrial => self.leave_trial(),
+			AgentRequest::Decline(listing) => self.decline_agent(&listing),
+			AgentRequest::UndoRemove => self.undo_remove_agent(),
 			#[cfg(feature = "sample")]
 			AgentRequest::Show(agents) => self.data.agents = *agents,
 		}
@@ -119,6 +135,10 @@ impl State {
 				}
 			}
 			Err(error) => self.tell(Update::Failed(error.into())),
+		}
+		// Astreo was closed while they could still come back.
+		for id in removed(store.db()).unwrap_or_default() {
+			self.forget_agent(id);
 		}
 	}
 
@@ -212,17 +232,7 @@ impl State {
 		let Some(listing) = agents.market.iter().find(|listing| listing.key == key) else {
 			return;
 		};
-		let agent = Specialist {
-			id: SpecialistId::default(),
-			title: listing.title.clone(),
-			face: listing.face,
-			manual: listing.manual.clone(),
-			source: Source::Included,
-			listing: Some(listing.key.clone()),
-			when: None,
-			uses: None,
-			doing: None,
-		};
+		let agent = of_market(listing);
 		let original = catalog::original(key).map(|text| (Arc::from(text), "md"));
 		self.add_agent(agent, original);
 	}
@@ -273,6 +283,8 @@ impl State {
 		mut agent: Specialist,
 		original: Option<(Arc<str>, &'static str)>,
 	) {
+		// It may be the same one again, or another with its name.
+		self.forget_removed_agent();
 		let mut copy = None;
 		if let Some(store) = &self.store {
 			match insert(store.db(), &agent) {
@@ -322,7 +334,66 @@ impl State {
 		}
 	}
 
+	/// It stops working at once. What the person wrote in it and what it found is deleted only when it
+	/// can't come back any more.
 	fn remove_agent(&mut self, id: SpecialistId) {
+		if let Err(error) = self.mark_removed(id, true) {
+			self.tell(Update::Failed(error.into()));
+			return;
+		}
+		let agents = &mut self.data.agents;
+		let Some(position) = agents.mine.iter().position(|mine| mine.id == id) else {
+			return;
+		};
+		let agent = agents.mine.remove(position);
+		agents.removed_at = Some(Instant::now());
+		if let Some(before) = agents.removed.replace(agent) {
+			self.forget_agent(before.id);
+		}
+		self.work(
+			"undo of an agent",
+			|| thread::sleep(UNDO),
+			|state, ()| {
+				// Another may have gone meanwhile, or the same one again.
+				if (state.data.agents.removed_at).is_some_and(|at| at.elapsed() >= UNDO) {
+					state.forget_removed_agent();
+					state.tell_agents();
+				}
+			},
+		);
+	}
+
+	fn mark_removed(&self, id: SpecialistId, removed: bool) -> Result<(), StoreError> {
+		if let Some(store) = &self.store {
+			store.db().execute(
+				"UPDATE specialists SET removed = ?2 WHERE id = ?1",
+				params![id.0, removed],
+			)?;
+		}
+		Ok(())
+	}
+
+	fn forget_removed_agent(&mut self) {
+		if let Some(agent) = self.data.agents.removed.take() {
+			self.forget_agent(agent.id);
+		}
+	}
+
+	fn undo_remove_agent(&mut self) {
+		let Some(agent) = self.data.agents.removed.clone() else {
+			return;
+		};
+		if let Err(error) = self.mark_removed(agent.id, false) {
+			self.tell(Update::Failed(error.into()));
+			return;
+		}
+		let agents = &mut self.data.agents;
+		agents.removed = None;
+		let position = agents.mine.partition_point(|mine| mine.id.0 < agent.id.0);
+		agents.mine.insert(position, agent);
+	}
+
+	fn forget_agent(&mut self, id: SpecialistId) {
 		if let Some(store) = &self.store {
 			if let Err(error) = store
 				.db()
@@ -344,7 +415,21 @@ impl State {
 				);
 			}
 		}
-		self.data.agents.mine.retain(|mine| mine.id != id);
+	}
+}
+
+/// One of the market as it is when it is taken, before it has a number.
+pub(crate) fn of_market(listing: &Listing) -> Specialist {
+	Specialist {
+		id: SpecialistId::default(),
+		title: listing.title.clone(),
+		face: listing.face,
+		manual: listing.manual.clone(),
+		source: Source::Included,
+		listing: Some(listing.key.clone()),
+		when: None,
+		uses: None,
+		doing: None,
 	}
 }
 
@@ -436,7 +521,7 @@ type Saved = (Vec<Arc<Specialist>>, Option<String>);
 
 /// The agents in use, and what was wrong with the ones that can't be read, which are left there.
 fn saved(db: &Connection) -> Result<Saved, StoreError> {
-	let mut query = db.prepare("SELECT id, data FROM specialists ORDER BY id")?;
+	let mut query = db.prepare("SELECT id, data FROM specialists WHERE removed = 0 ORDER BY id")?;
 	let mut rows = query.query([])?;
 	let mut mine = Vec::new();
 	let mut damaged = None;
@@ -450,6 +535,12 @@ fn saved(db: &Connection) -> Result<Saved, StoreError> {
 		}
 	}
 	Ok((mine, damaged))
+}
+
+fn removed(db: &Connection) -> rusqlite::Result<Vec<SpecialistId>> {
+	db.prepare("SELECT id FROM specialists WHERE removed = 1")?
+		.query_map([], |row| row.get(0).map(SpecialistId))?
+		.collect()
 }
 
 fn insert(db: &Connection, agent: &Specialist) -> Result<SpecialistId, StoreError> {

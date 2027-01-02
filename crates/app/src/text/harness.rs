@@ -49,7 +49,7 @@ texts! {
 
 	works_in_a_copy = "Works in a copy, not in your folder" / "Trabaja en una copia, no en tu carpeta";
 	no_keys = "Doesn't see your keys" / "No ve tus claves";
-	nothing_leaves = "Nothing leaves the computer without your yes" / "Nada sale del PC sin tu sí";
+	nothing_leaves = "Nothing leaves the computer without your yes" / "Nada sale del equipo sin tu sí";
 
 	stops = "stopped" / "se para";
 	asks = "asks you" / "te pregunta";

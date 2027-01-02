@@ -3,22 +3,28 @@
 use std::{collections::hash_map::Entry, sync::Arc, time::SystemTime};
 
 use super::{Settings, Store, StoreError, records};
-use crate::{TaskId, Update, desk::Kept, engine::State, release::Order};
+use crate::{
+	TaskId, Update, desk::Kept, engine::State, release::Order, review::records::save_notes,
+};
 
 impl State {
 	/// Writes down what changed since the last time. The engine calls it after each message.
-	pub(crate) fn save(&mut self) {
+	/// True when all there is stays for another day.
+	pub(crate) fn save(&mut self) -> bool {
 		if self.store.is_none() {
-			return;
+			return false;
 		}
 		self.join_stored_conversations();
 		self.apply_read_marks();
 		let Some(store) = &mut self.store else {
-			return;
+			return false;
 		};
 		let data = &self.data;
 		let written = (|| -> Result<(), StoreError> {
 			let transaction = store.db.unchecked_transaction()?;
+			if store.saved.settings != self.settings {
+				records::save_settings(&transaction, &store.saved.settings, &self.settings)?;
+			}
 			records::save_world(&transaction, &store.saved.world, &data.world)?;
 			for (&task, conversation) in &data.conversations {
 				let old = store.saved.conversations.get(&task);
@@ -36,6 +42,14 @@ impl State {
 					conversation,
 				)?;
 			}
+			for (&task, review) in &data.reviews {
+				let old = store.saved.notes.get(&task).map_or(&[][..], Vec::as_slice);
+				let same = old.len() == review.notes.len()
+					&& (old.iter().zip(&review.notes)).all(|(old, new)| Arc::ptr_eq(old, new));
+				if !same && records::task_exists(&transaction, task)? {
+					save_notes(&transaction, task, old, &review.notes)?;
+				}
+			}
 			for (&task, place) in &self.places.of {
 				if place.kept != place.saved && records::task_exists(&transaction, task)? {
 					records::save_place(&transaction, task, &place.kept)?;
@@ -46,20 +60,28 @@ impl State {
 		})();
 		match written {
 			Ok(()) => {
+				store.saved.settings.clone_from(&self.settings);
 				store.saved.world.clone_from(&data.world);
 				store.saved.conversations.clone_from(&data.conversations);
+				for (&task, review) in &data.reviews {
+					store.saved.notes.insert(task, review.notes.clone());
+				}
+				let unreadable = &store.unreadable;
+				(store.saved.conversations).retain(|task, _| !unreadable.contains(task));
 				store.failing = false;
 				for place in self.places.of.values_mut() {
 					if place.saved != place.kept {
 						place.saved.clone_from(&place.kept);
 					}
 				}
+				true
 			}
 			// What was not written is tried again after the next message; it is told once.
 			Err(error) => {
 				if !std::mem::replace(&mut store.failing, true) {
 					self.tell(Update::Failed(error.into()));
 				}
+				false
 			}
 		}
 	}
@@ -75,19 +97,24 @@ impl State {
 		}
 		// A task made by this very message is not in the tables yet.
 		let known = self.data.world.task(task).is_some();
+		let mut unread = None;
 		let found = records::task_exists(&store.db, task).and_then(|stored| {
 			(stored || known)
-				.then(|| records::conversation(&store.db, task))
+				.then(|| records::conversation(&store.db, task, &mut unread))
 				.transpose()
 		});
 		match found {
 			Ok(Some(conversation)) => {
+				store.unreadable.remove(&task);
 				let conversation = Arc::new(conversation);
 				// A new task has nothing stored, and so nothing that is already saved.
 				if !conversation.entries.is_empty() || !conversation.model.is_empty() {
 					store.saved.conversations.insert(task, conversation.clone());
 				}
 				self.data.conversations.insert(task, conversation);
+				if let Some(error) = unread {
+					self.tell(Update::Failed(error.into()));
+				}
 				true
 			}
 			Ok(None) => false,
@@ -105,12 +132,16 @@ impl State {
 		let Some(store) = &mut self.store else {
 			return;
 		};
-		let mut joined = Vec::new();
+		let (mut joined, mut unread) = (Vec::new(), None);
 		for (&task, conversation) in &mut self.data.conversations {
-			if store.saved.conversations.contains_key(&task) || store.unreadable.contains(&task) {
+			if store.saved.conversations.contains_key(&task) {
 				continue;
 			}
-			match records::conversation(&store.db, task) {
+			let found = records::conversation(&store.db, task, &mut unread);
+			if found.is_ok() {
+				store.unreadable.remove(&task);
+			}
+			match found {
 				Ok(stored) if stored.entries.is_empty() => {}
 				Ok(mut stored) => {
 					store
@@ -127,13 +158,19 @@ impl State {
 					}
 					joined.push(task);
 				}
-				Err(_) => {
-					store.unreadable.insert(task);
+				// It is tried again after the next message, and told once.
+				Err(error) => {
+					if store.unreadable.insert(task) {
+						unread = Some(error);
+					}
 				}
 			}
 		}
 		for task in joined {
 			self.tell_conversation(task);
+		}
+		if let Some(error) = unread {
+			self.tell(Update::Failed(error.into()));
 		}
 	}
 
@@ -210,11 +247,6 @@ impl State {
 	}
 
 	pub(crate) fn set_settings(&mut self, settings: Settings) {
-		if let Some(store) = &self.store
-			&& let Err(error) = records::save_settings(&store.db, &settings)
-		{
-			self.tell(Update::Failed(error.into()));
-		}
 		let days = self.settings.close_after_days;
 		self.settings = settings;
 		self.tell_settings();
@@ -222,6 +254,13 @@ impl State {
 		if self.settings.close_after_days != days {
 			self.close_all_due();
 			self.close_merged_when_due();
+		}
+	}
+
+	/// Some of what it started with could not be read. It was left as it was.
+	pub(crate) fn tell_unread(&mut self) {
+		if let Some(error) = self.store.as_mut().and_then(|store| store.unread.take()) {
+			self.tell(Update::Failed(error.into()));
 		}
 	}
 

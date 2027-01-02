@@ -4,6 +4,8 @@
 //! [`TerminalInput`]s, for whoever owns the program behind to pass on.
 
 mod boxes;
+#[cfg(test)]
+mod tests;
 
 use std::{ops::Range, sync::Arc, time::Duration};
 
@@ -15,17 +17,21 @@ use gpui::{
 	Subscription, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div,
 	fill, outline, point, prelude::*, px, rgb, size,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
 	ActiveTheme, Theme,
 	code_look::{code_font, code_scale, code_size},
 	field::actions as field_actions,
+	markdown::links::{self, Target},
 };
 
 /// How tall a row is while the code has the size it is drawn with.
 const LINE: f32 = 19.;
 const PADDING_X: f32 = 16.;
 const PADDING_Y: f32 = 12.;
+/// A program can pile marks on one character without end; no more than these are painted.
+const MARKS: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TermColor {
@@ -163,6 +169,7 @@ pub enum TerminalInput {
 		cell_height: u16,
 	},
 	Focus(bool),
+	/// An address of the web or of mail, as it was shown before.
 	OpenLink(String),
 }
 
@@ -258,13 +265,24 @@ impl<P: TerminalPicture> TerminalView<P> {
 	pub fn set_picture(&mut self, picture: P, cx: &mut Context<Self>) {
 		// The link under a still pointer may have moved away.
 		if self.hovered.is_some() {
-			self.hovered = self.pointer.and_then(|at| {
-				let (column, row, _) = self.grid.place(at);
-				picture.link_at(column, u16::try_from(row).ok()?)
-			});
+			self.hovered = self.pointer.and_then(|at| self.link_at(&picture, at));
 		}
 		self.picture = Some(Arc::new(picture));
 		cx.notify();
+	}
+
+	/// The link there, with what would be opened as its address. A program writes it, so it is
+	/// worth no more than one of an agent.
+	fn link_at(&self, picture: &P, at: Point<Pixels>) -> Option<TermLink> {
+		let (column, row, _) = self.grid.place(at);
+		let link = picture.link_at(column, u16::try_from(row).ok()?)?;
+		match links::web(&link.url)? {
+			Target::Web(url) => Some(TermLink {
+				url: url.to_string(),
+				..link
+			}),
+			Target::File { .. } => None,
+		}
 	}
 
 	fn wants_mouse(&self) -> bool {
@@ -379,15 +397,17 @@ impl<P: TerminalPicture> TerminalView<P> {
 			shift,
 			..
 		} = event.modifiers;
-		if event.button == MouseButton::Left
-			&& event.modifiers.secondary(cx)
-			&& let Some(link) = self
-				.picture
-				.as_ref()
-				.and_then(|picture| picture.link_at(column, row as u16))
-		{
-			cx.emit(TerminalInput::OpenLink(link.url));
-			return;
+		if event.button == MouseButton::Left && event.modifiers.secondary(cx) {
+			// A click only opens what was already in sight; if nothing was, now it is.
+			let shown = self.hovered.take();
+			self.pointer = Some(event.position);
+			self.hover(event.modifiers, cx);
+			if let Some(link) = &self.hovered {
+				if shown.as_ref() == Some(link) {
+					cx.emit(TerminalInput::OpenLink(link.url.clone()));
+				}
+				return;
+			}
 		}
 		if self.wants_mouse() && !shift {
 			self.drag = Some(Drag::Program(event.button));
@@ -501,12 +521,7 @@ impl<P: TerminalPicture> TerminalView<P> {
 		let link = self
 			.pointer
 			.filter(|_| modifiers.secondary(cx))
-			.and_then(|at| {
-				let (column, row, _) = self.grid.place(at);
-				self.picture
-					.as_ref()?
-					.link_at(column, u16::try_from(row).ok()?)
-			});
+			.and_then(|at| self.link_at(self.picture.as_ref()?, at));
 		if link != self.hovered {
 			self.hovered = link;
 			cx.notify();
@@ -630,6 +645,8 @@ impl<P: TerminalPicture> Render for TerminalView<P> {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let view = cx.entity();
 		let painted = view.clone();
+		let link = self.hovered.as_ref().zip(self.pointer);
+		let hint = link.map(|(link, at)| Target::Web(link.url.clone().into()).hint(at, cx));
 		div()
 			.size_full()
 			.overflow_hidden()
@@ -713,6 +730,7 @@ impl<P: TerminalPicture> Render for TerminalView<P> {
 				)
 				.size_full(),
 			)
+			.children(hint)
 	}
 }
 
@@ -753,6 +771,17 @@ fn cell_width(window: &Window) -> Pixels {
 	let size = code_size();
 	text.advance(font, size, 'm')
 		.map_or(size * 0.6, |advance| advance.width)
+}
+
+/// It is not for a single character that is wide or has marks on it.
+fn is_one_per_cell(run: &TermRun) -> bool {
+	let cells = usize::from(run.cells);
+	run.text.chars().count() == cells && (cells == 1 || run.text.graphemes(true).nth(1).is_some())
+}
+
+fn without_piled_marks(text: &str) -> &str {
+	let end = text.char_indices().nth(MARKS);
+	&text[..end.map_or(text.len(), |(end, _)| end)]
 }
 
 struct Painter {
@@ -949,9 +978,7 @@ impl Painter {
 		cx: &mut App,
 	) {
 		let color = only.map_or_else(|| self.colors(run).0, |(_, color)| color);
-		let characters = run.text.chars().count();
-		// One character per cell, unless it is a single wide or marked one.
-		let in_cells = characters == usize::from(run.cells);
+		let in_cells = is_one_per_cell(run);
 
 		let text = |column: u16, cells: u16, part: &str, window: &mut Window, cx: &mut App| {
 			if part.trim_end_matches(' ').is_empty() {
@@ -978,7 +1005,8 @@ impl Painter {
 		};
 
 		if !in_cells {
-			text(run.column, run.cells, run.text, window, cx);
+			let shown = without_piled_marks(run.text);
+			text(run.column, run.cells, shown, window, cx);
 		} else {
 			let (mut from, mut column, mut since) = (0, run.column, run.column);
 			for (at, c) in run.text.char_indices() {

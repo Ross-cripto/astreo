@@ -20,7 +20,8 @@ use crate::{
 };
 
 /// Goes up with any change in what is said here, in [`Command`] or in [`Update`]: two computers with
-/// different ones don't understand each other, and one of them has to be updated.
+/// different ones don't understand each other, and one of them has to be updated. The test in
+/// `travels.rs` fails until it is looked at.
 pub(super) const PROTOCOL: u32 = 1;
 
 /// The first thing each says, in a form that never changes.
@@ -58,6 +59,8 @@ pub(super) enum Ask {
 		settled: u64,
 		command: Arc<Command>,
 	},
+	/// What the window looks at, and what is of no use later. If it is lost it isn't said again.
+	Look(Arc<Command>),
 	Terminal(u64, TerminalAct),
 	Page(u64, PageAct),
 	/// The files that a page asked for, with their names.
@@ -72,7 +75,8 @@ pub(super) enum Ask {
 pub(super) enum Want {
 	SelectedText(u64),
 	Pick(u64, Spot),
-	Download(u64, String),
+	/// A part of it, from that byte on. At the end there is nothing in it.
+	Download(u64, String, u64),
 	/// A picture of the person's or of a bot, which the engine told of by its path.
 	Picture(PathBuf),
 	/// The folders inside one, or inside the home of the person.

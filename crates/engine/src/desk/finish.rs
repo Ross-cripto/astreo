@@ -14,15 +14,16 @@ use std::{
 };
 
 use super::{
-	Barrier, CopyAt, Stage,
+	Barrier, CopyAt, Place, Stage, Watch,
 	bring::Folders,
 	guard::Scene,
 	script::{self, Look},
 };
 use crate::{
-	Repository, TaskId, TaskState, Ticks,
+	GitError, Repository, TaskId, TaskState, Ticks, Update,
 	agent::Now,
-	audit::{Looked, What, short},
+	agents::proof::files_of,
+	audit::{Facts, Looked, What, short},
 	engine::State,
 	limits::{Act, Attempt, Check, Guardrail, GuardrailId, Measure, Name},
 	others::words,
@@ -39,6 +40,8 @@ pub(super) struct Finish {
 	step: Step,
 	/// The agent did something, and nobody has looked at it.
 	due: bool,
+	/// The copy was read since the agent came to rest: who watches it may not have told the last change.
+	read: bool,
 	/// The agent was told that something does not hold, so it is looked at though nothing changed.
 	again: bool,
 	/// The person stopped it: it is left as it is.
@@ -54,7 +57,10 @@ pub(super) struct Finish {
 	library: Option<String>,
 	/// It was told once, and does not ask for it.
 	library_told: bool,
-	looked: Option<SystemTime>,
+	/// The files there were the last time it was looked at.
+	looked: Vec<(String, u64)>,
+	/// It held then.
+	holds: bool,
 	failures: HashMap<GuardrailId, Failure>,
 }
 
@@ -62,6 +68,8 @@ pub(super) struct Finish {
 enum Step {
 	#[default]
 	Rest,
+	/// Until the copy is read.
+	Reading,
 	Looking,
 	/// The agents that come by themselves are at it.
 	Visited,
@@ -81,6 +89,14 @@ impl Finish {
 		self.step != Step::Rest
 	}
 
+	pub fn is_quiet(&self) -> bool {
+		self.quiet
+	}
+
+	pub fn is_reading(&self) -> bool {
+		self.step == Step::Reading
+	}
+
 	/// There is something for the agent to begin with.
 	pub fn has_told(&self) -> bool {
 		self.step == Step::Told
@@ -89,6 +105,10 @@ impl Finish {
 	/// What was being looked at is not as it was, or is gone.
 	pub fn leave(&mut self) {
 		self.stop.store(true, Ordering::Relaxed);
+		if matches!(self.step, Step::Looking | Step::Visited) {
+			// They have not seen it all.
+			(self.again, self.holds) = (true, false);
+		}
 		self.turn += 1;
 		self.step = Step::Rest;
 		self.left.clear();
@@ -97,18 +117,18 @@ impl Finish {
 
 	/// The agent works, or has worked since the last time it was heard.
 	pub fn begin(&mut self) {
-		// The ones that were looking have not seen it all.
-		self.again |= self.step == Step::Visited;
-		if matches!(self.step, Step::Looking | Step::Visited) {
+		if matches!(self.step, Step::Reading | Step::Looking | Step::Visited) {
 			self.leave();
 		}
 		self.step = Step::Rest;
+		self.read = false;
 		(self.due, self.opens) = (!self.quiet, !self.quiet);
 	}
 
 	/// It was being looked at when Astreo or the task was closed.
 	pub fn go_on(&mut self) {
 		(self.due, self.again, self.opens) = (true, true, true);
+		self.read = false;
 	}
 
 	/// Other agents look at it from now on. Gives which look it is.
@@ -169,12 +189,21 @@ impl State {
 			// What it was told waits with it when a cap stops it.
 			return !finish.has_told() || place.cap.is_none();
 		}
-		let (due, again, looked) = (finish.due, finish.again, finish.looked);
+		let due = finish.due;
 		let is_up = matches!((&place.stage, &place.wall), (Stage::On(_), Barrier::Up(_)));
 		if !due || !is_up || place.desk.unsent > 0 || !self.is_finished(task) {
 			return false;
 		}
-		if !again && !self.has_edits(task, looked) {
+		if self.reads_copy(task) {
+			return true;
+		}
+		let files = self.data.changes.get(&task);
+		let files = files.map_or_else(Vec::new, |changes| files_of(changes));
+		if let Some(Place { finish, .. }) = self.places.of.get_mut(&task)
+			&& !finish.again
+			&& finish.looked == files
+		{
+			finish.due = false;
 			return false;
 		}
 		let (Some(at), Some(project)) = (
@@ -185,7 +214,7 @@ impl State {
 		};
 		let scripts = self.harness(project).map(|harness| {
 			let all = harness.guardrails.into_iter();
-			all.filter(|one| matches!(one.check, Check::Script(_)))
+			all.filter(|one| matches!(one.check, Check::Script(_) | Check::Ends(_)))
 				.collect::<Vec<_>>()
 		});
 		let plan = self.plan(task);
@@ -198,8 +227,9 @@ impl State {
 		};
 		let finish = &mut place.finish;
 		(finish.due, finish.again) = (false, false);
-		finish.looked = Some(SystemTime::now());
-		// Without knowing what holds nothing was done, so there is nothing to look at.
+		finish.looked = files;
+		// Without knowing what has to hold nothing was done, so there is nothing to look at.
+		finish.holds = scripts.is_ok();
 		finish.left = scripts.unwrap_or_default();
 		finish.left.reverse();
 		finish.broken.clear();
@@ -220,13 +250,70 @@ impl State {
 			"libraries",
 			move || has_new_library(&at),
 			move |state, is_new| {
-				if let Some(finish) = state.finish_at(task, turn) {
-					finish.library = is_new.then_some(halt);
-					state.look_next(task, turn);
+				let Some(finish) = state.finish_at(task, turn) else {
+					return;
+				};
+				match is_new {
+					Ok(is_new) => finish.library = is_new.then_some(halt),
+					// Nothing goes out without the person while nobody knows it.
+					Err(error) => {
+						finish.opens = false;
+						state.tell(Update::Failed(crate::Failure::Changes(error)));
+					}
 				}
+				state.look_next(task, turn);
 			},
 		);
 		true
+	}
+
+	/// True while the copy is being read, if it was not since the agent came to rest.
+	fn reads_copy(&mut self, task: TaskId) -> bool {
+		let back = self.back();
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return false;
+		};
+		let finish = &mut place.finish;
+		match &place.watch {
+			_ if finish.read => false,
+			Watch::Off => false,
+			// It goes on when it is there.
+			Watch::Starting => true,
+			Watch::On(watching) => {
+				finish.turn += 1;
+				finish.step = Step::Reading;
+				let turn = finish.turn;
+				watching.read_again(move |is_read| {
+					back.apply(move |state| state.copy_read(task, Some(turn), is_read));
+				});
+				true
+			}
+		}
+	}
+
+	/// What the agent left is known, or can't be. Without a turn, it is for whoever waits for it.
+	pub(super) fn copy_read(&mut self, task: TaskId, turn: Option<u64>, is_read: bool) {
+		let Some(place) = self.places.of.get_mut(&task) else {
+			return;
+		};
+		let finish = &mut place.finish;
+		if finish.step != Step::Reading || turn.is_some_and(|turn| turn != finish.turn) {
+			return;
+		}
+		finish.rests();
+		finish.read = true;
+		// What is not known is looked at.
+		finish.again |= !is_read;
+		self.carry_on(task);
+	}
+
+	/// Does what comes after the agent of a task, or leaves it to the person.
+	pub(super) fn carry_on(&mut self, task: TaskId) {
+		let stage = self.places.of.get(&task).map(|place| &place.stage);
+		if matches!(stage, Some(Stage::On(_))) && !self.goes_on(task) {
+			self.end_results(task);
+			self.come_to_rest(task);
+		}
 	}
 
 	fn finish_at(&mut self, task: TaskId, turn: u64) -> Option<&mut Finish> {
@@ -243,18 +330,17 @@ impl State {
 			&& conversation.is_none_or(|it| it.open_question().is_none())
 	}
 
-	/// The agent changed something, after `since` if there is one. What the person changes by hand later
-	/// is not for the agent to mend.
-	fn has_edits(&self, task: TaskId, since: Option<SystemTime>) -> bool {
+	/// The agent changed something. What the person changes by hand later is theirs.
+	fn has_edits(&self, task: TaskId) -> bool {
 		let rested = self.places.of.get(&task).and_then(|it| it.handed.rested);
 		let (Some(rested), Some(review)) = (rested, self.data.reviews.get(&task)) else {
 			return false;
 		};
-		review.facts.log.iter().any(|fact| {
-			matches!(fact.what, What::Edited { .. })
-				&& fact.at <= rested
-				&& since.is_none_or(|since| fact.at > since)
-		})
+		review
+			.facts
+			.log
+			.iter()
+			.any(|fact| matches!(fact.what, What::Edited { .. }) && fact.at <= rested)
 	}
 
 	fn look_next(&mut self, task: TaskId, turn: u64) {
@@ -268,6 +354,18 @@ impl State {
 			return self.looked_at_all(task);
 		};
 		let stop = finish.stop.clone();
+		if let Check::Ends(kind) = guardrail.check {
+			let review = self.data.reviews.get(&task);
+			let run = review.map_or_else(|| Facts::default().ends(kind), |it| it.facts.ends(kind));
+			let looked = Arc::new(Looked {
+				guardrail: guardrail.id,
+				name: guardrail.name,
+				run: Arc::new(run),
+				program: None,
+				outdated: false,
+			});
+			return self.looked(task, turn, looked);
+		}
 		let (Check::Script(script), Some(Barrier::Up(walls))) = (
 			guardrail.check,
 			self.places.of.get(&task).map(|place| &place.wall),
@@ -283,6 +381,7 @@ impl State {
 			folder: at.copy.folder,
 			patience: script::PATIENCE,
 		};
+		let program = look.script.print();
 		let (id, name) = (guardrail.id, guardrail.name);
 		let doing = match &name {
 			Name::Own(name) => name.clone(),
@@ -300,6 +399,8 @@ impl State {
 					guardrail: id,
 					name,
 					run: Arc::new(run),
+					program: Some(program),
+					outdated: false,
 				});
 				state.looked(task, turn, looked);
 			},
@@ -337,6 +438,8 @@ impl State {
 		};
 		let finish = &mut place.finish;
 		let broken = std::mem::take(&mut finish.broken);
+		let holds = broken.is_empty() && finish.library.is_none();
+		finish.holds &= holds;
 		let mut gives_up = false;
 		let mut hits = Vec::new();
 		for looked in &broken {
@@ -376,7 +479,21 @@ impl State {
 			writeln!(told, "- {library}").expect("a string takes it");
 		}
 		for looked in &broken {
-			let looked = looked.for_agent();
+			let ends = harness.iter().flat_map(|harness| &harness.guardrails);
+			let ends = ends.filter(|one| one.id == looked.guardrail);
+			let how = ends.into_iter().find_map(|one| match one.check {
+				Check::Ends(kind) => Some(format!("{kind:?}").to_lowercase()),
+				_ => None,
+			});
+			let mut looked = looked.for_agent();
+			if let Some(kind) = how {
+				write!(
+					looked,
+					"\n\nIt holds when the {kind} of the whole project are seen to go well after your last \
+					 change. Run them by themselves, with nothing around that hides what they say or how they end."
+				)
+				.expect("a string takes it");
+			}
 			let looked = if of_others {
 				words::framed("Something that looks at your work does not hold.", &looked)
 			} else {
@@ -402,8 +519,6 @@ impl State {
 			return;
 		}
 		finish.rests();
-		let holds = broken.is_empty() && !library_held;
-		finish.opens &= holds;
 		let now = SystemTime::now();
 		for hit in hits {
 			self.add_fact(task, now, What::Limit { hit, allowed: None });
@@ -423,10 +538,17 @@ impl State {
 		self.open_alone(task);
 	}
 
+	/// The person wants to know what the guardrails say now, though nothing may have changed.
+	pub(crate) fn guard_again(&mut self, task: TaskId) {
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.finish.again = true;
+		}
+	}
+
 	/// What its program said the last time goes at the side of a guardrail.
 	fn say_now(&mut self, id: &GuardrailId, now: String) {
 		if let Err(error) = self.set_now(id, now) {
-			self.tell(crate::Update::Failed(error.into()));
+			self.tell(Update::Failed(error.into()));
 		}
 	}
 
@@ -443,7 +565,8 @@ impl State {
 		let Some(project) = self.data.world.task(task).map(|task| task.project) else {
 			return;
 		};
-		if !place.finish.opens || !rests || !self.is_finished(task) {
+		let finish = &place.finish;
+		if !finish.opens || !rests || !self.is_finished(task) {
 			return;
 		}
 		if !self.permissions(project).opens_pull {
@@ -451,6 +574,11 @@ impl State {
 			self.forget_opening(task);
 			return;
 		}
+		// Only what was looked at goes out without the person.
+		if finish.due || !finish.holds {
+			return;
+		}
+		let looked = finish.looked.clone();
 		let has_changes = self
 			.data
 			.changes
@@ -460,7 +588,7 @@ impl State {
 			let told = |what: &What| matches!(what, What::HandedIn(_));
 			review.facts.log.iter().any(|fact| told(&fact.what)) && !review.facts.is_behind()
 		});
-		if has_changes && is_told && self.has_edits(task, None) && self.send_alone(task) {
+		if has_changes && is_told && self.has_edits(task) && self.send_alone(task, looked) {
 			self.forget_opening(task);
 		}
 	}
@@ -475,6 +603,15 @@ impl State {
 		}
 	}
 
+	/// Whether it is not known yet if it opens one without the person.
+	#[cfg(test)]
+	pub(crate) fn may_open_alone(&self, task: TaskId) -> bool {
+		self.places
+			.of
+			.get(&task)
+			.is_some_and(|place| place.finish.opens)
+	}
+
 	fn forget_opening(&mut self, task: TaskId) {
 		if let Some(place) = self.places.of.get_mut(&task) {
 			place.finish.opens = false;
@@ -483,13 +620,9 @@ impl State {
 }
 
 /// As git sees it now: who watches the copy may not have told the last change yet.
-fn has_new_library(at: &CopyAt) -> bool {
-	let Ok(repository) = Repository::open(&at.project, &at.data.join("copies")) else {
-		return false;
-	};
-	let Ok(changes) = repository.changes(&at.copy, &Ticks::new()) else {
-		return false;
-	};
+fn has_new_library(at: &CopyAt) -> Result<bool, GitError> {
+	let repository = Repository::open(&at.project, &at.data.join("copies"))?;
+	let changes = repository.changes(&at.copy, &Ticks::new())?;
 	let inside = at.copy.folder.strip_prefix(&at.copy.root);
 	let inside = inside.unwrap_or(Path::new(""));
 	let lists = changes
@@ -497,7 +630,7 @@ fn has_new_library(at: &CopyAt) -> bool {
 		.iter()
 		.filter(|file| library::is_list(&file.path))
 		.map(|file| inside.join(&file.path).to_string_lossy().into_owned());
-	library::in_copy(&at.copy.root, lists, |path| {
+	Ok(library::in_copy(&at.copy.root, lists, |path| {
 		repository.before(&at.copy, path).ok()?
-	})
+	}))
 }

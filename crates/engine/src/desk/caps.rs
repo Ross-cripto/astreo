@@ -65,8 +65,12 @@ impl State {
 				}
 				_ => false,
 			};
-			if is_free && (self.settings.caps.goes_on || place.desk.halt.is_none()) {
+			// What the person stopped waits for them.
+			let goes_on = self.settings.caps.goes_on && !place.finish.is_quiet();
+			if is_free && goes_on {
 				self.retry_agent(task);
+			} else if is_free && place.desk.halt.is_none() {
+				self.lift_cap(task);
 			}
 		}
 	}

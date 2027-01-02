@@ -113,7 +113,7 @@ impl TalkView {
 			Piece::Wants(request) => self.wants(place, request, cx).into_any_element(),
 			Piece::Trouble { why, .. } => {
 				let bot = self.bot;
-				let again = (last && !self.is_working(cx))
+				let again = (self.talk.stopped_at() == Some(place.0) && !self.is_working(cx))
 					.then_some(move |state: &AppState| state.send_bots(BotCommand::Retry(bot)));
 				trouble(why, again, &self.state, cx).into_any_element()
 			}
@@ -603,7 +603,9 @@ impl TalkView {
 		let public = self.will_be_public(id, question.power.as_ref());
 		let answers = question.options.iter().enumerate().map(|(index, option)| {
 			let (answer, job) = (option.clone(), job.clone());
-			button(("answer", index), option.clone())
+			// What a yes begins is not left to the words of the bot, which may say something else.
+			let begins = job.clone().filter(|_| index == 0);
+			let answer = button(("answer", index), option.clone())
 				.kind(if index == 0 {
 					ButtonKind::Main
 				} else {
@@ -626,7 +628,16 @@ impl TalkView {
 							job: job.clone(),
 						},
 					});
-				}))
+				}));
+			match begins {
+				Some(job) => hint(("begins", index), job.name)
+					.says(job.what)
+					.side(HintSide::Above)
+					.align(HintAlign::Left)
+					.child(answer)
+					.into_any_element(),
+				None => answer.into_any_element(),
+			}
 		});
 		let when = when.map(|when| {
 			let this = cx.entity().downgrade();
@@ -717,33 +728,26 @@ impl TalkView {
 			)
 		});
 		let job = bot.job.as_ref().map(|job| {
-			row(IconName::Clock, job.name.clone(), cx).child(
+			let when = row(IconName::Clock, job.name.clone(), cx).child(
 				div()
 					.flex_none()
 					.type_size(12., 16.)
 					.text_color(theme.text_3)
 					.child(text::schedule(job.when, cx)),
+			);
+			div().child(when).child(
+				div()
+					.pl(px(40.))
+					.pr(px(14.))
+					.pb(px(11.))
+					.type_size(13., 18.)
+					.text_color(theme.text_2)
+					.child(job.what.clone()),
 			)
 		});
 		card(cx)
 			.rounded(px(10.))
-			.child(
-				div()
-					.px(px(14.))
-					.py(px(11.))
-					.child(
-						div()
-							.type_size(14., 20.)
-							.weight(600.)
-							.child(bot.name.clone()),
-					)
-					.child(
-						div()
-							.type_size(13., 18.)
-							.text_color(theme.text_2)
-							.child(bot.sentence.clone()),
-					),
-			)
+			.child(named(bot.name.clone(), bot.sentence.clone(), cx))
 			.children(abilities)
 			.children(never)
 			.children(job)
@@ -889,6 +893,20 @@ impl TalkView {
 			words.contains(&project.name.to_lowercase())
 		})
 	}
+}
+
+/// What a yes makes: what it is called and, under it, what it does.
+fn named(name: String, does: String, cx: &App) -> Div {
+	div()
+		.px(px(14.))
+		.py(px(11.))
+		.child(div().type_size(14., 20.).weight(600.).child(name))
+		.child(
+			div()
+				.type_size(13., 18.)
+				.text_color(cx.theme().text_2)
+				.child(does),
+		)
 }
 
 pub(super) fn row(glyph: IconName, label: String, cx: &App) -> Div {
@@ -1192,7 +1210,15 @@ fn to_choose(place: Place, rows: &[Row], cx: &App) -> Stateful<Div> {
 						.child(row.value.clone()),
 				)
 				.children(link.map(|link| {
-					button("open", text::open_link(cx)).on_click(move |_, _, cx| cx.open_url(&link))
+					// The start is what says where it goes.
+					let goes: String = link.chars().take(90).collect();
+					hint("goes", goes)
+						.side(HintSide::Above)
+						.align(HintAlign::Right)
+						.child(
+							button("open", text::open_link(cx))
+								.on_click(move |_, _, cx| cx.open_url(&link)),
+						)
 				}))
 		});
 	card(cx)

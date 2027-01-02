@@ -38,7 +38,7 @@ use std::{
 	hash::{BuildHasher, RandomState},
 	io,
 	net::SocketAddr,
-	os::unix::fs::DirBuilderExt,
+	os::unix::{fs::DirBuilderExt, process::CommandExt},
 	path::{Path, PathBuf},
 	process::Command,
 	sync::Arc,
@@ -383,6 +383,9 @@ impl Enclosure {
 		}
 		command
 			.args(arguments)
+			// In the group of Astreo it could end it: the system hangs up a whole group where one is stopped
+			// and nobody is left to wake it.
+			.process_group(0)
 			.env_clear()
 			.envs(self.proxy.keys().variables())
 			.envs(&self.environment)
@@ -457,8 +460,8 @@ impl Enclosure {
 		self.system.way_out()
 	}
 
-	/// The ports of this computer that the task can use for anything. In the others it can listen, and
-	/// reach itself by HTTP. Empty when it can use them all.
+	/// The ports of this computer that the task can use for anything. In the others it can listen, if
+	/// nobody else does, and reach itself by HTTP. Empty when it can use them all.
 	pub fn ports(&self) -> &[u16] {
 		&self.ports
 	}

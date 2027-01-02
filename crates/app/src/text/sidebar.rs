@@ -31,6 +31,7 @@ texts! {
 	move_down = "Move down" / "Bajar";
 	remove = "Take out of the sidebar" / "Quitar de la barra";
 	removed = "taken out" / "quitado de la barra";
+	out_of_use = "no longer used" / "ya no se usa";
 	no_folder = "no folder" / "sin carpeta";
 	nothing_waits = "Nothing waits for you" / "Nada te espera";
 	nothing_works = "Nothing is working" / "Nadie está trabajando";

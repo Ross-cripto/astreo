@@ -119,17 +119,15 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
 const MANIFEST_LIMIT: u64 = 64 * 1024;
 
 /// Brings the newest release if it is newer than what runs, and puts it in its place. Says which
-/// version it is; `None` when there is nothing newer.
+/// version is in place; `None` when there is nothing newer.
 pub fn update(releases: &Releases) -> Result<Option<String>, ReleaseError> {
-	let Some(found) = newest(releases)? else {
-		return Ok(None);
-	};
-	install_found(releases, &found)?;
-	Ok(Some(found.version))
+	newest(releases)?
+		.map(|found| install_found(releases, found))
+		.transpose()
 }
 
 /// Held while this process is the one that unpacks: a window beside one without a window updates
-/// the same copy, and they must not do it in the same place.
+/// the same copy, and the install script too, and they must not do it in the same place.
 struct Alone(fs::File);
 
 impl Drop for Alone {
@@ -187,14 +185,22 @@ fn newest(releases: &Releases) -> Result<Option<Found>, ReleaseError> {
 	}))
 }
 
-fn install_found(releases: &Releases, found: &Found) -> Result<(), ReleaseError> {
+/// Says which version is in place at the end.
+fn install_found(releases: &Releases, found: Found) -> Result<String, ReleaseError> {
 	let _alone = alone(releases)?;
+	// Another may have changed it since this one started, and that one may be newer.
+	if let Some(there) = releases.installed.version()
+		&& numbers(&there) >= numbers(&found.version)
+	{
+		return Ok(there);
+	}
 	let folder = releases.installed.staging();
 	discard(&folder)?;
-	let brought = bring(releases, found, &folder);
+	let brought = bring(releases, &found, &folder);
 	let cleaned = discard(&folder);
 	brought?;
-	Ok(cleaned?)
+	cleaned?;
+	Ok(found.version)
 }
 
 fn bring(releases: &Releases, found: &Found, folder: &Path) -> Result<(), ReleaseError> {
@@ -267,15 +273,16 @@ impl Releases {
 					if seen {
 						say(&mut said, tell, &found.version, Fetch::Comes);
 					}
-					match install_found(self, &found) {
-						Ok(()) => {
-							tell(Some(Update::Release(found.version.into())));
+					let version = found.version.clone();
+					match install_found(self, found) {
+						Ok(in_place) => {
+							tell(Some(Update::Release(in_place.into())));
 							return;
 						}
 						Err(error) => {
 							eprintln!("astreo: no update: {error:?}");
 							if seen {
-								say(&mut said, tell, &found.version, Fetch::Failed);
+								say(&mut said, tell, &version, Fetch::Failed);
 							}
 						}
 					}

@@ -13,7 +13,7 @@ mod answers;
 mod columns;
 mod message;
 mod note;
-mod records;
+pub(crate) mod records;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -50,6 +50,8 @@ pub struct Review {
 #[derive(Clone, Debug, Default)]
 pub struct ReviewData {
 	pub notes: Vec<Arc<Note>>,
+	/// The highest number given to a note, also to one that was removed.
+	pub last_note: i64,
 	pub facts: Facts,
 	pub plan: Option<Arc<Plan>>,
 	pub sent: Arc<HashMap<String, Sent>>,

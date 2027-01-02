@@ -9,13 +9,14 @@ use std::{
 };
 
 use astreo_engine::{
-	Called, Command, Conversation, Entry, Origin, Preview, Question, Said, Sent, Step, Task,
-	TaskId, TaskState, Work, Written, agent::Doing, plan::PlanState, reach::Beside,
+	Called, Command, Conversation, Entry, Origin, Preview, Question, QuestionId, Said, Sent, Step,
+	Task, TaskDraft, TaskId, TaskState, Work, Written, agent::Doing, plan::PlanState,
+	reach::Beside,
 };
 use astreo_ui::{
-	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
-	Tone, agent_mark, bot, card, chip, code_text, composer, counts, done_ring, file_path, icon,
-	icon_button, inline_code, mention_text, pane, tile,
+	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown,
+	MarkdownEvent, TextExt, Tone, agent_mark, bot, card, chip, code_text, composer, counts,
+	done_ring, file_path, icon, icon_button, inline_code, mention_text, pane, tile,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, ElementId, Entity, EventEmitter,
@@ -77,16 +78,14 @@ pub struct Chat {
 	offer: Option<Draft>,
 	/// Where the ruler was last drawn.
 	ruler: Rc<Cell<Bounds<Pixels>>>,
-	/// The option of the open question the keyboard is on.
-	chosen: usize,
+	/// The option the keyboard is on, and of which question.
+	chosen: Option<(QuestionId, usize)>,
 	/// The task as it was last drawn, to tell whether the world changed it.
 	seen: Option<Arc<Task>>,
 	/// What the person is writing. It stays there while they look at another task.
 	field: Entity<Field>,
 	bring: Entity<Bring>,
 	send_focus: FocusHandle,
-	/// It goes as soon as what was pasted in it is there.
-	is_going: bool,
 	/// It is on its own, with the name of its task, and not beside the panel.
 	is_framed: bool,
 	_subscriptions: [Subscription; 4],
@@ -119,8 +118,8 @@ impl Chat {
 		let bring =
 			cx.new(|cx| Bring::new(state.clone(), field.clone(), Beside::Task(task), window, cx));
 		let subscriptions = [
-			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
-				if std::mem::take(&mut this.is_going) {
+			cx.observe_in(&bring, window, |this: &mut Self, bring, window, cx| {
+				if bring.update(cx, |bring, cx| bring.goes_now(cx)) {
 					this.say(window, cx);
 				}
 				cx.notify();
@@ -156,18 +155,25 @@ impl Chat {
 				_ => {}
 			}),
 			cx.subscribe_in(&state, window, move |this, _, event, window, cx| {
-				if matches!(event, Changed::Pull(id) if *id == task) {
-					this.follow_offer(window, cx);
+				match event {
+					Changed::Pull(id) if *id == task => this.follow_offer(window, cx),
+					// It can be written in two places: on its screen and among others.
+					Changed::Start | Changed::Screen => this.follow_draft(window, cx),
+					_ => {}
 				}
 			}),
 			cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
 				FieldEvent::Sent => this.say(window, cx),
-				FieldEvent::Changed => cx.notify(),
+				FieldEvent::Changed => {
+					let text = mention::written(this.field.read(cx).pieces());
+					this.keep_draft(text, cx);
+					cx.notify();
+				}
 				_ => {}
 			}),
 		];
 		let back = field.focus_handle(cx);
-		let plan = cx.new(|cx| PlanCard::new(task, state.clone(), back, false, cx));
+		let plan = cx.new(|cx| PlanCard::new(task, state.clone(), back, false, window, cx));
 		let mut this = Self {
 			task,
 			state,
@@ -182,18 +188,40 @@ impl Chat {
 			plan,
 			offer: None,
 			ruler: Rc::default(),
-			chosen: 0,
+			chosen: None,
 			seen: None,
 			field,
 			bring,
 			send_focus: cx.focus_handle().tab_index(0).tab_stop(true),
-			is_going: false,
 			is_framed: false,
 			_subscriptions: subscriptions,
 		};
 		this.load(cx);
 		this.follow_offer(window, cx);
+		this.follow_draft(window, cx);
 		this
+	}
+
+	/// Shows what was being written.
+	fn follow_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let state = self.state.read(cx);
+		let draft = state.task_drafts(self.task).find_map(|draft| match draft {
+			TaskDraft::Message(text) => Some(text.clone()),
+			_ => None,
+		});
+		let draft = draft.unwrap_or_default();
+		if mention::written(self.field.read(cx).pieces()) != draft {
+			let pieces = mention::pieces(&draft, cx);
+			self.field
+				.update(cx, |field, cx| field.set_pieces(pieces, window, cx));
+		}
+	}
+
+	fn keep_draft(&self, text: Written, cx: &mut Context<Self>) {
+		let task = self.task;
+		self.state.update(cx, |state, _| {
+			state.set_task_draft(task, TaskDraft::Message(text))
+		});
 	}
 
 	fn follow_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -212,7 +240,7 @@ impl Chat {
 		this.beside = true;
 		let state = this.state.clone();
 		let back = this.field.focus_handle(cx);
-		this.plan = cx.new(|cx| PlanCard::new(task, state, back, true, cx));
+		this.plan = cx.new(|cx| PlanCard::new(task, state, back, true, window, cx));
 		this.seen = this.state.read(cx).world.task(task).cloned();
 		this.name_field(cx);
 		this
@@ -269,13 +297,20 @@ impl Chat {
 		self.plan.read(cx).waits() || self.asks().is_some()
 	}
 
+	/// What the keyboard is on in a question: its first option, until the person moves in it.
+	fn chosen(&self, question: &Question) -> usize {
+		let chosen = self.chosen.filter(|(of, _)| *of == question.id);
+		chosen.map_or(0, |(_, option)| option)
+	}
+
 	/// Moves to another option of the open question.
 	pub fn choose(&mut self, option: impl FnOnce(usize) -> usize, cx: &mut Context<Self>) {
 		let Some(question) = self.asks() else {
 			return;
 		};
 		let last = question.options.len().saturating_sub(1);
-		self.chosen = option(self.chosen).min(last);
+		let chosen = option(self.chosen(question)).min(last);
+		self.chosen = Some((question.id, chosen));
 		self.list.remeasure();
 		cx.notify();
 	}
@@ -285,7 +320,7 @@ impl Chat {
 		if self.plan.read(cx).waits() {
 			self.plan.update(cx, |plan, cx| plan.approve(cx));
 		} else if let Some(question) = self.asks()
-			&& let Some(option) = question.options.get(self.chosen)
+			&& let Some(option) = question.options.get(self.chosen(question))
 		{
 			self.state.read(cx).send(Command::Answer {
 				task: self.task,
@@ -335,17 +370,16 @@ impl Chat {
 	}
 
 	fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let bring = self.bring.read(cx);
-		if bring.is_waiting() {
-			self.is_going = true;
+		if !self.bring.update(cx, |bring, cx| bring.may_go(cx)) {
 			return;
 		}
-		let text = bring.written(cx);
+		let text = self.bring.read(cx).written(cx);
 		if text.is_empty() {
 			return;
 		}
 		let task = self.task;
 		self.state.read(cx).send(Command::Say { task, text });
+		self.keep_draft(Written::default(), cx);
 		self.field.update(cx, |field, cx| field.clear(window, cx));
 		self.list.scroll_to_end();
 	}
@@ -384,7 +418,8 @@ impl Chat {
 			Entry::Called(called) => self.called(index, called, cx).into_any_element(),
 			Entry::Work(work) => self.work(index, work, cx),
 			Entry::Question(question) if !question.details.is_empty() => {
-				live::options(self.task, question, self.chosen, &self.state, cx).into_any_element()
+				let chosen = self.chosen(question);
+				live::options(self.task, question, chosen, &self.state, cx).into_any_element()
 			}
 			Entry::Result {
 				name,
@@ -483,11 +518,22 @@ impl Chat {
 
 	fn said(&mut self, place: (usize, usize), text: &str, cx: &mut Context<Self>) -> Div {
 		let view = self.said.entry(place).or_insert_with(|| {
-			cx.new(|cx| {
-				let mut view = Markdown::new(text::copy_code(cx), cx).colors(look::answer_colors);
+			let view = cx.new(|cx| {
+				let view = Markdown::new(text::copy_code(cx), cx).colors(look::answer_colors);
+				let mut view = view.open_files();
 				view.set_text(text, cx);
 				view
+			});
+			cx.subscribe(&view, |_, _, event, cx| {
+				let MarkdownEvent::OpenFile { path, line } = event;
+				let path = path.to_string();
+				cx.emit(match line {
+					Some(line) => ChatEvent::OpenLine(path, *line),
+					None => ChatEvent::OpenFile(path),
+				});
 			})
+			.detach();
+			view
 		});
 		div()
 			.max_w(px(620.))
@@ -559,7 +605,7 @@ impl Chat {
 			.task(self.task)
 			.is_some_and(|task| matches!(task.state, TaskState::Working { .. }));
 		// Work still going on shows its steps, and has no time to sum up.
-		if work.seconds == 0 {
+		if working && !work.ended {
 			return div()
 				.flex()
 				.flex_col()
@@ -573,7 +619,11 @@ impl Chat {
 		} else {
 			IconName::ChevronRight
 		};
-		let time = common::lasted(work.seconds, cx);
+		// What an agent remembers of another day comes without its time.
+		let worked = match work.seconds {
+			0 => text::worked_untimed(cx).to_owned(),
+			seconds => text::worked(&common::lasted(seconds, cx), cx),
+		};
 		let line = div()
 			.id(("work", index))
 			.role(Role::Button)
@@ -590,11 +640,7 @@ impl Chat {
 			.text_color(theme.text_3)
 			.hover(|style| style.bg(theme.fill_1))
 			.child(icon(chevron).size(12.))
-			.child(
-				div()
-					.text_color(theme.text_2)
-					.child(text::worked(&time, cx)),
-			)
+			.child(div().text_color(theme.text_2).child(worked))
 			.when(work.files > 0, |line| {
 				line.child(text::files(work.files, cx))
 			})
@@ -1409,13 +1455,15 @@ impl Chat {
 			&& pull.step.is_none()
 			&& pull.trouble.is_none()
 			&& self.offer.is_none();
-		if !sends {
+		if !sends && self.conversation.entries.is_empty() {
+			// What there is to send has not come yet.
 			return;
 		}
 		let (state, button) = (self.state.clone(), self.send_focus.clone());
 		window.defer(cx, move |window, cx| {
-			// Only once: the person may go somewhere else in the screen.
-			if state.update(cx, |state, _| state.to_send.take()).is_some() {
+			// Only once: the person may go somewhere else in the screen. And never later, when an
+			// Enter of something they are writing would send it.
+			if state.update(cx, |state, _| state.to_send.take()).is_some() && sends {
 				button.focus(window, cx);
 			}
 		});

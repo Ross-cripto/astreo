@@ -59,6 +59,8 @@ impl State {
 				})
 			})
 			.collect();
+		self.weigh_agents()?;
+		let world = &self.data.world;
 		let mut reviewers: HashMap<ProjectId, Vec<Reviewer>> = HashMap::new();
 		for project in &world.projects {
 			// To what others wrote they only go when they are called.

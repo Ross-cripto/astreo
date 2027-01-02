@@ -8,7 +8,9 @@ use std::{
 
 use super::{PullStep, Record, Trouble, words};
 use crate::{
-	Conversation, GitError, Need, ProjectId, Repository, StoreError, TaskId, TaskState, WorkCopy,
+	Conversation, GitError, Need, ProjectId, Repository, StoreError, TaskId, TaskState, Ticks,
+	WorkCopy,
+	agents::proof::files_of,
 	engine::{Back, State},
 	forge::{self, GitHub, NewPullRequest},
 	git,
@@ -88,12 +90,13 @@ impl State {
 	}
 
 	pub(crate) fn send_pull(&mut self, task: TaskId) {
-		self.start_sending(task, false);
+		self.start_sending(task, None);
 	}
 
 	/// The same without the person, who let it be done. False while it is not known whether there is
-	/// something to send, which is found out. One that they merged or closed is over.
-	pub(crate) fn send_alone(&mut self, task: TaskId) -> bool {
+	/// something to send, which is found out. One that they merged or closed is over. Nothing goes if
+	/// the files are not those of `looked`, which are the ones that were looked at.
+	pub(crate) fn send_alone(&mut self, task: TaskId, looked: Vec<(String, u64)>) -> bool {
 		if self.is_of_others(task) {
 			// Nothing is sent there without a yes to what it is, whatever the settings say.
 			return true;
@@ -104,13 +107,14 @@ impl State {
 			Some((false, _)) => true,
 			Some((true, false)) => !self.look_for_unsent(task),
 			Some((true, true)) | None => {
-				self.start_sending(task, true);
+				self.start_sending(task, Some(looked));
 				true
 			}
 		}
 	}
 
-	fn start_sending(&mut self, task: TaskId, alone: bool) {
+	/// With `looked`, by itself.
+	fn start_sending(&mut self, task: TaskId, looked: Option<Vec<(String, u64)>>) {
 		let held = self.pulls.of.get(&task);
 		if held.is_some_and(|held| held.view.step.is_some()) {
 			return;
@@ -119,9 +123,12 @@ impl State {
 			return;
 		};
 		if self.is_of_others(task) {
-			// Without knowing whose it is there is nowhere to send it.
-			if let Some(theirs) = self.theirs_of(task).cloned() {
-				self.offer_pull(job, theirs);
+			match self.theirs_of(task).cloned() {
+				Some(theirs) => self.offer_pull(job, theirs),
+				// Without knowing whose it is there is nowhere to send it.
+				None => self.change_pull(task, |pull| {
+					pull.trouble = Some(Trouble::Forge(forge::Error::NoRemote));
+				}),
 			}
 			return;
 		}
@@ -129,9 +136,16 @@ impl State {
 			pull.step = Some(PullStep::Committing);
 			pull.trouble = None;
 		});
+		let alone = looked.is_some();
 		self.work(
 			"send",
-			move || send(&job),
+			move || match looked {
+				// Something else has changed it, and is for the person.
+				Some(looked) if files_now(&job)? != looked => {
+					Err(Trouble::Forge(forge::Error::NothingToOpen))
+				}
+				_ => send(&job),
+			},
 			move |state, done| match done {
 				// Not every project has where to open one, and nobody asked for this one.
 				Err(Trouble::Forge(
@@ -195,12 +209,10 @@ impl State {
 	}
 
 	pub(crate) fn mend_pull(&mut self, task: TaskId, text: String) {
-		if self
-			.pulls
-			.of
-			.get(&task)
-			.is_some_and(|held| held.view.step.is_some())
+		if let Some(held) = self.pulls.of.get_mut(&task)
+			&& held.view.step.is_some()
 		{
+			held.to_mend = Some(text);
 			return;
 		}
 		let Some(at) = self.resting_copy(task) else {
@@ -216,6 +228,7 @@ impl State {
 			pull.trouble = None;
 		});
 		let github = self.pulls.github.clone();
+		let of_others = self.is_of_others(task);
 		let theirs = (self.theirs_of(task)).map(|theirs| theirs.default_branch.clone());
 		let collides = self.pulls.of.get(&task).is_some_and(|held| {
 			let read = held.view.opened.as_ref().and_then(|it| it.read.as_ref());
@@ -232,7 +245,8 @@ impl State {
 						.and_then(|repository| repository.catch_up(&at.copy, &branch));
 				}
 				Some(_) => {}
-				None => fetch(&github, &at.copy, base.as_deref()),
+				None if of_others => {}
+				None => fetch(&github, &at.project, &at.copy, base.as_deref()),
 			},
 			move |state, ()| {
 				state.change_pull(task, |pull| pull.step = None);
@@ -278,11 +292,14 @@ impl State {
 					.of
 					.get_mut(&task)
 					.and_then(|held| held.looking.take());
-				// A copy that can't be looked at has nothing to send.
-				let unsent = unsent.unwrap_or(false);
-				state.change_pull(task, |pull| pull.unsent = unsent);
+				// Of a copy that could not be looked at, what was known is still what is known.
+				if let Ok(unsent) = unsent {
+					state.change_pull(task, |pull| pull.unsent = unsent);
+				}
 				state.follow_pull_state(task);
-				if again != Some(true) {
+				if again != Some(true)
+					&& let Ok(unsent) = unsent
+				{
 					state.found_unsent(task, unsent);
 				}
 				// A task whose copy was not looked at yet must not close by itself.
@@ -302,6 +319,12 @@ impl State {
 	}
 }
 
+fn files_now(job: &Job) -> Result<Vec<(String, u64)>, Trouble> {
+	let repository = job.repository().map_err(Trouble::Git)?;
+	let changes = repository.changes(&job.copy, &Ticks::new());
+	Ok(files_of(&changes.map_err(Trouble::Git)?))
+}
+
 fn send(job: &Job) -> Result<Record, Trouble> {
 	let repository = job.repository().map_err(Trouble::Git)?;
 	let branch = &job.copy.branch;
@@ -316,6 +339,7 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 		&job.private(),
 		&job.copy.folder,
 	);
+	let mut head = state.head;
 	if state.files > 0 {
 		if git::identity(&job.copy.folder).is_none() {
 			return Err(Trouble::Git(GitError::NoIdentity));
@@ -323,13 +347,9 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 		// Before it is in a commit, where it is harder to take away.
 		let text = repository.additions(&job.copy).map_err(Trouble::Git)?;
 		stay_secret(job, &text)?;
-		repository
-			.commit_all(&job.copy, &written.title)
-			.map_err(Trouble::Git)?;
+		let made = repository.commit_all(&job.copy, &written.title);
+		head = made.map_err(Trouble::Git)?.unwrap_or(head);
 	}
-	let head = repository.state(&job.copy).map_err(Trouble::Git)?.head;
-
-	stay_secret(job, &repository.leaving(&job.copy).map_err(Trouble::Git)?)?;
 
 	job.step(PullStep::Pushing);
 	let github = &job.github;
@@ -337,15 +357,17 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 	let found = github
 		.repository(folder, Some(branch))
 		.map_err(Trouble::Forge)?;
+	let leaves = repository.leaving(&head, &found.remote);
+	stay_secret(job, &leaves.map_err(Trouble::Git)?)?;
 	let started_from = job.copy.onto.as_deref().map(short_name);
 	github
-		.push(folder, &found, branch, started_from.as_slice())
+		.push(folder, &found, branch, &head, started_from.as_slice())
 		.map_err(Trouble::Forge)?;
 
 	job.step(PullStep::Opening);
 	if let Some(known) = &job.record
-		&& known.is_open()
 		&& known.branch == *branch
+		&& takes_more(github, known)?
 	{
 		return Ok(Record {
 			sent: head,
@@ -368,6 +390,16 @@ fn send(job: &Job) -> Result<Record, Trouble> {
 			.map_err(Trouble::Forge)?,
 	};
 	Ok(Record::new(&found.base, opened, branch, head))
+}
+
+/// Whether what is sent now would be seen there. It can have been merged since it was last looked at.
+pub(super) fn takes_more(github: &GitHub, known: &Record) -> Result<bool, Trouble> {
+	if !known.is_open() {
+		return Ok(false);
+	}
+	let there = github.pull_request(&known.slug(), known.number);
+	let state = there.map_err(Trouble::Forge)?.state;
+	Ok(matches!(state, forge::State::Open | forge::State::Draft))
 }
 
 /// Stops what the limits of the person do not let out.
@@ -403,7 +435,7 @@ pub(crate) fn with_secret<'a>(
 			Err(_) => secret::find(text).is_empty(),
 		}
 	};
-	let secret = files.iter().find(|(_, text)| !goes(text));
+	let secret = (files.iter()).find(|(file, text)| !goes(text) || !goes(file));
 	secret.map(|(file, _)| file.as_str())
 }
 
@@ -418,18 +450,19 @@ fn short_name(reference: &str) -> &str {
 
 /// Brings the branch of the task and the one it goes into. What can't be brought is left for the
 /// agent to find out.
-fn fetch(github: &GitHub, copy: &WorkCopy, base: Option<&str>) {
+fn fetch(github: &GitHub, project: &Path, copy: &WorkCopy, base: Option<&str>) {
 	let Ok(repository) = github.repository(&copy.folder, Some(&copy.branch)) else {
 		return;
 	};
 	for branch in base.into_iter().chain([copy.branch.as_str()]) {
-		fetch_branch(&copy.folder, &repository.remote, branch);
+		fetch_branch(project, &repository.remote, branch);
 	}
 }
 
 fn fetch_branch(folder: &Path, remote: &str, branch: &str) {
 	let command = Git::going_out(folder).command([
 		"fetch",
+		"--no-write-fetch-head",
 		"--no-tags",
 		"--no-recurse-submodules",
 		"--end-of-options",

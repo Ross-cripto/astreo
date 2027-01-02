@@ -102,8 +102,8 @@ const RULES: &str = r#"(version 1)
 	(global-name "com.apple.system.opendirectoryd.membership")
 	(global-name "com.apple.FSEvents")))
 
-; Listening is free and going out is not. Names are not resolved here either: asking for one already
-; tells it to someone.
+; Listening is free where nobody else does, and going out is not. Names are not resolved here either:
+; asking for one already tells it to someone.
 (allow network-bind network-inbound (local ip "*:*"))
 (allow network-bind network-inbound network-outbound (require-any
 	(subpath (param "TEMPORARY")) (subpath (param "COPY")) (subpath (param "PRIVATE"))))
@@ -237,12 +237,12 @@ pub(super) struct System {
 
 impl System {
 	pub(super) fn command(&self, program: &Path, _: &Places) -> Command {
-		start(&self.profile, program)
+		start(&self.profile(), program)
 	}
 
 	pub(super) fn errand(&self, program: &Path, _: &Places) -> (Command, Errand) {
 		let members = Members::new();
-		let mut profile = self.profile.clone();
+		let mut profile = self.profile();
 		profile
 			.values
 			.push(("ERRAND".into(), (&members.name).into()));
@@ -252,6 +252,27 @@ impl System {
 
 	pub(super) fn crowd(&self) -> Crowd {
 		Crowd(self.members.clone())
+	}
+
+	/// The rules for what starts now, which finds taken the ports of everybody else. For the system each
+	/// address has ports of its own: in the one of a server of the person, another of the task would get
+	/// what was for it, with its passwords.
+	fn profile(&self) -> Profile {
+		let mut profile = self.profile.clone();
+		let listening = (every_process().into_iter())
+			.filter(|process| !self.members.is_inside(*process))
+			.flat_map(sockets)
+			.filter(|socket| socket.listens)
+			.map(|socket| socket.port);
+		let mut others: BTreeSet<u16> = listening.collect();
+		let kept = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+		others.extend(kept.iter().filter(|port| !self.ports.0.contains(port)));
+		for port in others {
+			profile.add(&format!(
+				"(deny network-bind (with errno EADDRINUSE) (local ip \"*:{port}\"))"
+			));
+		}
+		profile
 	}
 
 	fn behind_the_wall(&self) -> Command {
@@ -565,7 +586,10 @@ impl Profile {
 			Repository::Worktree(worktree) if places.who.of_others() => {
 				profile.show_worktree(worktree);
 			}
-			Repository::Worktree(worktree) => profile.open_worktree(worktree),
+			Repository::Worktree(worktree) => {
+				profile.open_worktree(worktree);
+				profile.add(NO_LINKS);
+			}
 		}
 		if places.who == Who::Reader {
 			profile.add(FOLLOWS_NOTHING);
@@ -645,6 +669,14 @@ const WORKTREE: &str = r#"
 	(object "[0-9a-f][0-9a-f]") (object "[0-9a-f][0-9a-f]/[0-9a-f]+") (object "pack/pack-[0-9a-f]+\.[a-z]+")))
 (allow file-write-times (object ".*"))
 (allow file-write* (require-any (object "[0-9a-f][0-9a-f]/tmp_obj_[^/]+") (object "pack/tmp_[^/]+")))
+"#;
+
+/// git follows a link that is where it writes, and outside it writes anywhere. A folder that is brought
+/// with one inside is not seen, so the one of the logs stays where it is.
+const NO_LINKS: &str = r#"
+(deny file-write-create (require-all (subpath (param "COMMON")) (vnode-type SYMLINK)))
+(deny file-link (subpath (param "COMMON")))
+(deny file-write-unlink (literal (string-append (param "OWN") "/logs")))
 "#;
 
 /// git outside trusts all of it: nothing that code of others leaves can be there.

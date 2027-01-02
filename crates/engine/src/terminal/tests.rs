@@ -78,6 +78,27 @@ fn output_and_how_it_ended() {
 }
 
 #[test]
+fn a_shell_that_waits_is_not_at_it_and_what_it_started_is() {
+	let mut running =
+		sh("echo ready; read line; sleep 60 & read line; kill $!; wait; echo gone; read line");
+	let enter = || Key {
+		name: "enter".into(),
+		..Default::default()
+	};
+	running.shows("ready");
+	assert!(!running.terminal.is_at_it());
+	running.terminal.key(enter());
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while !running.terminal.is_at_it() {
+		assert!(Instant::now() < deadline);
+		thread::sleep(Duration::from_millis(5));
+	}
+	running.terminal.key(enter());
+	running.shows("gone");
+	assert!(!running.terminal.is_at_it());
+}
+
+#[test]
 fn typing_reaches_the_program() {
 	let mut running = sh("read line; echo \"got <$line> $(stty size)\"");
 	running.terminal.text("año");

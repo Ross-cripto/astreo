@@ -250,6 +250,7 @@ impl TasksScreen {
 				.ok();
 		});
 		let more = menu("side-more", words::more(cx), dots)
+			.by_keyboard()
 			.items(others)
 			.items((!self.side.tasks.is_empty()).then_some(empty))
 			.place(HintSide::Below, HintAlign::Right)

@@ -393,6 +393,7 @@ fn search() -> Conversation {
 		),
 		Entry::Work(Work {
 			seconds: 0,
+			ended: false,
 			files: 2,
 			steps: vec![Step::Plan {
 				steps: vec![
@@ -406,6 +407,7 @@ fn search() -> Conversation {
 		}),
 		Entry::Work(Work {
 			seconds: 0,
+			ended: false,
 			files: 2,
 			steps: vec![
 				Step::Search {
@@ -429,6 +431,7 @@ fn search() -> Conversation {
 		),
 		Entry::Work(Work {
 			seconds: 0,
+			ended: false,
 			files: 1,
 			steps: vec![Step::Writing {
 				path: "pruebas/buscar.test.ts".into(),

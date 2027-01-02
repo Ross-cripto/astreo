@@ -23,6 +23,8 @@ use crate::{AppState, Changed, Screen, look, screens::bots::acts, text::bots as 
 /// A line of what it remembers, while the person corrects it.
 struct Correction {
 	line: LineId,
+	/// What the line said when the person began, to know what is of them.
+	was: String,
 	field: Entity<Field>,
 	_subscription: Subscription,
 }
@@ -147,7 +149,17 @@ impl Profile {
 		self.corrections
 			.retain(|known| lines.iter().any(|line| line.id == known.line));
 		for line in &lines {
-			if self.corrections.iter().any(|known| known.line == line.id) {
+			let mut known = self.corrections.iter_mut();
+			if let Some(known) = known.find(|known| known.line == line.id) {
+				let text = known.field.read(cx).text();
+				if text == known.was && text != line.text {
+					known
+						.field
+						.update(cx, |field, cx| field.set_text(&line.text, window, cx));
+				}
+				if text == known.was || text.trim() == line.text {
+					known.was = line.text.clone();
+				}
 				continue;
 			}
 			let field = cx.new(|cx| {
@@ -159,16 +171,19 @@ impl Profile {
 					.text_to_edit(&line.text)
 			});
 			let id = line.id;
-			let subscription = cx.subscribe(&field, move |this, field, event, cx| match event {
+			let subscription = cx.subscribe(&field, move |this, _, event, cx| match event {
 				FieldEvent::Blurred | FieldEvent::Sent => {
-					let text = field.read(cx).text();
-					this.correct(id, &text, cx);
+					let known = this.corrections.iter().find(|known| known.line == id);
+					if let Some(known) = known {
+						this.correct(known, cx);
+					}
 				}
 				FieldEvent::Cancelled => this.stop_correcting(cx),
 				_ => {}
 			});
 			self.corrections.push(Correction {
 				line: id,
+				was: line.text.clone(),
 				field,
 				_subscription: subscription,
 			});
@@ -178,12 +193,18 @@ impl Profile {
 		}
 	}
 
-	fn correct(&self, line: LineId, text: &str, cx: &App) {
+	/// Only what the person wrote: the line may say something newer than what they see.
+	fn correct(&self, correction: &Correction, cx: &App) {
 		let state = self.state.read(cx);
 		let owner = Owner::Bot(self.bot);
+		let line = correction.line;
 		let known = state.memory.of(owner).find(|known| known.id == line);
+		let text = correction.field.read(cx).text();
 		let text = text.trim();
-		if known.is_some_and(|known| known.text != text) && !text.is_empty() {
+		if known.is_some_and(|known| known.text != text)
+			&& text != correction.was
+			&& !text.is_empty()
+		{
 			state.send_bots(BotCommand::Write {
 				owner,
 				line: Some(line),
@@ -200,8 +221,7 @@ impl Profile {
 
 	fn finish_correcting(&mut self, cx: &mut Context<Self>) {
 		for correction in &self.corrections {
-			let text = correction.field.read(cx).text();
-			self.correct(correction.line, &text, cx);
+			self.correct(correction, cx);
 		}
 		self.stop_correcting(cx);
 	}
@@ -704,5 +724,65 @@ mod tests {
 		cx.run_until_parked();
 		cx.simulate_keystrokes("down enter");
 		leave(3, Leave::Never, cx);
+	}
+
+	#[gpui::test]
+	fn a_correction_writes_only_over_what_the_person_read(cx: &mut TestAppContext) {
+		cx.executor().allow_parking();
+		let (data, bot) = sample::bot_scene(BotScene::Grows, SystemTime::now());
+		let state = cx.update(|cx| {
+			crate::prepare(cx);
+			crate::start(Engine::start(data), cx)
+		});
+		let of_window = state.clone();
+		let (profile, cx) =
+			cx.add_window_view(|window, cx| Profile::new(bot, of_window, window, cx));
+		let owner = Owner::Bot(bot);
+		let start = Instant::now();
+		let says = |line: LineId, text: &str, cx: &mut gpui::VisualTestContext| {
+			loop {
+				cx.run_until_parked();
+				let now = state.read_with(cx, |state, _| state.memory.line(line).cloned());
+				if now.is_some_and(|line| line.text == text) {
+					break;
+				}
+				assert!(
+					start.elapsed() < Duration::from_secs(5),
+					"{text} never came"
+				);
+				std::thread::sleep(Duration::from_millis(2));
+			}
+		};
+		let write = |line: LineId, text: &str, cx: &mut gpui::VisualTestContext| {
+			let (line, text) = (Some(line), text.to_owned());
+			state.read_with(cx, |state, _| {
+				state.send_bots(BotCommand::Write { owner, line, text });
+			});
+		};
+		let (read, written) = loop {
+			cx.run_until_parked();
+			let lines: Vec<_> = state.read_with(cx, |state, _| {
+				state.memory.of(owner).map(|line| line.id).collect()
+			});
+			if let [read, written, ..] = lines[..] {
+				break (read, written);
+			}
+			assert!(start.elapsed() < Duration::from_secs(5), "no memory came");
+			std::thread::sleep(Duration::from_millis(2));
+		};
+		profile.update_in(cx, |profile, window, cx| {
+			profile.start_correcting(window, cx);
+			let known = &profile.corrections[1];
+			assert_eq!(known.line, written);
+			known.field.update(cx, |field, cx| {
+				field.set_text("It is of the person", window, cx)
+			});
+		});
+		write(read, "It is newer", cx);
+		write(written, "It is newer too", cx);
+		says(written, "It is newer too", cx);
+		profile.update(cx, |profile, cx| profile.finish_correcting(cx));
+		says(written, "It is of the person", cx);
+		says(read, "It is newer", cx);
 	}
 }

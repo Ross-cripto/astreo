@@ -11,9 +11,10 @@ use async_channel::Receiver;
 
 use super::*;
 use crate::{
-	Command, Engine,
-	engine::Message,
+	Command, Engine, Settings,
+	engine::{Message, State},
 	limits::{Act, Attempt, Example, Limit, NewScript, NewShow, NewSwatch, PathUse, Show, Watch},
+	others::tests::apply,
 };
 
 /// An engine over a database of its own, with one project.
@@ -140,6 +141,7 @@ impl Drop for Open {
 fn no_touching(folder: &str, act: Act) -> Proposal {
 	Proposal {
 		script: None,
+		ends: None,
 		show: None,
 		name: format!("Nobody touches {folder}"),
 		area: Area::Data,
@@ -261,12 +263,12 @@ fn a_harness_that_cannot_be_read_is_not_an_empty_one() {
 	open.keep(no_touching("data", Act::Stop), None);
 	open.told();
 	open.again("UPDATE guardrails SET content = '{\"id\": \"g1\"}'");
-	assert!(matches!(open.harness(), Err(StoreError::Damaged { .. })));
+	assert!(matches!(open.harness(), Err(StoreError::Unread { .. })));
 	// Nor is it written over.
 	open.keep(no_touching("other", Act::Stop), None);
 	assert!(matches!(
 		open.failure(),
-		Failure::Store(StoreError::Damaged { .. })
+		Failure::Store(StoreError::Unread { .. })
 	));
 	let told = open.again("UPDATE guardrails SET project = NULL");
 	assert!(told.everywhere.is_err());
@@ -301,6 +303,7 @@ fn a_project_takes_its_guardrails_with_it() {
 	open.send(Command::RemoveGuardrail(GuardrailId("g1".into())));
 	open.told();
 	open.send(Command::RemoveProject(open.project));
+	apply(open.engine.as_ref().unwrap(), State::forget_removed);
 	let told = open.told();
 	assert!(told.own.is_empty() && told.softer.is_empty());
 	assert!(open.again("").own.is_empty());
@@ -327,6 +330,7 @@ fn with_script(code: &str) -> Proposal {
 		limits: Vec::new(),
 		examples: Vec::new(),
 		show: None,
+		ends: None,
 		script: Some(NewScript {
 			file: "widths.sh".into(),
 			code: code.into(),
@@ -503,4 +507,36 @@ fn a_picture_says_what_its_program_checks_and_goes_when_it_changes() {
 	open.keep(with_script("true"), Some("g1"));
 	let asked = open.told().softer[0].clone();
 	assert_eq!(asked.new.unwrap().show, None);
+}
+
+#[test]
+fn what_was_said_of_a_project_and_cannot_be_read_lets_nothing_through() {
+	let mut open = Open::new();
+	let was = Settings::default();
+	let mut to = was.clone();
+	(to.permissions.opens_pull, to.permissions.searches) = (true, true);
+	let was = Arc::new(was);
+	open.send(Command::ChangeSettings { was, to });
+	open.until(|update| match update {
+		Update::Settings(settings) if settings.permissions.opens_pull => Some(()),
+		_ => None,
+	});
+	let sql = format!(
+		"INSERT INTO permissions (project, content) VALUES ({}, '{{\"plan\": 7}}')",
+		open.project.0
+	);
+	open.again(&sql);
+	let (send, receive) = async_channel::bounded(1);
+	let project = open.project;
+	let ask = Message::Apply(Box::new(move |state| {
+		send.try_send(state.permissions(project)).unwrap();
+	}));
+	open.engine.as_ref().unwrap().inbox.try_send(ask).unwrap();
+	let holds = receive.recv_blocking().unwrap();
+	assert!(!holds.opens_pull && !holds.searches && !holds.starts_web);
+	assert!(
+		crate::plan::Delicate::ALL
+			.iter()
+			.all(|it| holds.asks_for(*it))
+	);
 }

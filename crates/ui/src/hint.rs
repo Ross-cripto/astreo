@@ -40,6 +40,7 @@ pub struct Hint {
 	key: Option<SharedString>,
 	note: Option<SharedString>,
 	count: Option<(SharedString, Hsla)>,
+	says: Option<SharedString>,
 	side: HintSide,
 	align: HintAlign,
 	column: Option<f32>,
@@ -53,6 +54,7 @@ pub fn hint(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Hint {
 		key: None,
 		note: None,
 		count: None,
+		says: None,
 		side: HintSide::default(),
 		align: HintAlign::default(),
 		column: None,
@@ -69,6 +71,12 @@ impl Hint {
 	/// A few quiet words after the name.
 	pub fn note(mut self, note: impl Into<SharedString>) -> Self {
 		self.note = Some(note.into());
+		self
+	}
+
+	/// Whole sentences under the name, in as many lines as they take.
+	pub fn says(mut self, says: impl Into<SharedString>) -> Self {
+		self.says = Some(says.into());
 		self
 	}
 
@@ -111,13 +119,15 @@ impl RenderOnce for Hint {
 			let label = float(cx)
 				.flex_none()
 				.flex()
-				.h(px(24.))
+				.map(|label| match self.says {
+					Some(_) => label.flex_wrap().w(px(300.)).py(px(4.)),
+					None => label.h(px(24.)).whitespace_nowrap(),
+				})
 				.px(px(8.))
 				.rounded(px(6.))
 				.sans()
 				.type_size(12., 24.)
 				.weight(500.)
-				.whitespace_nowrap()
 				.text_color(theme.text_1)
 				.child(self.name)
 				.children(self.note.map(|note| {
@@ -136,6 +146,14 @@ impl RenderOnce for Hint {
 				}))
 				.children(self.count.map(|(count, color)| {
 					div().ml(px(7.)).weight(400.).text_color(color).child(count)
+				}))
+				.children(self.says.map(|says| {
+					div()
+						.w_full()
+						.type_size(12., 17.)
+						.weight(400.)
+						.text_color(theme.text_2)
+						.child(says)
 				}));
 			// A box without width, so a label wider than what it names stays centred on it.
 			let place = div().absolute().flex().w_0();

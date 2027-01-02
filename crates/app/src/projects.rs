@@ -67,7 +67,7 @@ mod tests {
 				project(5, "twin", "/a/b"),
 				project(6, "twin", "/a/b/b"),
 			],
-			bots: Vec::new(),
+			..World::default()
 		};
 		let places: Vec<_> = world
 			.projects

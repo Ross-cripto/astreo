@@ -171,27 +171,31 @@ impl Draft {
 			.justify_end()
 			.gap(px(6.))
 			.child(
-				button("leave-offer", text::dont_send(cx))
-					.kind(ButtonKind::Bare)
-					.height(28.)
-					.on_click(move |_, _, cx| {
-						let command = PullCommand::LeaveOffer(task);
-						no.read(cx).send(Command::Pull(command));
-					}),
+				div().debug_selector(|| "leave-offer".into()).child(
+					button("leave-offer", text::dont_send(cx))
+						.kind(ButtonKind::Bare)
+						.height(28.)
+						.on_click(move |_, _, cx| {
+							let command = PullCommand::LeaveOffer(task);
+							no.read(cx).send(Command::Pull(command));
+						}),
+				),
 			)
 			.child(
-				button("send-offer", text::send(cx))
-					.kind(ButtonKind::Main)
-					.height(28.)
-					.on_click(move |_, _, cx| {
-						let command = PullCommand::SendOffer {
-							task,
-							offer: id,
-							title: title.read(cx).text(),
-							body: body.read(cx).text(),
-						};
-						yes.read(cx).send(Command::Pull(command));
-					}),
+				div().debug_selector(|| "send-offer".into()).child(
+					button("send-offer", text::send(cx))
+						.kind(ButtonKind::Main)
+						.height(28.)
+						.on_click(move |_, _, cx| {
+							let command = PullCommand::SendOffer {
+								task,
+								offer: id,
+								title: title.read(cx).text(),
+								body: body.read(cx).text(),
+							};
+							yes.read(cx).send(Command::Pull(command));
+						}),
+				),
 			);
 		card(cx)
 			.flex()
@@ -200,7 +204,7 @@ impl Draft {
 			.p(px(10.))
 			.child(head)
 			.children(has_files.then(|| writes(&self.title)))
-			.child(writes(&self.body))
+			.child(writes(&self.body).debug_selector(|| "offer-body".into()))
 			.child(facts)
 			.children(about_ai)
 			.children(trouble)

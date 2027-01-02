@@ -37,8 +37,6 @@ pub struct Starter {
 	base: Start,
 	field: Entity<Field>,
 	bring: Entity<Bring>,
-	/// It goes as soon as what was pasted is there.
-	is_going: bool,
 	/// Where the composer ends, which says the room there is under it.
 	bottom: Rc<Cell<Pixels>>,
 	_subscriptions: [Subscription; 4],
@@ -91,8 +89,8 @@ impl Starter {
 				FieldEvent::Changed => this.keep_draft(cx),
 				_ => {}
 			}),
-			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
-				if std::mem::take(&mut this.is_going) {
+			cx.observe_in(&bring, window, |this: &mut Self, bring, window, cx| {
+				if bring.update(cx, |bring, cx| bring.goes_now(cx)) {
 					this.send(window, cx);
 				}
 				cx.notify();
@@ -113,7 +111,6 @@ impl Starter {
 			base: Start::DefaultBranch,
 			field,
 			bring,
-			is_going: false,
 			bottom: Rc::default(),
 			_subscriptions: subscriptions,
 		};
@@ -253,12 +250,10 @@ impl Starter {
 	}
 
 	fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let bring = self.bring.read(cx);
-		if bring.is_waiting() {
-			self.is_going = true;
+		if !self.bring.update(cx, |bring, cx| bring.may_go(cx)) {
 			return;
 		}
-		let text = bring.written(cx);
+		let text = self.bring.read(cx).written(cx);
 		let (Some(project), Some((agent, model))) = (self.shown, self.agent(cx)) else {
 			return;
 		};

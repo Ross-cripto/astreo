@@ -16,7 +16,7 @@ pub fn linking(now: SystemTime) -> Linking {
 			address,
 			mac: format!("curl -fsSL astreo.example/mac | sh -s {code}"),
 			linux: format!("curl -fsSL astreo.example/linux | sh -s {code}"),
-			page: format!("http://astreo.example/#{code}"),
+			page: "http://astreo.example".into(),
 			invitation: format!("astreo://{address}/{code}"),
 		}],
 	})

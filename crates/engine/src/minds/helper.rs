@@ -17,7 +17,7 @@ use std::{
 use serde_json::Value;
 
 use super::{
-	act::Hands,
+	act::{self, Hands},
 	inputs::{
 		AddProject, FindFolder, Guardrails, Lets, MakeBot, NewProject, Overview, RemoveGuardrail,
 		SetGuardrail, read,
@@ -30,7 +30,9 @@ use crate::{
 	Agent, BotId, Entry, Failure, HarnessFailure, Need, ProjectFailure, ProjectId, Task, TaskId,
 	TaskState, TasksAtOnce,
 	agent::{Now, Trouble},
-	bots::{Ability, Heard, Leave, NewBot, Piece, Power, Verdict, Voice, Why, is_never},
+	bots::{
+		Ability, Heard, Leave, NewBot, Piece, Power, Verdict, Voice, Why, begins_with_yes, is_never,
+	},
 	engine::State,
 	forge,
 	git::{self, GitError},
@@ -82,14 +84,6 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Result<String, Str
 		"set_guardrail" => set_guardrail(hands, read(input)?),
 		"remove_guardrail" => remove_guardrail(hands, &read(input)?),
 		_ => Err("There is no such tool.".into()),
-	}
-}
-
-fn agent_name(agent: Agent) -> &'static str {
-	match agent {
-		Agent::Claude => "Claude Code",
-		Agent::Codex => "Codex",
-		Agent::Cursor => "Cursor",
 	}
 }
 
@@ -184,7 +178,7 @@ fn line(state: &State, task: &Task) -> String {
 		"- task {}: {} ({}), {}",
 		task.id.0,
 		short(&task.title, 120),
-		agent_name(task.agent),
+		task.agent.program(),
 		how(state, task)
 	);
 	if let Some(pull) = state.pulls.pull(task.id).and_then(of_pull) {
@@ -289,7 +283,7 @@ fn overview(state: &State, bot: BotId) -> String {
 			Some(WriterState::SigningIn) => "the person is signing in",
 			Some(WriterState::Ready { .. }) => "ready",
 		};
-		_ = writeln!(text, "- {}: {how}", agent_name(agent));
+		_ = writeln!(text, "- {}: {how}", agent.program());
 	}
 	text.push_str("## Limits\n");
 	let (caps, TasksAtOnce(tasks)) = (&state.settings.caps, state.settings.tasks_at_once);
@@ -305,7 +299,7 @@ fn overview(state: &State, bot: BotId) -> String {
 		_ = write!(
 			text,
 			"- {} stops at {} % of what the person's plan gives in a week",
-			agent_name(agent),
+			agent.program(),
 			caps.week(agent).stop
 		);
 		let spent = state.accounts.week(agent);
@@ -796,6 +790,10 @@ pub(super) fn make_bot(hands: &Hands, asked: MakeBot) -> Result<(), String> {
 	{
 		return Err("Nothing of it can be empty.".into());
 	}
+	let options = vec![yes, no];
+	if !begins_with_yes(&options) {
+		return Err(act::NO_YES.into());
+	}
 	let wanted = name.to_lowercase();
 	let taken = hands.voice.look(move |state, _| {
 		let mut bots = state.data.world.bots.iter();
@@ -837,7 +835,7 @@ pub(super) fn make_bot(hands: &Hands, asked: MakeBot) -> Result<(), String> {
 	abilities.extend(never);
 	let job = asked.job.map(|job| hands.job(job)).transpose()?;
 	hands.voice.tell(Heard::Question {
-		options: vec![yes, no],
+		options,
 		power: None,
 		job: None,
 		bot: Some(NewBot {

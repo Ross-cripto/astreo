@@ -12,6 +12,9 @@ use crate::{BotId, ProjectId, TaskId};
 pub struct World {
 	pub projects: Vec<Arc<Project>>,
 	pub bots: Vec<Arc<Bot>>,
+	/// The last one that was removed, while it can come back.
+	#[serde(default)]
+	pub removed: Option<Arc<Project>>,
 }
 
 impl World {
@@ -135,6 +138,15 @@ pub enum Agent {
 
 impl Agent {
 	pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Cursor];
+
+	/// What its program is called, which is what gets installed and signed in to.
+	pub fn program(self) -> &'static str {
+		match self {
+			Self::Claude => "Claude Code",
+			Self::Codex => "Codex",
+			Self::Cursor => "Cursor",
+		}
+	}
 }
 
 impl Origin {

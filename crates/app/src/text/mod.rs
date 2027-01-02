@@ -119,3 +119,19 @@ macro_rules! texts {
 	};
 }
 pub(crate) use texts;
+
+/// A text as it is searched: without capitals or accents, to find «límite» with «limite».
+pub fn plain(text: &str) -> String {
+	text.chars()
+		.flat_map(char::to_lowercase)
+		.map(|letter| match letter {
+			'á' | 'à' => 'a',
+			'é' | 'è' => 'e',
+			'í' => 'i',
+			'ó' | 'ò' => 'o',
+			'ú' | 'ü' => 'u',
+			'ñ' => 'n',
+			other => other,
+		})
+		.collect()
+}

@@ -15,6 +15,7 @@ use super::{REVIEW, Trial, change, is_running, raise_fake, text, until_shown};
 use crate::{
 	Agent, Command, Halt, Origin, Update,
 	desk::{Barrier, apart::Walls},
+	needs,
 	sandbox::HostRule,
 	terminal::TerminalCommand,
 };
@@ -60,7 +61,7 @@ impl Hands {
 
 impl Trial {
 	/// Something of the place where the task is.
-	fn place<T: Send + 'static>(
+	pub(super) fn place<T: Send + 'static>(
 		&self,
 		look: impl FnOnce(&crate::desk::Place) -> T + Send + 'static,
 	) -> T {
@@ -89,6 +90,30 @@ impl Trial {
 		stream.set_read_timeout(wait).unwrap();
 		Hands(BufReader::new(stream))
 	}
+}
+
+#[test]
+fn what_is_left_takes_nothing_away_from_what_comes_back() {
+	let mut trial = others();
+	trial.say("arregla la fecha");
+	trial.until_state(&REVIEW);
+	let apart = trial.data().join("apart").join(trial.task().0.to_string());
+	fs::write(apart.join("left"), "").unwrap();
+	// It takes its time to end.
+	let stubborn = "trap '' TERM HUP; echo up; while :; do sleep 1; done";
+	trial.run("uno", &["/bin/sh", "-c", stubborn]);
+	let (_, opened) = trial.until_open(1);
+	until_shown(&opened, |_, text| text.contains("up"));
+	let task = trial.task();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.leave_place(task);
+		state.say(task, "y la hora".into());
+	});
+	trial.until("it is back", |seen| {
+		let talk = &seen.conversations[&task].entries;
+		talk.len() == 4 && seen.world.task(task).unwrap().state == REVIEW
+	});
+	assert!(apart.exists() && !apart.join("left").exists());
 }
 
 #[test]
@@ -282,8 +307,7 @@ fn wait(is_it: impl Fn() -> bool) {
 /// The oldest trick: what is installed runs, before anybody has read it.
 #[test]
 fn what_runs_when_it_is_installed_takes_nothing() {
-	let path = std::env::var_os("PATH").unwrap_or_default();
-	if !std::env::split_paths(&path).any(|folder| folder.join("npm").is_file()) {
+	if !needs::program("npm") {
 		return;
 	}
 	let mut trial = others();

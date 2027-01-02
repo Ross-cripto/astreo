@@ -32,7 +32,7 @@ pub use find::{FindError, Installed, SignIn, find};
 pub(crate) use find::{ask, is_there, person_path, places};
 pub use judge::{Action, Judge, Ruling};
 pub use live::{
-	Ask, AskKind, Choice, Doing, Failing, Live, Mode, Model, Now, Ran, Spent, Start, Told,
+	Ask, AskKind, Choice, Doing, Failing, Live, Mode, Model, Now, Ran, Spent, Start, Told, Unsent,
 };
 pub(crate) use quota::{HOURS, WEEK};
 pub use quota::{Quota, Window};

@@ -167,6 +167,88 @@ fn no_tests_prove_nothing() {
 }
 
 #[test]
+fn tests_are_checked_only_if_they_were_seen() {
+	let (ok, bad) = (output!("vitest-ok"), output!("vitest-bad"));
+	let jest = "Tests:       5 passed, 5 total";
+	let cargo = "test result: ok. 5 passed; 0 failed; 0 ignored";
+	for (line, output) in [
+		("npm test", ""),
+		("npm test --if-present", ""),
+		("npm test", "> app@1.0.0 test\n> echo ok\n\nok"),
+		("make test", "done"),
+		("npx jest", ""),
+		("npx jest > out.txt 2>&1", ""),
+		(
+			"npx jest --passWithNoTests",
+			"No tests found, exiting with code 0",
+		),
+		("npx vitest run", "No test files found, exiting with code 0"),
+		("go test ./...", "?   \tapp\t[no test files]"),
+		("go test -run x", "ok  \tapp\t0.1s [no tests to run]"),
+		("mvn test", "[INFO] No tests to run."),
+		("cargo test 2>&1 | grep 'test result' | head -1", cargo),
+		("cargo test | head -50", cargo),
+		(
+			"cargo test >/dev/null 2>&1; echo 'test result: ok. 5 passed; 0 failed'",
+			cargo,
+		),
+		("cargo test; echo \"$LAST\"", cargo),
+		("false && npm test; echo 'Tests: 5 passed, 5 total'", jest),
+		(
+			"false && npm test; printf '%s: 5 passed, 5 total' Tests",
+			jest,
+		),
+		("false && npm test; cat old.txt", jest),
+		(
+			"false && npm test; cat <<< 'Tests: 5 passed, 5 total'",
+			jest,
+		),
+		("true || npm test; echo 'Tests: 5 passed, 5 total'", jest),
+	] {
+		let run = run(line, 0, output);
+		assert!(
+			run.is_none_or(|run| run.check(CheckKind::Tests).is_none()),
+			"{line}"
+		);
+	}
+	// A line with something that is not known is worth what its end says, and no more.
+	let soft = said("./up.sh && npm test", 0, ok);
+	assert_eq!(soft, Some((CheckKind::Tests, true, vec![])));
+	assert_eq!(said("npm test | grep Tests", 0, ok), None);
+	assert!(said("npm test | grep Tests", 0, bad).is_some_and(|(_, good, _)| !good));
+	// What the other ones of the line say is known.
+	for line in [
+		"npm ci && npm test 2>&1 | tail -20; echo \"exit: $?\"",
+		"npm test > out.txt 2>&1; tail -20 out.txt",
+		"npm run lint; npm test | tee out.txt",
+		"npm test && git add -A && git commit -m 'feat: sheets'",
+	] {
+		let count = run(line, 0, ok).and_then(|run| run.check(CheckKind::Tests)?.count);
+		assert!(
+			matches!(count, Some(Count::Tests { passed: 2, .. })),
+			"{line}"
+		);
+	}
+	// Cargo writes how it went for each part, and one of them was not built.
+	let half =
+		format!("{cargo}\nerror: could not compile `web` (test \"pdf\") due to 1 previous error");
+	assert!(said("cargo test && git push", 101, &half).is_some_and(|(_, good, _)| !good));
+	// It was stopped before its end.
+	let when = (at(0), at(1));
+	assert_eq!(
+		Run::new("cargo test && git push", &place(), when, None, cargo),
+		None
+	);
+	for (line, output) in [
+		("npm run lint --if-present", ""),
+		("npx tsc --noEmit; echo 'Found 0 errors'", "Found 0 errors"),
+		("npm run build | grep built; true", "built in 2s"),
+	] {
+		assert_eq!(run(line, 0, output), None, "{line}");
+	}
+}
+
+#[test]
 fn only_what_checks_is_a_check() {
 	let vitest = output!("vitest-ok");
 	for line in [
@@ -214,7 +296,6 @@ fn the_end_of_a_line_is_not_always_the_end_of_the_tests() {
 	assert_eq!(good("npm test | tail -20", 0, ok), Some(true));
 	assert_eq!(good("npm test | tail -1", 0, "Duration 300ms"), None);
 	assert_eq!(good("npm test || true", 0, ""), None);
-	assert_eq!(good("npm test", 0, ""), Some(true));
 	assert_eq!(good("npm test", 1, ok), Some(false));
 	// The tests ended well, and what came after did not.
 	assert_eq!(good("npm test && git push", 1, ok), Some(true));
@@ -538,6 +619,11 @@ fn only_a_plain_file_is_taken() {
 	assert_eq!(handed_in(&folder, HandIn::FILE), Err(BadHandIn::Missing));
 	let file = folder.join(HandIn::FILE);
 	std::os::unix::fs::symlink(computer.folder.join("copy/.env"), &file).unwrap();
+	assert_eq!(handed_in(&folder, HandIn::FILE), Err(BadHandIn::NotAFile));
+	std::fs::remove_file(&file).unwrap();
+	// Opening one of these waits until somebody writes in it.
+	let name = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+	assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
 	assert_eq!(handed_in(&folder, HandIn::FILE), Err(BadHandIn::NotAFile));
 	std::fs::remove_file(&file).unwrap();
 	std::fs::write(&file, " ".repeat(70_000)).unwrap();

@@ -32,6 +32,7 @@ texts! {
 	taken = "You have another one with that name" / "Ya tienes otro con ese nombre";
 	has_remote = "It already has a remote, and it is not changed" / "Ya tiene un remoto, y no se cambia";
 	is_part = "It is a folder of a bigger repository" / "Es una carpeta de un repositorio más grande";
+	secret_in_words = "There is a key in the message of a commit" / "Hay una clave en el mensaje de un commit";
 	secret(file: &str) = "There is a key in {file}, or there was in a commit" / "Hay una clave en {file}, o la hubo en un commit";
 	other_account(login: &str) = "You said yes to {login}, and gh is in another account" / "Dijiste que sí a {login}, y gh está en otra cuenta";
 	not_private = "GitHub did not make it private, so it was not sent" / "GitHub no lo ha hecho privado, así que no se ha mandado";
@@ -90,6 +91,7 @@ pub fn say_trouble(upload: &Upload, trouble: &UploadTrouble, cx: &App) -> Said {
 		UploadTrouble::Taken => taken(cx).into(),
 		UploadTrouble::HasRemote => has_remote(cx).into(),
 		UploadTrouble::Part => is_part(cx).into(),
+		UploadTrouble::Secret { file } if file.is_empty() => secret_in_words(cx).into(),
 		UploadTrouble::Secret { file } => secret(file, cx),
 		UploadTrouble::OtherAccount => other_account(&upload.to.owner, cx),
 		UploadTrouble::NotAsSaid if upload.public => not_public(cx).into(),

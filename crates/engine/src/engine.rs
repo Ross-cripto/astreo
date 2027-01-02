@@ -1,9 +1,10 @@
 use std::{
 	collections::HashMap,
+	panic::{self, AssertUnwindSafe, catch_unwind},
 	path::{Path, PathBuf},
 	sync::Arc,
 	thread,
-	time::SystemTime,
+	time::{Instant, SystemTime},
 };
 
 use async_channel::{Receiver, Sender, WeakSender};
@@ -13,8 +14,9 @@ use crate::{
 	Agent, AgentRequest, Agents, Available, Bases, Board, BoardCommand, BoardData, BotId, Changes,
 	Computer, Conversation, Desk, DeviceId, Entry, Failure, GitError, Need, Place, ProjectId,
 	QuestionId, Reach, Reached, Review, ReviewCommand, ReviewData, Service, Settings, Start,
-	StoreError, Task, TaskId, TaskState, World, Writer, Written,
+	StoreError, Task, TaskDraft, TaskId, TaskState, World, Writer, Written,
 	agent::Mode,
+	agents::proof::Proofs,
 	board::BoardState,
 	bots::{self, BotCommand, Bots, Mind},
 	browse::{Browsing, CodeCommand, CodeOf, CodeUpdate},
@@ -24,7 +26,7 @@ use crate::{
 	harnesses::Harnesses,
 	keys::{KeyCommand, KeyState, Keys},
 	limits::{Area, GuardrailId, Proposal, Scope},
-	link::{Folders, LinkCommand, Linking, Links, Listen, Print, There},
+	link::{Folders, LinkCommand, Linking, Links, Listen, Once, Print, There},
 	notices::{Inbox, NoticeCommand, Ringer},
 	others::{Adding, Others, OthersCommand, Uploads},
 	permissions::Permissions,
@@ -49,8 +51,8 @@ pub enum Command {
 		task: TaskId,
 		name: String,
 	},
-	/// Bring back the last task that was closed.
-	UndoClose,
+	/// Bring a task that was just closed back to its place.
+	UndoClose(TaskId),
 	/// Say something to the agent of a task, which starts if it is not at work.
 	Say {
 		task: TaskId,
@@ -95,8 +97,10 @@ pub enum Command {
 		project: ProjectId,
 		path: PathBuf,
 	},
-	/// Forget a project. Its folder is not touched.
+	/// Forget a project, which can come back for a while. Its folder is not touched.
 	RemoveProject(ProjectId),
+	/// Bring back the one that was just removed.
+	UndoRemove(ProjectId),
 	RenameProject {
 		project: ProjectId,
 		name: String,
@@ -121,6 +125,8 @@ pub enum Command {
 		project: ProjectId,
 		text: Written,
 	},
+	/// Keep what the person is writing in a task, in the place of the one of its kind.
+	SetTaskDraft(TaskId, TaskDraft),
 	/// Tell the branches a task of this project can start from.
 	LookAtBases(ProjectId),
 	/// Give a project what a copy needs: a repository and its first commit. Its tasks that waited
@@ -132,7 +138,6 @@ pub enum Command {
 	Review(TaskId, ReviewCommand),
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
-	SetSettings(Settings),
 	/// Only what is different between the two changes: `was` may be from before another change that
 	/// is on its way.
 	ChangeSettings {
@@ -267,6 +272,8 @@ pub enum Update {
 	Started(TaskId),
 	/// What was being written for each project when Astreo closed.
 	Drafts(Vec<(ProjectId, Written)>),
+	/// The same of each task.
+	TaskDrafts(Vec<(TaskId, TaskDraft)>),
 	Bases(ProjectId, Result<Bases, GitError>),
 	Available(Arc<[Available]>),
 	Summary(ProjectId, Arc<Summary>),
@@ -291,6 +298,9 @@ pub enum Update {
 	Linking(Option<Arc<Linking>>),
 	/// How it is with the computer that has the projects. Only a device is told, and the first of all.
 	There(Arc<There>),
+	/// What a window of another computer asked with that number will be done, and only once. It is for
+	/// the connection with it, and doesn't get to the window.
+	Heard(u64),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -308,8 +318,11 @@ pub(crate) enum Message {
 	/// A window opens in another computer. It hears what the engine tells, asks for things and, one
 	/// day, leaves.
 	Enter(Viewer, Option<Print>, Sender<Update>),
-	Ask(Viewer, Command),
+	/// What is done only the first time that it comes says which one it is.
+	Ask(Viewer, Command, Option<Once>),
 	Leave(Viewer),
+	/// See [`Engine::tell_failure`].
+	Failed(Failure),
 	/// See [`Engine::far_picture`].
 	Picture(PathBuf, Sender<Vec<u8>>),
 	/// See [`Engine::far_folders`].
@@ -368,7 +381,8 @@ impl Engine {
 			browsing: Browsing::default(),
 			clients: Clients::new(updates),
 			inbox: inbox.downgrade(),
-			closed: None,
+			closed: HashMap::new(),
+			removed: None,
 			releases: None,
 			bots: Bots::default(),
 			looks: Looks::default(),
@@ -384,6 +398,7 @@ impl Engine {
 			accounts: Accounts::default(),
 			keys,
 			links: Links::new(listen),
+			proofs: Proofs::default(),
 		};
 		thread::Builder::new()
 			.name("engine".into())
@@ -394,8 +409,13 @@ impl Engine {
 
 	/// Asks for something. What comes of it arrives as an [`Update`].
 	pub fn send(&self, command: Command) {
-		// The thread only ends after every sender is gone, so there is someone to hear it.
+		// If nobody hears it, the channel of the updates closes too, which is what the window hears.
 		self.inbox.try_send(Message::Command(command)).ok();
+	}
+
+	/// Whether it does nothing any more, because it was closed or because it failed.
+	pub fn has_ended(&self) -> bool {
+		self.inbox.is_closed()
 	}
 
 	/// Goes on from `data`, as if it had started with it.
@@ -408,6 +428,11 @@ impl Engine {
 			state.start_bots();
 		}));
 		self.inbox.try_send(show).ok();
+	}
+
+	/// Tells the window of something that didn't work before there was an engine.
+	pub fn tell_failure(&self, failure: Failure) {
+		self.inbox.try_send(Message::Failed(failure)).ok();
 	}
 
 	/// Gives the bots who thinks for them. Until then they hear the person and say nothing, and
@@ -473,7 +498,9 @@ pub(crate) struct State {
 	pub(crate) clients: Clients,
 	/// Weak, so the thread ends with the last [`Engine`].
 	inbox: WeakSender<Message>,
-	closed: Option<Closed>,
+	closed: HashMap<TaskId, Closed>,
+	/// Where the project that was removed was, and since when it is.
+	pub(crate) removed: Option<(usize, Instant)>,
 	pub(crate) bots: Bots,
 	pub(crate) looks: Looks,
 	pub(crate) pages: Pages,
@@ -490,6 +517,7 @@ pub(crate) struct State {
 	pub(crate) links: Links,
 	/// What gives orders to what watches for newer versions of Astreo, if something does.
 	pub(crate) releases: Option<std::sync::mpsc::Sender<crate::release::Order>>,
+	pub(crate) proofs: Proofs,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -523,10 +551,34 @@ struct Closed {
 
 impl State {
 	fn run(mut self, messages: &Receiver<Message>) {
+		// If something fails inside, what runs in the tasks ends all the same. What was half done is
+		// not saved.
+		let listened = catch_unwind(AssertUnwindSafe(|| self.listen(messages)));
+		// It is let go at the end, after the database.
+		let _closing = listened.ok().flatten();
+		// What is said from now on is for nobody.
+		messages.close();
+		self.leave_links();
+		self.leave_windows();
+		self.leave_webs();
+		self.leave_places();
+		if let Some(mind) = self.bots.take_mind() {
+			// Nobody may be left waiting for an answer that is not going to come.
+			while messages.try_recv().is_ok() {}
+			mind.close();
+		}
+		drop(self);
+	}
+
+	/// Does what it is asked until it is closed, and gives who waits for that.
+	fn listen(&mut self, messages: &Receiver<Message>) -> Option<Sender<()>> {
+		// It could come back only until Astreo closed.
+		let removed = self.data.world.removed.take();
 		if self.store.is_some() {
 			self.rest_tasks();
 			self.tell_settings();
 		}
+		self.tell_unread();
 		self.read_harnesses();
 		self.read_permissions();
 		self.count_visits();
@@ -554,35 +606,41 @@ impl State {
 		if self.data.keys != Keys::default() {
 			self.tell_keys();
 		}
+		if let Some(project) = removed {
+			self.forget_all_of(&project);
+		}
 		self.start_bots();
 		self.load_devices();
-		// It is let go at the end, after the database.
-		let mut _closing = None;
 		while let Ok(message) = messages.recv_blocking() {
 			match message {
 				Message::Command(command) => {
 					self.work_for(Some(Viewer::HERE));
 					self.handle(command);
 				}
-				Message::Ask(viewer, command) => {
+				Message::Ask(viewer, command, once) => {
 					if self.clients.has(viewer) {
 						self.work_for(Some(viewer));
-						self.handle(command);
+						let is_first = once.is_none_or(|once| self.is_first(once));
+						if let Some(once) = once {
+							// Before what comes of it, which has it too.
+							(self.clients).tell_only(viewer, Update::Heard(once.number));
+						}
+						if is_first {
+							self.handle(command);
+						}
 					}
 				}
-				Message::Apply(change) => change(&mut self),
+				Message::Apply(change) => change(self),
 				Message::ApplyFor(viewer, change) => {
 					self.work_for(Some(viewer));
-					change(&mut self);
+					change(self);
 				}
 				Message::Enter(viewer, device, updates) => self.enter(viewer, device, updates),
 				Message::Leave(viewer) => self.leave(viewer),
+				Message::Failed(failure) => self.tell(Update::Failed(failure)),
 				// They are in this computer, and the window reads them by itself.
 				Message::Picture(..) | Message::Folders(..) => {}
-				Message::Close(closing) => {
-					_closing = Some(closing);
-					break;
-				}
+				Message::Close(closing) => return Some(closing),
 			}
 			self.work_for(None);
 			self.save();
@@ -592,18 +650,7 @@ impl State {
 			self.tell_board();
 			self.tell_notices();
 		}
-		// What is said from now on is for nobody.
-		messages.close();
-		self.leave_links();
-		self.leave_windows();
-		self.leave_webs();
-		self.leave_places();
-		if let Some(mind) = self.bots.take_mind() {
-			// Nobody may be left waiting for an answer that is not going to come.
-			while messages.try_recv().is_ok() {}
-			mind.close();
-		}
-		drop(self);
+		None
 	}
 
 	/// For what goes on for everybody, whoever asked for it first.
@@ -627,8 +674,11 @@ impl State {
 		thread::Builder::new()
 			.name(name.into())
 			.spawn(move || {
-				let found = work();
-				back.apply(move |state| apply(state, found));
+				// What waits for it has to know that it is not going to come.
+				match panic::catch_unwind(AssertUnwindSafe(work)) {
+					Ok(found) => back.apply(move |state| apply(state, found)),
+					Err(_) => back.apply(|state| state.tell(Update::Failed(Failure::Job))),
+				}
 			})
 			.expect("the system can start a thread");
 	}
@@ -645,7 +695,7 @@ impl State {
 			}
 			Command::CloseTask(task) => self.close(task, Closing::ByPerson),
 			Command::RenameTask { task, name } => self.rename_task(task, &name),
-			Command::UndoClose => self.undo_close(),
+			Command::UndoClose(task) => self.undo_close(task),
 			Command::Say { task, text } => self.say(task, text),
 			Command::Stop(task) => self.stop_agent(task),
 			Command::Retry(task) => self.retry_agent(task),
@@ -672,6 +722,7 @@ impl State {
 			Command::AddProject { path } => self.add_projects(vec![path]),
 			Command::AddProjects(paths) => self.add_projects(paths),
 			Command::RemoveProject(project) => self.remove_project(project),
+			Command::UndoRemove(project) => self.undo_remove(project),
 			Command::RenameProject { project, name } => self.rename_project(project, &name),
 			Command::MoveProject { project, to } => self.move_project(project, to),
 			Command::PointProject { project, path } => self.point_project(project, path),
@@ -683,6 +734,7 @@ impl State {
 				base,
 			} => self.new_task(project, text, agent, model, base),
 			Command::SetDraft { project, text } => self.set_draft(project, &text),
+			Command::SetTaskDraft(task, draft) => self.set_task_draft(task, &draft),
 			Command::LookAtBases(project) => self.look_at_bases(project),
 			Command::BeginGit(project) => self.begin_git(project),
 			Command::FindAgents => self.find_agents(),
@@ -692,7 +744,6 @@ impl State {
 				self.look_for_merged();
 				self.refresh_page();
 			}
-			Command::SetSettings(settings) => self.settings_asked(settings),
 			Command::ChangeSettings { was, to } => {
 				let settings = self.settings.changed(&was, to);
 				self.settings_asked(settings);
@@ -765,11 +816,12 @@ impl State {
 				let task = Arc::make_mut(known).tasks.remove(position);
 				let project = known.id;
 				self.keep_closed(&task);
-				self.closed = Some(Closed {
+				let closed = Closed {
 					project,
 					position,
 					task: task.clone(),
-				});
+				};
+				self.closed.insert(id, closed);
 				self.tell_world();
 				self.note_closing(&task, how);
 				return;
@@ -777,30 +829,22 @@ impl State {
 		}
 	}
 
-	/// Takes a task out of the list without anybody asking, so there is nothing to undo.
-	pub(crate) fn close_by_itself(&mut self, id: TaskId) {
-		let last = self.closed.take();
-		self.close(id, Closing::ByItself);
-		self.closed = last;
-	}
-
-	fn undo_close(&mut self) {
+	fn undo_close(&mut self, id: TaskId) {
 		let Some(Closed {
 			project,
 			position,
 			task,
-		}) = self.closed.take()
+		}) = self.closed.remove(&id)
 		else {
 			return;
 		};
 		// It may have come back from the list of the closed ones.
-		if self.data.world.task(task.id).is_some() {
+		if self.data.world.task(id).is_some() {
 			return;
 		}
 		let projects = &mut self.data.world.projects;
 		if let Some(project) = projects.iter_mut().find(|known| known.id == project) {
 			let tasks = &mut Arc::make_mut(project).tasks;
-			let id = task.id;
 			tasks.insert(position.min(tasks.len()), task);
 			self.forget_kept(id);
 			self.tell_world();
@@ -809,14 +853,12 @@ impl State {
 		}
 	}
 
-	/// The closed task of a project that is gone has nowhere to come back to.
-	pub(crate) fn forget_closed(&mut self, project: ProjectId) {
-		if let Some(closed) = self.closed.take_if(|closed| closed.project == project) {
-			self.forget_place(closed.task.id);
-			self.data.conversations.remove(&closed.task.id);
-			self.data.changes.remove(&closed.task.id);
-			self.data.reviews.remove(&closed.task.id);
-		}
+	/// The closed tasks of a project that is gone have nowhere to come back to.
+	pub(crate) fn take_closed(&mut self, project: ProjectId) -> Vec<TaskId> {
+		let closed = self
+			.closed
+			.extract_if(|_, closed| closed.project == project);
+		closed.map(|(task, _)| task).collect()
 	}
 
 	pub(crate) fn say(&mut self, task: TaskId, text: Written) {
@@ -832,9 +874,10 @@ impl State {
 			return;
 		}
 		let conversation = Arc::make_mut(self.data.conversations.entry(task).or_default());
-		conversation.entries.push(Arc::new(Entry::Person { text }));
+		let said = Entry::Person { text: text.clone() };
+		conversation.entries.push(Arc::new(said));
 		self.tell_conversation(task);
-		self.start_agent(task);
+		self.start_agent(task, text);
 	}
 
 	fn answer(&mut self, task: TaskId, question: QuestionId, text: String) {
@@ -955,7 +998,7 @@ mod tests {
 		};
 		let world = World {
 			projects: vec![Arc::new(project)],
-			bots: Vec::new(),
+			..World::default()
 		};
 		Engine::start(Data {
 			world,
@@ -994,8 +1037,11 @@ mod tests {
 		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
 		engine.send(Command::CloseTask(TaskId(2)));
 		assert_eq!(next_titles(&updates), ["one", "three"]);
-		engine.send(Command::UndoClose);
-		assert_eq!(next_titles(&updates), ["one", "two", "three"]);
+		// Somebody else closes another one before the first is undone.
+		engine.send(Command::CloseTask(TaskId(3)));
+		assert_eq!(next_titles(&updates), ["one"]);
+		engine.send(Command::UndoClose(TaskId(2)));
+		assert_eq!(next_titles(&updates), ["one", "two"]);
 	}
 
 	#[test]

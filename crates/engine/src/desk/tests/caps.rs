@@ -1,7 +1,9 @@
 //! What stops a task before it spends more than the person wants, and how it goes on.
 
 use std::{
-	fs, thread,
+	fs,
+	sync::Arc,
+	thread,
 	time::{Duration, SystemTime},
 };
 
@@ -35,6 +37,7 @@ while IFS= read -r line; do
 			says "m$turn" "turn$turn"
 			case "$line" in
 				*'left off'*) says "n$turn" continued; reply "$line" '{"stopReason":"end_turn"}' ;;
+				*'SPEND and FAIL'*) spends 600; spends 600; fails a; fails b; fails c ;;
 				*SPEND*) spends 600; spends 600 ;;
 				*FAIL*) fails "a$turn"; fails "b$turn"; fails "c$turn" ;;
 				*QUOTA*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32003,"message":"Quota exceeded"}}\n' "$(id "$line")" ;;
@@ -52,15 +55,18 @@ done
 fn trial(caps: Caps) -> Trial {
 	let trial = Trial::new(raise_fake);
 	fs::write(trial.data().join("bin/agent"), AGENT).unwrap();
-	trial.send(Command::SetSettings(Settings {
-		caps,
-		// What is told at night waits for the morning.
-		quiet: Quiet {
-			on: false,
-			..Quiet::default()
+	trial.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			caps,
+			// What is told at night waits for the morning.
+			quiet: Quiet {
+				on: false,
+				..Quiet::default()
+			},
+			..Settings::default()
 		},
-		..Settings::default()
-	}));
+	});
 	trial
 }
 
@@ -153,9 +159,9 @@ fn at_the_stop_of_its_account_a_task_is_cut_and_goes_on_when_it_renews() {
 	trial.say("and this");
 	trial.send(Command::Retry(trial.task()));
 	trial.days_pass(2);
-	thread::sleep(Duration::from_millis(150));
-	assert_eq!(trial.prompts(), 1);
+	assert!(trial.place(|place| place.cap.is_some()));
 	trial.until_capped(is_account);
+	assert_eq!(trial.prompts(), 1);
 
 	trial.days_pass(4);
 	trial.until_said("continued");
@@ -164,6 +170,24 @@ fn at_the_stop_of_its_account_a_task_is_cut_and_goes_on_when_it_renews() {
 	assert!(trial.seen.accounts.is_empty(), "its week is over");
 	// The marks came once.
 	assert_eq!(trial.seen.marks.len(), 2);
+}
+
+#[test]
+fn what_the_person_stopped_does_not_go_on_when_its_account_renews() {
+	let mut trial = trial(Caps::default());
+	trial.say("WORK");
+	trial.until_said("turn1");
+	trial.say("and this");
+	trial.send(Command::Stop(trial.task()));
+	trial.until_state(&TaskState::Paused);
+	trial.hears(week(96., 3 * DAY));
+	trial.until_capped(is_account);
+	trial.days_pass(4);
+	thread::sleep(Duration::from_millis(150));
+	assert_eq!(trial.prompts(), 1);
+	trial.send(Command::Retry(trial.task()));
+	trial.until_said("turn2");
+	trial.until_free();
 }
 
 #[test]
@@ -202,15 +226,18 @@ fn a_new_task_of_a_stopped_account_says_so_before_it_starts() {
 			stop: 100,
 		},
 	);
-	trial.send(Command::SetSettings(Settings {
-		caps,
-		// What is told at night waits for the morning.
-		quiet: Quiet {
-			on: false,
-			..Quiet::default()
+	trial.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			caps,
+			// What is told at night waits for the morning.
+			quiet: Quiet {
+				on: false,
+				..Quiet::default()
+			},
+			..Settings::default()
 		},
-		..Settings::default()
-	}));
+	});
 	trial.until_said("turn1");
 	assert_eq!(trial.said(), ["> hello", "turn1"]);
 }
@@ -226,7 +253,7 @@ fn without_going_on_by_itself_it_waits_for_the_person() {
 	trial.hears(week(96., DAY));
 	trial.until_capped(is_account);
 	trial.days_pass(2);
-	thread::sleep(Duration::from_millis(150));
+	assert!(trial.place(|place| place.cap.is_some()));
 	assert_eq!(trial.prompts(), 1);
 	trial.send(Command::Retry(trial.task()));
 	trial.until_said("continued");
@@ -288,13 +315,16 @@ fn without_caps_nothing_stops_it() {
 		same_failure: None,
 		..Caps::default()
 	});
-	trial.say("SPEND");
-	trial.until_said("turn1");
-	trial.say("FAIL");
-	thread::sleep(Duration::from_millis(200));
+	trial.say("SPEND and FAIL");
 	let task: TaskId = trial.task();
-	trial.until("it works", |seen| {
-		matches!(seen.desks[&task].now, Now::Working { .. })
+	trial.until("all that failed", |seen| {
+		let talk = seen.conversations.get(&task);
+		let entries = talk.into_iter().flat_map(|talk| &talk.entries);
+		let works = entries.filter_map(|entry| match &**entry {
+			Entry::Work(work) => Some(work.steps.len()),
+			_ => None,
+		});
+		works.sum::<usize>() == 3 && matches!(seen.desks[&task].now, Now::Working { .. })
 	});
 	assert_eq!(trial.seen.desks[&task].halt, None);
 }
@@ -354,8 +384,7 @@ fn what_is_cut_in_the_middle_is_not_looked_at_until_it_ends() {
 	});
 	trial.hears(week(96., 3 * DAY));
 	trial.until_capped(is_account);
-	thread::sleep(Duration::from_millis(1500));
-	trial.until_capped(is_account);
+	assert!(!trial.place(|place| place.finish.is_busy()));
 	assert_eq!(
 		trial.prompts(),
 		1,

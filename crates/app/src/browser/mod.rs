@@ -29,7 +29,7 @@ use gpui::{
 use smallvec::smallvec;
 
 use crate::{
-	actions::{PAGE, PageBack, PageForward, PageReload},
+	actions::{PAGE, PageBack, PageEscape, PageForward, PageReload},
 	text::browser as text,
 };
 
@@ -77,6 +77,8 @@ pub enum Fit {
 pub struct PageView {
 	page: Arc<Page>,
 	sight: Sight,
+	/// The last download that could not be left where the person wanted.
+	not_kept: Option<String>,
 	fit: Fit,
 	picture: Option<Picture>,
 	/// The ones before, which go once another is painted in their place.
@@ -94,8 +96,6 @@ pub struct PageView {
 	composing: Option<String>,
 	held: Option<(gpui::MouseButton, usize)>,
 	ask: Option<(Entity<AskView>, Subscription)>,
-	/// Where the keyboard was when the page asked.
-	before_ask: Option<FocusHandle>,
 	pointing: Option<(Entity<Pointing>, Subscription)>,
 	/// Whose page it is, when it is of a bot.
 	bot: Option<Mark>,
@@ -104,7 +104,7 @@ pub struct PageView {
 	/// Those of the place that it fills, which doesn't cut what it holds.
 	corners: Corners<Pixels>,
 	_hear: Task<()>,
-	_subscriptions: [Subscription; 3],
+	_subscriptions: [Subscription; 4],
 }
 
 struct Picture {
@@ -149,10 +149,16 @@ impl PageView {
 					cx.notify();
 				}
 			}),
+			cx.on_focus(&focus, window, |view, window, cx| {
+				if let Some((ask, _)) = &view.ask {
+					ask.update(cx, |ask, cx| ask.take_keyboard(window, cx));
+				}
+			}),
 			cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
 		];
 		let mut view = Self {
 			sight: page.sight(),
+			not_kept: None,
 			page,
 			fit: Fit::default(),
 			picture: None,
@@ -166,7 +172,6 @@ impl PageView {
 			composing: None,
 			held: None,
 			ask: None,
-			before_ask: None,
 			pointing: None,
 			bot: None,
 			hands: Hands::Person,
@@ -326,7 +331,9 @@ impl PageView {
 		}
 		let hands = self.page.hands();
 		if std::mem::replace(&mut self.hands, hands) != hands {
-			if hands == Hands::Person {
+			// Behind another screen it would take the keyboard from what is in sight.
+			let drawn = window.is_action_available_in(&PageEscape, &self.focus, cx);
+			if hands == Hands::Person && drawn {
 				window.focus(&self.focus, cx);
 			}
 			cx.notify();
@@ -371,15 +378,14 @@ impl PageView {
 	}
 
 	fn hear_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let was_asking = self.ask.take().is_some();
-		if !was_asking {
-			self.before_ask = window.focused(cx);
-		}
+		let has_keyboard = self.ask.take().is_some_and(|(ask, _)| {
+			let focus = ask.focus_handle(cx);
+			focus.contains_focused(window, cx)
+		});
 		match &self.sight.asks {
 			None => {
-				if was_asking {
-					let before = self.before_ask.take().unwrap_or(self.focus.clone());
-					window.focus(&before, cx);
+				if has_keyboard {
+					window.focus(&self.focus, cx);
 				}
 			}
 			Some(Asks::Files { several }) => {
@@ -392,6 +398,10 @@ impl PageView {
 				let subscription = cx.subscribe(&ask, |view, _, AskEvent(answer): &AskEvent, _| {
 					view.page.answer(answer.clone());
 				});
+				// A page asks when it wants. Who writes somewhere else would say yes with their enter.
+				if has_keyboard || self.focus.is_focused(window) {
+					ask.update(cx, |ask, cx| ask.take_keyboard(window, cx));
+				}
 				self.ask = Some((ask, subscription));
 			}
 		}
@@ -510,7 +520,12 @@ impl Render for PageView {
 		// The page of a bot says when it is the person's.
 		let taken =
 			(self.bot.is_some() && of_person).then(|| ring(2., theme.accent, self.corners()));
-		let downloads = downloads::list(&self.page, &self.sight.downloads, cx);
+		let downloads = downloads::list(
+			&self.page,
+			&self.sight.downloads,
+			self.not_kept.as_deref(),
+			cx,
+		);
 		let trouble = self.trouble(cx);
 		let page = div()
 			.id("page")
@@ -586,4 +601,77 @@ fn ring(width: f32, color: Hsla, corners: Corners<Pixels>) -> Div {
 /// Whether what the person does gets to the page.
 fn is_of_person(page: &Page) -> bool {
 	page.hands() == Hands::Person
+}
+
+#[cfg(test)]
+mod tests {
+	use astreo_engine::sample;
+	use gpui::{TestAppContext, VisualTestContext};
+
+	use super::*;
+
+	struct Beside {
+		page: Entity<PageView>,
+		chat: FocusHandle,
+	}
+
+	impl Render for Beside {
+		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+			let chat = div().h(px(40.)).track_focus(&self.chat);
+			div().size_full().child(chat).child(self.page.clone())
+		}
+	}
+
+	#[gpui::test]
+	fn a_page_that_asks_does_not_take_the_keyboard_from_what_is_written(cx: &mut TestAppContext) {
+		cx.update(crate::prepare);
+		let (beside, cx) = cx.add_window_view(|window, cx| Beside {
+			page: cx.new(|cx| PageView::new(sample::payment(), window, cx)),
+			chat: cx.focus_handle(),
+		});
+		cx.update(|window, _| window.activate_window());
+		let page = beside.read_with(cx, |beside, _| beside.page.clone());
+		let chat = beside.read_with(cx, |beside, _| beside.chat.clone());
+		let asks = |asks: Option<Asks>, cx: &mut VisualTestContext| {
+			page.update_in(cx, |page, window, cx| {
+				page.sight.asks = asks;
+				page.hear_ask(window, cx);
+				cx.notify();
+			});
+			cx.run_until_parked();
+		};
+		let focus = |to: &FocusHandle, cx: &mut VisualTestContext| {
+			cx.update(|window, cx| window.focus(to, cx));
+			cx.run_until_parked();
+		};
+		let is_on_ask = |cx: &mut VisualTestContext| {
+			page.update_in(cx, |page, window, cx| {
+				let (ask, _) = page.ask.as_ref().expect("it asks");
+				ask.focus_handle(cx).is_focused(window)
+			})
+		};
+		let question = || {
+			Some(Asks::Confirm {
+				text: "Delete it?".into(),
+			})
+		};
+		let of_page = page.read_with(cx, |page, _| page.focus.clone());
+
+		focus(&chat, cx);
+		asks(question(), cx);
+		assert!(!is_on_ask(cx));
+		asks(None, cx);
+		assert!(cx.update(|window, _| chat.is_focused(window)));
+
+		// It is answered with the keyboard by who is on the page, or goes to it.
+		asks(question(), cx);
+		focus(&of_page, cx);
+		assert!(is_on_ask(cx));
+		asks(None, cx);
+		focus(&of_page, cx);
+		asks(question(), cx);
+		assert!(is_on_ask(cx));
+		asks(None, cx);
+		assert!(cx.update(|window, _| of_page.is_focused(window)));
+	}
 }

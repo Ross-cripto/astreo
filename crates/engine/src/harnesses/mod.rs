@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
 	Failure, OwnPermissions, ProjectId, StoreError, Update,
+	audit::Looked,
 	engine::State,
 	limits::{
 		Area, Check, Guardrail, GuardrailId, Harness, Name, Place, Problem, Proposal, Reviewer,
@@ -147,6 +148,18 @@ impl Harnesses {
 	pub(crate) fn has(&self, id: &GuardrailId) -> bool {
 		let unread = self.everywhere.is_err() || self.own.values().any(Result::is_err);
 		unread || self.all().any(|known| known.id == *id)
+	}
+
+	/// True when its guardrail looks with another program now.
+	pub(crate) fn is_outdated(&self, looked: &Looked) -> bool {
+		let Some(before) = &looked.program else {
+			return false;
+		};
+		let now = self.all().find(|known| known.id == looked.guardrail);
+		now.is_some_and(|now| match &now.check {
+			Check::Script(script) => script.print() != *before,
+			_ => true,
+		})
 	}
 
 	fn readable(&self, scope: Scope) -> Result<(), StoreError> {

@@ -31,8 +31,8 @@ pub struct Live {
 	/// The id of the one in use. Its name is in the conversation.
 	pub model: Option<Arc<str>>,
 	pub models: Arc<[Model]>,
-	/// How many messages the person wrote and the agent has not received.
-	pub unsent: usize,
+	/// What the person said and the agent has not received, in the order it goes.
+	pub unsent: Vec<Unsent>,
 	pub spent: Spent,
 	/// The last its agent said of the account, if it has said anything.
 	pub quota: Option<Quota>,
@@ -44,7 +44,8 @@ pub struct Live {
 	pub opened: Vec<(SystemTime, String)>,
 	/// When its last turn started.
 	pub began: Option<SystemTime>,
-	/// A turn was cut before its end, and goes on with [`Session::go_on`](super::Session::go_on).
+	/// A turn has not got to its end: one that was cut goes on with
+	/// [`Session::go_on`](super::Session::go_on).
 	pub unfinished: bool,
 }
 
@@ -220,6 +221,15 @@ pub struct Start {
 	pub said: Vec<Told>,
 	/// [`Live::unfinished`] of the last time: it goes on with that first.
 	pub unfinished: bool,
+}
+
+/// Something the person said, as what it takes to say it again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unsent {
+	Said(Written),
+	/// To a question of the conversation, which already shows it.
+	Answer(QuestionId, String),
 }
 
 /// What the person says to an agent.

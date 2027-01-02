@@ -361,6 +361,7 @@ impl CodeScreen {
 			.chosen(files.branch.as_ref() == Some(branch))
 		});
 		menu("branch", words::branch(cx), trigger)
+			.by_keyboard()
 			.items(branches)
 			.into_any_element()
 	}

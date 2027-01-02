@@ -2,6 +2,7 @@
 
 mod caps;
 mod others;
+mod proof;
 mod visits;
 
 use std::{
@@ -13,28 +14,28 @@ use std::{
 	sync::Arc,
 	task::{Context, Waker},
 	thread,
-	time::{Duration, Instant, SystemTime},
+	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use async_channel::Receiver;
 use tempfile::TempDir;
 
 use super::{
-	Desk, Halt, Tools,
+	Desk, Halt, Kept, Tools,
 	apart::{self, Walls},
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, AgentRequest, Agents, BotShape, Changes, Command, Conversation, Engine, Entry,
+	Agent, AgentRequest, Agents, BotShape, Changes, Command, Conversation, Engine, Entry, Failure,
 	Harnesses, KeyCommand, Keys, Mark, Need, Note, Preview, ProjectId, Question, QuestionId,
 	Review, ReviewCommand, Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId,
 	TaskState, TasksAtOnce, Update, World, Written,
-	agent::{Live, Mode, Now, Spent, Trouble},
-	audit::{Audit, Checked, Doubt},
+	agent::{Live, Mode, Now, Spent, Trouble, Unsent},
+	audit::{Audit, Checked, Doubt, What},
 	board::BoardCommand,
 	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
-	limits::{Proposal, Scope},
+	limits::{Check, GuardrailId, Proposal, Scope},
 	project::{Closing, Period, Summary, TasksPage},
 	reach::{Brought as Thing, Found, Part, Reach, Reached, Who, hand},
 	sandbox::{Enclosure, WallError},
@@ -62,9 +63,17 @@ options() {
 }
 while IFS= read -r line; do
 	printf '%s\n' "$line" >> "$ACCOUNT/asked"
-	case "$line" in *'"method":"session/prompt"'*) printf '%s %s\n' "$model" "$effort" >> "$ACCOUNT/who" ;; esac
+	case "$line" in *'"method":"session/prompt"'*)
+		printf '%s %s\n' "$model" "$effort" >> "$ACCOUNT/who"
+		if [ -e "$ACCOUNT/deaf" ]; then continue; fi
+		if [ -e "$ACCOUNT/offline" ]; then
+			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"fetch failed"}}\n' "$(id "$line")"
+			continue
+		fi ;;
+	esac
 	case "$line" in
-		*'"method":"initialize"'*) reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
+		*'"method":"initialize"'*) while [ -e "$ACCOUNT/slow" ]; do sleep 0.05; done
+			reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
 		*'"method":"session/new"'*) if [ -e "$ACCOUNT/out" ]; then
 			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$(id "$line")"
 		else
@@ -90,6 +99,10 @@ while IFS= read -r line; do
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'does not take your work'*)
 			if [ -e "$ACCOUNT/mends" ]; then printf 'done\n' > mended.txt; fi
+			if [ -e "$ACCOUNT/tests" ]; then
+				update '{"sessionUpdate":"tool_call","toolCallId":"t1","title":"npm test","kind":"execute","status":"in_progress","rawInput":{"command":"npm test"}}'
+				update '{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","_meta":{"terminal_output":{"data":"Tests: 24 passed, 24 total"},"terminal_exit":{"exit_code":0}}}'
+			fi
 			printf '{"asked":"print","changed":[{"what":"Mend","file":"mended.txt"}]}' > "$PRIVATE/audit.json"
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'DRAW'*)
@@ -124,6 +137,9 @@ while IFS= read -r line; do
 	esac
 done
 "#;
+
+/// Goes on until it is ended, with the folder of its trial in its line: others can be at the same tests.
+const STAYS: &str = r#"sh -c ": $ACCOUNT/stays; sleep 500; :""#;
 
 fn raise_fake(job: &Job) -> Result<Walls, Halt> {
 	let data = job.folders.data();
@@ -335,6 +351,23 @@ impl Trial {
 		self.until("the world", |seen| seen.world.tasks().next().is_some());
 	}
 
+	/// Leaves something for the agent to find in the folder of its account.
+	fn leaves(&self, file: &str) -> PathBuf {
+		let account = self.data().join("account");
+		fs::create_dir_all(&account).unwrap();
+		fs::write(account.join(file), "").unwrap();
+		account.join(file)
+	}
+
+	#[track_caller]
+	fn until_asked(&self, what: &str) {
+		let start = Instant::now();
+		while self.asked(what) == 0 {
+			assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+			thread::sleep(Duration::from_millis(20));
+		}
+	}
+
 	fn said(&self) -> Vec<String> {
 		let conversation = self.seen.conversations.get(&self.task());
 		conversation
@@ -361,6 +394,24 @@ fn wait_for(what: impl Future<Output = ()>) {
 fn change(engine: &Engine, change: impl FnOnce(&mut State) + Send + 'static) {
 	let change = Message::Apply(Box::new(change));
 	engine.inbox.try_send(change).ok().unwrap();
+}
+
+/// Leaves a question open in the task, as one of another day.
+fn leave_question(trial: &Trial, text: &str) {
+	let (task, text) = (trial.task(), text.to_owned());
+	let question = Question {
+		id: QuestionId(70),
+		text,
+		options: Vec::new(),
+		details: Vec::new(),
+		about: None,
+		answer: None,
+	};
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.leave_place(task);
+		let talk = state.data.conversations.get_mut(&task).unwrap();
+		(Arc::make_mut(talk).entries).push(Arc::new(Entry::Question(question)));
+	});
 }
 
 fn write_agent(data: &Path) {
@@ -673,6 +724,10 @@ fn the_audit_has_what_was_stopped_and_what_the_agent_tells() {
 impl Trial {
 	/// As Ayudante would: it proposes the program, and the person reads it and says yes.
 	fn add_program(&mut self, name: &str, code: &str) {
+		self.put_program(name, code, None);
+	}
+
+	fn put_program(&mut self, name: &str, code: &str, replaces: Option<GuardrailId>) {
 		let proposal = Proposal::read(
 			&serde_json::json!({
 				"name": name,
@@ -684,12 +739,17 @@ impl Trial {
 		self.send(Command::KeepGuardrail {
 			proposal: proposal.unwrap(),
 			scope: Scope::Project(self.project()),
-			replaces: None,
+			replaces,
 		});
 		self.until("the question", |seen| !seen.harnesses.softer.is_empty());
 		let number = self.seen.harnesses.softer[0].number;
 		self.send(Command::AnswerSofter { number, yes: true });
 		self.until("the guardrail", |seen| seen.harnesses.softer.is_empty());
+	}
+
+	/// Whether [`STAYS`] is running.
+	fn stays(&self) -> bool {
+		is_running(&self.data().join("account/stays").display().to_string())
 	}
 
 	fn asked(&self, what: &str) -> usize {
@@ -742,6 +802,67 @@ fn a_program_of_the_harness_looks_and_the_agent_mends_what_it_says() {
 }
 
 #[test]
+fn what_was_looked_at_is_old_after_something_is_brought_or_with_another_program() {
+	let mut trial = Trial::new(raise_fake);
+	let account = trial.data().join("account");
+	fs::create_dir_all(&account).unwrap();
+	fs::write(account.join("mends"), "").unwrap();
+	trial.add_program("All is mended", LOOKS);
+	trial.say("imprime las recetas");
+	let task = trial.task();
+	trial.until("it to hold", |seen| {
+		audit(seen, task).is_some_and(|audit| {
+			let mut checked = audit.checked.iter();
+			checked.any(|it| matches!(it, Checked::Guardrail(_)))
+		})
+	});
+	trial.until_it_rests();
+	let doubts = |seen: &Seen, is_outdated: bool| {
+		audit(seen, task).is_some_and(|audit| {
+			audit.unchecked.iter().any(|it| {
+				matches!(&it.doubt, Doubt::Guardrail(looked) if looked.is_good() && looked.outdated == is_outdated)
+			})
+		})
+	};
+	assert!(!doubts(&trial.seen, false) && !doubts(&trial.seen, true));
+
+	// It keeps the time it had where it was, and only people read it.
+	let notes = trial.folder.path().join("notes.md");
+	fs::write(&notes, "Hola").unwrap();
+	let file = fs::File::options().write(true).open(&notes).unwrap();
+	file.set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+		.unwrap();
+	fs::rename(&notes, trial.copy().join("notes.md")).unwrap();
+	trial.until("the doubt", |seen| doubts(seen, false));
+
+	let own = trial.seen.harnesses.own.values().next().unwrap();
+	let id = own.as_ref().unwrap()[0].id.clone();
+	trial.put_program("All is mended", "true\n", Some(id));
+	trial.send(Command::OpenTask(task));
+	trial.until("the other program", |seen| doubts(seen, true));
+}
+
+#[test]
+fn that_git_cannot_say_what_changed_is_told() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("imprime las recetas");
+	trial.until_it_rests();
+	let link = fs::read_to_string(trial.copy().join(".git")).unwrap();
+	let own = Path::new(link.trim().strip_prefix("gitdir: ").unwrap());
+	fs::write(own.join("index"), "broken").unwrap();
+	let start = Instant::now();
+	let failure = loop {
+		assert!(start.elapsed() < Duration::from_secs(20));
+		match trial.updates.try_recv() {
+			Ok(Update::Failed(failure)) => break failure,
+			Ok(_) => {}
+			Err(_) => thread::sleep(Duration::from_millis(10)),
+		}
+	};
+	assert!(matches!(failure, Failure::Changes(_)), "{failure:?}");
+}
+
+#[test]
 fn the_same_failure_three_times_is_for_the_person() {
 	let mut trial = Trial::new(raise_fake);
 	trial.add_program("All is mended", LOOKS);
@@ -771,27 +892,61 @@ fn the_same_failure_three_times_is_for_the_person() {
 }
 
 #[test]
+fn a_task_does_not_end_until_its_tests_are_seen_to_go_well() {
+	let mut trial = Trial::new(raise_fake);
+	let proposal = Proposal::read(r#"{"name": "All in green", "area": "tests", "ends": "tests"}"#);
+	trial.send(Command::KeepGuardrail {
+		proposal: proposal.unwrap(),
+		scope: Scope::Project(trial.project()),
+		replaces: None,
+	});
+	trial.until("the guardrail", |seen| {
+		let mut own = seen.harnesses.own.values().flatten().flatten();
+		own.any(|one| matches!(one.check, Check::Ends(_)))
+	});
+	// Its agent runs none, and that is for the person after the same failure three times.
+	trial.say("imprime las recetas");
+	let task = trial.task();
+	trial.until("it to give up", |seen| {
+		audit(seen, task).is_some_and(|audit| {
+			let first = audit.unchecked.first().map(|it| &it.doubt);
+			matches!(first, Some(Doubt::Guardrail(looked)) if !looked.is_good())
+				&& !audit.limits.is_empty()
+		})
+	});
+	trial.until_it_rests();
+	assert_eq!(trial.asked("the tests of the whole project"), 2);
+
+	fs::write(trial.data().join("account/tests"), "").unwrap();
+	trial.say("otra vez");
+	trial.until("its tests", |seen| {
+		audit(seen, task).is_some_and(|audit| {
+			let mut checked = audit.checked.iter();
+			checked.any(|it| matches!(it, Checked::Guardrail(looked) if looked.is_good()))
+		})
+	});
+	trial.until_it_rests();
+	assert_eq!(trial.asked("the tests of the whole project"), 3);
+}
+
+#[test]
 fn what_looks_is_stopped_with_the_task() {
 	let mut trial = Trial::new(raise_fake);
-	trial.add_program("Slow", "sleep 4217");
+	trial.add_program("Slow", STAYS);
 	trial.say("imprime las recetas");
 	let doing = "Slow".to_owned();
 	trial.until_state(&TaskState::Working { doing });
-	let is_running = || {
-		let found = Program::new("pgrep").args(["-f", "^sleep 4217"]).output();
-		!found.unwrap().stdout.is_empty()
-	};
-	let wait = |is_it: bool| {
+	let wait = |trial: &Trial, is_it: bool| {
 		let start = Instant::now();
-		while is_running() != is_it {
+		while trial.stays() != is_it {
 			assert!(start.elapsed() < Duration::from_secs(20), "{is_it}");
 			thread::sleep(Duration::from_millis(20));
 		}
 	};
-	wait(true);
+	wait(&trial, true);
 	trial.send(Command::Stop(trial.task()));
 	trial.until_it_rests();
-	wait(false);
+	wait(&trial, false);
 	assert_eq!(trial.asked("does not take your work"), 0);
 }
 
@@ -830,7 +985,7 @@ fn a_turn_too_short_to_be_seen_owes_its_audit_too() {
 			duty: crate::Duty::Writes,
 			model: None,
 			models: Arc::default(),
-			unsent: 0,
+			unsent: Vec::new(),
 			spent: Spent::default(),
 			quota: None,
 			failing: None,
@@ -871,6 +1026,27 @@ fn the_audit_has_what_was_checked_and_what_the_person_let_do() {
 	});
 	let question = trial.seen.desks[&task].ask.as_ref().unwrap().question;
 	let text = "yes".to_owned();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		// There is another one, with its answers in another order.
+		let talk = Arc::make_mut(state.data.conversations.get_mut(&task).unwrap());
+		talk.entries.push(Arc::new(Entry::Question(Question {
+			id: QuestionId(question.0 + 1),
+			text: "And this?".into(),
+			options: vec!["no".into(), "yes".into()],
+			details: Vec::new(),
+			about: None,
+			answer: None,
+		})));
+		state.note_answer(task, question, "yes");
+		let talk = state.data.conversations.get_mut(&task).unwrap();
+		Arc::make_mut(talk).entries.pop();
+	});
+	let said = |seen: &Seen| {
+		let limits = audit(seen, task).map(|audit| &audit.limits);
+		limits.and_then(|limits| limits.iter().find_map(|acted| acted.allowed))
+	};
+	trial.until("what it noted", |seen| said(seen).is_some());
+	assert_eq!(said(&trial.seen), Some(true));
 	trial.send(Command::Answer {
 		task,
 		question,
@@ -1035,10 +1211,13 @@ fn a_task_goes_on_by_itself_when_the_person_signs_in() {
 fn a_task_waits_for_a_place_and_starts_by_itself() {
 	let mut trial = Trial::new(raise_fake);
 	let first = trial.task();
-	trial.send(Command::SetSettings(Settings {
-		tasks_at_once: TasksAtOnce(1),
-		..Settings::default()
-	}));
+	trial.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			tasks_at_once: TasksAtOnce(1),
+			..Settings::default()
+		},
+	});
 	trial.say("RUN true");
 	trial.until("the first works", |seen| {
 		seen.desks
@@ -1260,6 +1439,136 @@ fn without_a_wall_nothing_runs() {
 }
 
 #[test]
+fn a_task_stopped_while_its_agent_starts_gives_its_place_and_keeps_what_was_said() {
+	let mut trial = Trial::new(raise_fake);
+	let (task, slow) = (trial.task(), trial.leaves("slow"));
+	trial.say("uno");
+	trial.until_asked("initialize");
+	trial.send(Command::Stop(task));
+	fs::remove_file(slow).unwrap();
+	trial.until("it to be left", |seen| {
+		let desk = seen.desks.get(&task);
+		desk.is_some_and(|desk| {
+			matches!(desk.now, Now::Idle { .. } | Now::Gone { .. }) && desk.unsent == 1
+		})
+	});
+	trial.until_state(&TaskState::Paused);
+	assert_eq!(trial.asked("session/prompt"), 0);
+	trial.send(Command::Retry(task));
+	trial.until_state(&REVIEW);
+	assert_eq!(trial.said(), ["> uno", "closed"]);
+}
+
+#[test]
+fn one_that_is_closed_before_its_copy_comes_goes_on_with_it_later() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.say(task, "uno".into());
+		state.leave_place(task);
+		state.start(task);
+	});
+	trial.until_state(&REVIEW);
+	let copies = fs::read_dir(trial.data().join("copies/recetario")).unwrap();
+	assert_eq!(copies.count(), 1);
+}
+
+/// It is the work of the agent too, which did it before it came to rest.
+#[test]
+fn what_is_deleted_is_noted_as_of_when_it_was() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.say("uno");
+	trial.until_it_rests();
+	let (tell, told) = std::sync::mpsc::channel();
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		state.places.of.get_mut(&task).unwrap().watch = crate::desk::Watch::Off;
+		fs::remove_file(state.copy_folder(task).unwrap().join("made.txt")).unwrap();
+		thread::sleep(Duration::from_millis(50));
+		let now = SystemTime::now();
+		state.note_edits(task, &crate::Changes::default());
+		let fact = state.data.reviews[&task].facts.log.last().cloned().unwrap();
+		tell.send((fact, now)).unwrap();
+	});
+	let (fact, now) = told.recv().unwrap();
+	assert!(matches!(&fact.what, What::Edited { path } if path == "made.txt"));
+	assert!(now.duration_since(fact.at).unwrap() >= Duration::from_millis(40));
+}
+
+/// Each thing is said again the next day, once, and nothing that the agent already had.
+#[test]
+fn what_the_agent_did_not_receive_is_said_another_day() {
+	let mut trial = Trial::new(raise_fake);
+	let task = trial.task();
+	trial.say("uno");
+	trial.until_state(&REVIEW);
+	leave_question(&trial, "paper?");
+	let offline = trial.leaves("offline");
+	let answer = |text: &str| Command::Answer {
+		task,
+		question: QuestionId(70),
+		text: text.into(),
+	};
+	trial.send(answer("on paper"));
+	let waiting = move |count: usize| {
+		move |seen: &Seen| {
+			let desk = seen.desks.get(&task);
+			desk.is_some_and(|desk| {
+				desk.unsent == count && !matches!(desk.now, Now::Working { .. })
+			})
+		}
+	};
+	trial.until("the answer that failed", waiting(1));
+	trial.another_day(raise_fake);
+	fs::remove_file(offline).unwrap();
+	fs::remove_file(trial.data().join("account/asked")).unwrap();
+	trial.send(Command::OpenTask(task));
+	trial.until("what waits", waiting(1));
+	trial.send(Command::Retry(task));
+	trial.until("the answer", |seen| waiting(0)(seen));
+	trial.until_asked("paper?\\n\\non paper");
+	assert_eq!(trial.asked("uno"), 0);
+
+	// The same when it was closed before the agent began with it.
+	trial.until_state(&REVIEW);
+	let deaf = trial.leaves("deaf");
+	trial.say("dos");
+	trial.until_asked("dos");
+	trial.another_day(raise_fake);
+	fs::remove_file(deaf).unwrap();
+	fs::remove_file(trial.data().join("account/asked")).unwrap();
+	trial.send(Command::OpenTask(task));
+	trial.until("what waits", waiting(1));
+	trial.send(Command::Retry(task));
+	trial.until("the message", waiting(0));
+	trial.until_asked("dos");
+	assert_eq!((trial.asked("uno"), trial.asked("paper?")), (0, 0));
+	let said = trial.said();
+	assert_eq!(said.iter().filter(|said| *said == "> dos").count(), 1);
+}
+
+#[test]
+fn what_was_not_received_is_read_as_it_was_kept_before() {
+	let old = r#"{"unsent": 2, "aside": ["for the reviewer"], "answers": [[4, "on paper"]]}"#;
+	let mut kept: Kept = serde_json::from_str(old).unwrap();
+	let said = ["one", "two", "for the reviewer", "three"];
+	let entries = said.map(|text| Arc::new(Entry::Person { text: text.into() }));
+	let conversation = Conversation {
+		entries: entries.to_vec(),
+		..Conversation::default()
+	};
+	kept.renew(|| Ok::<_, ()>(conversation)).unwrap();
+	let unsent = [
+		Unsent::Said("two".into()),
+		Unsent::Said("three".into()),
+		Unsent::Answer(QuestionId(4), "on paper".into()),
+	];
+	assert_eq!(kept.unsent, unsent);
+	let again: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+	assert_eq!(again, kept);
+}
+
+#[test]
 fn a_project_without_git_says_so_and_goes_on_when_it_has_it() {
 	let mut trial = Trial::new(raise_fake);
 	fs::remove_dir_all(trial.folder.path().join("recetario/.git")).unwrap();
@@ -1296,6 +1605,20 @@ fn removing_the_project_ends_its_agents() {
 	trial.engine = None;
 	while trial.updates.recv_blocking().is_ok() {}
 	assert!(!is_running());
+}
+
+#[test]
+fn if_the_engine_fails_its_agents_end_and_the_window_hears_it() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("uno");
+	trial.until_state(&REVIEW);
+	let agent = trial.data().join("bin/agent");
+	let engine = trial.engine.as_ref().unwrap();
+	change(engine, |_| panic!("on purpose, for a test"));
+	while trial.updates.recv_blocking().is_ok() {}
+	assert!(engine.has_ended());
+	let found = Program::new("pgrep").arg("-f").arg(&agent).output();
+	assert!(found.unwrap().stdout.is_empty());
 }
 
 #[test]

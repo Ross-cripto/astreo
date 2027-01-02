@@ -7,11 +7,11 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use super::{REVIEW, STATUS};
+use super::{REVIEW, STATUS, may_open_alone};
 use crate::{
 	Agent, Command, Offer, Permissions, Pull, PullCommand, Repository, Settings, Start, TaskId,
 	Trouble, Unsaid, Update,
-	others::tests::{Trial, apply},
+	others::tests::{Trial, apply, user},
 	project::testing::git_in,
 };
 
@@ -277,7 +277,55 @@ fn what_says_who_the_person_is_or_hides_is_seen_before() {
 	// Nor in the words.
 	let said = it.after(it.yes(&offer, &format!("with {key}")));
 	assert_eq!(said.trouble, secret(""));
+	let mut titled = Offer::clone(&offer);
+	titled.title = format!("with {key}");
+	let said = it.after(it.yes(&titled, "My words"));
+	assert_eq!(said.trouble, secret(""));
 	assert!(it.nothing_left());
+}
+
+#[test]
+fn a_yes_is_for_the_account_and_the_address_that_were_told() {
+	let mut it = Sending::new();
+	let first = it.offer();
+	// Another one that they show there too.
+	let old = "ada@users.noreply.github.com";
+	git_in(&it.copy, &["config", "user.email", old]);
+	let said = it.after(it.yes(&first, "My words"));
+	assert_eq!(said.trouble, Some(Trouble::Changed));
+	let second = said.offer.clone().unwrap();
+	assert_eq!(second.email, old);
+
+	it.trial.folder.write("user", user("bea"));
+	let said = it.after(it.yes(&second, "My words"));
+	assert_eq!(said.trouble, Some(Trouble::Changed));
+	assert_eq!(said.offer.clone().unwrap().from.owner, "bea");
+	assert!(it.nothing_left());
+}
+
+#[test]
+fn a_branch_of_the_person_with_the_same_name_stays_as_it_is() {
+	let mut it = Sending::new();
+	let place = it.trial.folder.path().to_owned();
+	it.trial.folder.write("forked", "");
+	let fork = place.join("ada/trazos");
+	let to = format!("main:refs/heads/{}", it.branch);
+	git_in(
+		&place.join("theirs"),
+		&["push", "-q", fork.to_str().unwrap(), &to],
+	);
+	let before = it.arrived(&["rev-parse", &it.branch]);
+	let offer = it.offer();
+	let other = format!("{}-2", it.branch);
+	assert_eq!((offer.makes_copy, &offer.branch), (false, &other));
+	let sent = it.after(it.yes(&offer, "My words"));
+	assert_eq!(sent.trouble, None);
+	assert_eq!(it.arrived(&["rev-parse", &it.branch]), before);
+	assert_eq!(it.arrived(&["rev-list", "--count", &other]).trim(), "2");
+
+	// What comes after goes with it.
+	it.write("otra.txt", "more\n");
+	assert_eq!(it.offer().branch, other);
 }
 
 #[test]
@@ -285,13 +333,16 @@ fn letting_it_open_alone_is_not_for_projects_of_others() {
 	let mut it = Sending::new();
 	let data = it.trial.folder.path().join("data");
 	crate::desk::tests::use_fake_agent(&it.trial.engine, data);
-	it.trial.engine.send(Command::SetSettings(Settings {
-		permissions: Permissions {
-			opens_pull: true,
-			..Permissions::default()
+	it.trial.engine.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			permissions: Permissions {
+				opens_pull: true,
+				..Permissions::default()
+			},
+			..Settings::default()
 		},
-		..Settings::default()
-	}));
+	});
 	for (text, ends) in [("print the recipes", 1), ("and the photos", 2)] {
 		let (task, text) = (it.task, text.into());
 		it.trial.engine.send(Command::Say { task, text });
@@ -302,8 +353,10 @@ fn letting_it_open_alone_is_not_for_projects_of_others() {
 			asked.matches("does not tell what you changed").count() == ends && task.state == REVIEW
 		});
 	}
-	std::thread::sleep(Duration::from_millis(300));
-	it.until("what came after", |it| it.trial.updates.is_empty());
+	it.until("it to be decided", |it| {
+		!may_open_alone(&it.trial.engine, it.task)
+	});
+	it.until("what was told", |it| it.trial.updates.is_empty());
 	assert_eq!(*it.pull, Pull::default());
 	assert!(it.nothing_left());
 }

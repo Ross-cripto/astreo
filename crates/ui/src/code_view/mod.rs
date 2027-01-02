@@ -14,8 +14,10 @@ use gpui::{
 	IntoElement, Pixels, Point, Render, Role, SharedString, Task, Window, canvas, div, prelude::*,
 	px,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
-use self::{element::CodeElement, line::Shown};
+use self::element::CodeElement;
+pub(crate) use self::line::Shown;
 use crate::{
 	LineChange, Token,
 	code_look::{code_family, code_scale},
@@ -639,16 +641,16 @@ impl CodeView {
 		};
 		let at = from.at.min(text.len());
 		let letter = match forwards {
-			true => text[at..].chars().next(),
-			false => text[..at].chars().next_back(),
+			true => text[at..].graphemes(true).next(),
+			false => text[..at].graphemes(true).next_back(),
 		};
 		match (letter, forwards) {
 			(Some(letter), true) => Place {
-				at: at + letter.len_utf8(),
+				at: at + letter.len(),
 				..from
 			},
 			(Some(letter), false) => Place {
-				at: at - letter.len_utf8(),
+				at: at - letter.len(),
 				..from
 			},
 			(None, true) if from.row + 1 < self.count => Place {

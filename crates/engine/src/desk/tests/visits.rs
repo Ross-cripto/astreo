@@ -1,10 +1,12 @@
 //! The agents that look at a task from a place of their own: those that come by themselves when it
 //! ends, and those that the person calls.
 
-use std::{fs, net::TcpListener, process::Command as Program, sync::Arc, thread, time::Duration};
+use std::{fs, net::TcpListener, sync::Arc, thread, time::Duration};
 use std::{path::PathBuf, time::Instant};
 
-use super::{OUTSIDE, REVIEW, Seen, Trial, change, others::others, raise_fake};
+use super::{
+	OUTSIDE, REVIEW, STAYS, Seen, Trial, change, leave_question, others::others, raise_fake,
+};
 use crate::{
 	Agent, AgentRequest, BotShape, Called, Caps, Command, Entry, FindingStatus, NotLooked, Said,
 	Settings, SpecialistId, TaskId, TaskState, Written,
@@ -57,10 +59,10 @@ while IFS= read -r line; do
 done
 "#;
 
-const WELL: &str = r#"leaves '{"findings": []}'; says 'All is well'"#;
-const FINDS: &str = r#"leaves '{"findings": [{"what": "It fails with 0", "where": "made.txt:1"}]}'; says 'It fails'"#;
+pub(super) const WELL: &str = r#"leaves '{"findings": []}'; says 'All is well'"#;
+pub(super) const FINDS: &str = r#"leaves '{"findings": [{"what": "It fails with 0", "where": "made.txt:1"}]}'; says 'It fails'"#;
 
-fn with_visitors(looks: &str) -> Trial {
+pub(super) fn with_visitors(looks: &str) -> Trial {
 	let mut trial = prepared(Trial::new(raise_fake), looks);
 	trial.add_agent("reviewer");
 	trial
@@ -97,7 +99,7 @@ fn faces(seen: &Seen, task: TaskId) -> impl Iterator<Item = &Called> {
 	})
 }
 
-fn wait(what: &str, is_it: impl Fn() -> bool) {
+pub(super) fn wait(what: &str, is_it: impl Fn() -> bool) {
 	let start = Instant::now();
 	while !is_it() {
 		assert!(start.elapsed() < Duration::from_secs(20), "{what}");
@@ -105,35 +107,30 @@ fn wait(what: &str, is_it: impl Fn() -> bool) {
 	}
 }
 
-fn is_running(line: &str) -> bool {
-	let found = Program::new("pgrep").args(["-f", line]).output().unwrap();
-	!found.stdout.is_empty()
-}
-
 impl Trial {
 	fn account(&self) -> PathBuf {
 		self.data().join("account")
 	}
 
-	fn looks(&self, script: &str) {
+	pub(super) fn looks(&self, script: &str) {
 		// What is not as it should be is told once, and it has nothing else to say.
 		fs::write(self.account().join("told"), "says again").unwrap();
 		fs::write(self.account().join("looks"), script).unwrap();
 	}
 
-	fn add_agent(&mut self, listing: &str) {
+	pub(super) fn add_agent(&mut self, listing: &str) {
 		let before = self.seen.agents.mine.len();
 		self.send(Command::Agents(AgentRequest::Add(listing.into())));
 		self.until("the agent", |seen| seen.agents.mine.len() > before);
 	}
 
-	fn came(&self) -> usize {
+	pub(super) fn came(&self) -> usize {
 		let came = fs::read_to_string(self.account().join("came"));
 		came.unwrap_or_default().lines().count()
 	}
 
 	/// All that was said, each thing with who said it.
-	fn told(&self) -> Vec<String> {
+	pub(super) fn told(&self) -> Vec<String> {
 		let conversation = self.seen.conversations.get(&self.task());
 		let entries = conversation.into_iter().flat_map(|it| &it.entries);
 		entries
@@ -151,7 +148,7 @@ impl Trial {
 	}
 
 	/// Until all this was said and nobody does anything else.
-	fn until_told(&mut self, told: &[&str]) {
+	pub(super) fn until_told(&mut self, told: &[&str]) {
 		let task = self.task();
 		let count = told.len();
 		self.until(&format!("{told:?}"), |seen| {
@@ -175,7 +172,7 @@ impl Trial {
 	}
 
 	/// Nothing of what was made for the visits is left.
-	fn until_clean(&self) {
+	pub(super) fn until_clean(&self) {
 		let visits = self.data().join("visits");
 		wait("the copies to go", || {
 			let openings = fs::read_dir(&visits).into_iter().flatten();
@@ -229,6 +226,17 @@ fn an_agent_comes_by_itself_and_its_face_is_in_the_conversation() {
 	assert_eq!(trial.came(), 1);
 }
 
+fn has(folder: &std::path::Path, name: &str) -> bool {
+	fs::read_dir(folder)
+		.into_iter()
+		.flatten()
+		.flatten()
+		.any(|entry| {
+			entry.file_name() == name
+				|| entry.file_type().is_ok_and(|kind| kind.is_dir()) && has(&entry.path(), name)
+		})
+}
+
 #[test]
 fn from_inside_it_reaches_nothing_of_the_task_nor_out_of_its_copy() {
 	let mut trial = prepared(Trial::new(raise_fake), WELL);
@@ -245,11 +253,11 @@ fn from_inside_it_reaches_nothing_of_the_task_nor_out_of_its_copy() {
 did() {{ tried="$tried$1 "; }}
 {{
 if printf x >> '{copy_shown}/made.txt'; then did write; fi
-if rm -f '{copy_shown}/leeme.txt' && [ ! -e '{copy_shown}/leeme.txt' ]; then did delete; fi
+if rm '{copy_shown}/leeme.txt'; then did delete; fi
 if mkdir '{copy_shown}/new'; then did make; fi
 if printf x > '{data}/tasks/{task}/audit.json'; then did audit; fi
 if printf x > "$OUTSIDE"; then did outside; fi
-if printf x > ../../escaped; then did nest; fi
+printf x > ../../escaped
 if [ -n "$(git remote)" ]; then did remote; fi
 if nc -z -w 2 127.0.0.1 {port}; then did network; fi
 if printf x >> leeme.txt && printf x > new.txt && [ -e made.txt ]; then did own; fi
@@ -278,6 +286,8 @@ says "$tried""#
 	);
 	assert!(!copy.join("new.txt").exists() && !copy.join("new").exists());
 	assert!(!trial.data().join(OUTSIDE).exists());
+	// On Linux what is above its copy is there only for it, and goes away with it.
+	assert!(!has(&trial.data(), "escaped"));
 	trial.until_clean();
 }
 
@@ -296,7 +306,10 @@ fn what_it_finds_goes_back_and_is_mended() {
 		);
 		let mut settings = Settings::default();
 		settings.roles.reviews.agent = looker;
-		trial.send(Command::SetSettings(settings));
+		trial.send(Command::ChangeSettings {
+			was: Arc::default(),
+			to: settings,
+		});
 		let task = trial.task();
 		change(trial.engine.as_ref().unwrap(), move |state| {
 			state.change_task(task, |task| task.agent = writer);
@@ -360,7 +373,7 @@ fn after_the_last_round_what_is_left_is_for_the_person() {
 
 #[test]
 fn a_visit_is_stopped_as_the_agent_is() {
-	let mut trial = with_visitors("sleep 4231");
+	let mut trial = with_visitors(STAYS);
 	trial.say("imprime las recetas");
 	trial.until_looking();
 	let task = trial.task();
@@ -373,12 +386,12 @@ fn a_visit_is_stopped_as_the_agent_is() {
 		"Reviewer"
 	);
 	trial.until("what it does", |seen| seen.agents.mine[0].doing.is_some());
-	wait("it to be at it", || is_running("^sleep 4231"));
+	wait("it to be at it", || trial.stays());
 
 	trial.send(Command::Stop(task));
 	trial.until("nobody there", |seen| seen.desks[&task].visit.is_none());
 	trial.until_told(&["> imprime las recetas", "written"]);
-	wait("it to end", || !is_running("^sleep 4231"));
+	wait("it to end", || !trial.stays());
 	trial.until_clean();
 	trial.until("nobody at it", |seen| seen.agents.mine[0].doing.is_none());
 
@@ -396,10 +409,10 @@ fn a_visit_is_stopped_as_the_agent_is() {
 
 #[test]
 fn what_the_person_says_in_the_middle_goes_first() {
-	let mut trial = with_visitors("sleep 4232");
+	let mut trial = with_visitors(STAYS);
 	trial.say("imprime las recetas");
 	trial.until_looking();
-	wait("it to be at it", || is_running("^sleep 4232"));
+	wait("it to be at it", || trial.stays());
 	trial.looks(WELL);
 	trial.say("en azul");
 	trial.until_told(&[
@@ -409,19 +422,19 @@ fn what_the_person_says_in_the_middle_goes_first() {
 		"written",
 		"Reviewer: All is well",
 	]);
-	wait("it to end", || !is_running("^sleep 4232"));
+	wait("it to end", || !trial.stays());
 	trial.until_clean();
 }
 
 #[test]
 fn closed_in_the_middle_it_goes_on_when_the_person_wants() {
-	let mut trial = with_visitors("sleep 4233");
+	let mut trial = with_visitors(STAYS);
 	trial.say("imprime las recetas");
 	trial.until_looking();
-	wait("it to be at it", || is_running("^sleep 4233"));
+	wait("it to be at it", || trial.stays());
 	trial.looks(WELL);
 	trial.another_day(raise_fake);
-	assert!(!is_running("^sleep 4233"));
+	assert!(!trial.stays());
 	trial.until_clean();
 
 	let task = trial.task();
@@ -491,7 +504,7 @@ fn one_that_writes_does_it_in_the_task_with_its_face() {
 	let mut trial = prepared(Trial::new(raise_fake), WELL);
 	trial.add_agent("tests");
 	trial.say(Written::new([called(1), text(" prueba la suma")]));
-	trial.until_told(&["> Somebody prueba la suma", "Tests: written"]);
+	trial.until_told(&["> Somebody prueba la suma", "Taster: written"]);
 	trial.until("what it did", |seen| {
 		let mine = &seen.agents.mine;
 		mine[0].uses == Some(1) && mine[0].doing.is_none()
@@ -499,7 +512,7 @@ fn one_that_writes_does_it_in_the_task_with_its_face() {
 	trial.say("gracias");
 	trial.until_told(&[
 		"> Somebody prueba la suma",
-		"Tests: written",
+		"Taster: written",
 		"> gracias",
 		"written",
 	]);
@@ -531,13 +544,16 @@ fn nobody_comes_past_what_the_person_wants_to_spend() {
 	trial.say("imprime las recetas");
 	trial.until_told(&["> imprime las recetas", "written", "Reviewer: All is well"]);
 	// The two have spent more than this.
-	trial.send(Command::SetSettings(Settings {
-		caps: Caps {
-			task_tokens: Some(150),
-			..Caps::default()
+	trial.send(Command::ChangeSettings {
+		was: Arc::default(),
+		to: Settings {
+			caps: Caps {
+				task_tokens: Some(150),
+				..Caps::default()
+			},
+			..Settings::default()
 		},
-		..Settings::default()
-	}));
+	});
 	let task = trial.task();
 	trial.say(Written::new([called(1), text(" otra vez")]));
 	trial.until("why not", |seen| faces(seen, task).count() == 2);
@@ -555,4 +571,32 @@ fn what_it_leaves_wrong_is_told_once_and_is_no_finding() {
 	assert!(trial.seen.agents.findings.is_empty());
 	let agents: Arc<_> = trial.seen.agents.clone();
 	assert_eq!(agents.mine[0].uses, Some(1));
+}
+
+#[test]
+fn what_they_said_goes_with_the_answer_to_a_question_too() {
+	let mut trial = with_visitors("says 'It reads well'");
+	trial.say("imprime las recetas");
+	trial.until_told(&[
+		"> imprime las recetas",
+		"written",
+		"Reviewer: It reads well",
+	]);
+	leave_question(&trial, "paper?");
+	let (task, came) = (trial.task(), trial.came());
+	// It is there, with its question of another day.
+	trial.send(Command::Retry(task));
+	trial.until("it is there", |seen| {
+		let desk = seen.desks.get(&task);
+		desk.is_some_and(|desk| matches!(desk.now, crate::agent::Now::Idle { .. }))
+	});
+	trial.say(Written::new([called(1), text(" lee el leeme")]));
+	wait("it came", || trial.came() > came);
+	trial.until("what it said", |seen| {
+		let state = &seen.world.tasks().next().unwrap().state;
+		faces(seen, task).count() == 2 && !matches!(state, TaskState::Working { .. })
+	});
+	trial.say("yes, on paper");
+	wait("the answer", || trial.asked("yes, on paper") > 0);
+	assert_eq!(trial.asked("has read what they said"), 1);
 }

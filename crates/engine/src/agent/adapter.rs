@@ -3,6 +3,7 @@ use std::{
 	io::{self, Read},
 	path::{Path, PathBuf},
 	process::Command,
+	sync::{Mutex, PoisonError},
 	time::Duration,
 };
 
@@ -191,7 +192,7 @@ pub fn prepare(agent: &Installed, data: &Path) -> Result<Adapter, AdapterError> 
 	let adapters = data.join("adapters");
 	let folder = adapters.join(kit.name);
 	if !folder.join(kit.script).is_file() {
-		install(&folder, |fresh| fill_kit(kit, fresh, &download))?;
+		install(&folder, kit.script, |fresh| fill_kit(kit, fresh, &download))?;
 		forget_older(&adapters, kit.name);
 	}
 	let node = match node_here() {
@@ -219,7 +220,7 @@ fn own_node(adapters: &Path, download: Download) -> Result<PathBuf, AdapterError
 	let folder = adapters.join(name);
 	let node = folder.join("bin/node");
 	if !node.is_file() {
-		install(&folder, |fresh| {
+		install(&folder, "bin/node", |fresh| {
 			let archive = fresh.join("node.tar.gz");
 			download(url, &archive)?;
 			let sum = digest::<Sha256>(&archive)?;
@@ -258,11 +259,18 @@ fn fill_kit(kit: &Kit, fresh: &Path, download: Download) -> Result<(), AdapterEr
 }
 
 /// Fills a folder apart and puts it in its place only when it is whole, so that what is there can
-/// be trusted without looking inside.
+/// be trusted once it has `file`.
 fn install(
 	folder: &Path,
+	file: &str,
 	fill: impl FnOnce(&Path) -> Result<(), AdapterError>,
 ) -> Result<(), AdapterError> {
+	static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+	let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+	// Another task that started at the same time has brought it, and may be running it.
+	if folder.join(file).is_file() {
+		return Ok(());
+	}
 	let name = folder.file_name().unwrap_or_default().to_string_lossy();
 	let fresh = folder.with_file_name(format!("{name}.{}.part", std::process::id()));
 	_ = fs::remove_dir_all(&fresh);
@@ -401,14 +409,41 @@ mod tests {
 		let place = folder.path().join("adapters/claude-2");
 
 		let altered = kit(BASE64_STANDARD.encode([0; 64]));
-		let error = install(&place, |fresh| fill_kit(&altered, fresh, &download)).unwrap_err();
+		let error = install(&place, altered.script, |fresh| {
+			fill_kit(&altered, fresh, &download)
+		})
+		.unwrap_err();
 		assert_eq!(error, AdapterError::Altered);
 		assert_eq!(fs::read_dir(place.parent().unwrap()).unwrap().count(), 0);
 
 		let good = kit(sum);
-		install(&place, |fresh| fill_kit(&good, fresh, &download)).unwrap();
+		install(&place, good.script, |fresh| {
+			fill_kit(&good, fresh, &download)
+		})
+		.unwrap();
 		assert!(place.join(good.script).is_file());
 		assert!(!place.join("package.tgz").exists());
+	}
+
+	#[test]
+	fn two_that_need_the_same_at_once_bring_it_once() {
+		let folder = tempfile::tempdir().unwrap();
+		let place = folder.path().join("claude-2");
+		let times = std::sync::atomic::AtomicUsize::new(0);
+		let bring = || {
+			install(&place, "it", |fresh| {
+				times.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+				std::thread::sleep(Duration::from_millis(50));
+				Ok(fs::write(fresh.join("it"), "")?)
+			})
+		};
+		std::thread::scope(|scope| {
+			for one in [scope.spawn(bring), scope.spawn(bring)] {
+				one.join().unwrap().unwrap();
+			}
+		});
+		assert!(place.join("it").is_file());
+		assert_eq!(times.into_inner(), 1);
 	}
 
 	#[test]
@@ -431,7 +466,9 @@ mod tests {
 		let folder = tempfile::tempdir().unwrap();
 		let place = folder.path().join("claude-2");
 		let none = |_: &str, _: &Path| Err(AdapterError::NotDownloaded);
-		let error = install(&place, |fresh| fill_kit(&kit(String::new()), fresh, &none));
+		let error = install(&place, "it", |fresh| {
+			fill_kit(&kit(String::new()), fresh, &none)
+		});
 		assert_eq!(error, Err(AdapterError::NotDownloaded));
 		assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
 	}

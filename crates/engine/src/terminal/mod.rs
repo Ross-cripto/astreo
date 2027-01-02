@@ -4,6 +4,7 @@
 //! what is on its screen with [`Screen`]s: whole pictures, at most sixty a second and only when
 //! something changed. What the person does goes back in as [`Key`]s, [`Mouse`]s and the like.
 
+mod bounds;
 mod input;
 mod links;
 #[cfg_attr(target_os = "macos", path = "members_macos.rs")]
@@ -247,6 +248,11 @@ impl Terminal {
 	/// The colours of default text and ground, for programs that ask to choose their own.
 	pub fn colors(&self, foreground: [u8; 3], background: [u8; 3]) {
 		self.act(Act::Colors(foreground, background));
+	}
+
+	/// Whether its shell started something that goes on, in front or behind.
+	pub(crate) fn is_at_it(&self) -> bool {
+		matches!(&self.way, Way::Here { process, .. } if pty::started_something(*process))
 	}
 
 	/// Ends everything it started, which has a moment to leave by itself. The screens end too. The

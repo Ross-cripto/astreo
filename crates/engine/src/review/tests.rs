@@ -330,6 +330,10 @@ impl Open {
 		})
 	}
 
+	fn failed(&self) {
+		while !matches!(self.updates.recv_blocking(), Ok(Update::Failed(_))) {}
+	}
+
 	fn state(&self, wanted: impl Fn(&Task) -> bool) {
 		self.until(|update| match update {
 			Update::World(world) => world
@@ -531,4 +535,66 @@ fn the_agent_answers_a_note_on_its_lines_and_it_is_written_under_again() {
 		}
 	};
 	assert!(text.contains(r#"you answered: "It was not used""#));
+}
+
+#[test]
+fn a_note_does_not_jump_to_another_line_that_says_the_same() {
+	let rows = |first: &str| {
+		format!(
+			"+fn one() {{\n+  prepare();\n+  {first};\n+  finish();\n+}}\n+fn two() {{\n+  other();\n+  return null;\n+  last();\n+}}"
+		)
+	};
+	let note = Note::new(&file("a.ts", &rows("return null")), 2..3, "why?".into()).unwrap();
+	assert_eq!(after(note.clone(), &rows("return null")).span(), (3, 3));
+	let changed = after(note, &rows("return list"));
+	assert_eq!(changed.standing, Standing::Gone);
+}
+
+#[test]
+fn the_number_of_a_note_is_not_given_again_nor_one_that_cannot_be_read_lost() {
+	let mut open = Open::new();
+	open.run(|state, task| {
+		state.set_changes(task, Arc::new(changes(file("a.ts", STEPS))));
+	});
+	let id = |open: &Open| open.told(|review| review.notes.len() == 1).notes[0].id;
+	open.review(ReviewCommand::AddNote(note(1..2)));
+	let first = id(&open);
+	open.review(ReviewCommand::RemoveNote(first));
+	open.review(ReviewCommand::AddNote(note(1..2)));
+	let second = id(&open);
+	assert!(second.0 > first.0);
+
+	open.run(|state, _| {
+		let db = state.store.as_ref().unwrap().db();
+		db.execute_batch("UPDATE notes SET content = '{}'").unwrap();
+	});
+	open.again();
+	open.failed();
+	open.review(ReviewCommand::AddNote(note(1..2)));
+	assert!(id(&open).0 > second.0);
+	open.run(|state, _| {
+		let db = state.store.as_ref().unwrap().db();
+		let kept = db.query_row("SELECT count(*) FROM notes", [], |row| row.get(0));
+		assert_eq!(kept, Ok(2));
+	});
+	open.again();
+	open.failed();
+}
+
+#[test]
+fn a_note_that_could_not_be_written_is_tried_again() {
+	let mut open = Open::new();
+	let only_read = |open: &Open, on: bool| {
+		open.run(move |state, _| {
+			let db = state.store.as_ref().unwrap().db();
+			db.execute_batch(&format!("PRAGMA query_only = {on}"))
+				.unwrap();
+		});
+	};
+	only_read(&open, true);
+	open.review(ReviewCommand::AddNote(note(1..2)));
+	open.failed();
+	only_read(&open, false);
+	open.again();
+	open.told(|review| review.notes.len() == 1);
 }

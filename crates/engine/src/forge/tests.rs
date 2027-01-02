@@ -201,7 +201,7 @@ fn only_the_branch_of_a_task_is_ever_pushed() {
 	let project = project();
 	// GitHub says every branch is protected, so nothing leaves this computer.
 	let (github, _folder) = gh(r#"{"protected":true}"#, "", 0);
-	let push = |branch| github.push(project.path(), &repository(), branch, &["stable"]);
+	let push = |branch| github.push(project.path(), &repository(), branch, "task", &["stable"]);
 	for branch in ["main", "Master", "trunk", "stable", "task"] {
 		assert_eq!(
 			push(branch),
@@ -210,14 +210,7 @@ fn only_the_branch_of_a_task_is_ever_pushed() {
 			})
 		);
 	}
-	for branch in [
-		"+task",
-		"task:main",
-		"--force",
-		"refs/heads/main",
-		"HEAD",
-		"gone",
-	] {
+	for branch in ["+task", "task:main", "--force", "refs/heads/main", "HEAD"] {
 		assert_eq!(push(branch), Err(Error::NotABranch), "{branch}");
 	}
 }

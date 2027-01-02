@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{
 	Store, StoreError,
-	records::{from_json, stamp, time, to_json},
+	records::{from_json, readable, stamp, time, to_json},
 };
 use crate::{
 	Agent, ProjectId, Task, TaskId, TaskState,
@@ -54,68 +54,62 @@ impl Store {
 				worked: Duration::from_millis(row.get::<_, i64>(3)?.max(0) as u64),
 			});
 		}
-		let uses = self
-			.db
-			.prepare_cached(
-				"SELECT id, title, agent, state, changed_at, closed_at, closed_how, asked_changes
-				FROM tasks WHERE project = ?1 ORDER BY id",
-			)?
-			.query_map([project.0], |row| {
-				let task = TaskId(row.get(0)?);
-				let state: TaskState = from_json(row, 3)?;
-				let closed: Option<i64> = row.get(5)?;
-				let discarded = closed.is_some() && closing(row.get(6)?) == Closing::Discarded;
-				// A finished task stays in the list for days before it is closed.
-				let finished = match state {
-					TaskState::Done => Some(row.get(4)?),
-					_ => closed,
-				};
-				Ok(TaskUse {
-					task,
-					title: row.get(1)?,
-					agent: from_json(row, 2)?,
-					discarded,
-					finished: finished
-						.filter(|_| !discarded)
-						.map(|at| {
-							Ok::<_, rusqlite::Error>(Finished {
-								day: day_of(time(at)),
-								asked_changes: row.get(7)?,
-							})
+		let mut query = self.db.prepare_cached(
+			"SELECT id, title, agent, state, changed_at, closed_at, closed_how, asked_changes
+			FROM tasks WHERE project = ?1 ORDER BY id",
+		)?;
+		let uses = query.query_map([project.0], |row| {
+			let task = TaskId(row.get(0)?);
+			let state: TaskState = from_json(row, 3)?;
+			let closed: Option<i64> = row.get(5)?;
+			let discarded = closed.is_some() && closing(row.get(6)?) == Closing::Discarded;
+			// A finished task stays in the list for days before it is closed.
+			let finished = match state {
+				TaskState::Done => Some(row.get(4)?),
+				_ => closed,
+			};
+			Ok(TaskUse {
+				task,
+				title: row.get(1)?,
+				agent: from_json(row, 2)?,
+				discarded,
+				finished: finished
+					.filter(|_| !discarded)
+					.map(|at| {
+						Ok::<_, rusqlite::Error>(Finished {
+							day: day_of(time(at)),
+							asked_changes: row.get(7)?,
 						})
-						.transpose()?,
-					days: days.remove(&task).unwrap_or_default(),
-				})
-			})?
-			.collect::<Result<_, _>>()?;
-		Ok(uses)
+					})
+					.transpose()?,
+				days: days.remove(&task).unwrap_or_default(),
+			})
+		})?;
+		readable(uses, &mut None)
 	}
 
 	/// The closed tasks of a project, the last one first.
 	pub(crate) fn closed_tasks(&self, project: ProjectId) -> Result<Vec<ClosedTask>, StoreError> {
-		let closed = self
-			.db
-			.prepare_cached(
-				"SELECT id, title, agent, closed_how, closed_at, added, removed FROM tasks
-				WHERE project = ?1 AND closed_at IS NOT NULL ORDER BY closed_at DESC, id DESC",
-			)?
-			.query_map([project.0], |row| {
-				let added: Option<i64> = row.get(5)?;
-				let removed: Option<i64> = row.get(6)?;
-				Ok(ClosedTask {
-					task: TaskId(row.get(0)?),
-					title: row.get(1)?,
-					agent: from_json(row, 2)?,
-					how: closing(row.get(3)?),
-					at: time(row.get(4)?),
-					lines: added.zip(removed).map(|(added, removed)| Lines {
-						added: added.max(0) as u64,
-						removed: removed.max(0) as u64,
-					}),
-				})
-			})?
-			.collect::<Result<_, _>>()?;
-		Ok(closed)
+		let mut query = self.db.prepare_cached(
+			"SELECT id, title, agent, closed_how, closed_at, added, removed FROM tasks
+			WHERE project = ?1 AND closed_at IS NOT NULL ORDER BY closed_at DESC, id DESC",
+		)?;
+		let closed = query.query_map([project.0], |row| {
+			let added: Option<i64> = row.get(5)?;
+			let removed: Option<i64> = row.get(6)?;
+			Ok(ClosedTask {
+				task: TaskId(row.get(0)?),
+				title: row.get(1)?,
+				agent: from_json(row, 2)?,
+				how: closing(row.get(3)?),
+				at: time(row.get(4)?),
+				lines: added.zip(removed).map(|(added, removed)| Lines {
+					added: added.max(0) as u64,
+					removed: removed.max(0) as u64,
+				}),
+			})
+		})?;
+		readable(closed, &mut None)
 	}
 
 	pub(crate) fn note_closing(&self, task: TaskId, how: Closing) -> Result<(), StoreError> {
@@ -199,7 +193,9 @@ impl Store {
 		)?;
 		let mut rows = query.query([])?;
 		while let Some(row) = rows.next()? {
-			let agent: Agent = from_json(row, 0)?;
+			let Ok(agent) = from_json::<Agent>(row, 0) else {
+				continue;
+			};
 			if models.iter().all(|known| known.agent != agent) {
 				models.push(Model {
 					agent,
@@ -352,23 +348,30 @@ mod tests {
 				task.branch = Some("a-branch".into());
 			});
 		});
-		let after = |close_after_days| {
-			Command::SetSettings(Settings {
-				close_after_days,
+		let after = |was: u32, close_after_days| {
+			let was = Settings {
+				close_after_days: was,
 				..Settings::default()
-			})
+			};
+			Command::ChangeSettings {
+				was: was.into(),
+				to: Settings {
+					close_after_days,
+					..Settings::default()
+				},
+			}
 		};
-		open.send(after(10_000));
+		open.send(after(3, 10_000));
 		open.send(Command::OpenTasks(project));
 		let page = tasks_page(&open, |page| !page.pull_requests.is_empty());
 		assert!(page.closed.is_empty());
 
 		// Fewer days count at once.
-		open.send(after(3));
+		open.send(after(10_000, 3));
 		let page = tasks_page(&open, |page| !page.closed.is_empty());
 		assert_eq!(page.closed[0].how, Closing::ByItself);
 
-		open.send(Command::UndoClose);
+		open.send(Command::UndoClose(task));
 		open.send(Command::CheckFolders);
 		let page = tasks_page(&open, |page| page.closed.is_empty());
 		assert_eq!(page.no_forge, None);

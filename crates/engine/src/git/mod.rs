@@ -5,6 +5,7 @@
 //! whole for their colours.
 
 mod alone;
+mod apart;
 mod begin;
 mod commit;
 pub(crate) mod compare;
@@ -19,7 +20,7 @@ pub(crate) mod run;
 mod snapshots;
 mod words;
 
-use std::path::Path;
+use std::{io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +54,8 @@ pub enum GitError {
 	},
 	/// Another git is working in it. It can be tried again.
 	Busy,
+	/// The copy is not on the branch of its task, so what it has is not of it.
+	OtherBranch,
 	/// A merge left files with both versions in them, and somebody has to choose.
 	Unresolved,
 	/// Git does not know who signs the commits: `user.name` and `user.email` are not set.
@@ -69,7 +72,7 @@ impl GitError {
 			Self::NotARepository
 		} else if has("dubious ownership") {
 			Self::NotOwned
-		} else if has(".lock': File exists") {
+		} else if has(".lock': File exists") || has("but expected") {
 			Self::Busy
 		} else if has("Please tell me who you are")
 			|| has("empty ident name")
@@ -79,6 +82,12 @@ impl GitError {
 		} else {
 			Self::Failed(said.trim().chars().take(2000).collect())
 		}
+	}
+}
+
+impl From<io::Error> for GitError {
+	fn from(error: io::Error) -> Self {
+		Self::Failed(error.to_string())
 	}
 }
 

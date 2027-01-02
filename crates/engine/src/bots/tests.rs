@@ -8,10 +8,11 @@ use async_channel::Receiver;
 
 use super::*;
 use crate::{
-	Bot, BotState, Command, Data, Engine, LineId, Project, ProjectId, Update,
+	Bot, BotState, Command, Data, Engine, JobId, LineId, Project, ProjectId, Update,
 	browser::{Hands, Page, Sight},
 };
 
+mod left;
 mod powers;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -101,11 +102,53 @@ impl Open {
 		}
 	}
 
+	fn state<T: Send + 'static>(
+		&self,
+		ask: impl FnOnce(&mut crate::engine::State) -> T + Send + 'static,
+	) -> T {
+		let (done, heard) = std::sync::mpsc::channel();
+		let apply = crate::engine::Message::Apply(Box::new(move |state| {
+			done.send(ask(state)).unwrap();
+		}));
+		self.engine.inbox.try_send(apply).unwrap();
+		heard.recv_timeout(Duration::from_secs(5)).unwrap()
+	}
+
+	/// The bot that is at work asks the other one, which goes on with it.
+	fn asks_the_other(&self) {
+		self.state(|state| {
+			let number = state.bots.turns[&HELPER].number;
+			let asks = Heard::AskBot {
+				bot: BotId(2),
+				about: "El precio".into(),
+				text: "¿A cuánto está?".into(),
+			};
+			state.hear_bot(HELPER, number, asks, SystemTime::now());
+			assert!(state.bots.turns.contains_key(&BotId(2)));
+		});
+	}
+
+	/// Gives it a task, which is the first one that it has.
+	fn adds(&mut self, job: NewJob) -> JobId {
+		self.send(BotCommand::AddJob { bot: HELPER, job });
+		self.until(|open| (open.insides.get(&HELPER)).is_some_and(|it| !it.jobs.is_empty()));
+		self.insides[&HELPER].jobs[0].id
+	}
+
 	fn close(self) {
 		drop(self.engine);
 		// The channel closes once the database is free.
 		while self.updates.recv_blocking().is_ok() {}
 	}
+}
+
+/// It begins what it is told and nothing comes of it.
+struct NeverEnds;
+
+impl Mind for NeverEnds {
+	fn think(&self, _: Turn, _: Voice) {}
+
+	fn stop(&self, _: BotId) {}
 }
 
 const HELPER: BotId = BotId(1);
@@ -241,7 +284,7 @@ fn a_bot_gets_an_ability_only_from_the_person() {
 			git: false,
 			tasks: Vec::new(),
 		})],
-		bots: Vec::new(),
+		..crate::World::default()
 	};
 	let mut open = Open::new(Engine::start(Data {
 		world,
@@ -349,6 +392,7 @@ fn a_yes_is_for_one_time() {
 	]]);
 	open.send(say("Mira"));
 	open.until(|open| open.bot(HELPER).state == BotState::Waiting);
+	open.engine.set_mind(Arc::new(NeverEnds));
 	open.send(BotCommand::Answer {
 		bot: HELPER,
 		question: QuestionId(1),
@@ -504,6 +548,101 @@ fn a_task_calls_the_person_only_when_it_has_to() {
 		.map(|point| point.value.amount)
 		.collect();
 	assert_eq!(amounts, [1.8, 4.]);
+}
+
+#[test]
+fn a_task_that_takes_longer_than_its_time_is_not_left_waiting_again_and_again() {
+	let mut open = Open::with_helper();
+	open.engine.set_mind(Arc::new(NeverEnds));
+	open.adds(job("mirar", Schedule::Every { minutes: 5 }));
+	let now = SystemTime::now();
+	let (at_it, waiting) = open.state(move |state| {
+		for minute in 1..=41 {
+			state.run_due(now + Duration::from_secs(60 * minute));
+		}
+		let waiting = state.bots.later.values().map(|later| later.len()).sum();
+		(state.bots.turns.len(), waiting)
+	});
+	assert_eq!((at_it, waiting), (1, 0_usize));
+}
+
+#[test]
+fn a_task_that_asks_another_bot_ends_with_its_answer_and_does_not_ask_for_ever() {
+	let mut open = Open::with_helper();
+	open.send(BotCommand::Make {
+		name: "Ojeador".into(),
+		hello: "Hola".into(),
+		face: None,
+	});
+	open.until(|open| open.world.bots.len() == 2);
+	let asks = || {
+		let (about, text) = ("El precio".into(), "¿A cuánto está?".into());
+		let bot = BotId(2);
+		vec![Heard::AskBot { bot, about, text }]
+	};
+	let both = [asks(), vec![text("A 62 €.")]];
+	let turns = open.mind(both.into_iter().cycle().take(40));
+	let id = open.adds(job("mirar", Schedule::OnDemand));
+	open.send(BotCommand::RunJob {
+		bot: HELPER,
+		job: id,
+	});
+	open.until(|open| !open.insides[&HELPER].jobs[0].runs.is_empty());
+	open.settle();
+	// It asks three times, and then it has to end with what it knows.
+	assert_eq!(turns.len(), 7);
+	assert_eq!(open.insides[&HELPER].jobs[0].runs.len(), 1);
+	assert_eq!(open.bot(BotId(2)).state, BotState::Calm);
+}
+
+#[test]
+fn a_bot_goes_on_when_the_one_that_it_asked_goes_away() {
+	let mut open = Open::with_helper();
+	open.send(BotCommand::Make {
+		name: "Ojeador".into(),
+		hello: "Hola".into(),
+		face: None,
+	});
+	open.until(|open| open.world.bots.len() == 2);
+	open.engine.set_mind(Arc::new(NeverEnds));
+	open.send(say("Mira el precio"));
+	open.settle();
+	open.asks_the_other();
+	assert!(open.state(|state| !state.bots.turns.contains_key(&HELPER)));
+	open.send(BotCommand::Remove(BotId(2)));
+	open.settle();
+	let why = open.state(|state| state.bots.turns[&HELPER].why.clone());
+	assert_eq!(why, Why::Answer(BotId(2)));
+}
+
+#[test]
+fn what_was_chosen_among_the_answers_of_a_bot_is_told_apart_from_the_words_of_the_person() {
+	let mut open = Open::with_helper();
+	open.send(BotCommand::Open(HELPER));
+	let turns = open.mind([vec![
+		text("¿Seguimos?"),
+		Heard::Question {
+			options: vec!["Sí".into(), "No, deja trazos/trazos".into()],
+			power: None,
+			job: None,
+			bot: None,
+			agent: None,
+		},
+	]]);
+	open.send(say("Hola"));
+	open.until(|open| open.bot(HELPER).state == BotState::Waiting);
+	open.send(BotCommand::Answer {
+		bot: HELPER,
+		question: QuestionId(1),
+		answer: "No, deja trazos/trazos".into(),
+		job: None,
+	});
+	open.send(say("Otra cosa"));
+	open.until(|_| turns.len() == 3);
+	let chosen: Vec<bool> = std::iter::from_fn(|| turns.try_recv().ok())
+		.map(|turn| turn.chosen)
+		.collect();
+	assert_eq!(chosen, [false, true, false]);
 }
 
 #[test]
@@ -684,7 +823,10 @@ fn only_some_think_at_once_and_the_rest_wait_their_turn() {
 	let at_once = |open: &Open, bots: u8| {
 		let mut settings = crate::Settings::default();
 		settings.caps.bots_at_once = bots;
-		open.engine.send(Command::SetSettings(settings.into()));
+		open.engine.send(Command::ChangeSettings {
+			was: Arc::default(),
+			to: settings,
+		});
 	};
 	let other = BotId(2);
 	let mut open = Open::with_helper();

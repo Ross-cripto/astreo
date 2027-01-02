@@ -81,6 +81,15 @@ impl Specialist {
 			Title::Own { .. } => When::Called,
 		})
 	}
+
+	/// True when what was touched is what it was made for. The person can also bring it to what is not.
+	pub(crate) fn answers_for(&self, touched: &[Concern]) -> bool {
+		let made_for = match &self.title {
+			Title::Included(which) => which.when(),
+			Title::Own { .. } => self.when(),
+		};
+		made_for.is_now(touched)
+	}
 }
 
 impl Concern {

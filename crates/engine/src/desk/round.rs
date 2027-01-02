@@ -19,6 +19,7 @@ use super::{Stage, visit::Why};
 use crate::{
 	Changes, Concern, GitError, NotLooked, Repository, Specialist, SpecialistId, TaskId, TaskState,
 	Ticks, When,
+	agents::proof::{Fault, Glance, files_of},
 	audit::{BadHandIn, handed_in},
 	engine::State,
 	others::words,
@@ -113,6 +114,14 @@ impl Left {
 }
 
 impl Left {
+	pub fn faults(self) -> Vec<Fault> {
+		let faults = self.findings.into_iter().map(|found| Fault {
+			what: found.what,
+			place: found.place,
+		});
+		faults.collect()
+	}
+
 	/// The same for the person, when the agent said nothing else.
 	pub fn in_words(&self) -> String {
 		let found = self.findings.iter().map(|found| match &found.place {
@@ -124,6 +133,13 @@ impl Left {
 }
 
 impl Open {
+	fn fault(&self) -> Fault {
+		Fault {
+			what: self.what.clone(),
+			place: self.place.clone(),
+		}
+	}
+
 	fn in_words(&self) -> String {
 		match &self.place {
 			Some(place) => format!("{} ({place})", self.what),
@@ -229,7 +245,7 @@ impl State {
 		let Some(changes) = changes.ok().filter(|changes| !changes.files.is_empty()) else {
 			return self.end_rounds(task);
 		};
-		let print = print(&changes);
+		let print = print(&files_of(&changes));
 		let touched = Concern::of(&changes);
 		let (round, kept) = (&mut place.visits.round, &place.kept.rounds);
 		let is_due = |agent: &Arc<Specialist>| {
@@ -263,6 +279,7 @@ impl State {
 		who: &Specialist,
 		open: &[Open],
 		seen: Result<Option<Left>, NotLooked>,
+		mut glance: Glance,
 	) {
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
@@ -272,7 +289,11 @@ impl State {
 			Ok(left) => {
 				round.came.push(who.id);
 				if let Some(left) = left {
+					let mended = left.mended.iter().filter_map(|number| open.get(number - 1));
+					let mended: Vec<_> = mended.map(Open::fault).collect();
 					self.take_findings(task, who, open, left);
+					glance.found = self.still_open(task, who.id);
+					self.note_glance(task, who, &glance, &mended);
 				}
 			}
 			Err(why) => {
@@ -325,6 +346,13 @@ impl State {
 		if let Some(error) = failed {
 			self.tell(crate::Update::Failed(error.into()));
 		}
+	}
+
+	fn still_open(&self, task: TaskId, who: SpecialistId) -> Vec<Fault> {
+		let place = self.places.of.get(&task);
+		let open = place.into_iter().flat_map(|place| &place.kept.rounds.open);
+		let of_it = open.filter(|open| open.agent == who);
+		of_it.map(Open::fault).collect()
 	}
 
 	/// All have looked. What they found goes to the one that writes, or stays for the person.
@@ -416,10 +444,10 @@ impl Round {
 }
 
 /// The same while no file of the task changes.
-pub(super) fn print(changes: &Changes) -> u64 {
+pub(super) fn print(files: &[(String, u64)]) -> u64 {
 	let mut print = DefaultHasher::new();
-	for file in &changes.files {
-		(&file.path, file.version).hash(&mut print);
+	for file in files {
+		file.hash(&mut print);
 	}
 	print.finish()
 }

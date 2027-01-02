@@ -1,15 +1,15 @@
 //! How a task starts: what is written before there is one, what it can start from and its title. Its
 //! copy of the project and its agent are in [`desk`](crate::desk).
 
-use std::{path::Path, sync::Arc, time::SystemTime};
+use std::{mem, path::Path, sync::Arc, time::SystemTime};
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-	Agent, Entry, Failure, GitError, Origin, ProjectId, Repository, Start, Task, TaskId, TaskState,
-	Update, Written, agent::Model, engine::State, git,
+	Agent, Entry, Failure, GitError, Note, Origin, ProjectId, Repository, Start, Task, TaskId,
+	TaskState, Update, Written, agent::Model, engine::State, git,
 };
 
 /// The branches a task of a project can start from.
@@ -21,6 +21,43 @@ pub struct Bases {
 	pub checked_out: Option<String>,
 	/// The rest, for [`Start::Branch`], the newest first.
 	pub others: Vec<String>,
+}
+
+/// Something that the person is writing in a task and has not sent. There is one of each at most.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TaskDraft {
+	Message(Written),
+	/// What they would change of the plan, or of the part that says these words.
+	Plan {
+		part: Option<String>,
+		text: String,
+	},
+	/// With the id of the note that it changes, if there was one.
+	Note(Note),
+}
+
+impl TaskDraft {
+	/// Another one of the same kind takes its place.
+	pub fn is_like(&self, other: &Self) -> bool {
+		mem::discriminant(self) == mem::discriminant(other)
+	}
+
+	pub fn is_empty(&self) -> bool {
+		match self {
+			Self::Message(text) => text.is_empty(),
+			Self::Plan { text, .. } => text.is_empty(),
+			Self::Note(note) => note.text.is_empty(),
+		}
+	}
+
+	/// How it is kept.
+	fn kind(&self) -> &'static str {
+		match self {
+			Self::Message(_) => "message",
+			Self::Plan { .. } => "plan",
+			Self::Note(_) => "note",
+		}
+	}
 }
 
 impl State {
@@ -184,10 +221,42 @@ impl State {
 		});
 	}
 
+	pub(crate) fn set_task_draft(&self, task: TaskId, draft: &TaskDraft) {
+		let text = serde_json::to_string(draft).expect("a draft is plain data");
+		self.keep(|db| {
+			if draft.is_empty() {
+				db.execute(
+					"DELETE FROM task_drafts WHERE task = ?1 AND kind = ?2",
+					params![task.0, draft.kind()],
+				)
+			} else {
+				db.prepare_cached(
+					"INSERT OR REPLACE INTO task_drafts (task, kind, draft)
+					SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ?1)",
+				)?
+				.execute(params![task.0, draft.kind(), text])
+			}
+		});
+	}
+
 	pub(crate) fn tell_drafts(&self) {
 		let Some(store) = &self.store else {
 			return;
 		};
+		let of_tasks = (|| -> rusqlite::Result<Vec<(TaskId, TaskDraft)>> {
+			let db = store.db();
+			let mut read = db.prepare("SELECT task, draft FROM task_drafts")?;
+			let rows = read.query_map([], |row| Ok((TaskId(row.get(0)?), row.get(1)?)))?;
+			let drafts = rows.filter_map(|row: rusqlite::Result<(TaskId, String)>| match row {
+				Ok((task, draft)) => Some(Ok((task, serde_json::from_str(&draft).ok()?))),
+				Err(error) => Some(Err(error)),
+			});
+			drafts.collect()
+		})();
+		match of_tasks {
+			Ok(drafts) => self.tell(Update::TaskDrafts(drafts)),
+			Err(error) => self.tell(Update::Failed(Failure::Store(error.into()))),
+		}
 		let drafts = (|| -> rusqlite::Result<Vec<(ProjectId, Written)>> {
 			store
 				.db()

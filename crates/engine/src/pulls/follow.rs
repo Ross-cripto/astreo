@@ -14,6 +14,7 @@ use crate::{
 	TaskId,
 	engine::State,
 	forge::{self, PullRequest},
+	project::Closing,
 };
 
 /// A computer that sleeps does not count the time, so the clock is looked at every so often.
@@ -111,6 +112,9 @@ impl State {
 			self.note_merged(task, commit);
 		}
 		self.keep_record(task, record);
+		if !self.is_of_others(task) {
+			self.note_checks(task, &read);
+		}
 		self.change_pull(task, |pull| {
 			pull.unread = None;
 			pull.opened = Some(Opened {
@@ -202,6 +206,6 @@ impl State {
 		};
 		record.closed_task = true;
 		self.keep_record(task, record);
-		self.close_by_itself(task);
+		self.close(task, Closing::ByItself);
 	}
 }

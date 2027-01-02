@@ -11,7 +11,7 @@ use gpui::{
 
 use super::{
 	Alerts, Place,
-	card::{Button, Card, card, in_sight, name},
+	card::{Button, Card, answer, card, in_sight, name},
 	platform,
 };
 use crate::{
@@ -125,10 +125,6 @@ impl Stack {
 				}
 			}
 		};
-		let question = match &alert.say {
-			astreo_engine::Say::Question { question, .. } => Some(*question),
-			_ => None,
-		};
 		let buttons: Vec<AnyElement> = (card.buttons.iter().enumerate())
 			.map(|(index, kind)| {
 				let label: SharedString = match kind {
@@ -136,11 +132,11 @@ impl Stack {
 					Button::Answer => text::alerts::answer(cx).into(),
 					Button::Option(option) => option.clone().into(),
 				};
-				let chosen = match kind {
-					Button::Option(option) => Some(option.clone()),
+				let answer = match kind {
+					Button::Option(_) => answer(alert, index),
 					Button::Plan | Button::Answer => None,
 				};
-				button(("choice", serial * 8 + index as u64), label)
+				let button = button(("choice", serial * 8 + index as u64), label)
 					// No answer of a question is put before another.
 					.kind(match kind {
 						Button::Plan | Button::Answer => ButtonKind::Main,
@@ -148,20 +144,17 @@ impl Stack {
 					})
 					.on_click(cx.listener(move |this, _, _, cx| {
 						cx.stop_propagation();
-						match (&chosen, question, about) {
-							(Some(text), Some(question), About::Task(task)) => {
+						match &answer {
+							Some(answer) => {
 								let state = this.state.read(cx);
-								state.send(Command::Answer {
-									task,
-									question,
-									text: text.clone(),
-								});
+								state.send(answer.clone());
 								state.send(Command::Notice(NoticeCommand::Dismiss(serial)));
 							}
-							_ => this.open(about, serial, cx),
+							None => this.open(about, serial, cx),
 						}
-					}))
-					.into_any_element()
+					}));
+				let place = div().debug_selector(move || format!("choice-{serial}-{index}"));
+				place.child(button).into_any_element()
 			})
 			.collect();
 		let handle = self.handle(serial, cx);
@@ -329,8 +322,7 @@ fn body(card: &Card, buttons: Vec<AnyElement>, cx: &App) -> impl IntoElement + u
 		}))
 		.child(
 			div()
-				.line_clamp(2)
-				.text_ellipsis()
+				.when(!card.whole, |said| said.line_clamp(2).text_ellipsis())
 				.mt(px(3.))
 				.line_height(px(19.))
 				.when(!buttons.is_empty(), |said| said.mb(px(10.)))
@@ -403,5 +395,45 @@ impl Render for Stack {
 						cx.listener(|this, hovered: &bool, _, cx| this.hovered(*hovered, cx)),
 					),
 			)
+	}
+}
+
+#[cfg(all(test, feature = "sample"))]
+mod tests {
+	use std::{sync::Arc, time::SystemTime};
+
+	use astreo_engine::{Engine, QuestionId, TaskId, Update, sample};
+	use gpui::{Modifiers, TestAppContext};
+
+	use super::*;
+
+	#[gpui::test]
+	fn the_option_that_is_pressed_is_the_one_that_answers(cx: &mut TestAppContext) {
+		cx.executor().allow_parking();
+		let now = SystemTime::now();
+		let state = cx.update(|cx| {
+			crate::prepare(cx);
+			crate::start(Engine::start(sample::data(now)), cx)
+		});
+		let shown = state.clone();
+		let (_, cx) = cx.add_window_view(|window, cx| {
+			Stack::new(shown, WeakEntity::new_invalid(), None, window, cx)
+		});
+		for (button, text) in [("choice-2-0", "Entera"), ("choice-2-1", "Solo ese día")] {
+			state.update(cx, |state, cx| {
+				state.sent.borrow_mut().clear();
+				state.apply(Update::Inbox(Arc::new(sample::inbox(now))), cx);
+			});
+			cx.run_until_parked();
+			let at = cx.debug_bounds(button).expect("it is drawn").center();
+			cx.simulate_click(at, Modifiers::none());
+			let sent = state.read_with(cx, |state, _| state.sent.borrow().clone());
+			let answer = Command::Answer {
+				task: TaskId(6),
+				question: QuestionId(2),
+				text: text.into(),
+			};
+			assert_eq!(sent, [answer, Command::Notice(NoticeCommand::Dismiss(2))]);
+		}
 	}
 }

@@ -6,15 +6,15 @@ use astreo_engine::{
 	Agent, Command, DeviceId,
 	link::{LinkCommand, Linking, Waiting, Way},
 };
-#[cfg(feature = "sample")]
-use astreo_ui::ButtonKind;
-use astreo_ui::{ActiveTheme, IconName, TextExt, button, edge, icon, icon_button, piece};
+use astreo_ui::{
+	ActiveTheme, ButtonKind, IconName, TextExt, button, edge, icon, icon_button, piece,
+};
 use gpui::{
 	Animation, AnimationExt, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity,
 	EventEmitter, PathBuilder, Pixels, Render, Role, SharedString, Subscription, Task, Window,
 	canvas, div, fill, point, prelude::*, px, size, white,
 };
-use qrcodegen::{QrCode, QrCodeEcc, QrSegment};
+use qrcodegen::{QrCode, QrCodeEcc};
 
 use super::{
 	motion::arrive,
@@ -47,6 +47,8 @@ enum Panel {
 	Other,
 	/// There is no code to give, and why.
 	Trouble,
+	/// Somebody came with the code, and the person says whether it is theirs.
+	Newcomer,
 	/// The agents that came with it.
 	Agents(usize),
 	/// As it was drawn: the app asks it in the device, which is where they are.
@@ -60,7 +62,7 @@ impl Panel {
 			None => 0.,
 			Some(Self::Mac) => 128.,
 			Some(Self::Other) => 172.,
-			Some(Self::Trouble) => 76.,
+			Some(Self::Trouble | Self::Newcomer) => 76.,
 			Some(_) => 92.,
 		}
 	}
@@ -147,6 +149,7 @@ impl AddDevice {
 				By::Mac => (None, Some(Panel::Mac)),
 				By::Other => (None, Some(Panel::Other)),
 			},
+			Some(Linking::Asks { .. }) => (None, Some(Panel::Newcomer)),
 			Some(Linking::Joined(device)) => (Some(*device), self.agents_of(*device, cx)),
 			Some(Linking::Ended(_) | Linking::NoNetwork | Linking::Failed { .. }) => {
 				(None, Some(Panel::Trouble))
@@ -180,7 +183,7 @@ impl AddDevice {
 		self.by = Some(by);
 		match self.linking(cx) {
 			// The same code is good for both.
-			Some(Linking::Opening | Linking::Waiting(_)) => self.follow(cx),
+			Some(Linking::Opening | Linking::Waiting(_) | Linking::Asks { .. }) => self.follow(cx),
 			_ => self.wait(cx),
 		}
 	}
@@ -227,7 +230,7 @@ impl AddDevice {
 		let is_awaited = self.by == Some(by)
 			&& matches!(
 				self.linking(cx),
-				Some(Linking::Opening | Linking::Waiting(_))
+				Some(Linking::Opening | Linking::Waiting(_) | Linking::Asks { .. })
 			);
 		let has_joined = self.has_joined(by) && !is_awaited;
 		let (drawing, label) = match (by, has_joined) {
@@ -299,6 +302,7 @@ impl AddDevice {
 				Panel::Mac => self.command(cx),
 				Panel::Other => self.page(cx),
 				Panel::Trouble => self.trouble(cx),
+				Panel::Newcomer => self.newcomer(cx),
 				Panel::Agents(count) => {
 					let brought = match count {
 						1 => words::brought_one(cx).to_owned(),
@@ -366,9 +370,9 @@ impl AddDevice {
 			.into_any_element()
 	}
 
-	/// The code in another colour, and what goes before it.
+	/// The code in another colour, and what goes before it. What goes after is only to be copied.
 	fn with_code(line: &str, code: &str, cx: &App) -> Vec<astreo_ui::Piece> {
-		let before = line.strip_suffix(code).unwrap_or(line);
+		let before = line.split_once(code).map_or(line, |(before, _)| before);
 		vec![
 			piece(before.to_owned()),
 			piece(code.to_owned()).color(cx.theme().accent_ink),
@@ -424,7 +428,9 @@ impl AddDevice {
 			return div();
 		};
 		let shown = way.page.strip_prefix("http://").unwrap_or(&way.page);
-		let pieces = Self::with_code(shown, &waiting.code.to_string(), cx);
+		let code = waiting.code.to_string();
+		// With a bar between them, a browser would send the code where everybody hears it.
+		let pieces = Self::with_code(&format!("{shown} {code}"), &code, cx);
 		div()
 			.flex()
 			.items_center()
@@ -456,9 +462,57 @@ impl AddDevice {
 						"copy-address",
 						pieces,
 						self.copied,
-						Self::copies(way.page.clone(), cx),
+						Self::copies(way.invitation.clone(), cx),
 						cx,
 					)),
+			)
+	}
+
+	fn newcomer(&self, cx: &mut Context<Self>) -> Div {
+		let Some(Linking::Asks { name }) = self.linking(cx) else {
+			return div();
+		};
+		let what = words::wants_in(name, cx);
+		let says = |command: LinkCommand| {
+			let state = self.state.clone();
+			move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+				state.read(cx).send(Command::Link(command.clone()));
+			}
+		};
+		div()
+			.flex()
+			.items_center()
+			.gap(px(18.))
+			.px(px(22.))
+			.child(
+				div()
+					.id("newcomer")
+					.role(Role::Alert)
+					.flex_1()
+					.min_w_0()
+					.line_clamp(2)
+					.type_size(15., 21.)
+					.weight(550.)
+					.child(what),
+			)
+			.child(
+				div()
+					.flex_none()
+					.flex()
+					.gap(px(6.))
+					.child(
+						button("not-in", words::no(cx))
+							.kind(ButtonKind::Bare)
+							.height(34.)
+							.on_click(says(LinkCommand::Stop)),
+					)
+					.child(
+						button("let-in", words::let_in(cx))
+							.kind(ButtonKind::Main)
+							.height(34.)
+							.padding(14.)
+							.on_click(says(LinkCommand::LetIn)),
+					),
 			)
 	}
 
@@ -578,28 +632,10 @@ pub fn agents_card(
 		.children(buttons)
 }
 
-/// An address as the square code that a camera reads, with as few squares as it can have.
+/// An address as the square code that a camera reads. Capitals take less, and are the same one.
 fn qr_code(address: &str) -> Option<QrCode> {
-	// Capitals take less, and only what goes after the `#` could tell them apart.
-	let pieces: Vec<QrSegment> = address
-		.to_uppercase()
-		.split_inclusive('#')
-		.flat_map(|piece| {
-			let (text, mark) = piece
-				.strip_suffix('#')
-				.map_or((piece, None), |text| (text, Some(b"#")));
-			let text = if QrSegment::is_alphanumeric(text) {
-				QrSegment::make_alphanumeric(text)
-			} else {
-				QrSegment::make_bytes(text.as_bytes())
-			};
-			[text]
-				.into_iter()
-				.chain(mark.map(|mark| QrSegment::make_bytes(mark)))
-		})
-		.collect();
 	// What does not fit in one is not an address of a computer.
-	QrCode::encode_segments(&pieces, QrCodeEcc::Low).ok()
+	QrCode::encode_text(&address.to_uppercase(), QrCodeEcc::Low).ok()
 }
 
 fn squares(address: &str) -> impl IntoElement + use<> {

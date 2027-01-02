@@ -6,8 +6,10 @@ use gpui::{
 };
 
 use crate::{
-	ActiveTheme, TextExt, Theme,
+	ActiveTheme, CodeRow, TextExt, Theme,
 	code_look::{code_font, code_scale, code_size},
+	code_view::Shown,
+	spell::spell_text,
 };
 
 /// What a piece of code is, which gives it its colour.
@@ -69,14 +71,25 @@ pub fn code_text(
 	tokens: &[(Range<usize>, Token)],
 	cx: &App,
 ) -> StyledText {
-	let text = text.into();
-	let runs = runs(&text, tokens, cx.theme());
+	let (text, places) = spell_text(text.into());
+	let tokens: Vec<_> = tokens
+		.iter()
+		.map(|(range, token)| (places.range_to_shown(range), *token))
+		.collect();
+	let runs = runs(&text, &tokens, cx.theme());
 	StyledText::new(text).with_runs(runs)
 }
+
+/// More letters than fit in any window. A command can carry a whole file in it.
+const INLINE: usize = 1000;
 
 /// A name from the code inside a sentence.
 pub fn inline_code(text: impl Into<SharedString>, size: f32, cx: &App) -> Div {
 	let theme = cx.theme();
+	let mut text = text.into();
+	if let Some((end, _)) = text.char_indices().nth(INLINE) {
+		text = format!("{}…", &text[..end]).into();
+	}
 	div()
 		.mono()
 		.text_px(size)
@@ -86,7 +99,7 @@ pub fn inline_code(text: impl Into<SharedString>, size: f32, cx: &App) -> Div {
 		.bg(theme.fill_2)
 		.text_color(theme.text_1)
 		.whitespace_nowrap()
-		.child(text.into())
+		.child(spell_text(text).0)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,17 +125,6 @@ pub struct CodeLine {
 	slid: Pixels,
 }
 
-/// The columns a tab goes up to.
-const TAB: usize = 4;
-
-/// The letters that fit before this place of a line, with its tabs as wide as they are drawn.
-pub fn code_columns(text: &str) -> usize {
-	text.chars().fold(0, |column, c| match c {
-		'\t' => column + TAB - column % TAB,
-		_ => column + 1,
-	})
-}
-
 /// How wide a letter of a line of code is.
 pub fn code_letter(window: &Window, cx: &App) -> Pixels {
 	let runs = runs(" ", &[], cx.theme());
@@ -133,25 +135,6 @@ pub fn code_letter(window: &Window, cx: &App) -> Pixels {
 /// How high a line of code drawn with this height is, in the size the person chose.
 pub fn code_height(drawn: f32) -> Pixels {
 	px(drawn * code_scale()).round()
-}
-
-/// A line with spaces for its tabs, and where each of its bytes is now.
-fn without_tabs(text: &str) -> (String, Vec<usize>) {
-	let (mut drawn, mut places) = (String::new(), Vec::new());
-	let mut column = 0;
-	for c in text.chars() {
-		places.resize(places.len() + c.len_utf8(), drawn.len());
-		if c == '\t' {
-			let spaces = TAB - column % TAB;
-			drawn.extend(std::iter::repeat_n(' ', spaces));
-			column += spaces;
-		} else {
-			drawn.push(c);
-			column += 1;
-		}
-	}
-	places.push(drawn.len());
-	(drawn, places)
 }
 
 pub fn code_line(
@@ -211,23 +194,15 @@ impl CodeLine {
 }
 
 impl RenderOnce for CodeLine {
-	fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let theme = cx.theme();
 		let clear = gpui::transparent_black();
-		// As deep as each block is in the code of the project.
-		let block = if self.text.starts_with('\t') { TAB } else { 2 };
-		if self.text.contains('\t') {
-			let (text, places) = without_tabs(&self.text);
-			let moved = |range: &Range<usize>| places[range.start]..places[range.end];
-			self.text = text.into();
-			self.tokens = self
-				.tokens
-				.iter()
-				.map(|(at, it)| (moved(at), *it))
-				.collect();
-			self.words = self.words.iter().map(moved).collect();
-			self.found = self.found.iter().map(|(at, it)| (moved(at), *it)).collect();
-		}
+		let shown = Shown::new(CodeRow {
+			text: self.text,
+			tokens: self.tokens.to_vec(),
+			words: self.words.to_vec(),
+			..CodeRow::default()
+		});
 		let (ground, gutter, number, sign, mark) = match self.change {
 			LineChange::Same => (clear, clear, theme.number, None, clear),
 			LineChange::Added => (
@@ -252,64 +227,81 @@ impl RenderOnce for CodeLine {
 		} else {
 			(ground, gutter, number)
 		};
-		let (text, tokens, guide) = (self.text, self.tokens, theme.line_1);
-		let slid = self.slid;
+		let (slid, guide) = (self.slid, theme.line_1);
 		let searched = |here: bool| theme.warn.opacity(if here { 0.5 } else { 0.22 });
-		let marked: Vec<_> = self
-			.words
-			.iter()
-			.map(|word| (word.clone(), mark))
-			.chain(
-				self.found
-					.iter()
-					.map(|(word, here)| (word.clone(), searched(*here))),
-			)
-			.collect();
+		let found = self.found.iter();
+		let found = found.map(|(at, here)| (shown.places.range_to_shown(at), searched(*here)));
+		let words = shown.words.iter().map(|word| (word.clone(), mark));
+		let marked: Vec<_> = words.chain(found).collect();
+		let (indent, step) = (shown.indent, shown.step);
 		let (letters, height) = (code_size(), code_height(self.height));
 		let code = canvas(
 			move |bounds, window, _| {
-				let runs = runs(&text, &tokens, theme);
-				let indent = text.len() - text.trim_start_matches(' ').len();
-				let shape = |text, runs: &[TextRun]| {
-					window.text_system().shape_line(text, letters, runs, None)
+				let shape = |text: SharedString, tokens: &[(Range<usize>, Token)]| {
+					let runs = runs(&text, tokens, theme);
+					window.text_system().shape_line(text, letters, &runs, None)
 				};
-				let column = shape(" ".into(), &self::runs(" ", &[], theme)).width;
-				(shape(text, &runs), column, indent, window.text_left(bounds))
+				let column = shape(" ".into(), &[]).width;
+				let mut x = -slid;
+				let mut bits = Vec::new();
+				for piece in &shown.pieces {
+					if x > bounds.size.width {
+						break;
+					}
+					let known = piece.plain.then(|| column * piece.text.len() as f32);
+					if known.is_some_and(|width| x + width < px(0.)) {
+						x += known.unwrap_or_default();
+						continue;
+					}
+					let line = shape(piece.text.clone(), &piece.tokens);
+					let width = known.unwrap_or(line.width);
+					bits.push((x, piece.start, line));
+					x += width;
+				}
+				(bits, column, window.text_left(bounds))
 			},
 			move |bounds,
-			      (line, column, indent, left): (ShapedLine, Pixels, usize, Pixels),
+			      (bits, column, left): (Vec<(Pixels, usize, ShapedLine)>, Pixels, Pixels),
 			      window,
 			      cx| {
-				let origin = point(left - slid, bounds.origin.y);
 				let scale = window.scale_factor();
 				if indent > 1 {
-					let end = column * indent as f32 - px(3.);
+					let end = (column * indent as f32 - px(3.)).min(slid + bounds.size.width);
 					let guides = (0..)
-						.map(|step| column * (block * step) as f32)
+						.map(|at| column * (step * at) as f32)
+						.skip_while(|x| *x < slid - px(1.))
 						.take_while(|x| *x < end);
 					for x in guides {
 						let bounds = gpui::Bounds::new(
-							point(origin.x + x, origin.y),
+							point(left - slid + x, bounds.origin.y),
 							size(px(1.), bounds.size.height),
 						);
 						window.paint_quad(fill(bounds, guide));
 					}
 				}
 				let whole = |metric: Pixels| (metric * scale).round() / scale;
-				let (ascent, descent) = (whole(line.ascent), whole(line.descent));
-				for (word, mark) in marked {
-					let (start, end) = (line.x_for_index(word.start), line.x_for_index(word.end));
-					let spare = (height - ascent - descent) / 2.;
-					let top = (spare * scale).floor() / scale - px(2.);
-					let bounds = gpui::Bounds::new(
-						point(origin.x + start, origin.y + top),
-						size(end - start, ascent + descent + px(4.)),
-					);
-					window.paint_quad(fill(bounds, mark).corner_radii(px(3.)));
+				for (x, start, line) in bits {
+					let origin = point(left + x, bounds.origin.y);
+					let (ascent, descent) = (whole(line.ascent), whole(line.descent));
+					let here = start..start + line.len();
+					let marked = marked.iter();
+					for (word, mark) in
+						marked.filter(|(word, _)| word.start < here.end && word.end > start)
+					{
+						let from = line.x_for_index(word.start.max(start) - start);
+						let to = line.x_for_index(word.end.min(here.end) - start);
+						let spare = (height - ascent - descent) / 2.;
+						let top = (spare * scale).floor() / scale - px(2.);
+						let bounds = gpui::Bounds::new(
+							point(origin.x + from, origin.y + top),
+							size(to - from, ascent + descent + px(4.)),
+						);
+						window.paint_quad(fill(bounds, *mark).corner_radii(px(3.)));
+					}
+					// A line that can't be painted leaves its row empty; the next frame tries again.
+					line.paint(origin, height, TextAlign::Left, None, window, cx)
+						.ok();
 				}
-				// A line that can't be painted leaves its row empty; the next frame tries again.
-				line.paint(origin, height, TextAlign::Left, None, window, cx)
-					.ok();
 			},
 		);
 		div()
@@ -380,19 +372,4 @@ fn note_edge(cx: &App) -> Div {
 		.bottom_0()
 		.w(px(3.))
 		.bg(cx.theme().accent)
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn a_tab_goes_up_to_the_next_column() {
-		let (drawn, places) = without_tabs("\tlet é\t= 1;");
-		assert_eq!(drawn, "    let é   = 1;");
-		// The same letters, before and after.
-		assert_eq!(&drawn[places[1]..places[4]], "let");
-		assert_eq!(&drawn[places[8]..places[9]], "=");
-		assert_eq!(code_columns("\tlet é\t"), 12);
-	}
 }

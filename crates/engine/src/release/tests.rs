@@ -4,6 +4,7 @@ use std::{
 	fs,
 	io::{BufRead, BufReader, Cursor, Write},
 	net::TcpListener,
+	os::unix::fs::PermissionsExt,
 	path::{Path, PathBuf},
 	process::Command,
 	sync::{Arc, Mutex},
@@ -159,6 +160,34 @@ fn nothing_older_or_the_same_is_taken() {
 		assert_eq!(update(&release.releases), Ok(None));
 		assert_eq!(release.now(), "old");
 	}
+}
+
+#[test]
+fn what_another_put_there_is_not_changed_for_an_older_one() {
+	let release = Release::new();
+	// The install script, or a window beside, brought it while 1.0.0 went on running.
+	let newer = "#!/bin/sh\necho 1.10.0\n";
+	fs::write(&release.program, newer).unwrap();
+	fs::set_permissions(&release.program, fs::Permissions::from_mode(0o755)).unwrap();
+	for version in ["1.9.0", "1.10.0"] {
+		release.publish(version, &[("astreo/astreo", "new")]);
+		assert_eq!(update(&release.releases), Ok(Some("1.10.0".into())));
+		assert_eq!(release.now(), newer);
+	}
+	release.publish("1.11.0", &[("astreo/astreo", "new")]);
+	assert_eq!(update(&release.releases), Ok(Some("1.11.0".into())));
+	assert_eq!(release.now(), "new");
+}
+
+#[test]
+fn what_goes_with_the_program_changes_with_it() {
+	let release = Release::new();
+	let script = release.program.with_file_name("install.sh");
+	fs::write(&script, "old").unwrap();
+	let inside = [("astreo/astreo", "new"), ("astreo/install.sh", "new")];
+	release.publish("2.0.0", &inside);
+	assert_eq!(update(&release.releases), Ok(Some("2.0.0".into())));
+	assert_eq!(fs::read_to_string(script).unwrap(), "new");
 }
 
 #[test]

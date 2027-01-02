@@ -1,7 +1,7 @@
 //! What to say when something did not work, and what the person can do about it.
 
 use astreo_engine::{
-	ComputerFailure, Failure, GitError, PhotoFailure, ProjectFailure, StoreError,
+	ComputerFailure, Failure, GitError, PhotoFailure, ProjectFailure, StoreError, link::NotArrived,
 	reach::CopyFailure,
 };
 use gpui::{App, SharedString};
@@ -10,6 +10,18 @@ use super::{halt, harness, secrets, texts};
 
 texts! {
 	only_there = "That is done on the computer that has the projects" / "Eso se hace en el ordenador que tiene los proyectos";
+	key_not_arrived = "A key may not have been saved" / "Puede que una clave no se haya guardado";
+	key_not_arrived_do(name: &str) = "Look for {name} in its project, and write it again if it isn’t there." / "Busca {name} en su proyecto y, si no está, escríbela otra vez.";
+	any_key_not_arrived_do = "Write it again in its project." / "Escríbela otra vez en su proyecto.";
+	file_not_arrived = "A file may not have arrived" / "Puede que un archivo no haya llegado";
+	file_not_arrived_do = "Bring it again if it isn’t there." / "Tráelo otra vez si no está.";
+	last_not_arrived = "What you asked for last may not have arrived" / "Puede que lo último que pediste no haya llegado";
+	too_big_to_send = "That is too big to send to the other computer" / "Eso es demasiado grande para enviarlo al otro ordenador";
+	home_unreadable = "Astreo can’t read which computer you were using" / "Astreo no puede leer qué ordenador usabas";
+	home_unreadable_do = "These are the projects of this one. To go back to the other, add it again in Settings." / "Estos son los proyectos de este. Para volver al otro, conéctalo otra vez en Ajustes.";
+	no_changes = "Git can't say what a task changed" / "Git no puede decir qué ha cambiado una tarea";
+	own_mistake = "Something failed inside Astreo" / "Algo ha fallado dentro de Astreo";
+	own_mistake_do = "Try again what you were doing." / "Prueba otra vez lo que estabas haciendo.";
 	close = "Close" / "Cerrar";
 	try_again = "Try again" / "Probar otra vez";
 	quit = "Quit" / "Salir";
@@ -19,10 +31,15 @@ texts! {
 	in_use = "Astreo is already open" / "Astreo ya está abierto";
 	in_use_do = "Close the other window and try again." / "Cierra la otra ventana y prueba otra vez.";
 	damaged = "Your data can't be read" / "No se pueden leer tus datos";
+	unread = "Some of your data can't be read" / "Hay datos tuyos que no se pueden leer";
+	unread_do = "It was left as it was." / "Se han dejado como estaban.";
 	full = "There is no room on the disk" / "No queda sitio en el disco";
 	full_do = "What you do now is not being saved." / "Lo que hagas ahora no se está guardando.";
 	denied = "Astreo can't write its data" / "Astreo no puede escribir sus datos";
 	not_saved = "Your data could not be saved" / "No se han podido guardar tus datos";
+
+	stopped = "Astreo has stopped" / "Astreo se ha parado";
+	stopped_do = "Something failed inside. What was done before that is saved." / "Algo ha fallado por dentro. Lo que se hizo antes está guardado.";
 
 	not_found = "That folder is not there" / "Esa carpeta no está";
 	not_a_folder = "That is not a folder" / "Eso no es una carpeta";
@@ -84,18 +101,29 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 		},
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
 		Failure::Key(failure) => secrets::failure(failure, cx),
-		Failure::Git(error) => {
-			let detail = match error {
-				GitError::Failed(detail) => detail.clone(),
-				GitError::NoGit => halt::no_git(cx).into(),
-				GitError::NotOwned => halt::not_owned(cx).into(),
-				GitError::Gone => halt::no_folder(cx).into(),
-				GitError::Busy => halt::git_busy(cx).into(),
-				_ => return (halt::not_begun(cx).into(), None),
-			};
-			(halt::not_begun(cx).into(), Some(detail))
-		}
+		Failure::Git(error) => (halt::not_begun(cx).into(), say_git(error, cx)),
+		Failure::Changes(error) => (no_changes(cx).into(), say_git(error, cx)),
+		Failure::Job => (own_mistake(cx).into(), Some(own_mistake_do(cx).into())),
 		Failure::OnlyThere => (only_there(cx).into(), None),
+		Failure::HomeUnreadable { detail } => (
+			home_unreadable(cx).into(),
+			Some(format!("{} {detail}", home_unreadable_do(cx))),
+		),
+		Failure::NotArrived(what) => match what {
+			NotArrived::Key(name) => (
+				key_not_arrived(cx).into(),
+				Some(match &**name {
+					"" => any_key_not_arrived_do(cx).into(),
+					name => key_not_arrived_do(name, cx),
+				}),
+			),
+			NotArrived::File => (
+				file_not_arrived(cx).into(),
+				Some(file_not_arrived_do(cx).into()),
+			),
+			NotArrived::Last => (last_not_arrived(cx).into(), None),
+			NotArrived::TooBig => (too_big_to_send(cx).into(), None),
+		},
 		Failure::Photo(failure) => {
 			let (what, path) = match failure {
 				PhotoFailure::NotFound { path } => (no_photo(cx), path),
@@ -108,11 +136,23 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 	}
 }
 
+fn say_git(error: &GitError, cx: &App) -> Option<String> {
+	Some(match error {
+		GitError::Failed(detail) => detail.clone(),
+		GitError::NoGit => halt::no_git(cx).into(),
+		GitError::NotOwned => halt::not_owned(cx).into(),
+		GitError::Gone => halt::no_folder(cx).into(),
+		GitError::Busy => halt::git_busy(cx).into(),
+		_ => return None,
+	})
+}
+
 pub fn say_store(error: &StoreError, cx: &App) -> (&'static str, Option<String>) {
 	match error {
 		StoreError::Newer { .. } => (newer(cx), Some(newer_do(cx).into())),
 		StoreError::InUse => (in_use(cx), Some(in_use_do(cx).into())),
 		StoreError::Damaged { detail } => (damaged(cx), Some(detail.clone())),
+		StoreError::Unread { .. } => (unread(cx), Some(unread_do(cx).into())),
 		StoreError::Full => (full(cx), Some(full_do(cx).into())),
 		StoreError::Denied { detail } => (denied(cx), Some(detail.clone())),
 		StoreError::Other { detail } => (not_saved(cx), Some(detail.clone())),

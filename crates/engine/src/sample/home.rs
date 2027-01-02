@@ -62,6 +62,7 @@ pub fn first_day(now: SystemTime) -> World {
 	World {
 		projects: Vec::new(),
 		bots: vec![helper(&world(now), "¿Por dónde empezamos?", now)],
+		..World::default()
 	}
 }
 
@@ -75,6 +76,7 @@ pub fn empty_project(now: SystemTime) -> World {
 	World {
 		projects: vec![project("riego", Look::ALL[5], Origin::Own)],
 		bots: vec![helper(&world(now), "riego ya está listo", now)],
+		..World::default()
 	}
 }
 

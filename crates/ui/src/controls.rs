@@ -4,7 +4,7 @@ use gpui::{
 	App, Div, ElementId, Hsla, Role, SharedString, Stateful, Window, div, prelude::*, px, svg,
 };
 
-use crate::{ActiveTheme, TextExt, assets::ShapeName, focus, piece, rich};
+use crate::{ActiveTheme, TextExt, assets::ShapeName, focus, piece, rich, spell::spell_line};
 
 /// What a colour says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,8 +74,10 @@ pub fn file_path(folder: &str, name: &str, cx: &App) -> Div {
 		.truncate()
 		.text_color(theme.text_3)
 		.child(rich([
-			piece(folder.to_owned()),
-			piece(name.to_owned()).weight(600.).color(theme.text_1),
+			piece(spell_line(folder.to_owned().into()).0),
+			piece(spell_line(name.to_owned().into()).0)
+				.weight(600.)
+				.color(theme.text_1),
 		]))
 }
 

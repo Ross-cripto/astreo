@@ -28,6 +28,7 @@ const ALWAYS: &[(&str, &str)] = &[
 	("gc.auto", "0"),
 	("maintenance.auto", "false"),
 	("log.showSignature", "false"),
+	("log.showRoot", "true"),
 	("submodule.recurse", "false"),
 	("diff.ignoreSubmodules", "dirty"),
 	("diff.autoRefreshIndex", "true"),
@@ -187,6 +188,13 @@ impl Git {
 	pub(super) fn with_index(&self, index: &Path) -> Self {
 		let mut git = self.clone();
 		git.places.push(("GIT_INDEX_FILE", index.to_owned()));
+		git
+	}
+
+	/// The same where what git keeps of a copy, as `HEAD`, is in another folder.
+	pub(super) fn with_own(&self, own: &Path) -> Self {
+		let mut git = self.clone();
+		git.places.push(("GIT_DIR", own.to_owned()));
 		git
 	}
 
@@ -463,6 +471,7 @@ fn undo(listing: &[u8], only_reads: bool) -> (Settings, bool) {
 			|| KNOWN_FILTERS
 				.iter()
 				.any(|filter| filter.as_bytes() == value)
+			|| key == b"core.sshcommand" && only_says_a_key(value)
 		{
 			own.insert(key, value);
 		} else {
@@ -503,6 +512,26 @@ fn undo(listing: &[u8], only_reads: bool) -> (Settings, bool) {
 	(settings, includes)
 }
 
+/// `ssh -i <file>`, as in a project that is reached with a key of its own. ssh with other settings can run
+/// what they say.
+fn only_says_a_key(command: &[u8]) -> bool {
+	let command = String::from_utf8_lossy(command);
+	let plain = |word: &str| {
+		let odd = |letter: char| !(letter.is_alphanumeric() || "/~._-".contains(letter));
+		!word.starts_with('-') && !word.contains(odd)
+	};
+	let mut words = command.split_whitespace();
+	let mut is_known = words.next() == Some("ssh");
+	while let (true, Some(word)) = (is_known, words.next()) {
+		is_known = match (word, words.next()) {
+			("-i", Some(file)) => plain(file),
+			("-o", Some(option)) => option.eq_ignore_ascii_case("IdentitiesOnly=yes"),
+			_ => false,
+		};
+	}
+	is_known
+}
+
 /// What a setting that runs a command is when it runs none. Nothing for the other settings.
 fn harmless(section: &str, middle: &str, name: &str) -> Option<&'static str> {
 	Some(match (section, name) {
@@ -513,10 +542,9 @@ fn harmless(section: &str, middle: &str, name: &str) -> Option<&'static str> {
 		("hook", "command") => "true",
 		("hook", "enabled") => "false",
 		("hook", "event") => "",
-		(
-			"core",
-			"sshcommand" | "gitproxy" | "editor" | "pager" | "askpass" | "alternaterefscommand",
-		) => "",
+		// Without any, git has nothing to reach a server with.
+		("core", "sshcommand") => "ssh",
+		("core", "gitproxy" | "editor" | "pager" | "askpass" | "alternaterefscommand") => "",
 		("sequence", "editor") | ("gpg", "defaultkeycommand") => "",
 		("http", "sslverify") => "true",
 		("gpg", "program") => match middle {
@@ -583,13 +611,31 @@ mod tests {
 		assert_eq!(
 			all,
 			pairs(&[
-				("core.sshcommand", ""),
+				("core.sshcommand", "ssh"),
 				("filter.a.b.required", "false"),
 				("filter.a.b.smudge", ""),
 				("filter.mine.clean", "my-clean"),
 				("gpg.ssh.program", "ssh-keygen"),
 			])
 		);
+	}
+
+	#[test]
+	fn a_project_can_have_a_key_of_its_own_and_nothing_else_of_ssh() {
+		for (command, goes) in [
+			("ssh -i ~/.ssh/work_key", true),
+			("ssh -i /home/ada/.ssh/id_work -o IdentitiesOnly=yes", true),
+			("ssh -i key;evil", false),
+			("ssh -i $(evil)", false),
+			("ssh -F evil", false),
+			("ssh -i key -o ProxyCommand=evil", false),
+			("ssh -i", false),
+			("evil -i key", false),
+		] {
+			let all = undone(&[("local", &format!("core.sshcommand\n{command}"))]);
+			let nothing = pairs(&[("core.sshcommand", "ssh")]);
+			assert_eq!(all, if goes { Vec::new() } else { nothing }, "{command}");
+		}
 	}
 
 	#[test]
@@ -635,7 +681,7 @@ mod tests {
 			("diff.evil.textconv", ""),
 			("merge.evil.driver", "false"),
 			("hook.evil.command", "true"),
-			("core.sshcommand", ""),
+			("core.sshcommand", "ssh"),
 			("core.gitproxy", ""),
 			("core.editor", ""),
 			("core.pager", ""),

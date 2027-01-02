@@ -16,6 +16,9 @@ use tokio::{
 /// In the order in which they go: nothing of one is sent while there is something of another before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lane {
+	/// That something was heard. What came of it may take the place of what waits in another lane, and
+	/// before this it would be there twice.
+	Heard,
 	/// What is asked and what is told.
 	Talk,
 	/// What is on the screens of the terminals, and what a page says.
@@ -27,10 +30,11 @@ pub(super) enum Lane {
 	Files,
 }
 
-const LANES: usize = 5;
+const LANES: usize = 6;
 
 impl Lane {
 	const ALL: [Self; LANES] = [
+		Self::Heard,
 		Self::Talk,
 		Self::Live,
 		Self::Long,
@@ -42,7 +46,7 @@ impl Lane {
 /// What goes at once, which is the most that something urgent waits for.
 const PIECE: usize = 16 * 1024;
 /// More than this is not something that either of them sends.
-const MOST: usize = 128 * 1024 * 1024;
+pub(super) const MOST: usize = 128 * 1024 * 1024;
 /// Who has nothing to say says so this often, and who hears nothing for longer is alone.
 pub(super) const BEAT: Duration = Duration::from_secs(4);
 const SILENCE: Duration = Duration::from_secs(11);

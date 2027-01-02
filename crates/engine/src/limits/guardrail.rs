@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{Act, BranchUse, Branches, Limit, PathUse, Watch};
 use crate::{CodeText, ProjectId, audit::CheckKind};
@@ -116,6 +117,16 @@ impl Script {
 			"php" => "php",
 			_ => return None,
 		})
+	}
+
+	/// The same only for the same program.
+	pub(crate) fn print(&self) -> String {
+		let all = format!("{}\n{}", self.file, self.text());
+		let print = Sha256::digest(all);
+		print[..12]
+			.iter()
+			.map(|byte| format!("{byte:02x}"))
+			.collect()
 	}
 
 	pub fn text(&self) -> String {

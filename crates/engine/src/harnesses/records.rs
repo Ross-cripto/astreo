@@ -40,7 +40,7 @@ fn rows(db: &Connection) -> Result<Vec<Kept>, StoreError> {
 			id: GuardrailId(row.get(0)?),
 			project: row.get::<_, Option<i64>>(1)?.map(ProjectId),
 			name,
-			guardrail: guardrail.map_err(|error: serde_json::Error| StoreError::Damaged {
+			guardrail: guardrail.map_err(|error: serde_json::Error| StoreError::Unread {
 				detail: error.to_string(),
 			}),
 		})

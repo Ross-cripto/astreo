@@ -19,6 +19,7 @@ texts! {
 	close = "Close the task" / "Cerrar la tarea";
 
 	worked(time: &str) = "Worked {time}" / "Trabajó {time}";
+	worked_untimed = "Worked" / "Trabajó";
 	files[count] = "1 file" | "{count} files" / "1 archivo" | "{count} archivos";
 	plan = "Plan" / "Plan";
 	done_of(done: usize, total: usize) = "{done} of {total}" / "{done} de {total}";

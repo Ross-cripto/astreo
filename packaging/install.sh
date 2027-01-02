@@ -64,7 +64,7 @@ main() {
 	mkdir -p "$HOME/.local/lib"
 	# Beside where it goes: the temporary folder of the system may not let programs run.
 	work=$(mktemp -d "$HOME/.local/lib/astreo-get.XXXXXX")
-	trap 'rm -rf "$work"' EXIT
+	trap 'rm -rf "$work"; rmdir "$program" 2>/dev/null || :' EXIT
 	trap 'exit 1' HUP INT TERM
 
 	fetch "$releases/latest/download/latest.json" "$work/latest.json" 65536
@@ -80,6 +80,12 @@ main() {
 	[ -n "$version" ] && [ -n "$name" ] && [ "${#sum}" = 64 ] && [ -n "$size" ] ||
 		fail "That release has nothing for this computer." "Esa versión no trae nada para este equipo."
 
+	# An Astreo that runs may be updating itself: one at a time, and then what there is counts.
+	mkdir -p "$program"
+	if command -v flock >/dev/null 2>&1; then
+		exec 9<"$program"
+		flock 9
+	fi
 	installed=
 	if [ -x "$program/astreo" ]; then
 		installed=$("$program/astreo" --version </dev/null 2>/dev/null) || installed=
@@ -91,6 +97,7 @@ main() {
 	elif [ ! -f "$program/install.sh" ]; then
 		put_in_place
 	fi
+	exec 9<&-
 
 	walls
 	keep_serving
@@ -212,7 +219,7 @@ keep_serving() {
 	fi
 	"$program/astreo" --serve --set-up </dev/null
 	systemctl --user daemon-reload
-	# One that is running is left alone: it changes to a newer version when no agent is working.
+	# One that is running is left alone: it changes to a newer version when nothing is at work in it.
 	systemctl --user start astreo.service
 	if [ "$(loginctl show-user "$user" --property=Linger 2>/dev/null)" != Linger=yes ] &&
 		! loginctl --no-ask-password enable-linger "$user" >/dev/null 2>&1; then

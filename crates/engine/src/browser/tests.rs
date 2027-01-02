@@ -1,4 +1,4 @@
-//! With a real browser of this computer. Where there is none, these say so and pass.
+//! With a real browser of this computer.
 
 use std::{
 	collections::HashMap,
@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::*;
-use crate::sandbox::{Enclosure, Wall};
+use crate::{
+	needs,
+	sandbox::{Enclosure, Wall},
+};
 
 const VIEW: Viewport = Viewport {
 	width: 400,
@@ -77,6 +80,14 @@ impl Web {
 						Some("bin") => "application/octet-stream",
 						_ => "text/html; charset=utf-8",
 					};
+					if target.ends_with("/endless.bin") {
+						let head = format!("HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\n\r\n");
+						client.write_all(head.as_bytes()).unwrap();
+						while client.write_all(&[0; 1 << 16]).is_ok() {
+							thread::sleep(Duration::from_millis(5));
+						}
+						return;
+					}
 					let length = page.len();
 					let _ = client.write_all(
 						format!("HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{page}").as_bytes(),
@@ -94,11 +105,7 @@ struct Scene {
 }
 
 fn program() -> Option<PathBuf> {
-	let found = installed().into_iter().next();
-	if found.is_none() {
-		eprintln!("there is no browser here to try with");
-	}
-	found.map(|found| found.program)
+	needs::browser().map(|found| found.program)
 }
 
 fn open(way_out: SocketAddr) -> Option<Scene> {
@@ -777,6 +784,53 @@ fn a_bot_does_what_is_not_the_persons() {
 	});
 	let look = bot.look().unwrap();
 	assert_eq!(bot.press(part(&look, "Go")), Err(Refusal::Theirs));
+}
+
+#[test]
+fn a_bot_sends_nothing_with_the_key_that_ends_what_it_writes() {
+	let page = r#"<!doctype html><title>Chat</title><script>
+		const sends = (event) => { if (event.key === 'Enter') window.sent = event.target.id }
+		</script>
+		<textarea id=long aria-label="Message to Ana" onkeydown="sends(event)"></textarea>
+		<input id=short aria-label="Say something" onkeydown="sends(event)">
+		<div id=rich contenteditable role=textbox aria-label="Note" onkeydown="sends(event)">-</div>
+		<form id=form><textarea id=inside aria-label="Comment" onkeydown="sends(event)"></textarea></form>
+		<input id=find aria-label="Search the chats" onkeydown="sends(event)">"#;
+	let web = Web::with(&[("http://chat.test/", page)]);
+	let Some(scene) = open_for(Hands::Bot, web.address) else {
+		return;
+	};
+	scene.go("http://chat.test/");
+	let bot = scene.page().reins();
+	let look = bot.look().unwrap();
+	for name in ["Message to Ana", "Say something", "Note", "Comment"] {
+		let wrote = bot.write(part(&look, name), "hello", true);
+		assert_eq!(wrote, Err(Refusal::Theirs), "{name}");
+	}
+	assert_eq!(scene.run("window.sent"), Value::Null);
+	// The person sends it, and it can have it written for them.
+	bot.write(part(&look, "Message to Ana"), "hello", false)
+		.unwrap();
+	scene.becomes("long.value", "hello");
+	bot.write(part(&look, "Search the chats"), "Ana", true)
+		.unwrap();
+	scene.becomes("window.sent", "find");
+}
+
+#[test]
+fn a_page_does_not_fill_the_disk_through_a_bot() {
+	let page = r#"<title>Big</title><a href="/endless.bin" download="big.bin">Get</a>"#;
+	let web = Web::with(&[("http://big.test/", page)]);
+	let Some(scene) = open_for(Hands::Bot, web.address) else {
+		return;
+	};
+	scene.go("http://big.test/");
+	scene.run("document.querySelector('a').click()");
+	let download = eventually("it is stopped", || {
+		let sight = scene.page().sight();
+		sight.downloads.into_iter().find(|file| file.failed)
+	});
+	assert_eq!((download.name.as_str(), download.file), ("big.bin", None));
 }
 
 #[test]

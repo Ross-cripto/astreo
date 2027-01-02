@@ -234,6 +234,15 @@ impl MemoryPage {
 
 	fn show(&mut self, owner: Owner, window: &mut Window, cx: &mut Context<Self>) {
 		if self.owner != owner {
+			for index in 0..self.rows.len() {
+				let id = Some(self.rows[index].line.id);
+				let kept = self.keep(index, cx);
+				// What can't be kept stays here, with why, and not lost.
+				if !kept && self.refused.as_ref().is_some_and(|it| it.0 == id) {
+					self.scroll.scroll_to_item(index);
+					return;
+				}
+			}
 			self.leave(cx);
 			self.owner = owner;
 			self.start(window, cx);

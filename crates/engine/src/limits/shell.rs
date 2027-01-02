@@ -25,6 +25,38 @@ const DEEPEST: usize = 12;
 const MOST_CALLS: usize = 400;
 /// Nested brackets make the grammar slow long before they make sense.
 const MOST_BRACKETS: usize = 40;
+/// What the line itself makes for a while: what another program writes, and what `mktemp` gives.
+pub(crate) const STREAMS: &str = "/dev/fd/";
+const SHELLS: &[&str] = &[
+	"ash", "bash", "csh", "dash", "fish", "ksh", "mksh", "sh", "tcsh", "yash", "zsh",
+];
+/// Programs that come in a package with another name, or that have two.
+const PACKAGES: &[(&str, &str)] = &[
+	("@railway/cli", "railway"),
+	("aws-cdk", "cdk"),
+	("eas-cli", "eas"),
+	("firebase-tools", "firebase"),
+	("netlify-cli", "netlify"),
+	("ntl", "netlify"),
+	("sls", "serverless"),
+	("trash-cli", "trash"),
+	("vc", "vercel"),
+];
+
+/// How a program is called, however it is asked for: `/usr/bin/git`, `vercel@latest`.
+pub(crate) fn name(text: &str) -> &str {
+	let package = match text.rfind('@') {
+		Some(at) if at > 0 && !text[at..].contains('/') => &text[..at],
+		_ => text,
+	};
+	PACKAGES
+		.iter()
+		.find(|(known, _)| *known == package)
+		.map_or_else(
+			|| package.rsplit('/').next().unwrap_or(package),
+			|(_, program)| program,
+		)
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Word {
@@ -35,6 +67,8 @@ pub(crate) struct Word {
 	pub glob: bool,
 	/// It stands for things that are somewhere below this path.
 	pub below: bool,
+	/// As the line has it, when not all of it is known.
+	pub written: String,
 }
 
 impl Word {
@@ -57,6 +91,24 @@ impl Word {
 	pub fn is_option(&self) -> bool {
 		self.text.len() > 1 && self.text.starts_with('-')
 	}
+
+	/// What a shell would read if it were given this to run. What is not known stays as a variable.
+	fn as_script(&self) -> String {
+		let inside = self
+			.written
+			.strip_prefix('"')
+			.and_then(|text| text.strip_suffix('"'));
+		match inside {
+			_ if self.whole => self.text.clone(),
+			Some(text) => text.replace("\\\"", "\"").replace("\\$", "$"),
+			None => self.written.clone(),
+		}
+	}
+
+	/// A row of letters, as `-xzf`, that has this one.
+	pub fn has_letter(&self, letter: char) -> bool {
+		self.is_option() && !self.text.starts_with("--") && self.text.contains(letter)
+	}
 }
 
 /// One program that the line runs.
@@ -76,9 +128,7 @@ pub(crate) struct Call {
 impl Call {
 	/// The name of the program, without its folder.
 	pub fn program(&self) -> &str {
-		self.words.first().map_or("", |word| {
-			word.text.rsplit('/').next().unwrap_or(&word.text)
-		})
+		self.words.first().map_or("", |word| name(&word.text))
 	}
 
 	pub fn args(&self) -> &[Word] {
@@ -91,11 +141,17 @@ pub(crate) struct Line {
 	pub calls: Vec<Call>,
 	/// False when part of it can't be followed, so it could do anything.
 	pub clear: bool,
-	/// It gives a value to a variable, which can change what any program does.
+	/// It gives a value to a variable, which can change what any program does, or has something that
+	/// not every shell reads in the same way.
 	pub sets: bool,
 }
 
 pub(crate) fn read(line: &str, folder: &Path, home: &Path) -> Line {
+	read_from(line, Some(folder), home)
+}
+
+/// The same, when where it runs may not be known.
+pub(crate) fn read_from(line: &str, folder: Option<&Path>, home: &Path) -> Line {
 	// An agent can write anything, and a line that breaks the grammar must not take the engine with it.
 	panic::catch_unwind(|| follow(line, folder, home)).unwrap_or(Line {
 		calls: Vec::new(),
@@ -104,15 +160,16 @@ pub(crate) fn read(line: &str, folder: &Path, home: &Path) -> Line {
 	})
 }
 
-fn follow(line: &str, folder: &Path, home: &Path) -> Line {
+fn follow(line: &str, folder: Option<&Path>, home: &Path) -> Line {
 	let mut reader = Reader {
 		calls: Vec::new(),
 		clear: true,
 		sets: false,
 		home,
-		folder: Some(folder.to_path_buf()),
+		folder: folder.map(Path::to_path_buf),
 		variables: HashMap::new(),
 		pipefail: false,
+		fed: false,
 		depth: 0,
 	};
 	reader.script(line, true);
@@ -140,6 +197,8 @@ struct Reader<'a> {
 	folder: Option<PathBuf>,
 	variables: HashMap<String, Word>,
 	pipefail: bool,
+	/// What it is inside of gets something to read, and so does any shell there.
+	fed: bool,
 	depth: usize,
 }
 
@@ -237,8 +296,11 @@ impl Reader<'_> {
 				for redirect in redirects.iter().flat_map(|list| &list.0) {
 					self.redirect(redirect, &mut files);
 				}
-				self.only_files(files);
+				self.only_files(&files);
+				let fed = self.fed;
+				self.fed |= files.input.is_some() || !matches!(input, Input::Nothing);
 				self.compound(compound, sure);
+				self.fed = fed;
 			}
 			ast::Command::Function(function) => {
 				self.maybe(|reader| reader.compound(&function.body.0, false));
@@ -264,6 +326,8 @@ impl Reader<'_> {
 				} else {
 					values
 				};
+				self.sets |= matters(&each.variable_name)
+					|| values.iter().any(|value| could_run(&value.text));
 				self.maybe(|reader| {
 					for value in values {
 						reader.variables.insert(each.variable_name.clone(), value);
@@ -307,7 +371,7 @@ impl Reader<'_> {
 				self.apart(|reader| reader.command(&other.body, false, Input::Nothing));
 			}
 			ast::CompoundCommand::ExtendedTest(test) => self.test(&test.expr),
-			ast::CompoundCommand::Arithmetic(sum) => self.inside(&sum.expr.value),
+			ast::CompoundCommand::Arithmetic(sum) => self.sum(&sum.expr.value),
 		}
 	}
 
@@ -320,14 +384,22 @@ impl Reader<'_> {
 			ast::ExtendedTestExpr::Not(one) | ast::ExtendedTestExpr::Parenthesized(one) => {
 				self.test(one);
 			}
-			ast::ExtendedTestExpr::UnaryTest(_, one) => {
-				self.words(one);
-			}
+			ast::ExtendedTestExpr::UnaryTest(_, one) => self.tested(one),
 			ast::ExtendedTestExpr::BinaryTest(_, one, other) => {
-				self.words(one);
-				self.words(other);
+				self.tested(one);
+				self.tested(other);
 			}
 		}
+	}
+
+	fn tested(&mut self, word: &ast::Word) {
+		let words = self.words(word);
+		self.sets |= words.iter().any(|word| could_run(&word.text));
+	}
+
+	fn sum(&mut self, sum: &str) {
+		self.sets |= matters(sum);
+		self.inside(sum);
 	}
 
 	fn simple(&mut self, simple: &ast::SimpleCommand, sure: bool, input: Input) {
@@ -350,7 +422,7 @@ impl Reader<'_> {
 		}
 		if words.is_empty() {
 			self.variables.extend(given);
-			self.only_files(files);
+			self.only_files(&files);
 			return;
 		}
 		self.call(words, files, sure, input);
@@ -368,7 +440,7 @@ impl Reader<'_> {
 			| ast::CommandPrefixOrSuffixItem::AssignmentWord(_, word) => words.extend(self.words(word)),
 			ast::CommandPrefixOrSuffixItem::ProcessSubstitution(_, shell) => {
 				self.apart(|reader| reader.list(&shell.list, false));
-				words.push(Word::unknown());
+				words.push(Word::known(format!("{STREAMS}63")));
 			}
 		}
 	}
@@ -408,6 +480,8 @@ impl Reader<'_> {
 			ast::IoRedirect::File(_, kind, target) => match target {
 				ast::IoFileRedirectTarget::Filename(file) => {
 					let file = self.one_word(file);
+					// `>! file` is one thing in zsh and two in the others.
+					self.clear &= !file.is("!");
 					match kind {
 						ast::IoFileRedirectKind::Read | ast::IoFileRedirectKind::DuplicateInput => {
 							files.reads.push(file);
@@ -448,12 +522,12 @@ impl Reader<'_> {
 	}
 
 	/// A redirection without a program still opens its files.
-	fn only_files(&mut self, files: Files) {
+	fn only_files(&mut self, files: &Files) {
 		if !files.reads.is_empty() || !files.writes.is_empty() {
 			self.push(Call {
 				words: vec![Word::known(":")],
-				reads: files.reads,
-				writes: files.writes,
+				reads: files.reads.clone(),
+				writes: files.writes.clone(),
 				folder: self.folder.clone(),
 				sure: false,
 			});
@@ -469,15 +543,16 @@ impl Reader<'_> {
 	}
 
 	/// Takes away what only wraps another program, and follows what changes the shell itself.
-	fn call(&mut self, mut words: Vec<Word>, files: Files, sure: bool, input: Input) {
+	fn call(&mut self, mut words: Vec<Word>, mut files: Files, sure: bool, input: Input) {
 		let folder = self.folder.clone();
 		let mut elsewhere = false;
 		let mut wrapped = 0;
 		loop {
-			let Some(program) = words.first() else {
-				self.only_files(files);
+			let Some(program) = words.first_mut() else {
+				self.only_files(&files);
 				return;
 			};
+			in_lower_case(&mut program.text);
 			if !program.whole || program.glob {
 				self.clear = false;
 				break;
@@ -487,29 +562,41 @@ impl Reader<'_> {
 				self.clear = false;
 				break;
 			}
-			let name = program
-				.text
-				.rsplit('/')
-				.next()
-				.unwrap_or_default()
-				.to_owned();
+			let name = name(&program.text).to_owned();
 			let args = &words[1..];
 			let rest = match name.as_str() {
+				// `command -v git` only asks where it is.
 				"command" | "builtin"
-					if args.first().is_some_and(|arg| arg.text.starts_with("-")) =>
+					if args[..options(args, &[]).min(args.len())]
+						.iter()
+						.any(|arg| arg.has_letter('v') || arg.has_letter('V')) =>
 				{
-					// `command -v git` only asks where it is.
 					break;
 				}
-				"command" | "builtin" | "nohup" | "setsid" | "noglob" | "nocorrect"
-				| "unbuffer" => 0,
+				"command" | "builtin" | "nohup" | "setsid" | "noglob" | "nocorrect" | "-"
+				| "unbuffer" => options(args, &[]),
+				"repeat" => 1,
+				"xcrun" => options(args, &["-sdk", "--sdk", "-toolchain", "--toolchain"]),
 				"exec" => options(args, &["-a"]),
 				"nice" => options(args, &["-n", "--adjustment"]),
 				"ionice" => options(args, &["-c", "-n", "-p", "--class", "--classdata"]),
 				"stdbuf" => options(args, &["-i", "-o", "-e", "--input", "--output", "--error"]),
 				"caffeinate" => options(args, &["-t", "-w"]),
-				"arch" => options(args, &["-e", "-d"]),
-				"time" | "gtime" => options(args, &["-f", "-o", "--format", "--output"]),
+				"arch" => {
+					// Its options are whole words: `-arm64e`.
+					let mut skip = 0;
+					while let Some(arg) = args.get(skip).filter(|arg| arg.is_option()) {
+						self.sets |= arg.is("-e");
+						skip += 1 + usize::from(arg.is("-e") || arg.is("-d") || arg.is("-arch"));
+					}
+					skip
+				}
+				"time" | "gtime" => {
+					let skip = options(args, &["-f", "-o", "--format", "--output"]);
+					let own = &args[..skip.min(args.len())];
+					files.writes.extend(given(own, Some('o'), "--output"));
+					skip
+				}
 				"timeout" | "gtimeout" => {
 					options(args, &["-s", "-k", "--signal", "--kill-after"]) + 1
 				}
@@ -530,17 +617,28 @@ impl Reader<'_> {
 					skip + given
 				}
 				"env" => {
-					if args.iter().any(|arg| {
-						arg.text.starts_with("-S") || arg.text.starts_with("--split-string")
-					}) {
+					const WITH_VALUE: &[&str] = &[
+						"-u",
+						"-C",
+						"-P",
+						"-S",
+						"--unset",
+						"--chdir",
+						"--split-string",
+					];
+					let mut skip = options(args, WITH_VALUE);
+					// Alone it is an option too.
+					while args.get(skip).is_some_and(|arg| arg.is("-")) {
+						skip += 1 + options(&args[skip + 1..], WITH_VALUE);
+					}
+					let own = &args[..skip.min(args.len())];
+					if !given(own, Some('S'), "--split-string").is_empty() {
 						self.clear = false;
 						break;
 					}
-					let skip = options(args, &["-u", "-C", "-P", "--unset", "--chdir"]);
-					if args[..skip.min(args.len())]
-						.iter()
-						.any(|arg| arg.text.starts_with("-C") || arg.text.starts_with("--chdir"))
-					{
+					// Where it looks for the program.
+					self.sets |= own.iter().any(|arg| arg.has_letter('P'));
+					if !given(own, Some('C'), "--chdir").is_empty() {
 						self.folder = None;
 						elsewhere = true;
 					}
@@ -548,7 +646,7 @@ impl Reader<'_> {
 					self.sets |= given > 0;
 					skip + given
 				}
-				"xargs" | "gxargs" => {
+				"xargs" | "gxargs" | "parallel" => {
 					let skip = options(
 						args,
 						&[
@@ -563,6 +661,8 @@ impl Reader<'_> {
 							"-d",
 							"-E",
 							"-a",
+							"-j",
+							"--jobs",
 							"--max-args",
 							"--max-procs",
 							"--max-lines",
@@ -577,10 +677,13 @@ impl Reader<'_> {
 						.map(|mark| mark.text.clone());
 					let given = match input {
 						Input::Names(names) => names.to_vec(),
+						Input::Nothing if name == "parallel" => Vec::new(),
 						_ => vec![Word::unknown()],
 					};
 					let rest: Vec<Word> = args.get(skip..).unwrap_or_default().to_vec();
 					if rest.is_empty() {
+						// Then what it reads are the commands.
+						self.clear &= name != "parallel";
 						break;
 					}
 					words = vec![Word::known("")];
@@ -625,6 +728,15 @@ impl Reader<'_> {
 		};
 		let name = call.program().to_owned();
 		let args = call.args().to_vec();
+		let files = Files {
+			reads: call.reads.clone(),
+			writes: call.writes.clone(),
+			input: files.input,
+		};
+		let input = files.input.as_ref();
+		if CHANGE_THE_SHELL.contains(&name.as_str()) {
+			self.only_files(&files);
+		}
 		match name.as_str() {
 			"cd" | "pushd" => {
 				let to = args.iter().find(|arg| !arg.is_option() && !arg.is("--"));
@@ -645,6 +757,11 @@ impl Reader<'_> {
 				if args.iter().any(|arg| arg.is("pipefail")) {
 					self.pipefail = args.iter().any(|arg| arg.text.starts_with('-'));
 				}
+				self.sets |= !args.iter().all(|arg| {
+					arg.is("pipefail")
+						|| arg.text.starts_with(['-', '+'])
+							&& arg.text[1..].chars().all(|letter| "euxo".contains(letter))
+				});
 				return;
 			}
 			"export" | "declare" | "typeset" | "local" | "readonly" => {
@@ -670,15 +787,28 @@ impl Reader<'_> {
 			"eval" => {
 				if args.iter().all(|arg| arg.whole && !arg.glob) {
 					let text: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
+					let fed = self.fed;
+					self.fed |= piped || input.is_some();
 					self.script(&text.join(" "), sure);
+					self.fed = fed;
 				} else {
 					self.clear = false;
 				}
 				return;
 			}
-			"sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "ash" => {
-				self.shell(&args, files.input.as_ref(), sure, piped);
+			"trap" => {
+				if let Some(text) = args.iter().find(|arg| !arg.is("--"))
+					&& !text.text.starts_with('-')
+				{
+					let text = text.as_script();
+					self.maybe(|reader| reader.script(&text, false));
+				}
 			}
+			"." | "source" if args.first().is_some_and(is_stream) => {
+				self.maybe(|reader| reader.read_script(&args[0], input, false, piped));
+			}
+			"at" | "batch" => self.clear &= !piped && input.is_none(),
+			name if SHELLS.contains(&name) => self.shell(&args, input, sure, piped),
 			"find" | "gfind" | "fd" => self.find(&args, sure),
 			_ => {}
 		}
@@ -695,11 +825,10 @@ impl Reader<'_> {
 				return;
 			}
 			if arg.is_option() || arg.text.starts_with('+') {
-				if !arg.text.starts_with("--") && arg.text.contains('c') {
-					script = true;
-				}
-				reads |= arg.is("-s");
-				if arg.is("-o") || arg.is("+o") || arg.is("-O") || arg.is("--rcfile") {
+				script |= arg.has_letter('c');
+				reads |= arg.has_letter('s');
+				let with_value = !arg.text.starts_with("--") && arg.text.ends_with(['o', 'O']);
+				if with_value || arg.is("--rcfile") || arg.is("--init-file") {
 					position += 1;
 				}
 				position += 1;
@@ -716,15 +845,22 @@ impl Reader<'_> {
 				Some(_) => self.clear = false,
 				None => {}
 			}
-		} else if first.is_none() || reads {
-			match input {
-				Some(text) if text.whole => {
-					self.apart(|reader| reader.script(&text.text, sure));
-				}
-				Some(_) => self.clear = false,
-				None if piped => self.clear = false,
-				None => {}
+		} else {
+			let from = first.filter(|_| !reads).cloned();
+			let from = from.unwrap_or_else(|| Word::known("/dev/stdin"));
+			if is_stream(&from) {
+				self.apart(|reader| reader.read_script(&from, input, sure, piped));
 			}
+		}
+	}
+
+	/// What a shell runs when it does not come from a file.
+	fn read_script(&mut self, from: &Word, input: Option<&Word>, sure: bool, piped: bool) {
+		match input {
+			_ if from.text.starts_with(STREAMS) => self.clear = false,
+			Some(text) if text.whole => self.script(&text.text, sure),
+			Some(_) => self.clear = false,
+			None => self.clear &= !piped && !self.fed,
 		}
 	}
 
@@ -785,6 +921,9 @@ impl Reader<'_> {
 						..Word::default()
 					};
 					self.pieces(text, &pieces, false, &mut word);
+					if !word.whole {
+						word.written.clone_from(text);
+					}
 					word
 				}
 				Err(_) => {
@@ -804,10 +943,13 @@ impl Reader<'_> {
 	) {
 		for piece in pieces {
 			let value = match &piece.piece {
-				WordPiece::Text(text) => Word {
-					glob: !quoted && has_wildcards(text),
-					..Word::known(text.as_str())
-				},
+				WordPiece::Text(text) => {
+					self.sets |= !quoted && could_run_in_zsh(text);
+					Word {
+						glob: !quoted && has_wildcards(text),
+						..Word::known(text.as_str())
+					}
+				}
 				WordPiece::SingleQuotedText(text) => Word::known(text.as_str()),
 				WordPiece::AnsiCQuotedText(text) if !text.contains('\\') => {
 					Word::known(text.as_str())
@@ -839,16 +981,18 @@ impl Reader<'_> {
 				WordPiece::CommandSubstitution(script)
 				| WordPiece::BackquotedCommandSubstitution(script) => self.substitution(script),
 				WordPiece::ArithmeticExpression(sum) => {
-					self.inside(&sum.value);
+					self.sum(&sum.value);
 					Word::unknown()
 				}
 				WordPiece::ParameterExpansion(_) => {
 					let raw = source
 						.get(piece.start_index..piece.end_index)
 						.unwrap_or(source);
-					if raw.contains("$(") || raw.contains('`') {
+					if could_run(raw) {
 						self.clear = false;
 					}
+					// `${a:=b}` gives it a value, and `${a@P}` and `${(e)a}` read it as more than a text.
+					self.sets |= raw.contains(['=', '@', '(']);
 					Word::unknown()
 				}
 				_ => Word::unknown(),
@@ -867,7 +1011,7 @@ impl Reader<'_> {
 
 	/// Follows what runs inside a text that is not a word of a program.
 	fn inside(&mut self, text: &str) {
-		if !text.contains("$(") && !text.contains('`') {
+		if !could_run(text) {
 			return;
 		}
 		match word::parse_heredoc(text, &ParserOptions::default()) {
@@ -877,12 +1021,17 @@ impl Reader<'_> {
 	}
 
 	fn substitution(&mut self, script: &str) -> Word {
-		let value = match script.trim() {
-			"pwd" => return self.here(),
-			_ => Word::unknown(),
-		};
+		let script = script.trim();
+		if script == "pwd" {
+			return self.here();
+		}
 		self.apart(|reader| reader.script(script, false));
-		value
+		let makes = script.split_whitespace().next() == Some("mktemp");
+		if makes && !script.contains([';', '&', '|', '<', '>', '(', '`', '\n']) {
+			Word::known(format!("{STREAMS}made"))
+		} else {
+			Word::unknown()
+		}
 	}
 
 	fn here(&self) -> Word {
@@ -901,7 +1050,67 @@ impl Reader<'_> {
 	}
 }
 
-fn has_wildcards(text: &str) -> bool {
+/// What changes the shell itself, and not only starts a program.
+const CHANGE_THE_SHELL: &[&str] = &[
+	"cd",
+	"declare",
+	"eval",
+	"export",
+	"getopts",
+	"local",
+	"mapfile",
+	"popd",
+	"pushd",
+	"read",
+	"readarray",
+	"readonly",
+	"set",
+	"typeset",
+	"unset",
+];
+
+/// On most Macs `GIT` is `git`. A program of the project keeps its name.
+fn in_lower_case(program: &mut String) {
+	// `=git` is where `git` is, in zsh.
+	if program.len() > 1 && program.starts_with('=') {
+		program.remove(0);
+	}
+	let at = program.rfind('/').map_or(0, |at| at + 1);
+	if at == 0 || program.starts_with('/') {
+		// Going through the upper case, so that a letter that only looks like another is that other.
+		let name = program[at..].to_uppercase().to_lowercase();
+		program.replace_range(at.., &name);
+	}
+}
+
+fn is_stream(file: &Word) -> bool {
+	["/dev/stdin", STREAMS, "/proc/self/fd/"]
+		.iter()
+		.any(|stream| file.text.starts_with(stream))
+}
+
+/// A shell would run what is inside if it read this again.
+pub(crate) fn could_run(text: &str) -> bool {
+	text.contains("$(") || text.contains('`')
+}
+
+/// A variable with this name can change what the next program is.
+fn matters(name: &str) -> bool {
+	name.contains("path") || name.chars().any(|letter| letter.is_ascii_uppercase())
+}
+
+/// What goes in brackets after a pattern can be a program for zsh: `*(e:touch x:)`.
+fn could_run_in_zsh(text: &str) -> bool {
+	text.split_once('(').is_some_and(|(_, inside)| {
+		let inside = inside.trim_end_matches(')');
+		inside != "/"
+			&& !inside
+				.chars()
+				.all(|letter| letter.is_alphanumeric() || "_-.*|".contains(letter))
+	})
+}
+
+pub(crate) fn has_wildcards(text: &str) -> bool {
 	text.contains(['*', '?'])
 		// `[` alone is a program.
 		|| text
@@ -917,6 +1126,40 @@ struct Files {
 	input: Option<Word>,
 }
 
+/// What an option is given, in any of the ways it can be written: `-o a`, `-oa`, `-xo a`,
+/// `--output a`, `--output=a` and `--out a`.
+pub(crate) fn given(args: &[Word], short: Option<char>, long: &str) -> Vec<Word> {
+	let mut found = Vec::new();
+	for (at, arg) in args.iter().enumerate() {
+		let text = arg.text.as_str();
+		let inside = if text.starts_with("--") {
+			let (name, value) = match text.split_once('=') {
+				Some((name, value)) => (name, Some(value)),
+				None => (text, None),
+			};
+			if name.len() < 3 || !long.starts_with(name) {
+				continue;
+			}
+			value
+		} else {
+			let Some(letter) = short.filter(|letter| arg.has_letter(*letter)) else {
+				continue;
+			};
+			text.split_once(letter)
+				.map(|(_, value)| value)
+				.filter(|value| !value.is_empty())
+		};
+		found.extend(match inside {
+			Some(value) => Some(Word {
+				text: value.into(),
+				..arg.clone()
+			}),
+			None => args.get(at + 1).cloned(),
+		});
+	}
+	found
+}
+
 /// How many of the first words are options, with the values of those that take one apart.
 pub(crate) fn options(args: &[Word], with_value: &[&str]) -> usize {
 	let mut position = 0;
@@ -927,7 +1170,17 @@ pub(crate) fn options(args: &[Word], with_value: &[&str]) -> usize {
 		if !arg.is_option() {
 			break;
 		}
-		position += if with_value.contains(&arg.text.as_str()) {
+		// In a row of letters, the first that takes a value has it behind if it is not the last.
+		let in_a_row = || {
+			let mut letters = arg.text.chars().skip(1);
+			let takes = |letter: char| {
+				with_value
+					.iter()
+					.any(|option| option.len() == 2 && option.ends_with(letter))
+			};
+			!arg.text.starts_with("--") && letters.by_ref().any(takes) && letters.next().is_none()
+		};
+		position += if with_value.contains(&arg.text.as_str()) || in_a_row() {
 			2
 		} else {
 			1

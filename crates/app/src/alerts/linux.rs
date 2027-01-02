@@ -7,7 +7,7 @@ use std::{
 	process::{Command as Process, Stdio},
 };
 
-use astreo_engine::{About, Command, NoticeCommand, Say};
+use astreo_engine::{Command, NoticeCommand};
 use gpui::{
 	App, Bounds, Entity, SharedString, SystemNotification, SystemNotificationAction, WeakEntity,
 	Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
@@ -45,20 +45,8 @@ pub fn init(alerts: WeakEntity<Alerts>, cx: &mut App) {
 					.action_id
 					.as_ref()
 					.and_then(|action| action.parse::<usize>().ok());
-				if let (
-					About::Task(task),
-					Say::Question {
-						question, options, ..
-					},
-					Some(index),
-				) = (alert.about, &alert.say, chosen)
-					&& let Some(text) = options.get(index)
-				{
-					state.send(Command::Answer {
-						task,
-						question: *question,
-						text: text.clone(),
-					});
+				if let Some(answer) = chosen.and_then(|index| card::answer(alert, index)) {
+					state.send(answer);
 					state.send(Command::Notice(NoticeCommand::Dismiss(serial)));
 					return;
 				}

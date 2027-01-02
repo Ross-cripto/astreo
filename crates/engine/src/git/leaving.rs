@@ -4,16 +4,7 @@
 //! copy. What the person sees and what is sent come from the same object, never from the folder, which
 //! can change in between.
 
-use std::{
-	ffi::OsString,
-	fs,
-	os::unix::ffi::OsStringExt,
-	sync::{
-		Arc,
-		atomic::{AtomicU64, Ordering},
-	},
-	time::Duration,
-};
+use std::{ffi::OsString, os::unix::ffi::OsStringExt, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +50,8 @@ pub enum Unsaid {
 	Link,
 	/// It has letters that are not drawn, or that change the order of the others.
 	Letters,
+	/// It does not go, because it is too large or a repository of its own.
+	StaysOut,
 }
 
 #[cfg(feature = "sample")]
@@ -86,7 +79,8 @@ impl Repository {
 	) -> Result<Leaving, GitError> {
 		let tree = self.tree(copy)?;
 		let git = &tree.git;
-		let files = tree.files()?;
+		let index = tree.index_to_snapshot()?;
+		let files = index.line(["write-tree"])?;
 		let theirs = git.line(["merge-base", "HEAD", &origin(branch)])?;
 		let sent = self.last_sent(copy)?;
 		let (parents, has_all) = match &sent {
@@ -99,7 +93,7 @@ impl Repository {
 			Some(sent) if asked && has_all => sent,
 			_ => &theirs,
 		};
-		let mut lines = vec!["diff-tree", "--text"];
+		let mut lines = vec!["diff-tree"];
 		lines.extend(ONLY_ADDED);
 		lines.extend(["-r", before, &files]);
 		let adds = added(&git.run(lines)?);
@@ -116,8 +110,9 @@ impl Repository {
 			let text = text.replace("\r\n", "\n");
 			words::clean(&text) != text
 		};
-		let hidden = adds.iter().filter(|(_, text)| hides(text));
+		let hidden = (adds.iter()).filter(|(file, text)| hides(text) || hides(file));
 		unsaid.extend(hidden.map(|(file, _)| (file.clone(), Unsaid::Letters)));
+		unsaid.extend((index.left.iter()).map(|file| (file.clone(), Unsaid::StaysOut)));
 		let sent = match sent {
 			Some(sent) if has_all && git.files_of(&sent)? == files => Some(sent),
 			_ => None,
@@ -213,33 +208,21 @@ impl Repository {
 	) -> Result<bool, GitError> {
 		let tree = self.tree(copy)?;
 		let git = &tree.git;
-		self.snapshot(copy)?;
-		let ours = git.commit_files(&tree.files()?, &[after], ("Astreo", ""), "ours")?;
-		let merge = [
-			"merge-tree",
-			"--write-tree",
-			"--no-messages",
-			"-z",
-			&ours,
-			new,
-		];
-		let output = run(git.command(merge)?, None, MERGE).map_err(|error| match error {
-			RunError::NotFound => GitError::NoGit,
-			RunError::TimedOut => GitError::Failed("it took too long".into()),
-			RunError::Io(detail) => GitError::Failed(detail),
-		})?;
-		let is_clean = match output.code {
-			Some(0) => true,
-			Some(1) => false,
-			_ => return Err(GitError::from_git(output.stderr.as_bytes())),
-		};
-		let files = output.stdout.split(|byte| *byte == 0).next();
-		let files = String::from_utf8_lossy(files.unwrap_or_default());
-		tree.put(files.trim())?;
+		let held = tree.hold()?;
+		let index = tree.index_to_snapshot()?;
+		// What is only here and they have too is one more thing to choose between.
+		tree.keep_hidden(&index, new)?;
+		self.keep(&tree, &index)?;
+		let files = index.line(["write-tree"])?;
+		let ours = git.commit_files(&files, &[after], ("Astreo", ""), "ours")?;
+		let (files, is_clean) = git.merge(&ours, new)?;
+		index.run(["read-tree", "--reset", "-u", &files])?;
 		// What is theirs is not told as a change of the task.
 		let theirs = git.line(["merge-base", new, &origin(branch)])?;
-		if git.is_ancestor("HEAD", &theirs)? {
-			git.run(["reset", "--quiet", "--mixed", &theirs, "--"])?;
+		let head = git.line(["rev-parse", "--verify", "HEAD^{commit}"])?;
+		if tree.is_on_its_branch()? && git.is_ancestor(&head, &theirs)? {
+			self.move_branch(&copy.branch, &theirs, Some(&head))?;
+			tree.unstage(&index, held, &theirs)?;
 		}
 		Ok(is_clean)
 	}
@@ -256,24 +239,42 @@ fn sent(branch: &str) -> String {
 impl Tree {
 	/// All that is in the folder, as a tree of git.
 	fn files(&self) -> Result<String, GitError> {
-		static COUNT: AtomicU64 = AtomicU64::new(0);
-		// Of its own: a snapshot of the same copy can be being made right now.
-		let name = format!("astreo-leaving-{}", COUNT.fetch_add(1, Ordering::Relaxed));
-		let files = self
-			.index_named(&name)
-			.and_then(|index| index.line(["write-tree"]));
-		_ = fs::remove_file(self.own.join(name));
-		files
+		self.index_to_snapshot()?.line(["write-tree"])
 	}
 }
 
 impl Git {
-	fn files_of(&self, commit: &str) -> Result<String, GitError> {
+	/// All the files with what two commits did, and whether nothing is left to choose between.
+	pub(super) fn merge(&self, ours: &str, theirs: &str) -> Result<(String, bool), GitError> {
+		let merge = [
+			"merge-tree",
+			"--write-tree",
+			"--no-messages",
+			"-z",
+			ours,
+			theirs,
+		];
+		let output = run(self.command(merge)?, None, MERGE).map_err(|error| match error {
+			RunError::NotFound => GitError::NoGit,
+			RunError::TimedOut => GitError::Failed("it took too long".into()),
+			RunError::Io(detail) => GitError::Failed(detail),
+		})?;
+		let is_clean = match output.code {
+			Some(0) => true,
+			Some(1) => false,
+			_ => return Err(GitError::from_git(output.stderr.as_bytes())),
+		};
+		let files = output.stdout.split(|byte| *byte == 0).next();
+		let files = String::from_utf8_lossy(files.unwrap_or_default());
+		Ok((files.trim().to_owned(), is_clean))
+	}
+
+	pub(super) fn files_of(&self, commit: &str) -> Result<String, GitError> {
 		self.line(["rev-parse", "--verify", &format!("{commit}^{{tree}}")])
 	}
 
 	/// A commit that no branch has.
-	fn commit_files(
+	pub(super) fn commit_files(
 		&self,
 		files: &str,
 		parents: &[&str],
@@ -506,6 +507,33 @@ mod tests {
 		assert_eq!(trial.leaves(true), Err(GitError::Unresolved));
 		trial.write("a.txt", "both\ntwo\nthree\nfour\n");
 		assert!(trial.leaves(true).is_ok());
+	}
+
+	#[test]
+	fn a_file_that_git_ignores_is_not_lost_when_they_bring_one_with_its_name() {
+		let trial = Trial::new();
+		trial.write(".gitignore", "*.log\n");
+		trial.write("debug.log", "mine\n");
+		trial.project.write("debug.log", "theirs\n");
+		trial.moves("one\ntwo\nthree\nfour\n");
+		assert!(!trial.repository.catch_up(&trial.copy, "main").unwrap());
+		let both = trial.read("debug.log");
+		assert!(
+			both.contains("mine\n") && both.contains("theirs\n"),
+			"{both}"
+		);
+		assert_eq!(trial.read("a.txt"), "one\ntwo\nthree\nfour\n");
+	}
+
+	#[test]
+	fn what_stays_out_is_told() {
+		let trial = Trial::new();
+		trial.write("b.txt", "goes\n");
+		let big = fs::File::create(trial.copy.root.join("video.mov")).unwrap();
+		big.set_len(65 * 1024 * 1024).unwrap();
+		let leaving = trial.leaves(false).unwrap();
+		assert_eq!(names(&leaving.changes), ["b.txt"]);
+		assert_eq!(leaving.unsaid, [("video.mov".into(), Unsaid::StaysOut)]);
 	}
 
 	#[test]

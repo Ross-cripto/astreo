@@ -6,7 +6,7 @@ use rusqlite::params;
 
 use super::{
 	Store, StoreError,
-	records::{from_json, stamp, time, to_json},
+	records::{from_json, readable, stamp, time, to_json},
 };
 use crate::{Face, FindingStatus, ProjectId, SpecialistId, TaskId};
 
@@ -109,6 +109,6 @@ impl Store {
 				at: time(row.get(6)?),
 			})
 		})?;
-		Ok(found.collect::<rusqlite::Result<_>>()?)
+		readable(found, &mut None)
 	}
 }

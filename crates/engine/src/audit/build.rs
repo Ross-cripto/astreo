@@ -1,4 +1,5 @@
 use std::{
+	path::Path,
 	sync::Arc,
 	time::{Duration, SystemTime},
 };
@@ -261,6 +262,35 @@ impl Facts {
 		(checked, unchecked)
 	}
 
+	/// How the project's own check of this kind goes, told as the program of a guardrail would. It ends
+	/// well only if all of it was seen to, after the last change.
+	pub(crate) fn ends(&self, kind: CheckKind) -> Run {
+		let (checked, unchecked) = self.runs();
+		let good = checked.into_iter().find_map(|checked| match checked {
+			Checked::Ran(proof) if proof.check.kind == kind && proof.check.whole => Some(proof.run),
+			_ => None,
+		});
+		let bad = unchecked.into_iter().find_map(|doubt| match doubt.doubt {
+			Doubt::Failed(proof) if proof.check.kind == kind => Some(proof.run),
+			_ => None,
+		});
+		let is_over = |good: &Arc<Run>| bad.as_ref().is_none_or(|bad| bad.started < good.started);
+		let (run, exit) = match (good.filter(is_over), &bad) {
+			(Some(good), _) => (good, 0),
+			(None, Some(bad)) => (bad.clone(), bad.exit.filter(|code| *code != 0).unwrap_or(1)),
+			(None, None) => {
+				let now = SystemTime::now();
+				let name = format!("{kind:?}").to_lowercase();
+				return Run::of_guardrail(&name, Path::new(""), (now, now), None, "");
+			}
+		};
+		Run {
+			exit: Some(exit),
+			checks: Vec::new(),
+			..Run::clone(&run)
+		}
+	}
+
 	/// What the guardrails that are a program said. One that does not hold goes before anything else.
 	fn guardrails(&self, checked: &mut Vec<Checked>, unchecked: &mut Vec<Unchecked>) {
 		let mut broken = Vec::new();
@@ -268,7 +298,18 @@ impl Facts {
 			let What::Looked(looked) = &fact.what else {
 				continue;
 			};
-			if looked.is_good() && self.is_fresh(CheckKind::Lint, looked.run.when()) {
+			// It can look at what is only read by people too.
+			let is_last = self.log.iter().all(|fact| {
+				let What::Edited { path } = &fact.what else {
+					return true;
+				};
+				Role::of(path) != Role::Prose || fact.at < looked.run.started
+			});
+			if looked.is_good()
+				&& !looked.outdated
+				&& is_last
+				&& self.is_fresh(CheckKind::Lint, looked.run.when())
+			{
 				checked.push(Checked::Guardrail(looked.clone()));
 			} else {
 				broken.push(Doubt::Guardrail(looked.clone()).into());
