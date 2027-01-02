@@ -13,7 +13,7 @@ use super::*;
 use crate::{
 	Command, Engine,
 	engine::Message,
-	limits::{Act, Attempt, Example, Limit, NewScript, PathUse, Watch},
+	limits::{Act, Attempt, Example, Limit, NewScript, NewShow, NewSwatch, PathUse, Show, Watch},
 };
 
 /// An engine over a database of its own, with one project.
@@ -140,6 +140,7 @@ impl Drop for Open {
 fn no_touching(folder: &str, act: Act) -> Proposal {
 	Proposal {
 		script: None,
+		show: None,
 		name: format!("Nobody touches {folder}"),
 		area: Area::Data,
 		limits: vec![Limit {
@@ -325,6 +326,7 @@ fn with_script(code: &str) -> Proposal {
 		area: Area::Reading,
 		limits: Vec::new(),
 		examples: Vec::new(),
+		show: None,
 		script: Some(NewScript {
 			file: "widths.sh".into(),
 			code: code.into(),
@@ -429,4 +431,76 @@ fn what_cannot_be_read_is_left_out_when_the_person_says_so() {
 	open.keep(no_touching("data", Act::Stop), None);
 	let told = open.told();
 	assert_eq!(told.own[&open.project].as_ref().unwrap()[1].id.0, "g3");
+}
+
+#[test]
+fn a_picture_says_what_its_program_checks_and_goes_when_it_changes() {
+	let mut open = Open::new();
+	let code = "grep -rqv '#2F7A4A' src && exit 1\necho 'sizes 11 13, Georgia, 390'\n";
+	let pictured = |code: &str, show: NewShow| Proposal {
+		show: Some(show),
+		..with_script(code)
+	};
+	let colors = |color: &str| {
+		NewShow::Colors(vec![NewSwatch {
+			name: format!("Basil\u{202e} {}", "x".repeat(40)),
+			color: color.into(),
+		}])
+	};
+	let width = |pixels| NewShow::Width {
+		pixels,
+		title: "Recipes".into(),
+	};
+	let letter = |font: &str, sizes: &[u16]| NewShow::Letter {
+		font: font.into(),
+		sizes: sizes.to_vec(),
+	};
+	for wrong in [
+		colors("#a65f3a"),
+		colors("green"),
+		width(39),
+		width(380),
+		letter("Arial", &[11]),
+		letter("Georgia", &[11, 15]),
+		letter("Georgia", &[]),
+	] {
+		open.keep(pictured(code, wrong.clone()), None);
+		let failure = open.failure();
+		let Failure::Harness(HarnessFailure::Refused(problems)) = &failure else {
+			panic!("{wrong:?}: {failure:?}");
+		};
+		assert!(
+			matches!(problems[..], [Problem::Picture(_)]),
+			"{wrong:?}: {problems:?}"
+		);
+	}
+	open.keep(
+		Proposal {
+			show: Some(width(390)),
+			..no_touching("data", Act::Stop)
+		},
+		None,
+	);
+	open.failure();
+
+	open.keep(pictured(code, colors("#2f7a4a")), None);
+	let asked = open.told().softer[0].clone();
+	let Some(Show::Colors(swatches)) = &asked.new.as_ref().unwrap().show else {
+		panic!("{asked:?}");
+	};
+	assert_eq!(swatches[0].color, 0x2f7a4a);
+	assert_eq!(swatches[0].name, format!("Basil {}", "x".repeat(18)));
+	open.send(Command::AnswerSofter {
+		number: asked.number,
+		yes: true,
+	});
+	let told = open.told();
+	let kept = &told.own[&open.project].as_ref().unwrap()[0];
+	assert!(kept.show.is_some());
+	assert_eq!(open.again("").own, told.own);
+
+	// The rule changes and brings no picture: the one it had says nothing of it.
+	open.keep(with_script("true"), Some("g1"));
+	let asked = open.told().softer[0].clone();
+	assert_eq!(asked.new.unwrap().show, None);
 }

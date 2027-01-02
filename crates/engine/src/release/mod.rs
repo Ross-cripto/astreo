@@ -5,6 +5,9 @@
 //! is built into the program, so a file that key did not sign is never run. What is asked for is
 //! those files and nothing else: nothing about the person or the computer goes with the request.
 //!
+//! With the person's [`update_alone`](crate::Settings::update_alone) off, only those two files are
+//! read: what is newer is said, and brought when asked.
+//!
 //! The new version is unpacked next to this one and swapped in with one rename, so the program is
 //! either the old one or the new one. It is the new one the next time Astreo starts.
 
@@ -17,13 +20,16 @@ use std::{
 	collections::HashMap,
 	fs, io,
 	path::{Path, PathBuf},
-	sync::Arc,
+	sync::{
+		Arc,
+		mpsc::{self, RecvTimeoutError},
+	},
 	thread,
 	time::Duration,
 };
 
 use minisign_verify::{PublicKey, Signature};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub use install::{Installed, installed_at};
 
@@ -75,6 +81,29 @@ struct File {
 	size: u64,
 }
 
+/// A newer version that is not in place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Newer {
+	pub version: Arc<str>,
+	pub fetch: Fetch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Fetch {
+	/// Until the person asks for it.
+	Waits,
+	Comes,
+	/// Nothing was changed. It can be asked again.
+	Failed,
+}
+
+pub(crate) enum Order {
+	/// Whether what is newer is brought without asking.
+	Alone(bool),
+	/// The person asks for it.
+	Now,
+}
+
 /// The name in a release of what is for this computer.
 fn platform() -> String {
 	format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
@@ -92,14 +121,30 @@ const MANIFEST_LIMIT: u64 = 64 * 1024;
 /// Brings the newest release if it is newer than what runs, and puts it in its place. Says which
 /// version it is; `None` when there is nothing newer.
 pub fn update(releases: &Releases) -> Result<Option<String>, ReleaseError> {
-	let folder = releases.installed.staging();
-	// What an earlier try left, if it was cut short.
-	discard(&folder)?;
-	let brought = bring(releases, &folder);
-	let cleaned = discard(&folder);
-	let version = brought?;
-	cleaned?;
-	Ok(version)
+	let Some(found) = newest(releases)? else {
+		return Ok(None);
+	};
+	install_found(releases, &found)?;
+	Ok(Some(found.version))
+}
+
+/// Held while this process is the one that unpacks: a window beside one without a window updates
+/// the same copy, and they must not do it in the same place.
+struct Alone(fs::File);
+
+impl Drop for Alone {
+	fn drop(&mut self) {
+		// Closing is not enough: a process that is starting has a copy of the file for a moment.
+		self.0.unlock().ok();
+	}
+}
+
+/// Waits for another that is at it.
+fn alone(releases: &Releases) -> io::Result<Alone> {
+	let beside = releases.installed.staging();
+	let folder = fs::File::open(beside.parent().unwrap_or(Path::new("/")))?;
+	folder.lock()?;
+	Ok(Alone(folder))
 }
 
 fn discard(folder: &Path) -> io::Result<()> {
@@ -109,12 +154,18 @@ fn discard(folder: &Path) -> io::Result<()> {
 	}
 }
 
-fn bring(releases: &Releases, folder: &Path) -> Result<Option<String>, ReleaseError> {
+struct Found {
+	version: String,
+	file: File,
+}
+
+/// What there is for this computer that is newer than what runs, as the signed list says.
+fn newest(releases: &Releases) -> Result<Option<Found>, ReleaseError> {
 	let latest = format!("{}/latest/download/latest.json", releases.from);
 	let manifest = fetch::text(&latest, MANIFEST_LIMIT)?;
 	let signature = fetch::text(&format!("{latest}.minisig"), MANIFEST_LIMIT)?;
 	signed(&releases.key, manifest.as_bytes(), &signature)?;
-	let manifest: Manifest =
+	let mut manifest: Manifest =
 		serde_json::from_str(&manifest).map_err(|_| ReleaseError::Unexpected)?;
 	let (Some(found), Some(current)) = (numbers(&manifest.version), numbers(&releases.current))
 	else {
@@ -124,24 +175,41 @@ fn bring(releases: &Releases, folder: &Path) -> Result<Option<String>, ReleaseEr
 	if found <= current {
 		return Ok(None);
 	}
-	let Some(file) = manifest.files.get(&platform()) else {
+	let Some(file) = manifest.files.remove(&platform()) else {
 		return Ok(None);
 	};
 	if file.name.contains(['/', '\\']) || file.name.starts_with('.') {
 		return Err(ReleaseError::Unexpected);
 	}
+	Ok(Some(Found {
+		version: manifest.version,
+		file,
+	}))
+}
+
+fn install_found(releases: &Releases, found: &Found) -> Result<(), ReleaseError> {
+	let _alone = alone(releases)?;
+	let folder = releases.installed.staging();
+	discard(&folder)?;
+	let brought = bring(releases, found, &folder);
+	let cleaned = discard(&folder);
+	brought?;
+	Ok(cleaned?)
+}
+
+fn bring(releases: &Releases, found: &Found, folder: &Path) -> Result<(), ReleaseError> {
+	let file = &found.file;
 	fs::create_dir_all(folder)?;
 	let archive: PathBuf = folder.join(&file.name);
 	let url = format!(
 		"{}/download/v{}/{}",
-		releases.from, manifest.version, file.name
+		releases.from, found.version, file.name
 	);
 	fetch::file(&url, &archive, file.size)?;
 	if fs::metadata(&archive)?.len() != file.size || fetch::sha256(&archive)? != file.sha256 {
 		return Err(ReleaseError::Altered);
 	}
-	releases.installed.replace(&archive, folder)?;
-	Ok(Some(manifest.version))
+	releases.installed.replace(&archive, folder)
 }
 
 fn signed(key: &str, manifest: &[u8], signature: &str) -> Result<(), ReleaseError> {
@@ -152,43 +220,133 @@ fn signed(key: &str, manifest: &[u8], signature: &str) -> Result<(), ReleaseErro
 }
 
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long a window of another computer waits to hear what the person chose there.
+const TO_BE_TOLD: Duration = Duration::from_secs(60);
 
 impl Releases {
-	/// Looks for a newer version now and from time to time, until one is in place. `tell` hears which,
-	/// and is asked in between, without any, whether somebody still wants to know.
-	pub(crate) fn watch(self, tell: impl Fn(Option<Arc<str>>) -> bool + Send + 'static) {
+	/// Looks for a newer version now and from time to time, until one is in place. `tell` hears
+	/// [`Update::Release`] and [`Update::Newer`], and is asked in between, without any, whether
+	/// somebody still wants to know. It ends too when what gives the orders is let go.
+	///
+	/// `alone` is nothing while what the person chose is still to come.
+	pub(crate) fn watch(
+		self,
+		alone: Option<bool>,
+		tell: impl Fn(Option<Update>) -> bool + Send + 'static,
+	) -> mpsc::Sender<Order> {
+		let (orders, ordered) = mpsc::channel();
 		thread::Builder::new()
 			.name("releases".into())
-			.spawn(move || {
-				loop {
-					match update(&self) {
-						Ok(Some(version)) => {
-							tell(Some(version.into()));
+			.spawn(move || self.watching(alone, &ordered, &tell))
+			.expect("the system can start a thread");
+		orders
+	}
+
+	fn watching(
+		&self,
+		alone: Option<bool>,
+		ordered: &mpsc::Receiver<Order>,
+		tell: &impl Fn(Option<Update>) -> bool,
+	) {
+		let mut alone = alone.unwrap_or_else(|| match ordered.recv_timeout(TO_BE_TOLD) {
+			Ok(Order::Alone(alone)) => alone,
+			_ => true,
+		});
+		// The one the window knows of, which is only said when it has to be.
+		let mut said: Option<Newer> = None;
+		let mut asked = false;
+		loop {
+			let found = newest(self);
+			if let Err(error) = &found {
+				// Nothing to ask of the person: it is tried again later.
+				eprintln!("astreo: no update: {error:?}");
+			}
+			match found {
+				Ok(Some(found)) if alone || asked => {
+					let seen = asked || said.is_some();
+					if seen {
+						say(&mut said, tell, &found.version, Fetch::Comes);
+					}
+					match install_found(self, &found) {
+						Ok(()) => {
+							tell(Some(Update::Release(found.version.into())));
 							return;
 						}
-						Ok(None) => {}
-						// Nothing to ask of the person: it is tried again later.
-						Err(error) => eprintln!("astreo: no update: {error:?}"),
-					}
-					thread::sleep(EVERY);
-					if !tell(None) {
-						return;
+						Err(error) => {
+							eprintln!("astreo: no update: {error:?}");
+							if seen {
+								say(&mut said, tell, &found.version, Fetch::Failed);
+							}
+						}
 					}
 				}
-			})
-			.expect("the system can start a thread");
+				Ok(Some(found)) => say(&mut said, tell, &found.version, Fetch::Waits),
+				_ => {
+					if asked && let Some(Newer { version, .. }) = said.clone() {
+						say(&mut said, tell, &version, Fetch::Failed);
+					}
+				}
+			}
+			asked = false;
+			loop {
+				match ordered.recv_timeout(EVERY) {
+					Ok(Order::Now) => asked = true,
+					Ok(Order::Alone(now)) => {
+						let turned_on = now && !alone;
+						alone = now;
+						if !turned_on {
+							continue;
+						}
+					}
+					Err(RecvTimeoutError::Timeout) => {
+						if !tell(None) {
+							return;
+						}
+					}
+					Err(RecvTimeoutError::Disconnected) => return,
+				}
+				break;
+			}
+		}
+	}
+}
+
+/// Only what is not what was said last.
+fn say(
+	said: &mut Option<Newer>,
+	tell: &impl Fn(Option<Update>) -> bool,
+	version: &str,
+	fetch: Fetch,
+) {
+	let newer = Newer {
+		version: version.into(),
+		fetch,
+	};
+	if said.as_ref() != Some(&newer) {
+		*said = Some(newer.clone());
+		tell(Some(Update::Newer(newer)));
 	}
 }
 
 impl State {
 	pub(crate) fn watch_releases(&mut self, releases: Releases) {
 		let back = self.back();
-		releases.watch(move |version| {
+		let tell = move |update: Option<Update>| {
 			back.apply(|state| {
-				if let Some(version) = version {
-					state.tell(Update::Release(version));
+				if let Some(update) = update {
+					state.tell(update);
 				}
 			})
-		});
+		};
+		self.releases = Some(releases.watch(Some(self.settings.update_alone), tell));
+		Arc::make_mut(&mut self.data.computer).updates_itself = true;
+		self.tell_computer();
+	}
+
+	pub(crate) fn order_releases(&self, order: Order) {
+		if let Some(releases) = &self.releases {
+			// It ends once a newer one is in place, and then there is nothing to order.
+			releases.send(order).ok();
+		}
 	}
 }

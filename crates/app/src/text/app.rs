@@ -45,4 +45,8 @@ texts! {
 	ready(version: &str) = "Astreo {version}" / "Astreo {version}";
 	ready_when = "on the next start" / "al volver a abrir";
 	restart = "Restart" / "Reiniciar";
+	newer = "new version" / "versión nueva";
+	coming = "downloading…" / "descargando…";
+	not_brought = "it could not be downloaded" / "no se pudo descargar";
+	update = "Update" / "Actualizar";
 }

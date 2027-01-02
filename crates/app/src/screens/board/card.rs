@@ -1,6 +1,8 @@
 //! One task: as a card of a column and as a line of the list.
 
-use astreo_engine::{Card, Command, Need, Task, TaskState};
+use std::sync::Arc;
+
+use astreo_engine::{Bot, BotTask, Card, Command, Need, Task, TaskState, bots::Tells};
 use astreo_ui::{ActiveTheme, ButtonKind, TextExt, agent_mark, button, counts, tile};
 use gpui::{
 	AnyElement, App, BoxShadow, Context, Div, Role, SharedString, Stateful, div, prelude::*, px,
@@ -14,6 +16,26 @@ use crate::{
 	look, sidebar,
 	text::{board as words, review},
 };
+
+/// What the card of a bot says of one of its jobs.
+fn bot_note(task: &BotTask, bot: Option<&Arc<Bot>>, cx: &App) -> String {
+	let Some(job) = &task.job else {
+		return task.note.clone();
+	};
+	let mut note = bot.map(|bot| format!("{}. ", bot.name)).unwrap_or_default();
+	note.push_str(&crate::text::bots::schedule(job.when, cx));
+	note.push_str(". ");
+	note.push_str(match job.good {
+		Some(true) => words::last_went_well(cx),
+		Some(false) => words::last_went_badly(cx),
+		None => words::not_done_yet(cx),
+	});
+	if job.tells == Tells::Failing {
+		note.push(' ');
+		note.push_str(words::only_if_bad(cx));
+	}
+	note
+}
 
 /// What is said of a task, in the fewest words that tell what is going on.
 fn note(task: &Task, card: &Card, waits: bool, cx: &App) -> Option<String> {
@@ -150,7 +172,10 @@ impl BoardScreen {
 						cx,
 					))
 					.children(about)
-					.child(said(task.note.clone()).text_color(text))
+					.child(
+						said(bot_note(task, self.state.read(cx).world.bot(task.bot), cx))
+							.text_color(text),
+					)
 					.into_any_element()
 			}
 			Item::Task {
@@ -260,8 +285,13 @@ impl BoardScreen {
 		match need {
 			Need::Review { .. } => {
 				if card.can_open {
-					let main =
-						open("open-pr", words::open_pull_request(cx), cx).kind(ButtonKind::Main);
+					let this = cx.weak_entity();
+					let main = button(("open-pr", id.0 as u64), words::open_pull_request(cx))
+						.kind(ButtonKind::Main)
+						.on_click(move |_, _, cx| {
+							cx.stop_propagation();
+							this.update(cx, |this, cx| this.open_to_send(id, cx)).ok();
+						});
 					buttons.push(if on { main.key("⏎") } else { main });
 				}
 				if card.changed.is_some() {
@@ -320,7 +350,7 @@ impl BoardScreen {
 					task.title.clone(),
 					task.project
 						.map(|project| self.whereabouts(None, project, cx)),
-					Some(task.note.clone()),
+					Some(bot_note(task, bot, cx)),
 					items::when_next(task.at, now, cx),
 					false,
 				)

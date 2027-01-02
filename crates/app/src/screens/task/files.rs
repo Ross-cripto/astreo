@@ -95,6 +95,25 @@ impl TaskFiles {
 		cx.notify();
 	}
 
+	#[cfg(all(test, feature = "sample"))]
+	pub fn file(&self) -> Option<Entity<FileView>> {
+		self.file.clone()
+	}
+
+	/// Opens it with one of its lines in sight.
+	pub fn open_at(
+		&mut self,
+		path: String,
+		line: u32,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		self.open(path, window, cx);
+		if let Some(file) = &self.file {
+			file.update(cx, |file, cx| file.go_to(line, cx));
+		}
+	}
+
 	fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.file.take().is_some() {
 			window.focus(&self.focus_handle(cx), cx);

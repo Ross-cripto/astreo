@@ -46,8 +46,10 @@ pub struct GitHub {
 
 impl Default for GitHub {
 	fn default() -> Self {
+		// A test never gets the one of who runs it, which has their account.
+		let gh = find_program("gh").filter(|_| !cfg!(test));
 		Self {
-			gh: find_program("gh").map(|path| vec![path.into_os_string()]),
+			gh: gh.map(|path| vec![path.into_os_string()]),
 			web: format!("https://{HOST}"),
 		}
 	}
@@ -242,7 +244,6 @@ impl GitHub {
 			.map_err(|refusal| refusal.error)
 	}
 
-	/// Every call to `gh` goes through here.
 	/// How a shell starts it.
 	pub(super) fn in_shell(&self) -> Result<String, Error> {
 		let gh = self.gh.as_deref().ok_or(Error::NotInstalled)?;
@@ -253,17 +254,22 @@ impl GitHub {
 		Ok(gh.iter().map(quoted).collect::<Vec<_>>().join(" "))
 	}
 
-	pub(super) fn request(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Value, Refusal> {
-		let bare = |error| Refusal {
-			status: 0,
-			body: Value::Null,
-			error,
-		};
-		let (program, first) = self
-			.gh
-			.as_deref()
-			.and_then(<[OsString]>::split_first)
-			.ok_or_else(|| bare(Error::NotInstalled))?;
+	/// The address that git keeps for a repository, as the person told `gh` that they want it.
+	pub(crate) fn address_to_keep(&self, repository: &Slug) -> String {
+		let asked = self.command(&["config", "get", "git_protocol", "--host", HOST]);
+		let said = asked.map(|command| run(command, None, TIMEOUT));
+		match said {
+			Ok(Ok(output)) if output.stdout.trim_ascii() == b"ssh" => {
+				format!("git@{HOST}:{repository}.git")
+			}
+			_ => format!("https://{HOST}/{repository}.git"),
+		}
+	}
+
+	/// Every call to `gh` goes through here.
+	fn command(&self, args: &[&str]) -> Result<Command, Error> {
+		let gh = self.gh.as_deref().and_then(<[OsString]>::split_first);
+		let (program, first) = gh.ok_or(Error::NotInstalled)?;
 		let mut command = Command::new(program);
 		command
 			.args(first)
@@ -274,6 +280,16 @@ impl GitHub {
 			.env("NO_COLOR", "1")
 			.env_remove("GH_REPO")
 			.env_remove("GH_DEBUG");
+		Ok(command)
+	}
+
+	pub(super) fn request(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Value, Refusal> {
+		let bare = |error| Refusal {
+			status: 0,
+			body: Value::Null,
+			error,
+		};
+		let command = self.command(args).map_err(bare)?;
 		let output = run(command, input, TIMEOUT).map_err(|error| {
 			bare(match error {
 				RunError::NotFound => Error::NotInstalled,

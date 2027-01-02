@@ -56,11 +56,16 @@ fn bind(cx: &mut App) {
 	known.original.borrow_mut().extend([
 		(field_actions::Send.name(), ENTER.to_owned()),
 		(field_actions::Newline.name(), format!("shift-{ENTER}")),
+		// Typing it in a writer already brings things, so nothing is bound until it is changed.
+		(actions::Bring.name(), "@".to_owned()),
 	]);
+	let bring = known.chosen.get(actions::Bring.name()).and_then(|keys| {
+		KeyBinding::load(keys, Box::new(actions::Bring), None, false, None, cx).ok()
+	});
 	let send = in_field(Box::new(field_actions::Send), cx);
 	let newline = in_field(Box::new(field_actions::Newline), cx);
 	astreo_ui::set_enter_sends(send.is_none(), cx);
-	cx.bind_keys(send.into_iter().chain(newline));
+	cx.bind_keys(send.into_iter().chain(newline).chain(bring));
 }
 
 /// Ties an action to the keys the person chose, or else to the ones it comes with.

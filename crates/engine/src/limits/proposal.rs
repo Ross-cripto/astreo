@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
 	Act, Area, Attempt, BranchUse, Branches, Check, Guardrail, GuardrailId, Limit, Measure, Name,
-	PathUse, Place, Scope, Script, Watch, judge, path,
+	NewShow, PathUse, Place, Scope, Script, Watch, judge, path,
 };
 use crate::syntax;
 
@@ -35,6 +35,9 @@ pub struct Proposal {
 	/// In the place of the limits, for what is known only by looking at the result.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub script: Option<NewScript>,
+	/// What the window draws of what the program checks.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub show: Option<NewShow>,
 }
 
 /// A small program that looks at what a task did, before it is kept.
@@ -83,11 +86,13 @@ pub enum Problem {
 	NoCode,
 	/// A line of its program that the person could not read as it is, from 1.
 	Hidden(usize),
+	/// Why its picture can't be drawn.
+	Picture(String),
 }
 
 impl Proposal {
 	/// For the agent that turns what a person says into a guardrail.
-	pub const INSTRUCTIONS: &str = r#"Turn what the person asked into one JSON object and nothing else:
+	pub const INSTRUCTIONS: &str = r##"Turn what the person asked into one JSON object and nothing else:
 {"name": "...", "area": "...", "limits": [{"watch": {...}, "act": "..."}], "examples": [{"attempt": {...}, "gives": "..."}]}
 
 - name: what will hold, one short sentence in the person's language.
@@ -112,7 +117,18 @@ When it can only be known by looking at the result (a test, a linter, the sizes 
 - It only looks: it changes no file of the project, and asks for nothing. It has ten minutes, and everything it starts ends with it.
 - Its own file is not in the project, so it imports only what comes with its language, and uses the tools of the project by running them (`npx eslint src`).
 - When it does not hold, it prints where and what was expected, because that is what the agent that has to mend it is told. Its last line always says how it went in a few words, in the person's language: «the biggest, 31».
-- The person reads it whole before it runs for the first time: short, plain and with lines of at most 160 letters."#;
+- The person reads it whole before it runs for the first time: short, plain and with lines of at most 160 letters.
+
+A program that checks how something looks can bring its picture, which the person sees beside the rule:
+{"name": "...", "area": "interface", "script": {...}, "show": {...}}
+
+- show is one of:
+  {"colors": [{"name": "Basil", "color": "#2f7a4a"}]}: the only colors allowed, at most 12, each with a short name in the person's language.
+  {"letter": {"font": "Georgia", "sizes": [11, 13, 15]}}: the only font and sizes in pixels, at most 8.
+  {"width": {"pixels": 390, "title": "..."}}: nothing goes past a screen this wide. The title is the one of the project's page.
+  {"keyboard": {"field": "...", "button": "..."}}: everything is reached with Tab. A text that a field of the project would have, and what one of its buttons says.
+- Only what the person said in this conversation or what you found in the project, never an example of these. The colors, the font, the sizes and the width are written as such in the program, which is what makes them hold; for the keyboard the program presses "Tab". Without that there is no picture.
+- When you change a guardrail that has one, hand it in again, changed as the program is; without it the picture goes."##;
 
 	pub fn read(json: &str) -> Result<Self, Problem> {
 		if json.len() > LONGEST {
@@ -132,6 +148,10 @@ When it can only be known by looking at the result (a test, a linter, the sizes 
 		if !problems.is_empty() {
 			return Err(problems);
 		}
+		let show = match (&self.show, &self.script) {
+			(Some(show), Some(script)) => show.check(&script.code).ok(),
+			_ => None,
+		};
 		Ok(Guardrail {
 			id,
 			area: self.area,
@@ -145,7 +165,7 @@ When it can only be known by looking at the result (a test, a linter, the sizes 
 				None => Check::Limits(self.limits),
 			},
 			now: None,
-			show: None,
+			show,
 			new: true,
 		})
 	}
@@ -164,7 +184,14 @@ When it can only be known by looking at the result (a test, a linter, the sizes 
 				problems.push(Problem::Both);
 			}
 			problems.extend(script.problems());
+			let picture = self.show.as_ref().map(|show| show.check(&script.code));
+			problems.extend(picture.and_then(Result::err).map(Problem::Picture));
 			return problems;
+		}
+		if self.show.is_some() {
+			problems.push(Problem::Picture(
+				"only a guardrail with a script has one".into(),
+			));
 		}
 		if self.limits.is_empty() {
 			problems.push(Problem::NoLimits);
@@ -225,7 +252,7 @@ impl NewScript {
 }
 
 /// What is not seen in a text, or makes it look like another one.
-fn is_hidden(c: char) -> bool {
+pub(super) fn is_hidden(c: char) -> bool {
 	c.is_control() && c != '\t'
 		|| matches!(
 			c,
@@ -260,6 +287,7 @@ impl Problem {
 			Self::Both => "It has a script and limits or examples: leave only one of them.".into(),
 			Self::File(file) => format!("The script can't be called `{file}`."),
 			Self::NoCode => "The script has nothing inside.".into(),
+			Self::Picture(why) => format!("Its picture can't be drawn: {why}."),
 			Self::Hidden(line) => format!(
 				"Line {line} of the script has more than {LONGEST_LINE} letters, or some that can't be seen."
 			),

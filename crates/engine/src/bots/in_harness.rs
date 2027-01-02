@@ -1,7 +1,7 @@
 //! The conversation where the harness of a project is made. Who answers in it is the bot that comes
 //! with Astreo, apart from what the person says to it in its own.
 
-use std::{collections::VecDeque, sync::Arc};
+use std::{collections::VecDeque, sync::Arc, time::SystemTime};
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -129,6 +129,9 @@ impl State {
 		let text = text.trimmed();
 		if text.is_empty() || self.data.world.project(project).is_none() {
 			return;
+		}
+		if let Some(helper) = self.helper() {
+			self.wake_bot(helper, SystemTime::now());
 		}
 		self.add_to_harness_talk(project, Entry::Person { text: text.clone() });
 		let harness = self.bots.in_harness.entry(project).or_default();

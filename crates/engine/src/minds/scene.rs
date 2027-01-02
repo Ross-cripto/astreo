@@ -12,11 +12,11 @@ use super::{
 use crate::{
 	Agent, BotId, Entry, Language, Origin, Project, ProjectId, Role,
 	bots::{
-		Ability, Hour, Job, Keeps, Leave, Line, Owner, Piece, Power, Said, Schedule, Snag, Turn,
-		What, Why,
+		Ability, Deed, Hour, Job, Keeps, Leave, Line, Owner, Piece, Power, Said, Schedule, Snag,
+		Turn, What, Why, projects_of,
 	},
 	engine::State,
-	others::Stage,
+	others::{Stage, UploadStage},
 	reach::{Found, hand},
 };
 
@@ -55,13 +55,11 @@ pub(super) fn scene(
 	let language = words::language(state.settings.language);
 	let abilities = state.abilities(bot);
 	let runs = abilities.iter().any(|ability| {
-		matches!(ability.power, Some(Power::Run { .. })) && ability.leave != Leave::Never
+		let deed = ability.power.as_ref().and_then(Power::deed);
+		deed == Some(Deed::Run) && ability.leave != Leave::Never
 	});
-	let mut projects: Vec<ProjectId> = abilities
-		.iter()
-		.filter_map(|ability| ability.power.as_ref()?.project())
-		.chain(harness)
-		.collect();
+	let mut projects = projects_of(&abilities, world);
+	projects.extend(harness);
 	projects.sort();
 	projects.dedup();
 	let card = Card {
@@ -79,8 +77,12 @@ pub(super) fn scene(
 			.bots
 			.iter()
 			.filter(|other| other.id != bot && !state.inside(other.id).making)
-			.map(|other| (other.id, &*other.name, &*other.purpose))
+			.map(|other| {
+				let paused = state.inside(other.id).paused;
+				(other.id, &*other.name, &*other.purpose, paused)
+			})
 			.collect(),
+		paused: inside.paused,
 		keeps: state.data.bots.memory.keeps,
 		memory: state.bot_memory(bot, &projects),
 	};
@@ -167,7 +169,9 @@ struct Card<'a> {
 	once: &'a [Power],
 	jobs: &'a [Arc<Job>],
 	projects: &'a [Arc<Project>],
-	bots: Vec<(BotId, &'a str, &'a str)>,
+	/// With whether each one is paused.
+	bots: Vec<(BotId, &'a str, &'a str, bool)>,
+	paused: bool,
 	keeps: Keeps,
 	memory: Vec<Arc<Line>>,
 }
@@ -194,6 +198,16 @@ impl Card<'_> {
 				format!("make {} a project", name(&path.to_string_lossy()))
 			}
 			Power::BringProject { project, .. } => format!("bring {project}"),
+			Power::Everywhere { deed } => match deed {
+				Deed::Read => "read all the projects",
+				Deed::Run => "run commands in any project",
+				Deed::OpenTasks => "open tasks in any project",
+				Deed::Browse => "use the browser in any site",
+			}
+			.into(),
+			Power::UploadProject { project, to, .. } => {
+				format!("upload {} to {to}", self.project(*project))
+			}
 		}
 	}
 
@@ -208,6 +222,9 @@ impl Card<'_> {
 				name(self.name),
 				name(self.purpose)
 			);
+		}
+		if self.paused {
+			text.push_str("The person paused you: you rest when this turn ends.\n");
 		}
 		if let Some(project) = harness {
 			_ = writeln!(
@@ -233,8 +250,9 @@ impl Card<'_> {
 			self.write_jobs(&mut text);
 			if !self.bots.is_empty() {
 				text.push_str("\nOther bots (number, name, what they take care of):\n");
-				for (id, bot, purpose) in &self.bots {
-					_ = writeln!(text, "- {}, {}: {}", id.0, name(bot), name(purpose));
+				for (id, bot, purpose, paused) in &self.bots {
+					let paused = if *paused { " (paused)" } else { "" };
+					_ = writeln!(text, "- {}, {}{paused}: {}", id.0, name(bot), name(purpose));
 				}
 			}
 		}
@@ -262,9 +280,16 @@ impl Card<'_> {
 				.filter(|ability| wanted(&ability.leave));
 			let all = all.map(|ability| {
 				let mut what = match &ability.power {
+					// Its words say what the person had in mind, and the rule what is checked.
+					Some(power) if ability.leave == Leave::Never && !ability.text.is_empty() => {
+						format!("{} ({})", name(&ability.text), self.power(power))
+					}
 					Some(power) => self.power(power),
 					None => name(&ability.text),
 				};
+				if !ability.only.is_empty() {
+					_ = write!(what, " (only for this: «{}»)", name(&ability.only));
+				}
 				if let Leave::Given {
 					per_day: Some(most),
 					..
@@ -292,8 +317,20 @@ impl Card<'_> {
 				"You may, asking each time with `ask` and its `lets`: {asks}."
 			);
 		}
+		let limited = |ability: &Ability| {
+			!ability.only.is_empty() && matches!(ability.leave, Leave::Given { .. })
+		};
+		if self.abilities.iter().any(limited) {
+			text.push_str(
+				"What you may do only for something, do it for that and nothing else, and say in `why` how it is for \
+				 that: the person sees it. For anything else, ask with `ask` and its `lets`.\n",
+			);
+		}
 		if !never.is_empty() {
-			_ = writeln!(text, "The person does not want you to: {never}.");
+			_ = writeln!(
+				text,
+				"It is not your thing, so you do not do it nor ask for it, nor have another bot do it: {never}."
+			);
 		}
 		if !once.is_empty() {
 			_ = writeln!(
@@ -376,11 +413,19 @@ fn told(piece: &Piece) -> Option<String> {
 		Piece::Text(text) => text.clone(),
 		Piece::Finding(finding) => format!("[you showed a failure: {}]", finding.title),
 		Piece::Task(task) => format!("[you opened the task {}]", task.0),
+		Piece::Because(why) => format!("[because: {why}]"),
 		Piece::NewProject => "[the person wants to add a project]".into(),
 		Piece::Adding(adding) => match adding.stage {
 			Stage::Added(id) => format!("[you brought {}: project {}]", adding.project, id.0),
 			Stage::Failed(_) => format!("[{} could not be brought]", adding.project),
 			_ => format!("[you are bringing {}]", adding.project),
+		},
+		Piece::Upload(upload) => match upload.stage {
+			UploadStage::Done => format!("[project {} is now in {}]", upload.project.0, upload.to),
+			UploadStage::Failed(_) => {
+				format!("[project {} could not be uploaded]", upload.project.0)
+			}
+			UploadStage::Doing(_) => format!("[project {} is being uploaded]", upload.project.0),
 		},
 		Piece::Project { project, .. } => format!("[you added the project {}]", project.0),
 		Piece::Rows(rows) => {

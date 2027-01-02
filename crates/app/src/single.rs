@@ -63,6 +63,11 @@ pub fn tell_the_other(database: &Path, asked: &Asked) -> bool {
 	ask(&address(database), asked).is_ok()
 }
 
+/// Whether an Astreo with its window has `database`, without asking it for anything.
+pub fn is_open(database: &Path) -> bool {
+	UnixStream::connect(address(database)).is_ok()
+}
+
 fn ask(address: &Path, asked: &Asked) -> io::Result<()> {
 	let mut other = UnixStream::connect(address)?;
 	other.set_read_timeout(Some(PATIENCE))?;

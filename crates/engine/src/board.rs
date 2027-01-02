@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
 	BotId, Changes, Conversation, Entry, Need, ProjectId, QuestionId, Step, Task, TaskId,
 	TaskState, Update, World,
+	bots::{Schedule, Tells},
 	engine::State,
 	plan::{PlanState, Reason},
 };
@@ -55,6 +56,7 @@ pub struct Board {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Card {
 	/// What the agent says of it, longer than the line of the sidebar.
 	pub note: Option<String>,
@@ -101,7 +103,20 @@ pub struct BotTask {
 	pub title: String,
 	/// When it is next done.
 	pub at: SystemTime,
+	/// Only the sample writes it.
 	pub note: String,
+	/// What the card of a real job says.
+	#[serde(default)]
+	pub job: Option<LastRun>,
+}
+
+/// When a job is done and how it went.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LastRun {
+	pub when: Schedule,
+	pub tells: Tells,
+	/// Nothing before the first time.
+	pub good: Option<bool>,
 }
 
 /// The tasks open side by side, in their order.
@@ -231,14 +246,7 @@ impl State {
 	}
 
 	pub(crate) fn keep_closed(&mut self, task: &Arc<Task>) {
-		let card = self
-			.data
-			.board
-			.cards
-			.get(&task.id)
-			.map(|(_, card)| card.clone())
-			.or_else(|| self.board.read.get(&task.id).map(|read| read.card.clone()))
-			.unwrap_or_default();
+		let card = self.card_left(task.id);
 		let closed = &mut self.data.board.closed;
 		closed.insert(
 			0,
@@ -249,6 +257,35 @@ impl State {
 			},
 		);
 		closed.truncate(CLOSED_SHOWN);
+	}
+
+	/// What the card of a task that is closed goes on saying, kept for another day.
+	fn card_left(&mut self, task: TaskId) -> Arc<Card> {
+		let seen = self.data.board.cards.get(&task).map(|(_, card)| card);
+		let seen = seen.or_else(|| self.board.read.get(&task).map(|read| &read.card));
+		let mut card = match seen {
+			Some(card) => Card::clone(card),
+			None => {
+				self.load_conversation(task);
+				let changes = self.data.changes.get(&task).map(|it| &**it);
+				let conversation = self.data.conversations.get(&task);
+				conversation.map_or_else(Card::default, |it| card_of(it, changes, false))
+			}
+		};
+		// Nothing waits for an answer in a task that is closed.
+		(card.question, card.plan) = (None, None);
+		card.merged |= self.is_merged(task);
+		if let Some(store) = &self.store {
+			let value = serde_json::to_string(&card).expect("plain data");
+			let written = store.db().execute(
+				"INSERT OR REPLACE INTO closed_cards (task, card) VALUES (?1, ?2)",
+				rusqlite::params![task.0, value],
+			);
+			if let Err(error) = written {
+				self.tell(Update::Failed(crate::StoreError::from(error).into()));
+			}
+		}
+		Arc::new(card)
 	}
 
 	pub(crate) fn forget_kept(&mut self, task: TaskId) {
@@ -364,6 +401,10 @@ impl State {
 				.collect(),
 			side,
 		};
+		// The sample's are given as they are.
+		if data.board.bot_tasks.is_empty() {
+			board.bot_tasks = self.jobs_of_bots();
+		}
 		for closed in &mut board.closed {
 			self.mark_pull(closed.task.id, &mut closed.card);
 		}
@@ -445,7 +486,8 @@ fn kept(db: &rusqlite::Connection) -> rusqlite::Result<(Vec<ClosedTask>, SideByS
 	let time = |stamp: i64| UNIX_EPOCH + Duration::from_nanos(stamp.max(0) as u64);
 	let closed = db
 		.prepare(
-			"SELECT id, project, title, agent, state, changed_at, branch, closed_at FROM tasks
+			"SELECT id, project, title, agent, state, changed_at, branch, closed_at, card FROM tasks
+			LEFT JOIN closed_cards ON closed_cards.task = tasks.id
 			WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT ?1",
 		)?
 		.query_map([CLOSED_SHOWN as i64], |row| {
@@ -460,7 +502,11 @@ fn kept(db: &rusqlite::Connection) -> rusqlite::Result<(Vec<ClosedTask>, SideByS
 					branch: row.get(6)?,
 				}),
 				at: time(row.get(7)?),
-				card: Arc::default(),
+				// A card this version can't read says nothing.
+				card: row
+					.get::<_, Option<String>>(8)?
+					.and_then(|card| serde_json::from_str(&card).ok())
+					.unwrap_or_default(),
 			})
 		})?
 		.collect::<Result<_, _>>()?;

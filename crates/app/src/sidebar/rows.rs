@@ -4,7 +4,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use astreo_engine::{Bot, Origin, Project, ProjectId, Task, World};
 
-use super::Filter;
+use super::{Filter, nothing};
 use crate::Screen;
 
 #[derive(Clone, Debug)]
@@ -21,6 +21,10 @@ pub enum Row {
 	OthersLabel,
 	/// Nothing passes the filter.
 	Nothing,
+	/// Nothing waits for the person.
+	NothingWaits,
+	/// Over the tasks at work, when nothing waits.
+	OnTheWayLabel,
 }
 
 impl Row {
@@ -38,7 +42,12 @@ impl Row {
 	pub fn is_stop(&self) -> bool {
 		!matches!(
 			self,
-			Self::BotsLabel | Self::ProjectsLabel | Self::OthersLabel | Self::Nothing
+			Self::BotsLabel
+				| Self::ProjectsLabel
+				| Self::OthersLabel
+				| Self::Nothing
+				| Self::NothingWaits
+				| Self::OnTheWayLabel
 		)
 	}
 
@@ -118,6 +127,9 @@ pub fn lines(world: &World, filter: Filter, folded: &HashSet<ProjectId>) -> Vec<
 				}
 			}
 		}
+	}
+	if is_empty && filter == Filter::YourTurn {
+		return nothing::lines(world);
 	}
 	if is_empty {
 		add(Row::Nothing, 3.);

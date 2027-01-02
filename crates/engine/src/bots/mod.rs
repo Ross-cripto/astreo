@@ -5,35 +5,45 @@
 //! any, and [`Engine::set_mind`](crate::Engine::set_mind) is the only place where one comes in.
 
 mod ability;
+mod about;
 mod bring;
 mod caps;
+mod cards;
 mod clock;
 mod in_harness;
 mod job;
 mod keep;
+mod lower;
 mod memory;
 mod mind;
+mod mornings;
+mod pause;
 mod schedule;
 mod state;
 mod talk;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use std::{sync::Arc, time::SystemTime};
 
+use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use ability::is_never;
-pub use ability::{Ability, Leave, Power, Verdict, may};
+pub use ability::{Ability, Deed, Leave, Power, Verdict, may};
 pub use in_harness::Helping;
 pub use job::{Job, Measure, Run, Tells, View};
 pub use keep::Kept;
+pub use lower::{Held, Hold};
+pub(crate) use lower::{MOST_NEVER, projects_of};
 pub use memory::{
 	Fate, Keeps, Learnt, Line, Memory, MemoryChange, NotKept, Owner, Proposal, Room, Source,
 };
 #[cfg(any(test, feature = "sample"))]
 pub use mind::Scripted;
 pub use mind::{Heard, Mind, NewBot, NewJob, Turn, Voice, Why};
+pub use mornings::{Morning, Tally};
 pub use schedule::{Day, Days, Hour, Schedule};
 pub(crate) use state::Bots;
 pub use state::{BotCommand, JobChange};
@@ -60,6 +70,9 @@ pub struct Inside {
 	pub helper: bool,
 	/// The person is still deciding what it is for and how it looks.
 	pub making: bool,
+	/// The person wants nothing of it for now. Its tasks have no next time.
+	pub paused: bool,
+	/// What the person said of what it may do. [`Self::all_abilities`] has what nobody had to say.
 	pub abilities: Vec<Ability>,
 	pub jobs: Vec<Arc<Job>>,
 	/// The bots it has talked with, the last one first.
@@ -84,23 +97,31 @@ pub struct Inside {
 	pub(crate) once: Vec<Power>,
 	/// What it has done of what it may do, and when.
 	pub(crate) done: Vec<(Power, SystemTime)>,
+	/// What the person took back, and when.
+	pub(crate) taken: Vec<(Power, SystemTime)>,
 	/// The last id given to a task or a question of this bot.
 	pub(crate) last: i64,
+	/// The jobs of Ayudante that tell what waits, once they were given.
+	pub mornings: Option<Vec<Tally>>,
 }
 
 impl Inside {
 	/// The projects it can read.
 	pub fn reads(&self, world: &World) -> Vec<ProjectId> {
+		let abilities = self.all_abilities();
 		let reads = |project: &ProjectId| {
-			let power = Some(Power::Read { project: *project });
-			let mut known = self.abilities.iter().filter(|known| known.power == power);
-			match known.next() {
-				Some(known) => matches!(known.leave, Leave::Given { .. }),
-				None => self.helper,
-			}
+			let power = Power::Read { project: *project };
+			may(&abilities, &[], &[], &power) == Verdict::Yes
 		};
 		let all = world.projects.iter().map(|project| project.id);
 		all.filter(reads).collect()
+	}
+
+	/// What it has done since midnight of what it may do.
+	fn today(&self, now: SystemTime) -> Vec<Power> {
+		let day = |at: SystemTime| DateTime::<Local>::from(at).date_naive();
+		let today = self.done.iter().filter(|(_, at)| day(*at) == day(now));
+		today.map(|(power, _)| power.clone()).collect()
 	}
 
 	/// Whose files can be brought into what is said to it: with several projects, a path says
@@ -120,6 +141,7 @@ impl Default for Inside {
 			purpose: String::new(),
 			helper: false,
 			making: false,
+			paused: false,
 			abilities: Vec::new(),
 			jobs: Vec::new(),
 			friends: Vec::new(),
@@ -132,6 +154,8 @@ impl Default for Inside {
 			browser: None,
 			once: Vec::new(),
 			done: Vec::new(),
+			mornings: None,
+			taken: Vec::new(),
 			last: 0,
 		}
 	}

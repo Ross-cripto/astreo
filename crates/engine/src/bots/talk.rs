@@ -8,7 +8,7 @@ use super::{Measure, NewBot, NewJob, Power};
 use crate::{
 	Agent, BotId, CodeLine, ProjectId, QuestionId, TaskId, Written,
 	agent::Trouble,
-	others::Adding,
+	others::{Adding, Upload},
 	reach::{Found, hand},
 };
 
@@ -48,10 +48,14 @@ pub enum Piece {
 	Finding(Finding),
 	/// A task it opened in a project.
 	Task(TaskId),
+	/// Why it did what it was let do only for something.
+	Because(String),
 	/// The person wants one more project, and it asks them which.
 	NewProject,
 	/// A project of others that it brings, as it is now.
 	Adding(Adding),
+	/// A project that goes up to the account of the person, as it is now.
+	Upload(Upload),
 	/// A folder that it made a project. `empty` is when there was nothing in it.
 	Project {
 		project: ProjectId,

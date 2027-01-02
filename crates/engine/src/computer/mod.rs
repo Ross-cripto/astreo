@@ -25,7 +25,7 @@ pub(crate) use accounts::SigningIn;
 pub(crate) use apart::{Apart, leave_open_files};
 pub(crate) use awake::Awake;
 pub(crate) use load::Meter;
-pub use startup::WITHOUT_WINDOW;
+pub use startup::{BY_ITSELF, WITHOUT_WINDOW, set_up_service};
 
 /// What is known of this computer. What is not known yet is not there.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -46,6 +46,9 @@ pub struct Computer {
 	/// Whether Astreo opens with the computer. There is none when it can't, such as when it is not
 	/// installed.
 	pub starts: Option<bool>,
+	/// Whether Astreo brings its newer versions there, by itself or when asked.
+	#[serde(default)]
+	pub updates_itself: bool,
 	/// The other machines of the person.
 	pub devices: Vec<Device>,
 }

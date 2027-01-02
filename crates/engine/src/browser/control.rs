@@ -91,6 +91,26 @@ impl Reins {
 	/// The same, and how it looks.
 	pub fn look_well(&self) -> Result<(Look, Shot), Refusal> {
 		let turn = self.turn()?;
+		let (after, picture) = self.shoot(turn)?;
+		Ok((self.seen(&after, turn)?, picture))
+	}
+
+	/// How it looks, to be kept and shown. Nothing of a page where a secret is typed, which could
+	/// show outside its field.
+	pub fn picture(&self) -> Result<Option<Shot>, Refusal> {
+		let turn = self.turn()?;
+		if self.ask(turn, "astreoBot.typed()")? != false {
+			return Ok(None);
+		}
+		let (_, picture) = self.shoot(turn)?;
+		// It may have been typed while it was drawn.
+		let typed = self.ask(turn, "astreoBot.typed()")? != false;
+		self.page.bot_turn(Some(turn))?;
+		Ok((!typed).then_some(picture))
+	}
+
+	/// What there is on screen and its picture, with what only the person writes painted over.
+	fn shoot(&self, turn: u64) -> Result<(Value, Shot), Refusal> {
 		let found = self.ask(turn, "astreoBot.look()")?;
 		let picture = self.page.photo(None).ok_or(Refusal::Broken)?;
 		// The page may have moved while it was drawn.
@@ -103,7 +123,7 @@ impl Reins {
 		let picture = cover(&picture, covered, scale).ok_or(Refusal::Broken)?;
 		// The person may have taken it meanwhile, and then this is theirs.
 		self.page.bot_turn(Some(turn))?;
-		Ok((self.seen(&after, turn)?, picture))
+		Ok((after, picture))
 	}
 
 	fn seen(&self, found: &Value, turn: u64) -> Result<Look, Refusal> {

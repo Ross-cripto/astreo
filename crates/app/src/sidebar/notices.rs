@@ -1,7 +1,5 @@
 //! What the sidebar says over its foot.
 
-use std::time::SystemTime;
-
 use astreo_engine::{
 	Command,
 	link::{Connection, LinkCommand, There},
@@ -15,7 +13,7 @@ use gpui::{App, Context, Div, Entity, Role, Stateful, Window, div, prelude::*, p
 use super::Sidebar;
 use crate::{
 	AppState, change_engine,
-	text::{app, common, devices, failure, sidebar as text},
+	text::{common, devices, failure, sidebar as text},
 	updates,
 };
 
@@ -59,13 +57,14 @@ impl Sidebar {
 		)
 	}
 
-	/// A newer version is in place. It is there until Astreo starts again.
+	/// A newer version. Once it is in place, it is there until Astreo starts again.
 	pub(super) fn release_notice(
 		&self,
 		cx: &mut Context<Self>,
 	) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
-		let version = self.state.read(cx).release.clone()?;
+		let said = updates::said(self.state.read(cx), cx)?;
+		let state = self.state.clone();
 		Some(
 			notice("release", Role::Status)
 				.bg(theme.fill_2)
@@ -74,22 +73,22 @@ impl Sidebar {
 					div()
 						.flex_1()
 						.min_w_0()
-						.child(div().truncate().child(app::ready(&version, cx)))
+						.child(div().truncate().child(said.name))
 						.child(
 							div()
 								.mt(px(1.))
 								.truncate()
 								.small()
 								.text_color(theme.text_3)
-								.child(app::ready_when(cx)),
+								.child(said.how),
 						),
 				)
-				.child(
-					button("restart", app::restart(cx))
+				.children(said.press.map(|(label, press)| {
+					button("restart", label)
 						.kind(ButtonKind::Bare)
 						.height(24.)
-						.on_click(|_, _, cx| updates::restart(cx)),
-				),
+						.on_click(move |_, window, cx| press.act(&state, window, cx))
+				})),
 		)
 	}
 
@@ -126,22 +125,11 @@ impl Sidebar {
 		)
 	}
 
-	/// The computer where the work is done does not answer, or can't be used. `drawn` is for the
-	/// drawing, where there is none.
-	pub fn silent_notice(
-		state: &Entity<AppState>,
-		drawn: Option<SystemTime>,
-		cx: &App,
-	) -> Option<impl IntoElement + use<>> {
+	/// The computer where the work is done does not answer, or can't be used.
+	pub fn silent_notice(state: &Entity<AppState>, cx: &App) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
-		let (what, since, act) = match drawn {
-			Some(since) => (text::computer_silent(cx).to_owned(), since, Act::Try),
-			None => {
-				let (there, since) = state.read(cx).silence()?;
-				let (what, act) = why_silent(there, cx);
-				(what, since, act)
-			}
-		};
+		let (there, since) = state.read(cx).silence()?;
+		let (what, act) = why_silent(there, cx);
 		let now = state.read(cx).now;
 		let lasts = now.duration_since(since).unwrap_or_default().as_secs();
 		// The first minute there is nothing to count.

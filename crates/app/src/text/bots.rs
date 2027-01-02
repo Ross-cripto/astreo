@@ -2,7 +2,7 @@ use std::time::SystemTime;
 
 use astreo_engine::{
 	BotShape, ProjectId, World,
-	bots::{Day, Days, Hour, Measure, Power, Schedule},
+	bots::{Day, Days, Deed, Hour, Measure, Morning, Power, Schedule},
 };
 use gpui::App;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -55,6 +55,14 @@ texts! {
 	helper_name = "Helper" / "Ayudante";
 	helper_purpose = "Whatever you ask, in any project" / "Lo que le pidas, en cualquier proyecto";
 	helper_hello = "Where do we start?" / "¿Por dónde empezamos?";
+	morning_name = "Tell you what waits for you" / "Contarte lo que te espera";
+	morning_what = "I tell you what waits for you: questions, plans and pull requests." / "Te cuento lo que te espera: preguntas, planes y pull requests.";
+	morning_one = "1 thing waits for you today" / "Hoy te espera 1 cosa";
+	morning_many(count: &str) = "{count} things wait for you today" / "Hoy te esperan {count} cosas";
+	evening_name = "Tell you what is left" / "Contarte lo que ha quedado";
+	evening_what = "I tell you what is still waiting for you at the end of the day." / "Te cuento lo que sigue esperándote al acabar el día.";
+	evening_one = "1 thing is left for you" / "Te ha quedado 1 cosa";
+	evening_many(count: &str) = "{count} things are left for you" / "Te han quedado {count} cosas";
 	new_bot_hello = "Hello. What do I take care of?" / "Hola. ¿De qué me encargo?";
 }
 
@@ -64,6 +72,8 @@ texts! {
 	show_panel = "Show the panel" / "Enseñar el panel";
 	hide_panel = "Hide the panel" / "Esconder el panel";
 	more = "More" / "Más";
+	pause_bot = "Pause" / "Pausar";
+	wake_bot = "Wake it up" / "Despertar";
 	remove_bot = "Remove the bot" / "Quitar el bot";
 	remove_sure = "Remove it with all it knows" / "Quitarlo con todo lo que sabe";
 	keep_it = "Keep it" / "Dejarlo como está";
@@ -92,6 +102,12 @@ texts! {
 	opens_tasks(project: &str) = "Open tasks in {project}" / "Abrir tareas en {project}";
 	browses(host: &str) = "Look at the pages of {host}" / "Mirar las páginas de {host}";
 	uses(tool: &str) = "Use {tool}" / "Usar {tool}";
+	reads_all = "Read all the projects" / "Leer todos los proyectos";
+	runs_anywhere = "Run commands in any project" / "Ejecutar órdenes en cualquier proyecto";
+	opens_tasks_anywhere = "Open tasks in any project" / "Abrir tareas en cualquier proyecto";
+	browses_anywhere = "Look at any page" / "Mirar cualquier página";
+	because = "Reason" / "Motivo";
+	says_why = "Astreo can't check this. It tells you the reason each time" / "Esto no lo comprueba Astreo. Te dice el motivo cada vez";
 	adds_project(path: &str) = "Add the project {path}" / "Añadir el proyecto {path}";
 	gone_project = "a project that is gone" / "un proyecto que ya no está";
 	give_yes = "Yes, do it" / "Sí, hazlo tú";
@@ -119,6 +135,10 @@ texts! {
 	since = "since" / "desde";
 	times_a_day[count] = "1 a day" | "{count} a day" / "1 al día" | "{count} al día";
 	asks_first = "It asks you first" / "Te pregunta antes";
+	change_what_it_may = "Change what it can do" / "Cambiar lo que puede";
+	ask_each_time = "Ask each time" / "Preguntar cada vez";
+	never = "Never" / "Nunca";
+	never_in(project: &str) = "Never in {project}" / "Nunca en {project}";
 	not_its_thing = "Not its thing" / "No es lo suyo";
 	correct = "Correct" / "Corregir";
 	forget = "Forget" / "Olvidar";
@@ -187,6 +207,16 @@ pub fn power(power: &Power, world: &World, cx: &App) -> String {
 		Power::Tool { name } => uses(name, cx),
 		Power::AddProject { path } => adds_project(&path.to_string_lossy(), cx),
 		Power::BringProject { project, fork } => super::adding::brings(project, fork, cx),
+		Power::Everywhere { deed } => match deed {
+			Deed::Read => reads_all(cx),
+			Deed::Run => runs_anywhere(cx),
+			Deed::OpenTasks => opens_tasks_anywhere(cx),
+			Deed::Browse => browses_anywhere(cx),
+		}
+		.to_owned(),
+		Power::UploadProject { project, to, .. } => {
+			super::upload::uploads(&name(*project), &to.owner, &to.name, cx)
+		}
 	}
 }
 
@@ -504,4 +534,31 @@ fn number(measure: &Measure, decimal: bool, cx: &App) -> String {
 pub fn point(at: SystemTime, value: &Measure, cx: &App) -> String {
 	let day = local(at).map_or_else(String::new, |at| day_and_month(&at, cx));
 	format!("{day}: {}", exact(value, cx))
+}
+
+/// The jobs that Ayudante comes with, which the engine does without thinking.
+pub fn mornings(cx: &App) -> Vec<Morning> {
+	let job = |name: &str, what: &str, at, one: &str, many: String| Morning {
+		name: name.into(),
+		what: what.into(),
+		at: Hour::new(at, 0),
+		one: one.into(),
+		many,
+	};
+	vec![
+		job(
+			morning_name(cx),
+			morning_what(cx),
+			9,
+			morning_one(cx),
+			morning_many("{n}", cx),
+		),
+		job(
+			evening_name(cx),
+			evening_what(cx),
+			20,
+			evening_one(cx),
+			evening_many("{n}", cx),
+		),
+	]
 }

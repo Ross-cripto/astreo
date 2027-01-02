@@ -238,6 +238,41 @@ impl Panel {
 		self.look_at(PanelView::Changes, cx);
 	}
 
+	/// Shows one line of a file: in the changes if it changed, and in the file if not.
+	pub fn open_line(
+		&mut self,
+		path: &str,
+		number: u32,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) {
+		let changes = self.state.read(cx).changes(self.task);
+		if changes.files.iter().any(|file| file.path == path) {
+			self.changes
+				.update(cx, |changes, cx| changes.show_line(path, number, cx));
+			return self.look_at(PanelView::Changes, cx);
+		}
+		self.show(PanelView::Files, window, cx);
+		if let Some(files) = &self.files {
+			let path = path.to_owned();
+			files.update(cx, |files, cx| files.open_at(path, number, window, cx));
+		}
+	}
+
+	/// Shows a file as it is.
+	pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+		self.show(PanelView::Files, window, cx);
+		if let Some(files) = &self.files {
+			let path = path.to_owned();
+			files.update(cx, |files, cx| files.open(path, window, cx));
+		}
+	}
+
+	#[cfg(all(test, feature = "sample"))]
+	pub fn in_sight(&self) -> (PanelView, Option<Entity<TaskFiles>>) {
+		(self.view, self.files.clone())
+	}
+
 	/// Two views at once.
 	pub fn split(
 		&mut self,

@@ -44,7 +44,8 @@ impl Focusable for About {
 impl Render for About {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
-		let ready = self.state.read(cx).release.clone();
+		let said = updates::said(self.state.read(cx), cx);
+		let state = self.state.clone();
 		let notices = (!NOTICES.is_empty()).then(|| {
 			button("about-notices", text::notices(cx))
 				.on_click(|_, window, cx| window.dispatch_action(Box::new(ShowNotices), cx))
@@ -75,18 +76,22 @@ impl Render for About {
 					.child(text::version(env!("CARGO_PKG_VERSION"), cx)),
 			)
 			.child(div().mt(px(2.)).text_color(theme.text_3).child("GPL-3.0"))
-			.children(ready.map(|version| {
+			.children(said.map(|said| {
 				div()
 					.mt(px(14.))
 					.flex()
 					.items_center()
 					.gap(px(10.))
-					.child(div().child(text::ready(&version, cx)))
-					.child(
-						button("about-restart", text::restart(cx))
+					.child(div().child(match said.press {
+						// Without a button to say it, the words do.
+						Some((_, updates::Press::Restart)) => said.name,
+						_ => format!("{} · {}", said.name, said.how),
+					}))
+					.children(said.press.map(|(label, press)| {
+						button("about-restart", label)
 							.kind(ButtonKind::Main)
-							.on_click(|_, _, cx| updates::restart(cx)),
-					)
+							.on_click(move |_, window, cx| press.act(&state, window, cx))
+					}))
 			}))
 			.child(
 				div()

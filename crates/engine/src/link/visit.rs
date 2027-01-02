@@ -198,6 +198,7 @@ fn key(update: &Update) -> Option<Key> {
 		| Update::Accounts(_)
 		| Update::Harnesses(_)
 		| Update::Release(_)
+		| Update::Newer(_)
 		| Update::Inbox(_)
 		| Update::Linking(_)
 		| Update::There(_)

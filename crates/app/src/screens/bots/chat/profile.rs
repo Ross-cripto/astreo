@@ -2,15 +2,15 @@
 
 use astreo_engine::{
 	BotId, LineId, World,
-	bots::{Ability, BotCommand, Friend, Leave, Owner},
+	bots::{Ability, BotCommand, Deed, Friend, Held, Hold, Inside, Leave, Owner, Power},
 };
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, TextExt, button, hint, icon,
-	icon_button,
+	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Menu, MenuHandle, TextExt,
+	button, hint, icon, icon_button, menu, menu_item,
 };
 use gpui::{
-	AnyElement, App, Context, Div, Entity, Focusable, Render, Role, Stateful, Subscription, Window,
-	div, prelude::*, px,
+	AnyElement, App, Context, Div, Entity, Focusable, Render, Role, SharedString, Stateful,
+	Subscription, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -18,7 +18,7 @@ use super::{
 	inner_line,
 	jobs::writing,
 };
-use crate::{AppState, Changed, Screen, look, text::bots as text};
+use crate::{AppState, Changed, Screen, look, screens::bots::acts, text::bots as text};
 
 /// A line of what it remembers, while the person corrects it.
 struct Correction {
@@ -404,17 +404,198 @@ impl Profile {
 				}),
 		)
 	}
+
+	/// What it can or can't do. By talking with the bot it only gets less, and so it does here, except
+	/// that what is not its thing can be asked about again.
+	fn ability(
+		&self,
+		index: usize,
+		ability: &Ability,
+		inside: &Inside,
+		world: &World,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Stateful<Div> {
+		let group = SharedString::from(format!("ability-{index}"));
+		let (acts, shows) = acts(group.clone(), window, cx);
+		let menu = window.use_keyed_state(("lowers", index), cx, |_, cx| MenuHandle::new(cx));
+		let menu = menu.read(cx).clone();
+		let shows = shows || menu.is_open(cx);
+		let lowers = self.lowers(&menu, ability, inside, world, cx);
+		let theme = cx.theme();
+		let lets = ability
+			.power
+			.as_ref()
+			.map(|power| text::power(power, world, cx));
+		let (glyph, size, color) = match ability.leave {
+			Leave::Given { .. } => (IconName::Check, 13., theme.ok),
+			Leave::Ask => (IconName::Question, 15., theme.text_2),
+			Leave::Never => (IconName::Close, 13., theme.text_3),
+		};
+		let sign = div()
+			.flex_none()
+			.w(px(15.))
+			.flex()
+			.justify_center()
+			.child(icon(glyph).size(size).color(color));
+		let sign = if ability.leave == Leave::Ask {
+			hint(("asks", index), text::asks_first(cx))
+				.side(HintSide::Above)
+				.align(HintAlign::Left)
+				.child(sign)
+				.into_any_element()
+		} else {
+			sign.into_any_element()
+		};
+		let note = match ability.leave {
+			Leave::Given { since, per_day } => {
+				let since = text::short_date(since, cx);
+				Some(match per_day {
+					Some(times) => format!("{}, {since}", text::times_a_day(times as usize, cx)),
+					None => since,
+				})
+			}
+			_ => None,
+		};
+		// The words of a bot can say less than what it is let to do, so ours are always at hand.
+		let words = match lets {
+			Some(lets) if ability.text.is_empty() || lets == ability.text => {
+				div().child(lets).into_any_element()
+			}
+			Some(lets) => hint(("lets", index), lets)
+				.side(HintSide::Above)
+				.align(HintAlign::Left)
+				.child(div().child(ability.text.clone()))
+				.into_any_element(),
+			None => div().child(ability.text.clone()).into_any_element(),
+		};
+		let only = (!ability.only.is_empty()).then(|| {
+			div()
+				.mt(px(1.))
+				.type_size(12., 16.)
+				.text_color(theme.text_3)
+				.child(ability.only.clone())
+		});
+		div()
+			.id(("ability", index))
+			.group(group.clone())
+			.relative()
+			.flex()
+			.items_center()
+			.gap(px(10.))
+			.min_h(px(30.))
+			.py(px(6.))
+			.when(ability.leave == Leave::Never, |row| {
+				row.text_color(theme.text_2)
+			})
+			.child(sign)
+			.child(
+				div()
+					.flex_1()
+					.min_w_0()
+					.type_size(13., 18.)
+					.child(words)
+					.children(only),
+			)
+			.children(note.map(|note| {
+				div()
+					.flex_none()
+					.type_size(12., 16.)
+					.tabular()
+					.text_color(theme.text_3)
+					.when(shows, |note| note.opacity(0.))
+					.group_hover(group.clone(), |style| style.opacity(0.))
+					.child(note)
+			}))
+			.child(
+				div()
+					.id("acts")
+					.debug_selector(move || format!("lower-{index}"))
+					.track_focus(&acts)
+					.absolute()
+					.right(px(-6.))
+					.top_0()
+					.bottom_0()
+					.flex()
+					.items_center()
+					.when(!shows, |acts| acts.opacity(0.))
+					.group_hover(group, |style| style.opacity(1.))
+					.child(lowers),
+			)
+	}
+
+	fn lowers(
+		&self,
+		open: &MenuHandle,
+		ability: &Ability,
+		inside: &Inside,
+		world: &World,
+		cx: &App,
+	) -> Menu {
+		let what = match &ability.power {
+			Some(power) => Held::Power(power.clone()),
+			None => Held::Said(ability.text.clone()),
+		};
+		let holds = |label: String, what: Held, hold: Hold| {
+			let (state, bot) = (self.state.clone(), self.bot);
+			menu_item(label, move |_, cx| {
+				state.read(cx).send_bots(BotCommand::Hold {
+					bot,
+					what: what.clone(),
+					hold,
+				});
+			})
+		};
+		// Of all of them, it can also be only one.
+		let apart = match ability.power {
+			Some(Power::Everywhere { deed }) if ability.leave != Leave::Never => {
+				let one = |project| match deed {
+					Deed::Read => Some(Power::Read { project }),
+					Deed::Run => Some(Power::Run { project }),
+					Deed::OpenTasks => Some(Power::OpenTasks { project }),
+					Deed::Browse => None,
+				};
+				let all = world.projects.iter().filter_map(|project| {
+					let power = one(project.id)?;
+					let never = |it: &Ability| {
+						it.leave == Leave::Never && it.power.as_ref() == Some(&power)
+					};
+					let name = text::never_in(&project.name, cx);
+					(!inside.abilities.iter().any(never))
+						.then(|| holds(name, Held::Power(power), Hold::Never))
+				});
+				all.collect()
+			}
+			_ => Vec::new(),
+		};
+		let apart = apart.into_iter().enumerate();
+		let apart = apart.map(|(at, item)| if at == 0 { item.apart() } else { item });
+		menu(
+			"lowers",
+			text::change_what_it_may(cx),
+			icon_button("lower", IconName::More, text::change_what_it_may(cx))
+				.size(24., 13.)
+				.hint(HintSide::Above, HintAlign::Right),
+		)
+		.handle(open)
+		.place(HintSide::Below, HintAlign::Right)
+		.item(
+			holds(text::ask_each_time(cx).into(), what.clone(), Hold::Ask)
+				.chosen(ability.leave == Leave::Ask),
+		)
+		.item(
+			holds(text::never(cx).into(), what, Hold::Never).chosen(ability.leave == Leave::Never),
+		)
+		.items(apart)
+	}
 }
 
 impl Render for Profile {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let world = self.state.read(cx).world.clone();
-		let theme = cx.theme();
 		let inside = self.state.read(cx).inside(self.bot);
-		let (never, can): (Vec<_>, Vec<_>) = inside
-			.abilities
-			.iter()
-			.partition(|ability| ability.leave == Leave::Never);
+		let (never, can): (Vec<_>, Vec<_>) =
+			(inside.all_abilities().into_iter()).partition(|ability| ability.leave == Leave::Never);
 		let friends: Vec<_> = inside
 			.friends
 			.iter()
@@ -430,22 +611,28 @@ impl Render for Profile {
 				.top(px(0.5))
 				.mr(px(6.))
 				.type_size(12., 16.)
-				.text_color(theme.text_3)
+				.text_color(cx.theme().text_3)
 				.child(text::since(cx))
 				.into_any_element()
 		});
+		let mut rows = |abilities: &[Ability], first: usize| -> Vec<_> {
+			let rows = abilities.iter().enumerate();
+			rows.map(|(index, ability)| {
+				self.ability(first + index, ability, &inside, &world, window, cx)
+			})
+			.collect()
+		};
+		let (can, never) = (rows(&can, 0), rows(&never, can.len()));
 		div()
 			.id("profile")
 			.size_full()
 			.overflow_y_scroll()
 			.children(self.head(cx))
 			.when(!can.is_empty(), |all| {
-				all.child(section(text::can(cx), since, cx).children(rows(&can, &world, cx)))
+				all.child(section(text::can(cx), since, cx).children(can))
 			})
 			.when(!never.is_empty(), |all| {
-				all.child(
-					section(text::not_its_thing(cx), None, cx).children(rows(&never, &world, cx)),
-				)
+				all.child(section(text::not_its_thing(cx), None, cx).children(never))
 			})
 			.child(self.remembers(cx))
 			.when(!friends.is_empty(), |all| {
@@ -472,77 +659,50 @@ fn section(name: &'static str, tool: Option<AnyElement>, cx: &App) -> Div {
 		)
 }
 
-fn rows(abilities: &[&Ability], world: &World, cx: &App) -> Vec<Stateful<Div>> {
-	let rows = abilities.iter().enumerate();
-	rows.map(|(index, ability)| self::ability(index, ability, world, cx))
-		.collect()
-}
+#[cfg(test)]
+mod tests {
+	use std::time::{Duration, Instant, SystemTime};
 
-/// What it can or can't do. It changes only by talking with the bot, so nothing here is a button.
-fn ability(index: usize, ability: &Ability, world: &World, cx: &App) -> Stateful<Div> {
-	let theme = cx.theme();
-	let lets = ability
-		.power
-		.as_ref()
-		.map(|power| text::power(power, world, cx));
-	let (glyph, size, color) = match ability.leave {
-		Leave::Given { .. } => (IconName::Check, 13., theme.ok),
-		Leave::Ask => (IconName::Question, 15., theme.text_2),
-		Leave::Never => (IconName::Close, 13., theme.text_3),
+	use astreo_engine::{
+		Engine,
+		sample::{self, BotScene},
 	};
-	let sign = div()
-		.flex_none()
-		.w(px(15.))
-		.flex()
-		.justify_center()
-		.child(icon(glyph).size(size).color(color));
-	let sign = if ability.leave == Leave::Ask {
-		hint(("asks", index), text::asks_first(cx))
-			.side(HintSide::Above)
-			.align(HintAlign::Left)
-			.child(sign)
-			.into_any_element()
-	} else {
-		sign.into_any_element()
-	};
-	let note = match ability.leave {
-		Leave::Given { since, per_day } => {
-			let since = text::short_date(since, cx);
-			Some(match per_day {
-				Some(times) => format!("{}, {since}", text::times_a_day(times as usize, cx)),
-				None => since,
-			})
-		}
-		_ => None,
-	};
-	// The words of a bot can say less than what it is let to do, so ours are always at hand.
-	let words = match lets {
-		Some(lets) if ability.text.is_empty() => div().child(lets).into_any_element(),
-		Some(lets) => hint(("lets", index), lets)
-			.side(HintSide::Above)
-			.align(HintAlign::Left)
-			.child(div().child(ability.text.clone()))
-			.into_any_element(),
-		None => div().child(ability.text.clone()).into_any_element(),
-	};
-	div()
-		.id(("ability", index))
-		.flex()
-		.items_center()
-		.gap(px(10.))
-		.min_h(px(30.))
-		.py(px(6.))
-		.when(ability.leave == Leave::Never, |row| {
-			row.text_color(theme.text_2)
-		})
-		.child(sign)
-		.child(div().flex_1().min_w_0().type_size(13., 18.).child(words))
-		.children(note.map(|note| {
-			div()
-				.flex_none()
-				.type_size(12., 16.)
-				.tabular()
-				.text_color(theme.text_3)
-				.child(note)
-		}))
+	use gpui::{Modifiers, TestAppContext};
+
+	use super::*;
+
+	#[gpui::test]
+	fn what_a_bot_may_do_is_taken_back_on_its_row(cx: &mut TestAppContext) {
+		// The engine answers from its own thread.
+		cx.executor().allow_parking();
+		let (data, bot) = sample::bot_scene(BotScene::Grows, SystemTime::now());
+		let state = cx.update(|cx| {
+			crate::prepare(cx);
+			crate::start(Engine::start(data), cx)
+		});
+		let of_window = state.clone();
+		let (_, cx) = cx.add_window_view(|window, cx| Profile::new(bot, of_window, window, cx));
+		let start = Instant::now();
+		let leave = |at: usize, wanted: Leave, cx: &mut gpui::VisualTestContext| {
+			loop {
+				cx.run_until_parked();
+				let inside = state.read_with(cx, |state, _| state.inside(bot));
+				if inside.abilities.get(at).map(|it| it.leave) == Some(wanted) {
+					break;
+				}
+				assert!(
+					start.elapsed() < Duration::from_secs(5),
+					"{wanted:?} never came"
+				);
+				std::thread::sleep(Duration::from_millis(2));
+			}
+		};
+		// The fourth one is to open tasks, and it asks for each.
+		leave(3, Leave::Ask, cx);
+		let button = cx.debug_bounds("lower-3").expect("it is drawn");
+		cx.simulate_click(button.center(), Modifiers::none());
+		cx.run_until_parked();
+		cx.simulate_keystrokes("down enter");
+		leave(3, Leave::Never, cx);
+	}
 }

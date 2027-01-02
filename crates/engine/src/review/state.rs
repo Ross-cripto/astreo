@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::SystemTime};
 
-use super::{Note, Review, ReviewCommand, Sent, Standing, message, records};
+use super::{Note, Review, ReviewCommand, Sent, Standing, answers, message, records};
 use crate::{
 	Changes, Entry, Need, NoteId, Row, StoreError, TaskId, TaskState, Ticks, Update,
 	audit::{Audit, Doubt, Fact, Facts, What},
@@ -23,29 +23,20 @@ impl State {
 		}
 		self.tell_changes(task);
 		let review = self.data.reviews.entry(task).or_default();
-		let (mut moved, mut finished) = (Vec::new(), Vec::new());
+		let mut moved = Vec::new();
 		for note in &mut review.notes {
 			let mut now = (**note).clone();
 			now.follow(&changes);
-			if now == **note {
-				continue;
-			}
-			if now.sent && now.standing == Standing::Gone {
-				finished.push(now.id);
-			} else {
+			if now != **note {
 				*note = Arc::new(now);
 				moved.push(note.clone());
 			}
 		}
-		review.notes.retain(|note| !finished.contains(&note.id));
 		for note in &moved {
 			self.save_review(task, |store| records::save_note(store.db(), task, note));
 			if note.standing == Standing::Hidden {
 				self.uncover(task, note);
 			}
-		}
-		for note in finished {
-			self.save_review(task, |store| records::remove_note(store.db(), task, note));
 		}
 		self.tell_review(task);
 	}
@@ -135,9 +126,12 @@ impl State {
 		match command {
 			ReviewCommand::OpenFold { path, line } => self.open_fold(task, &path, line),
 			ReviewCommand::AddNote(note) => self.add_note(task, note),
-			ReviewCommand::ChangeNote { note, text } => self.change_note(task, note, |note| {
-				(note.text, note.sent) = (text, false);
-			}),
+			ReviewCommand::ChangeNote { note, text } => {
+				self.change_note(task, note, |note| {
+					// What was answered was about other words.
+					(note.text, note.sent, note.answer) = (text, false, None);
+				});
+			}
 			ReviewCommand::RemoveNote(id) => {
 				let review = self.data.reviews.entry(task).or_default();
 				review.notes.retain(|note| note.id != id);
@@ -196,8 +190,9 @@ impl State {
 		let Some(data) = self.data.reviews.get(&task) else {
 			return;
 		};
+		let seen = data.notes.iter().filter(|note| !note.is_over());
 		let review = Review {
-			notes: data.notes.clone(),
+			notes: seen.cloned().collect(),
 			audit,
 			plan: data.plan.clone(),
 			sent: data.sent.clone(),
@@ -288,7 +283,11 @@ impl State {
 	}
 
 	/// Writes something of a task that may have been made by this very message.
-	fn save_review(&mut self, task: TaskId, write: impl FnOnce(&Store) -> Result<(), StoreError>) {
+	pub(super) fn save_review(
+		&mut self,
+		task: TaskId,
+		write: impl FnOnce(&Store) -> Result<(), StoreError>,
+	) {
 		if self
 			.store
 			.as_ref()
@@ -379,23 +378,21 @@ impl State {
 				Arc::make_mut(note).sent = true;
 			}
 		}
-		// The agent has them now, so there is nothing to wait for where there are no lines.
-		review
+		let kept: Vec<Arc<Note>> = review
 			.notes
-			.retain(|note| !(note.sent && note.standing == Standing::Gone));
-		let kept = review.notes.clone();
-		for note in &pending {
-			match kept.iter().find(|kept| kept.id == note.id) {
-				Some(note) => {
-					self.save_review(task, |store| records::save_note(store.db(), task, note))
-				}
-				None => self.save_review(task, |store| {
-					records::remove_note(store.db(), task, note.id)
-				}),
-			}
+			.iter()
+			.filter(|note| pending.iter().any(|sent| sent.id == note.id))
+			.cloned()
+			.collect();
+		for note in kept {
+			self.save_review(task, |store| records::save_note(store.db(), task, &note));
 		}
 		let sent = pending.iter().map(|note| message::sent(note)).collect();
-		self.ask(task, Sent::Notes(sent), message::message(&pending));
+		let answered_in = self
+			.private_of(task)
+			.map(|folder| folder.join(answers::FILE));
+		let message = message::message(&pending, answered_in.as_deref());
+		self.ask(task, Sent::Notes(sent), message);
 	}
 
 	fn ask_to_check(&mut self, task: TaskId, key: Option<String>) {

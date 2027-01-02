@@ -1,14 +1,24 @@
 //! Astreo without a window: `astreo --serve`, for a computer that is always on or that has no screen.
 //! Its devices work with it, and so does a window that is opened in it.
 
-use std::{fs, io::ErrorKind, net::IpAddr, path::Path, process, sync::Arc, thread};
+use std::{
+	fs,
+	net::IpAddr,
+	os::unix::{fs::MetadataExt, process::CommandExt},
+	path::{Path, PathBuf},
+	process,
+	sync::Arc,
+	thread,
+	time::{Duration, Instant},
+};
 
 use astreo_engine::{
-	Command, Computer, Engine, StoreError, Update, WITHOUT_WINDOW, default_database,
+	BY_ITSELF, Command, Computer, Engine, StoreError, Update, WITHOUT_WINDOW, default_database,
 	link::{Connection, LinkCommand, Linking, Listen, Waiting, wait_to_be_stopped},
-	sandbox::{Enclosure, Wall, WallError},
+	sandbox::holds,
+	set_up_service,
 };
-use async_channel::Receiver;
+use async_channel::{Receiver, Sender};
 
 use crate::{
 	single,
@@ -16,7 +26,17 @@ use crate::{
 		Language,
 		devices::{self as words, Terminal},
 	},
+	updates,
 };
+
+/// Writes the service that keeps it serving, and ends: for the install script.
+const SET_UP: &str = "--set-up";
+/// Gives a code of the one that is serving, if it has no device yet: for the install script.
+const ADD: &str = "--add";
+/// How long the one that was just started is waited for.
+const STARTING: Duration = Duration::from_secs(20);
+/// How often the one that runs by itself looks for what changed.
+const LOOKS: Duration = Duration::from_secs(20);
 
 /// Where to listen, instead of in every private network of this computer.
 const LISTEN: &str = "--listen";
@@ -43,10 +63,37 @@ fn asked_with(given: impl Iterator<Item = String>) -> Option<Listen> {
 	serves.then_some(listen)
 }
 
+/// What this start is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+	/// A person started it, and reads what it says.
+	Asked,
+	/// The system started it.
+	ByItself,
+	SetUp,
+	Add,
+}
+
+fn role(given: &[String]) -> Role {
+	let has = |flag: &str| given.iter().any(|argument| argument == flag);
+	match (has(SET_UP), has(ADD), has(BY_ITSELF)) {
+		(true, _, _) => Role::SetUp,
+		(_, true, _) => Role::Add,
+		(_, _, true) => Role::ByItself,
+		_ => Role::Asked,
+	}
+}
+
 /// Runs until somebody stops it, and says how it ended.
 pub fn serve(listen: Listen) -> i32 {
 	let said = words::terminal(Language::of_the_system());
-	match run(listen, said) {
+	let given: Vec<String> = std::env::args().skip(1).collect();
+	let done = match role(&given) {
+		Role::SetUp => set_up_service().map_err(|error| format!("{}: {error}", said.not_set_up)),
+		Role::Add => add_to_the_one_that_starts(said),
+		role => run(listen, role == Role::ByItself, said),
+	};
+	match done {
 		Ok(()) => 0,
 		Err(why) => {
 			eprintln!("{why}");
@@ -55,23 +102,78 @@ pub fn serve(listen: Listen) -> i32 {
 	}
 }
 
-fn run(listen: Listen, said: &'static Terminal) -> Result<(), String> {
+fn add_to_the_one_that_starts(said: &'static Terminal) -> Result<(), String> {
+	let database = default_database().ok_or("HOME")?;
+	let socket = single::windows(&database);
+	let since = Instant::now();
+	let (engine, updates) = loop {
+		match Engine::beside(&socket) {
+			Ok(started) => break started,
+			Err(_) if since.elapsed() < STARTING => thread::sleep(Duration::from_millis(200)),
+			// An Astreo with its window has the data, and lets nobody in this way.
+			Err(_) if database.exists() && single::is_open(&database) => {
+				return Err(said.has_window.into());
+			}
+			Err(_) => return Err(said.silent.into()),
+		}
+	};
+	// What is kept comes first, and says whether there is a device.
+	while let Ok(update) = updates.recv_blocking() {
+		if let Update::Computer(computer) = update {
+			if !computer.devices.is_empty() {
+				println!("{}", said.runs);
+				return Ok(());
+			}
+			say_what_holds(&database, said);
+			return add_with(&engine, &updates, said);
+		}
+	}
+	Err(said.ended.into())
+}
+
+/// The ticks: each one is tried now.
+fn say_what_holds(database: &Path, said: &Terminal) {
+	println!();
+	match database.parent().map(holds) {
+		Some(Ok(held)) => {
+			println!("  ✓ {}", said.walls);
+			if held.writes {
+				println!("  ✓ {}", said.main);
+			}
+			if held.reads {
+				println!("  ✓ {}", said.keys);
+			}
+		}
+		Some(Err(error)) => println!("  ! {} ({error:?})", said.no_walls),
+		None => println!("  ! {}", said.no_walls),
+	}
+}
+
+fn run(listen: Listen, by_itself: bool, said: &'static Terminal) -> Result<(), String> {
 	let cannot = |error: StoreError| format!("{}: {error:?}", said.not_opened);
 	let database = default_database().ok_or("HOME")?;
 	let socket = single::windows(&database);
-	let (engine, updates) = match Engine::open_at(&database, listen) {
-		Ok(started) => started,
-		// The one that runs gives another code.
-		Err(StoreError::InUse) => {
-			let (engine, updates) = Engine::beside(&socket).map_err(|_| said.has_window)?;
-			return add_with(&engine, &updates, said);
+	let (engine, updates) = loop {
+		match Engine::open_at(&database, listen.clone()) {
+			Ok(started) => break started,
+			// A window has it: this one takes over when it is closed.
+			Err(StoreError::InUse) if by_itself => thread::sleep(LOOKS),
+			// The one that runs gives another code.
+			Err(StoreError::InUse) => {
+				let (engine, updates) = Engine::beside(&socket).map_err(|_| said.has_window)?;
+				return add_with(&engine, &updates, said);
+			}
+			Err(error) => return Err(cannot(error)),
 		}
-		Err(error) => return Err(cannot(error)),
 	};
 	crate::think(&engine, &database);
 	engine
 		.let_windows_in(&socket)
 		.map_err(|error| cannot(error.into()))?;
+	let program = std::env::current_exe().ok();
+	if let Some(releases) = program.as_deref().and_then(updates::releases_of) {
+		engine.send(Command::WatchReleases(releases));
+	}
 	// What is kept was told before that was answered.
 	let mut computer = Arc::<Computer>::default();
 	while let Ok(update) = updates.try_recv() {
@@ -79,48 +181,72 @@ fn run(listen: Listen, said: &'static Terminal) -> Result<(), String> {
 			computer = told;
 		}
 	}
-	if computer.devices.is_empty() {
-		println!();
-		match database.parent().map(check_walls) {
-			Some(Err(error)) => println!("  ! {} ({error:?})", said.no_walls),
-			_ => println!("  ✓ {}", said.walls),
-		}
-		println!("  ✓ {}", said.main);
-		println!("  ✓ {}", said.yours);
+	// Nobody reads what the system starts, and a code must not stay in its journal.
+	if by_itself {
+	} else if computer.devices.is_empty() {
+		say_what_holds(&database, said);
 		add(&engine);
 	} else {
 		println!("{}", said.runs);
 	}
 	let telling = thread::spawn(move || {
 		while let Ok(update) = updates.recv_blocking() {
-			tell(update, &mut computer, said);
+			if !by_itself {
+				tell(update, &mut computer, said);
+			}
 		}
 	});
-	let waited = wait_to_be_stopped();
+	let (newer, is_newer) = async_channel::bounded(1);
+	// Kept while it waits, so the channel does not close under who waits.
+	let _never = newer.clone();
+	let newer = program
+		.filter(|_| by_itself)
+		.map(|program| watch_program(engine.clone(), program, newer));
+	let waited = wait_to_be_stopped(is_newer);
 	// It waits for what runs in the tasks to end, and for all to be saved.
 	let closing = engine.close();
 	drop(engine);
 	telling.join().ok();
 	drop(closing);
-	waited.map_err(|error| error.to_string())
+	waited.map_err(|error| error.to_string())?;
+	match newer.and_then(|newer| newer.try_recv().ok()) {
+		// In the same process, so whoever keeps it running sees no end.
+		Some(program) => Err(process::Command::new(program)
+			.args(std::env::args_os().skip(1))
+			.exec()
+			.to_string()),
+		None => Ok(()),
+	}
 }
 
-/// Whether the agents can be shut in here, which on Linux depends on what is installed.
-fn check_walls(data: &Path) -> Result<(), WallError> {
-	let folder = data.join(format!("walls-{}", process::id()));
-	let (copy, private) = (folder.join("copy"), folder.join("private"));
-	let checked = (|| {
-		fs::create_dir_all(&copy)?;
-		fs::create_dir_all(&private)?;
-		Enclosure::raise(Wall::new(copy, private)).map(drop)
-	})();
-	match fs::remove_dir_all(&folder) {
-		Err(error) if error.kind() != ErrorKind::NotFound => {
-			eprintln!("astreo: {} stays: {error}", folder.display());
+/// What tells one file from another that took its place.
+fn stamp(program: &Path) -> Option<(u64, u64, i64, u64)> {
+	let file = fs::metadata(program).ok()?;
+	Some((file.dev(), file.ino(), file.mtime(), file.len()))
+}
+
+/// Says to `due` when another program took the place of this one, by its own update or by the
+/// install script, and no agent is at work. What it returns then has which program to start.
+fn watch_program(engine: Engine, program: PathBuf, due: Sender<()>) -> Receiver<PathBuf> {
+	let (which, is_which) = async_channel::bounded(1);
+	let was = stamp(&program);
+	thread::spawn(move || {
+		loop {
+			thread::sleep(LOOKS);
+			if is_due(&program, was, || engine.is_idle()) {
+				which.try_send(program).ok();
+				due.try_send(()).ok();
+				return;
+			}
 		}
-		_ => {}
-	}
-	checked
+	});
+	is_which
+}
+
+/// A program that is gone is not a newer one.
+fn is_due(program: &Path, was: Option<(u64, u64, i64, u64)>, idle: impl FnOnce() -> bool) -> bool {
+	let now = stamp(program);
+	now.is_some() && now != was && idle()
 }
 
 fn add(engine: &Engine) {
@@ -190,17 +316,44 @@ fn tell_ways(waiting: &Waiting, said: &Terminal) {
 	let Some(first) = waiting.ways.first() else {
 		return;
 	};
-	println!("\n  {}\n\n    {}\n", said.paste, first.mac);
-	println!("  {}\n", said.or_open);
+	println!("  ✓ {}", said.yours);
+	println!("\n  {}\n", said.open_it);
 	for way in &waiting.ways {
 		println!("    {}", way.page);
 	}
-	println!("\n  {}\n", said.once);
+	println!("\n  {}", said.once);
+	println!("\n  {}\n\n    {}\n", said.or_paste, first.mac);
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn the_one_that_runs_by_itself_changes_only_to_another_program_and_when_idle() {
+		let folder = tempfile::tempdir().unwrap();
+		let program = folder.path().join("astreo");
+		fs::write(&program, "old").unwrap();
+		let was = stamp(&program);
+		assert!(!is_due(&program, was, || true));
+		let next = folder.path().join("next");
+		fs::write(&next, "newer").unwrap();
+		fs::rename(&next, &program).unwrap();
+		assert!(!is_due(&program, was, || false));
+		assert!(is_due(&program, was, || true));
+		fs::remove_file(&program).unwrap();
+		assert!(!is_due(&program, was, || true));
+	}
+
+	#[test]
+	fn the_install_script_starts_it_for_what_it_asks() {
+		let script = include_str!("../../../packaging/install.sh");
+		for (flag, expected) in [(SET_UP, Role::SetUp), (ADD, Role::Add)] {
+			assert!(script.contains(&format!("{WITHOUT_WINDOW} {flag}")));
+			assert_eq!(role(&[WITHOUT_WINDOW.into(), flag.into()]), expected);
+		}
+		assert_eq!(role(&[BY_ITSELF.into()]), Role::ByItself);
+	}
 
 	#[test]
 	fn it_only_listens_where_it_is_told() {

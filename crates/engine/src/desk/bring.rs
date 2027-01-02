@@ -1,6 +1,7 @@
 //! The slow part of starting a task, each step in a thread of its own.
 
 use std::{
+	ffi::OsString,
 	fs, io,
 	os::unix::fs::DirBuilderExt,
 	path::{Path, PathBuf},
@@ -160,10 +161,15 @@ pub(crate) fn find_tools(data: &Path) {
 /// A copy for the task. What the task writes never comes back, because it says what programs to run.
 #[cfg(target_os = "macos")]
 pub(super) fn give_tools(folders: &Folders, private: &Path) {
+	give_tools_from(&folders.data, private);
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn give_tools_from(data: &Path, private: &Path) {
 	let own = private.join(TOOLS);
 	// A link that leads nowhere is there too, and nothing is written through it.
 	if own.symlink_metadata().is_err() {
-		_ = fs::copy(folders.data.join(TOOLS), own);
+		_ = fs::copy(data.join(TOOLS), own);
 	}
 }
 
@@ -197,17 +203,23 @@ pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
 		return Ok(wall);
 	}
 	wall.keys = job.keys.clone().map(|keys| keys as _);
-	if let Some((name, email)) = crate::git::identity(&job.copy.root) {
-		wall.environment = [
-			("GIT_AUTHOR_NAME", &name),
-			("GIT_AUTHOR_EMAIL", &email),
-			("GIT_COMMITTER_NAME", &name),
-			("GIT_COMMITTER_EMAIL", &email),
-		]
-		.map(|(variable, value)| (variable.into(), value.into()))
-		.into();
-	}
+	wall.environment = signs_as(&job.copy.root);
 	Ok(wall)
+}
+
+/// Who signs the commits made inside, as the person does in that folder.
+pub(super) fn signs_as(folder: &Path) -> Vec<(OsString, OsString)> {
+	let Some((name, email)) = crate::git::identity(folder) else {
+		return Vec::new();
+	};
+	[
+		("GIT_AUTHOR_NAME", &name),
+		("GIT_AUTHOR_EMAIL", &email),
+		("GIT_COMMITTER_NAME", &name),
+		("GIT_COMMITTER_EMAIL", &email),
+	]
+	.map(|(variable, value)| (variable.into(), value.into()))
+	.into()
 }
 
 pub(crate) fn private_folder(folder: &Path) -> io::Result<()> {

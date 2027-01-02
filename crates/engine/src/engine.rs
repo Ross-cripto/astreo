@@ -26,7 +26,7 @@ use crate::{
 	limits::{Area, GuardrailId, Proposal, Scope},
 	link::{Folders, LinkCommand, Linking, Links, Listen, Print, There},
 	notices::{Inbox, NoticeCommand, Ringer},
-	others::{Adding, Others, OthersCommand},
+	others::{Adding, Others, OthersCommand, Uploads},
 	permissions::Permissions,
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
@@ -220,6 +220,8 @@ pub enum Command {
 	/// asks for it.
 	#[serde(skip)]
 	WatchReleases(crate::release::Releases),
+	/// Brings the newer version that [`Update::Newer`] told of.
+	UpdateNow,
 	/// Put a copy of this photo behind the window.
 	TakePhoto(Dropped),
 	Terminal(TaskId, TerminalCommand),
@@ -279,6 +281,8 @@ pub enum Update {
 	Helping(ProjectId, bots::Helping),
 	/// A newer version is in place, and runs the next time Astreo starts.
 	Release(Arc<str>),
+	/// There is a newer version, which is not in place.
+	Newer(crate::release::Newer),
 	/// What interrupts the person now.
 	Inbox(Arc<Inbox>),
 	/// The keys of the projects, without what they say.
@@ -331,6 +335,10 @@ impl Engine {
 	/// The same, saying where the devices come in.
 	pub fn open_at(path: &Path, listen: Listen) -> Result<(Self, Receiver<Update>), StoreError> {
 		let (store, data, settings, ids) = Store::open(path)?;
+		// Before anything can draw one. If it can't be known which are named, all stay.
+		if let (Some(folder), Ok(named)) = (path.parent(), store.naming_previews()) {
+			crate::previews::sweep(&folder.join(crate::previews::FOLDER), &named);
+		}
 		let places = path.parent().map(Places::new).unwrap_or_default();
 		let webs = path.parent().map(Webs::new).unwrap_or_default();
 		let store = Some(store);
@@ -361,6 +369,7 @@ impl Engine {
 			clients: Clients::new(updates),
 			inbox: inbox.downgrade(),
 			closed: None,
+			releases: None,
 			bots: Bots::default(),
 			looks: Looks::default(),
 			pages: Pages::default(),
@@ -370,6 +379,7 @@ impl Engine {
 			writers: Writers::default(),
 			pulls: Pulls::default(),
 			others: Others::default(),
+			uploads: Uploads::default(),
 			ringer: Ringer::default(),
 			accounts: Accounts::default(),
 			keys,
@@ -473,10 +483,13 @@ pub(crate) struct State {
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
 	pub(crate) others: Others,
+	pub(crate) uploads: Uploads,
 	pub(crate) ringer: Ringer,
 	pub(crate) accounts: Accounts,
 	pub(crate) keys: KeyState,
 	pub(crate) links: Links,
+	/// What gives orders to what watches for newer versions of Astreo, if something does.
+	pub(crate) releases: Option<std::sync::mpsc::Sender<crate::release::Order>>,
 }
 
 /// Lets work outside the engine's thread change what the thread owns, as many times as it needs.
@@ -732,6 +745,7 @@ impl State {
 			Command::StopOfHarness(project) => self.stop_of_harness(project),
 			Command::RetryOfHarness(project) => self.retry_of_harness(project),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
+			Command::UpdateNow => self.order_releases(crate::release::Order::Now),
 			Command::Terminal(task, command) => self.terminal_command(task, command),
 			Command::Notice(command) => self.notice_command(command),
 			Command::Key(command) => self.key_command(command),

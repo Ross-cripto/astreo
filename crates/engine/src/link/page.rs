@@ -118,7 +118,13 @@ fn script(address: SocketAddr, print: Print, words: &Words) -> String {
 			("KEY", &quoted(&print.to_string())),
 			("MISSING", &quoted(&words.missing)),
 			("NO_CODE", &quoted(&words.no_code)),
-			("GET", &quoted(GET)),
+			("GET", &quoted(&format!("{GET}/releases/latest"))),
+			(
+				"LINE",
+				&quoted(&format!(
+					"curl -fsSL {GET}/releases/latest/download/install.sh | sh"
+				)),
+			),
 		],
 	)
 }

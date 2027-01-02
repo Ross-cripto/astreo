@@ -3,14 +3,17 @@
 //! is decided here and not by the model.
 
 mod act;
+mod card;
 mod helper;
 mod inputs;
+mod less;
 mod look;
 mod others;
 mod place;
 mod run;
 mod scene;
 mod seat;
+mod upload;
 mod web;
 mod words;
 
@@ -129,6 +132,10 @@ impl Mind for Minds {
 
 	fn stop(&self, bot: BotId) {
 		self.tell_known(|key| key == (bot, None), || Note::Stop);
+	}
+
+	fn projects(&self) -> Option<PathBuf> {
+		Some(self.projects.clone())
 	}
 
 	fn stop_in_harness(&self, project: ProjectId) {

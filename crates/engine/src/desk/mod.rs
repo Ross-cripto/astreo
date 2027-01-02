@@ -13,7 +13,9 @@ mod duty;
 mod facts;
 mod finish;
 mod guard;
+mod project_terminals;
 mod remember;
+mod results;
 mod script;
 mod shell;
 mod terminals;
@@ -138,6 +140,7 @@ pub(crate) struct Places {
 	/// Without it nothing starts: what is said only goes to the conversation.
 	pub(crate) tools: Option<Tools>,
 	pub(crate) of: HashMap<TaskId, Place>,
+	projects: project_terminals::ProjectPlaces,
 	turns: u64,
 	sessions: u64,
 	/// What is still ending, which goes before the engine does.
@@ -212,6 +215,7 @@ pub(crate) struct Place {
 	duty: Duty,
 	handed: HandedIn,
 	finish: Finish,
+	results: results::Results,
 	/// What its wall gives it while it is up.
 	keys: Option<Arc<TaskKeys>>,
 	desk: Arc<Desk>,
@@ -231,7 +235,9 @@ enum Stage {
 	On(Session),
 }
 
+#[derive(Default)]
 enum Barrier {
+	#[default]
 	Down,
 	Rising,
 	/// Who starts something behind it has it only for that moment, so that the task can end it. The web
@@ -307,6 +313,7 @@ impl State {
 				turn: 0,
 				stage: Stage::Off,
 				tools: None,
+				results: results::Results::default(),
 				noted: Spent::default(),
 				spent,
 				quota: None,
@@ -622,11 +629,19 @@ impl State {
 	pub(crate) fn forget_place(&mut self, task: TaskId) {
 		self.leave_place(task);
 		self.places.of.remove(&task);
+		if let Some(tools) = &self.places.tools {
+			let previews = tools
+				.data
+				.join(crate::previews::FOLDER)
+				.join(task.0.to_string());
+			self.places.end(move || _ = fs::remove_dir_all(previews));
+		}
 		self.forget_pull(task);
 	}
 
 	/// Waits until nothing of any task runs.
 	pub(crate) fn leave_places(&mut self) {
+		self.leave_all_project_terminals();
 		for (_, mut place) in self.places.of.drain() {
 			self.places.ending.push(thread::spawn(place.leave()));
 		}
@@ -1169,7 +1184,8 @@ impl State {
 			}
 		}
 		place.kept.session = live.session;
-		let ran = live.ran;
+		let (ran, opened, began) = (live.ran, live.opened, live.began);
+		place.results.began(began);
 		place.handed.rested = live.rested;
 		let has_models = !live.models.is_empty() && place.desk.models != live.models;
 		place.kept.unfinished = live.unfinished;
@@ -1205,12 +1221,16 @@ impl State {
 			desk.unsent = live.unsent;
 		});
 		self.note_runs(task, ran);
+		self.note_opened(task, opened);
 		// It goes on with what it planned in the same turn.
 		if has_planned {
 			let duty = self.duty_for(task, &[]);
 			self.serve(task, duty);
 		}
 		let goes_on = self.read_hand_ins(task) || self.finish(task);
+		if !goes_on {
+			self.end_results(task);
+		}
 		self.show_cap(task);
 		if self.set_ready(task) || is_new {
 			self.tell_conversation(task);
@@ -1311,6 +1331,7 @@ impl State {
 					self.tell_conversation(task);
 				}
 				self.look_for_unsent(task);
+				self.show_results(task);
 				if !goes_on
 					&& let Some(Stage::On(_)) = self.places.of.get(&task).map(|place| &place.stage)
 				{

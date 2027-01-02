@@ -69,11 +69,15 @@ impl Unfit {
 	/// For a model.
 	pub(crate) fn tell(self) -> &'static str {
 		match self {
-			Self::Private => "It is private: it is not one to send changes to like this.",
+			Self::Private => {
+				"It is private: it is not one to send changes to, but `bring_project` can bring it."
+			}
 			Self::Archived => "Its people archived it: it takes no changes.",
 			Self::Closed => "It only takes changes from its own people.",
 			Self::Quiet => "Nothing has moved there for a year: nobody may answer.",
-			Self::Own => "The person can write in it: it is not of others.",
+			Self::Own => {
+				"The person can write in it: it is theirs, and `bring_project` brings it as one more."
+			}
 		}
 	}
 }

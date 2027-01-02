@@ -1,9 +1,14 @@
 //! Astreo keeping itself up to date: the engine does it, and this says from where and restarts.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use astreo_engine::release::{Releases, installed_at};
-use gpui::{App, Global};
+use astreo_engine::{
+	Command,
+	release::{Fetch, Releases, installed_at},
+};
+use gpui::{App, Entity, Global, SharedString, Window};
+
+use crate::{AppState, text::app as text};
 
 /// The public half of the key that signs releases, and the comments around it.
 const KEY: &str = include_str!("../../../packaging/update.pub");
@@ -24,11 +29,16 @@ fn key(file: &str) -> Option<&str> {
 pub fn releases(cx: &mut App) -> Option<Releases> {
 	let program = std::env::current_exe().ok()?;
 	cx.set_global(Program(program.clone()));
+	releases_of(&program)
+}
+
+/// The same, for the one that runs without a window.
+pub fn releases_of(program: &Path) -> Option<Releases> {
 	Some(Releases {
 		from: concat!(env!("CARGO_PKG_REPOSITORY"), "/releases").into(),
 		key: key(KEY)?.into(),
 		current: env!("CARGO_PKG_VERSION").into(),
-		installed: installed_at(&program)?,
+		installed: installed_at(program)?,
 	})
 }
 
@@ -41,6 +51,56 @@ pub fn restart(cx: &mut App) {
 		cx.set_restart_path(program.clone());
 	}
 	cx.restart();
+}
+
+/// What there is to say of a newer version, and what its button does.
+pub struct Said {
+	pub name: String,
+	pub how: SharedString,
+	pub press: Option<(SharedString, Press)>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Press {
+	Restart,
+	Update,
+}
+
+pub fn said(state: &AppState, cx: &App) -> Option<Said> {
+	let (version, how, press) = match (&state.release, &state.newer) {
+		(Some(version), _) => (
+			version,
+			text::ready_when(cx),
+			Some((text::restart(cx), Press::Restart)),
+		),
+		(None, Some(newer)) => {
+			let (how, press) = match newer.fetch {
+				Fetch::Waits => (text::newer(cx), Some(text::update(cx))),
+				Fetch::Comes => (text::coming(cx), None),
+				Fetch::Failed => (text::not_brought(cx), Some(text::update(cx))),
+			};
+			(
+				&newer.version,
+				how,
+				press.map(|label| (label, Press::Update)),
+			)
+		}
+		(None, None) => return None,
+	};
+	Some(Said {
+		name: text::ready(version, cx),
+		how: how.into(),
+		press: press.map(|(label, press)| (label.into(), press)),
+	})
+}
+
+impl Press {
+	pub fn act(self, state: &Entity<AppState>, _: &mut Window, cx: &mut App) {
+		match self {
+			Self::Restart => restart(cx),
+			Self::Update => state.read(cx).send(Command::UpdateNow),
+		}
+	}
 }
 
 #[cfg(test)]

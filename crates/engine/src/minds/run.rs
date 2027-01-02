@@ -7,7 +7,6 @@ use std::{
 	path::{Path, PathBuf},
 	sync::{
 		Mutex,
-		atomic::{AtomicBool, Ordering},
 		mpsc::{self, RecvTimeoutError},
 	},
 	thread,
@@ -46,7 +45,7 @@ pub(super) fn run(
 	ground: &Ground,
 	starts_web: bool,
 	nest: &Nest,
-	over: &AtomicBool,
+	is_over: &(dyn Fn() -> bool + Sync),
 ) -> Result<Ran, String> {
 	let failed = |what: &str| format!("The command did not run: {what}.");
 	let (copy, home) = (
@@ -94,7 +93,7 @@ pub(super) fn run(
 		let wall = &wall;
 		scope.spawn(move || {
 			while let Err(RecvTimeoutError::Timeout) = ended.recv_timeout(LOOKS) {
-				if over.load(Ordering::Relaxed) {
+				if is_over() {
 					// All that runs in it ends with it.
 					let wall = wall.lock().ok().and_then(|mut wall| wall.take());
 					drop(wall);

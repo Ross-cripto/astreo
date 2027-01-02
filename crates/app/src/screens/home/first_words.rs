@@ -131,7 +131,7 @@ mod tests {
 		bots::{Piece, What},
 		sample,
 	};
-	use gpui::{Modifiers, TestAppContext, VisualTestContext};
+	use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 
 	use super::*;
 	use crate::screens::home::HomeScreen;
@@ -167,6 +167,19 @@ mod tests {
 		}
 	}
 
+	/// Where it is, once it is there: the ways in come when the folders of the computer have been read.
+	fn place(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+		let start = Instant::now();
+		loop {
+			cx.run_until_parked();
+			if let Some(bounds) = cx.debug_bounds(name) {
+				return bounds;
+			}
+			assert!(start.elapsed() < Duration::from_secs(5), "no {name}");
+			std::thread::sleep(Duration::from_millis(2));
+		}
+	}
+
 	fn last(state: &AppState) -> Option<Arc<astreo_engine::bots::Said>> {
 		state.talk(sample::AYUDANTE).said.last().cloned()
 	}
@@ -174,7 +187,7 @@ mod tests {
 	#[gpui::test]
 	fn the_first_words_begin_the_conversation(cx: &mut TestAppContext) {
 		let (state, cx) = first_day(cx);
-		let field = cx.debug_bounds("first-words").expect("there is a field");
+		let field = place(cx, "first-words");
 		cx.simulate_click(field.center(), Modifiers::none());
 		cx.simulate_input("A page for my plants");
 		cx.simulate_keystrokes("enter");
@@ -190,7 +203,7 @@ mod tests {
 	#[gpui::test]
 	fn beginning_from_nothing_is_asked_about(cx: &mut TestAppContext) {
 		let (state, cx) = first_day(cx);
-		let way = cx.debug_bounds("from-scratch").expect("it is a way in");
+		let way = place(cx, "from-scratch");
 		cx.simulate_click(way.center(), Modifiers::none());
 		until(&state, cx, |state| {
 			state.screen == Screen::Bot(sample::AYUDANTE)

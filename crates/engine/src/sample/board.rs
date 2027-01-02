@@ -230,6 +230,7 @@ fn bot_tasks(now: SystemTime) -> Vec<BotTask> {
 			title: "Actualizar librerías".into(),
 			at: now + Duration::from_secs(u64::from(to_monday) * DAY - 2 * HOUR),
 			note: "Ayudante, cada lunes. La última abrió un PR sin fallos.".into(),
+			job: None,
 		},
 		BotTask {
 			bot: BotId(3),
@@ -237,6 +238,7 @@ fn bot_tasks(now: SystemTime) -> Vec<BotTask> {
 			title: "Mirar errores de la tienda".into(),
 			at: now + Duration::from_secs(9 * HOUR),
 			note: "Vigía, cada día. Solo avisa si hay algo nuevo.".into(),
+			job: None,
 		},
 	]
 }

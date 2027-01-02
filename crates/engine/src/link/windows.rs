@@ -40,8 +40,9 @@ impl Engine {
 	}
 }
 
-/// Waits for the person, or the system, to end a program without a window.
-pub fn wait_to_be_stopped() -> io::Result<()> {
+/// Waits for the person, or the system, to end a program without a window, or for `also` to say
+/// that it should end.
+pub fn wait_to_be_stopped(also: async_channel::Receiver<()>) -> io::Result<()> {
 	use tokio::signal::unix::{SignalKind, signal};
 
 	let runtime = tokio::runtime::Builder::new_current_thread()
@@ -64,6 +65,7 @@ pub fn wait_to_be_stopped() -> io::Result<()> {
 			_ = asked.recv() => {}
 			_ = typed.recv() => {}
 			_ = left => {}
+			Ok(()) = also.recv() => {}
 		}
 		Ok(())
 	})

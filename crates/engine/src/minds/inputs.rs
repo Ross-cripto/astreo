@@ -106,6 +106,10 @@ pub(super) struct Run {
 	pub project: String,
 	/// One command line.
 	pub command: String,
+	/// How this is for what the person let you do it, in one short sentence of their language that they
+	/// see. Only when <astreo> says that it is for something only.
+	#[serde(default)]
+	pub why: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -185,9 +189,14 @@ pub(super) struct ShowPictures {
 #[serde(deny_unknown_fields)]
 pub(super) struct PictureIn {
 	/// The name or the number of the project it is in.
-	pub project: String,
+	#[serde(default)]
+	pub project: Option<String>,
 	/// A PNG or a JPEG.
-	pub path: String,
+	#[serde(default)]
+	pub path: Option<String>,
+	/// Instead of a file, the page of your browser as it is now.
+	#[serde(default)]
+	pub page: bool,
 	/// What it is, in a few words.
 	pub text: String,
 }
@@ -206,7 +215,7 @@ pub(super) struct Ask {
 	/// A folder that the first answer makes a project. Only Astreo's own helper can.
 	#[serde(default)]
 	pub add_project: Option<String>,
-	/// A project of others, as `owner/name`, that the first answer brings. Only Astreo's own helper can,
+	/// A project of GitHub, as `owner/name`, that the first answer brings. Only Astreo's own helper can,
 	/// when `bring_project` said that it has to be asked.
 	#[serde(default)]
 	pub bring: Option<String>,
@@ -237,6 +246,56 @@ pub(super) enum What {
 	Browse,
 }
 
+/// Something that you can be let to do, in one place or in all of them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Anywhere {
+	pub what: What,
+	/// The name or the number of the project. Without it, it is all of them, also the ones to come.
+	#[serde(default)]
+	pub project: Option<String>,
+	/// For `browse`: the site, such as "example.com". Without it, it is all of them.
+	#[serde(default)]
+	pub site: Option<String>,
+}
+
+/// What the person no longer wants you to do by yourself.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DoLess {
+	pub what: Vec<Anywhere>,
+	pub from_now_on: HoldIn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum HoldIn {
+	/// You ask each time.
+	Ask,
+	/// You do not do it, nor ask for it.
+	Never,
+}
+
+/// Something that is not your thing.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NotMine {
+	/// In two to five words, in the infinitive: "Cambiar el código".
+	pub text: String,
+	/// What it is, when it is one of these. Then it can't be done at all.
+	#[serde(default)]
+	pub is: Option<Anywhere>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PauseBot {
+	/// The name or the number of the bot.
+	pub bot: String,
+	/// To pause it, or to wake it.
+	pub paused: bool,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AskLeave {
@@ -260,6 +319,10 @@ pub(super) struct OpenTask {
 	/// all it needs to know, because it does not see this conversation: what happens, where, and how
 	/// to know that it is done.
 	pub text: String,
+	/// How this is for what the person let you do it, in one short sentence of their language that they
+	/// see. Only when <astreo> says that it is for something only.
+	#[serde(default)]
+	pub why: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -395,6 +458,18 @@ pub(super) struct ChangeJob {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct CardAbout {
+	/// The numbers of the tasks it is about, if it is about some.
+	#[serde(default)]
+	pub tasks: Vec<i64>,
+	/// If you showed rows, a chart or pictures here: two or three words for the button that
+	/// opens them, in the language of the person, such as «See the flights».
+	#[serde(default)]
+	pub see: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Outcome {
 	/// What you looked at is as it should be.
 	pub good: bool,
@@ -418,6 +493,9 @@ pub(super) struct AboutMe {
 	pub purpose: String,
 	/// The same in a sentence that begins with a verb in the infinitive.
 	pub sentence: String,
+	/// What is not your thing, three at most. They take the place of the ones you said before.
+	#[serde(default)]
+	pub never: Vec<NotMine>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -448,6 +526,11 @@ pub(super) struct AddProject {
 pub(super) struct NewProject {
 	/// What it is called, in one to three words. It is also the name of its folder.
 	pub name: String,
+	/// What could be done first in it, from what the person told you and in their language: up to three,
+	/// each in three to eight words, the first one a first version that can be seen. They are shown to the
+	/// person to choose from, and none of them is begun by itself.
+	#[serde(default)]
+	pub first_steps: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -467,9 +550,26 @@ pub(super) struct MakeBot {
 	/// What it has to ask for each time.
 	#[serde(default)]
 	pub asks: Vec<Lets>,
+	/// What is not its thing, three at most: what somebody could expect of it and it will not do.
+	#[serde(default)]
+	pub never: Vec<NotMine>,
 	#[serde(default)]
 	pub job: Option<JobIn>,
 	/// The answer that makes it, and the one that does not, in one to four words each.
+	pub yes: String,
+	pub no: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UploadProject {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// What it is called there: only letters without accents, numbers, `-`, `_` and `.`.
+	pub name: String,
+	/// A plain yes and a plain no and nothing more, in the person's language, such as «Sí» and «No».
 	pub yes: String,
 	pub no: String,
 }
@@ -551,6 +651,10 @@ pub(super) struct WebOpen {
 	pub step: String,
 	/// The address, such as "https://example.com/flights".
 	pub address: String,
+	/// How this is for what the person let you do it, in one short sentence of their language that they
+	/// see. Only when <astreo> says that it is for something only.
+	#[serde(default)]
+	pub why: Option<String>,
 }
 
 /// For what needs nothing more than being told.
@@ -683,7 +787,7 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 		tool::<ShowChart>("show_chart", "Show how an amount changes with time."),
 		tool::<ShowPictures>(
 			"show_pictures",
-			"Show pictures that are in a project, side by side.",
+			"Show pictures that are in a project, or of the page of your browser, side by side.",
 		),
 		tool::<Ask>(
 			"ask",
@@ -714,6 +818,21 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 		tool::<ChangeJob>(
 			"change_job",
 			"Change one of your own tasks, because the person asked for it now.",
+		),
+		tool::<CardAbout>(
+			"card",
+			"When the person has to hear of something and may not be looking, say which tasks it is about \
+			 and what there is to see here. It goes on the card that they get.",
+		),
+		tool::<DoLess>(
+			"do_less",
+			"Stop doing something by yourself, because the person said so now: from then on you ask each time, or \
+			 never do it. It only takes away. To be let do more, there is `ask_leave`.",
+		),
+		tool::<Nothing>(
+			"pause",
+			"Rest when this turn ends, because the person asked for it now: you do none of your own tasks until \
+			 they wake you or write to you.",
 		),
 		tool::<Outcome>(
 			"result",
@@ -761,6 +880,11 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				"Propose a bot, once you know what it is for. Write first in one or two sentences what it would \
 				 do and when. The person sees all it could do and says yes or no, and your turn ends.",
 			),
+			tool::<PauseBot>(
+				"pause_bot",
+				"Pause a bot or wake it, because the person asked for it now. While it is paused it does none of its \
+				 tasks, and what came due is not done when it wakes.",
+			),
 			tool::<FindProjects>(
 				"find_projects",
 				"Look for open source projects of others on GitHub, or for the one of a link.",
@@ -777,8 +901,18 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				time: super::others::TIME,
 				..tool::<BringProject>(
 					"bring_project",
-					"Bring a project of others to this computer. It says if the person has to be asked first. \
-					 It waits until it is here, which can be minutes, and the person sees each step.",
+					"Bring a project of GitHub to this computer, of the person or of others. It says if the \
+					 person has to be asked first. It waits until it is here, which can be minutes, and the person sees each step.",
+				)
+			},
+			Tool {
+				time: super::others::TIME,
+				..tool::<UploadProject>(
+					"upload_project",
+					"Propose to send a project that is only in this computer to the person's account of GitHub, \
+					 when they ask for it. Write first, in one sentence, what you would do. They see the account \
+					 and the name, choose whether only they see it, and say yes or no, and your turn ends. If \
+					 they say yes it is done, and you use this again to know how it went.",
 				)
 			},
 		]);

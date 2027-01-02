@@ -456,7 +456,7 @@ fn no_other_place_starts_programs() {
 		("desk/mod.rs", 3),
 		// The same of a bot, and what it runs of a project, in a box apart that has no account.
 		// Git and `gh` from outside, that run nothing of the project: see `git::run`.
-		("forge/github.rs", 1),
+		("forge/github.rs", 3),
 		("forge/push.rs", 2),
 		("git/begin.rs", 1),
 		("git/commit.rs", 2),
@@ -467,6 +467,7 @@ fn no_other_place_starts_programs() {
 		("git/run.rs", 5),
 		("git/snapshots.rs", 3),
 		("others/clone.rs", 4),
+		("others/own.rs", 2),
 		("project/cli.rs", 1),
 		("pulls/send.rs", 1),
 	];

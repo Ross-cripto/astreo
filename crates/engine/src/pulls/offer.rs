@@ -244,7 +244,8 @@ fn at_forge<T>(done: Result<T, forge::Error>) -> Result<T, Trouble> {
 fn look(job: &Job, theirs: &Theirs, id: OfferId) -> Result<Offer, Trouble> {
 	let github = &job.github;
 	let listing = at_forge(github.listing(&theirs.project))?;
-	if !listing.takes_pulls || listing.archived {
+	// A copy of a private one would take it out of where its people have it.
+	if !listing.takes_pulls || listing.archived || !listing.public {
 		return Err(Trouble::Closed);
 	}
 	let person = at_forge(github.person())?;

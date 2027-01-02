@@ -1,14 +1,14 @@
-//! A project of others that the person asked a bot for: their yes to it, and how it goes, which is seen
-//! in that conversation from then on.
+//! A project that the person asked a bot to bring, or to send to their account: their yes to it, and how
+//! it goes, which is seen in that conversation from then on.
 
 use std::{sync::Arc, time::SystemTime};
 
 use super::{Choices, Piece, Power, Said, What, Why, state::change_pieces};
 use crate::{
-	BotId, QuestionId,
+	BotId, ProjectId, QuestionId,
 	engine::State,
 	forge::Slug,
-	others::{AddTrouble, Adding, Fork, Stage, is_yes},
+	others::{AddTrouble, Adding, Fork, Stage, Upload, UploadStage, UploadTrouble, is_yes},
 };
 
 fn adding(piece: &Piece) -> Option<&Adding> {
@@ -16,6 +16,21 @@ fn adding(piece: &Piece) -> Option<&Adding> {
 		Piece::Adding(adding) => Some(adding),
 		_ => None,
 	}
+}
+
+fn upload(piece: &Piece) -> Option<&Upload> {
+	match piece {
+		Piece::Upload(upload) => Some(upload),
+		_ => None,
+	}
+}
+
+/// What only a plain yes of the person does.
+fn needs_plain_yes(asked: &Choices) -> bool {
+	matches!(
+		asked.power,
+		Some(Power::BringProject { .. } | Power::UploadProject { .. })
+	)
 }
 
 fn pieces(said: &Said) -> &[Arc<Piece>] {
@@ -28,22 +43,28 @@ fn pieces(said: &Said) -> &[Arc<Piece>] {
 /// Whether the person said yes to a question. What others can see needs words that mean nothing else,
 /// whatever the bot wrote in its answers.
 pub(super) fn says_yes(asked: &Choices, answer: &str) -> bool {
-	match asked.power {
-		Some(Power::BringProject { .. }) => is_yes(answer) == Some(true),
-		_ => asked.options.first().is_some_and(|yes| yes == answer),
+	if needs_plain_yes(asked) {
+		is_yes(answer) == Some(true)
+	} else {
+		asked.options.first().is_some_and(|yes| yes == answer)
 	}
 }
 
-/// Nobody brings what was on its way when Astreo was closed.
+/// Nobody goes on with what was on its way when Astreo was closed.
 pub(super) fn cut_short(said: &mut [Arc<Said>]) {
-	let is_left = |piece: &Arc<Piece>| adding(piece).is_some_and(Adding::is_under_way);
+	let is_left = |piece: &Arc<Piece>| {
+		adding(piece).is_some_and(Adding::is_under_way)
+			|| upload(piece).is_some_and(Upload::is_under_way)
+	};
 	for said in said.iter_mut().filter(|it| pieces(it).iter().any(is_left)) {
-		change_pieces(said, |piece| {
-			if let Piece::Adding(adding) = piece
-				&& adding.is_under_way()
-			{
+		change_pieces(said, |piece| match piece {
+			Piece::Adding(adding) if adding.is_under_way() => {
 				adding.stage = Stage::Failed(AddTrouble::Cut);
 			}
+			Piece::Upload(upload) if upload.is_under_way() => {
+				upload.stage = UploadStage::Failed(UploadTrouble::Cut);
+			}
+			_ => {}
 		});
 	}
 }
@@ -94,7 +115,7 @@ impl State {
 		let last = self.data.bots.talks.get(&bot)?.said.last()?;
 		pieces(last).iter().find_map(|piece| match &**piece {
 			Piece::Question(asked) if asked.answer.is_none() => {
-				matches!(asked.power, Some(Power::BringProject { .. })).then_some(asked.id)
+				needs_plain_yes(asked).then_some(asked.id)
 			}
 			_ => None,
 		})
@@ -106,6 +127,11 @@ impl State {
 			return;
 		}
 		let piece = Piece::Adding(Adding::new(project.clone(), fork.clone()));
+		self.show_apart(bot, piece, at);
+		self.add_theirs(project, fork);
+	}
+
+	fn show_apart(&mut self, bot: BotId, piece: Piece, at: SystemTime) {
 		let pieces = vec![Arc::new(piece)];
 		self.change_talk(bot, |said| {
 			said.push(Arc::new(Said {
@@ -113,7 +139,47 @@ impl State {
 				what: What::Bot { pieces },
 			}));
 		});
-		self.add_theirs(project, fork);
+	}
+
+	/// Begins to upload a project because the person just said so, under what they said.
+	pub(super) fn upload_as_said(&mut self, bot: BotId, upload: Upload, at: SystemTime) {
+		if !self.inside(bot).helper || self.is_uploading(upload.project) {
+			return;
+		}
+		let upload = upload.again();
+		self.show_apart(bot, Piece::Upload(upload.clone()), at);
+		self.upload(upload);
+	}
+
+	/// The person chose in a question that everybody will see the project.
+	pub(super) fn will_be_public(&mut self, bot: BotId, id: QuestionId) {
+		self.change_talk(bot, |said| {
+			for said in said.iter_mut().filter(|said| said.waits() == Some(id)) {
+				change_pieces(said, |piece| {
+					if let Piece::Question(asked) = piece
+						&& let Some(Power::UploadProject { public, .. }) = &mut asked.power
+					{
+						*public = true;
+					}
+				});
+			}
+		});
+	}
+
+	/// The project that could not be uploaded, if it is the last one that was tried.
+	pub(super) fn failed_to_upload(&mut self, bot: BotId) -> Option<Upload> {
+		self.load_talk(bot);
+		let said = &self.data.bots.talks.get(&bot)?.said;
+		let mut all = said.iter().rev().flat_map(|said| pieces(said).iter().rev());
+		let last = all.find_map(|piece| upload(piece))?;
+		matches!(last.stage, UploadStage::Failed(_)).then(|| last.clone())
+	}
+
+	/// How a project goes that the person said yes to just before this turn.
+	pub(crate) fn uploads_in_turn(&self, bot: BotId, project: ProjectId) -> Option<&Upload> {
+		let turn = self.bots.turns.get(&bot)?;
+		let mut all = turn.pieces.iter().rev().filter_map(|piece| upload(piece));
+		all.find(|upload| upload.project == project)
 	}
 
 	/// The same in the middle of what a bot is saying, for what makes nothing that others can see.
@@ -124,6 +190,13 @@ impl State {
 		let piece = Piece::Adding(Adding::new(project.clone(), fork.clone()));
 		self.add_piece(bot, piece, SystemTime::now());
 		self.add_theirs(project, fork);
+	}
+
+	/// What is brought is only for the conversation with the one that comes with Astreo.
+	pub(super) fn stop_bringing(&self, bot: BotId) {
+		if self.inside(bot).helper {
+			self.stop_adding();
+		}
 	}
 
 	/// The project that could not be brought, which the person wants to try again as they wanted it.
@@ -146,14 +219,26 @@ impl State {
 	pub(super) fn goes_on_at(&self, bot: BotId, why: &Why) -> Option<(usize, Vec<Arc<Piece>>)> {
 		let said = &self.data.bots.talks.get(&bot)?.said;
 		let last = pieces(said.last()?);
-		let goes_on = *why == Why::Person && adding(last.last()?).is_some();
+		let shown = last.last()?;
+		let goes_on = *why == Why::Person && (adding(shown).is_some() || upload(shown).is_some());
 		goes_on.then(|| (said.len() - 1, last.to_vec()))
 	}
 
 	/// Shows how a project goes where the person asked for it.
 	pub(crate) fn show_adding(&mut self, now: &Adding) {
-		let is_it =
-			|piece: &Arc<Piece>| adding(piece).is_some_and(|it| it.project.is(&now.project));
+		self.show_again(Piece::Adding(now.clone()), |piece| {
+			adding(piece).is_some_and(|it| it.project.is(&now.project))
+		});
+	}
+
+	pub(crate) fn show_upload(&mut self, now: &Upload) {
+		self.show_again(Piece::Upload(now.clone()), |piece| {
+			upload(piece).is_some_and(|it| it.project == now.project)
+		});
+	}
+
+	/// Puts it where the last one like it is, in the conversation with the one that comes with Astreo.
+	fn show_again(&mut self, piece: Piece, is_it: impl Fn(&Arc<Piece>) -> bool) {
 		let insides = self.data.bots.insides.iter();
 		let Some(bot) = insides
 			.filter(|(_, it)| it.helper)
@@ -162,7 +247,7 @@ impl State {
 		else {
 			return;
 		};
-		let piece = Arc::new(Piece::Adding(now.clone()));
+		let piece = Arc::new(piece);
 		if let Some(turn) = self.bots.turns.get_mut(&bot)
 			&& let Some(shown) = turn.pieces.iter_mut().rfind(|piece| is_it(piece))
 		{
@@ -172,7 +257,7 @@ impl State {
 		self.load_talk(bot);
 		let talk = self.data.bots.talks.get(&bot);
 		let place = talk.and_then(|talk| {
-			let holds = |said: &Arc<Said>| pieces(said).iter().any(is_it);
+			let holds = |said: &Arc<Said>| pieces(said).iter().any(&is_it);
 			talk.said.iter().rposition(holds)
 		});
 		let Some(place) = place else {

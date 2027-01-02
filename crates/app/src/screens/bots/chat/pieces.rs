@@ -5,8 +5,8 @@ use std::{iter, sync::Arc};
 use astreo_engine::{
 	BotId, Need, TaskId, TaskState,
 	bots::{
-		Asked, BotCommand, Browser, Chart, Choices, Did, Figure, Finding, Leave, NewBot, NewJob,
-		Picture, Piece, Power, Request, Row, Said, Steps, What,
+		Asked, BotCommand, Browser, Chart, Choices, Deed, Did, Figure, Finding, Leave, NewBot,
+		NewJob, Picture, Piece, Power, Request, Row, Said, Steps, What,
 	},
 };
 use astreo_ui::{
@@ -77,8 +77,12 @@ impl TalkView {
 			Piece::Asked(asked) => self.asked(place, asked, cx).into_any_element(),
 			Piece::Finding(finding) => found(finding, cx).into_any_element(),
 			Piece::Task(task) => opened_task(*task, &self.state, cx)?.into_any_element(),
+			Piece::Because(why) => {
+				note(text::because(cx), IconName::SearchCheck, why, cx).into_any_element()
+			}
 			Piece::NewProject => return None,
 			Piece::Adding(adding) => self.adding(place, adding, last, cx).into_any_element(),
+			Piece::Upload(upload) => self.upload(place, upload, last, cx).into_any_element(),
 			Piece::Project { project, empty } => {
 				let about = empty.then(|| adding::empty_ready(cx));
 				self.project(*project, about, cx)?.into_any_element()
@@ -595,6 +599,7 @@ impl TalkView {
 		});
 		let job = question.job.clone().zip(when);
 		let job = job.map(|(job, when)| NewJob { when, ..job });
+		let public = self.will_be_public(id, question.power.as_ref());
 		let answers = question.options.iter().enumerate().map(|(index, option)| {
 			let (answer, job) = (option.clone(), job.clone());
 			button(("answer", index), option.clone())
@@ -605,11 +610,20 @@ impl TalkView {
 				})
 				.height(28.)
 				.on_click(cx.listener(move |this, _, _, cx| {
-					this.state.read(cx).send_bots(BotCommand::Answer {
-						bot: this.bot,
-						question: id,
-						answer: answer.clone(),
-						job: job.clone(),
+					let (bot, question, answer) = (this.bot, id, answer.clone());
+					this.state.read(cx).send_bots(match public {
+						Some(public) => BotCommand::Upload {
+							bot,
+							question,
+							answer,
+							public,
+						},
+						None => BotCommand::Answer {
+							bot,
+							question,
+							answer,
+							job: job.clone(),
+						},
 					});
 				}))
 		});
@@ -635,12 +649,14 @@ impl TalkView {
 				))
 		});
 		let answers = div()
+			.debug_selector(|| "answers".into())
 			.flex()
 			.flex_wrap()
 			.items_center()
 			.gap(px(6.))
 			.children(answers)
-			.children(when);
+			.children(when)
+			.children(public.map(|public| self.who_sees(id, public, cx)));
 		let lets = question.power.as_ref().map(|power| {
 			div()
 				.flex()
@@ -678,7 +694,22 @@ impl TalkView {
 					.text_color(theme.text_3)
 					.child(text::asks_first(cx))
 			});
-			Some(row(sign_of(power), self.says(power, cx), cx).children(asks))
+			(ability.leave != Leave::Never)
+				.then(|| row(sign_of(power), self.says(power, cx), cx).children(asks))
+		});
+		let never = bot.abilities.iter().filter(|it| it.leave == Leave::Never);
+		let never = never.map(|ability| {
+			let what = match &ability.power {
+				Some(power) if ability.text.is_empty() => self.says(power, cx),
+				_ => ability.text.clone(),
+			};
+			row(IconName::Close, what, cx).child(
+				div()
+					.flex_none()
+					.type_size(12., 16.)
+					.text_color(theme.text_3)
+					.child(text::not_its_thing(cx)),
+			)
 		});
 		let job = bot.job.as_ref().map(|job| {
 			row(IconName::Clock, job.name.clone(), cx).child(
@@ -709,6 +740,7 @@ impl TalkView {
 					),
 			)
 			.children(abilities)
+			.children(never)
 			.children(job)
 	}
 
@@ -796,7 +828,18 @@ impl TalkView {
 					}),
 			)
 			.when(!request.only.is_empty(), |all| {
-				all.child(row(IconName::SearchCheck, request.only.clone()))
+				let only = row(IconName::SearchCheck, request.only.clone());
+				let says_why = iter::once(&request.power)
+					.chain(&request.also)
+					.any(|power| !matches!(power, Power::Read { .. }));
+				all.child(match says_why {
+					true => hint(("only", id.0 as u64), text::says_why(cx))
+						.side(HintSide::Above)
+						.align(HintAlign::Left)
+						.child(only)
+						.into_any_element(),
+					false => only.into_any_element(),
+				})
 			})
 			.children(lets)
 			.children(counts);
@@ -874,6 +917,13 @@ fn sign_of(power: &Power) -> IconName {
 		Power::Tool { .. } => IconName::Box,
 		Power::AddProject { .. } => IconName::Folder,
 		Power::BringProject { .. } => IconName::PullRequest,
+		Power::Everywhere { deed } => match deed {
+			Deed::Read => IconName::File,
+			Deed::Run => IconName::Terminal,
+			Deed::OpenTasks => IconName::Tasks,
+			Deed::Browse => IconName::Globe,
+		},
+		Power::UploadProject { .. } => IconName::Branch,
 	}
 }
 

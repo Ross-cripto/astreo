@@ -4,7 +4,7 @@
 //! thing is checked here, and what acts is asked to [`Voice::may`] at the moment of doing it.
 
 use std::{
-	collections::HashSet,
+	collections::HashMap,
 	fs,
 	path::PathBuf,
 	sync::{
@@ -19,16 +19,17 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{
-	helper,
+	card, helper,
 	inputs::{
 		AboutMe, Amount, Ask, AskBot, AskLeave, ChangeJob, DayIn, Every, Files, History, JobIn,
-		Kind, Lets, OpenTask, Outcome, Read, Remember, Run, Search, ShowChart, ShowFinding,
-		ShowPictures, ShowRows, Tasks, TellsIn, ViewIn, What, When, read,
+		Kind, Lets, Nothing, OpenTask, Outcome, Read, Remember, Run, Search, ShowChart,
+		ShowFinding, ShowPictures, ShowRows, Tasks, TellsIn, ViewIn, What, When, read,
 	},
+	less,
 	look::{Ground, bot, named, short},
 	others,
 	place::Nest,
-	run,
+	run, upload,
 	web::{self, Web},
 };
 use crate::{
@@ -56,8 +57,8 @@ pub(super) struct Hands {
 	pub spoke: Arc<AtomicBool>,
 	/// Its turn ended, and what it was still doing is for nobody.
 	pub over: Arc<AtomicBool>,
-	/// The projects that it was let read in this turn.
-	pub read: Arc<Mutex<HashSet<ProjectId>>>,
+	/// The projects that it was let read in this turn, and when.
+	pub read: Arc<Mutex<HashMap<ProjectId, SystemTime>>>,
 	pub opened: Arc<AtomicU32>,
 	pub web: Option<Arc<Web>>,
 	/// The project of others that it has to ask about before it is brought.
@@ -100,7 +101,10 @@ fn not_kept(why: NotKept) -> &'static str {
 
 /// The ones that go under what it has just said.
 pub(super) fn asks(tool: &str) -> bool {
-	matches!(tool, "ask" | "ask_leave" | "make_bot" | "web_hand_over")
+	matches!(
+		tool,
+		"ask" | "ask_leave" | "make_bot" | "upload_project" | "web_hand_over"
+	)
 }
 
 /// The ones that take their time and do something that the next one needs.
@@ -130,6 +134,7 @@ pub(super) fn is_slow(tool: &str) -> bool {
 			| "study_project"
 			| "find_work"
 			| "bring_project"
+			| "upload_project"
 	)
 }
 
@@ -142,7 +147,7 @@ const MOST_POWERS: usize = 6;
 /// An agent that answers nothing is asked again by its own program.
 const OVER: &str = "Done. Your turn is over: end it with \"ok\", which nobody sees.";
 pub(super) const TOO_LATE: &str = "Your turn is over: end it with \"ok\", which nobody sees.";
-const NO_PERSON: &str = "Only when the person asks for it in this conversation, and now nobody did. Propose it with `ask`.";
+pub(super) const NO_PERSON: &str = "Only when the person asks for it in this conversation, and now nobody did. Propose it with `ask`.";
 
 pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 	match tool {
@@ -201,6 +206,16 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 		"remember" => read(input).and_then(|asked| hands.remember(asked)).into(),
 		"new_job" => read(input).and_then(|asked| hands.new_job(asked)).into(),
 		"change_job" => read(input).and_then(|asked| hands.change_job(asked)).into(),
+		"card" => read(input)
+			.and_then(|asked| card::about(hands, asked))
+			.into(),
+		"do_less" => read(input)
+			.and_then(|asked| less::do_less(hands, asked))
+			.into(),
+		"pause" => read(input).and_then(|Nothing {}| less::pause(hands)).into(),
+		"pause_bot" => read(input)
+			.and_then(|asked| less::pause_bot(hands, asked))
+			.into(),
 		"result" => read(input).and_then(|asked| hands.result(asked)).into(),
 		"about_me" => read(input).and_then(|asked| hands.about_me(asked)).into(),
 		"web_hand_over" => {
@@ -211,6 +226,7 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 			ends: false,
 		},
 		"make_bot" => hands.ending(read(input).and_then(|asked| helper::make_bot(hands, asked))),
+		"upload_project" => upload::act(hands, input),
 		"overview" | "find_folder" | "add_project" | "new_project" | "guardrails"
 		| "set_guardrail" | "remove_guardrail" => helper::act(hands, tool, input).into(),
 		"find_projects" | "study_project" | "find_work" | "bring_project" => {
@@ -221,7 +237,7 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 }
 
 impl Hands {
-	fn ending(&self, result: Result<(), String>) -> Done {
+	pub fn ending(&self, result: Result<(), String>) -> Done {
 		match result {
 			Ok(()) => Done {
 				reply: Reply::text(OVER),
@@ -271,12 +287,15 @@ impl Hands {
 	pub fn ground(&self, wanted: &str) -> Result<Ground, String> {
 		let (project, name) = self.project(wanted)?;
 		// It is asked once for each turn: a look at many files is one thing for the person.
-		let known = self.read.lock().is_ok_and(|read| read.contains(&project));
-		if !known {
-			match self.voice.may(Power::Read { project }) {
+		let power = Power::Read { project };
+		let given = self.read.lock().ok();
+		let given = given.and_then(|read| read.get(&project).copied());
+		let now = SystemTime::now();
+		if given.is_none_or(|since| less::was_taken(&self.voice, &power, since)) {
+			match self.voice.may(power) {
 				Verdict::Yes | Verdict::YesOnce => {
 					if let Ok(mut read) = self.read.lock() {
-						read.insert(project);
+						read.insert(project, now);
 					}
 				}
 				Verdict::Ask => {
@@ -311,7 +330,9 @@ impl Hands {
 			return Err("Write one command line.".into());
 		}
 		let (project, name) = self.project(&asked.project)?;
-		match self.voice.may(Power::Run { project }) {
+		let (power, now) = (Power::Run { project }, SystemTime::now());
+		let why = less::because(self, &power, asked.why.as_deref())?;
+		match self.voice.may(power.clone()) {
 			Verdict::Yes | Verdict::YesOnce => {}
 			Verdict::Ask => {
 				return Err(format!(
@@ -335,14 +356,22 @@ impl Hands {
 			Some((ground, state.permissions(project).starts_web))
 		});
 		let (ground, starts_web) = ground.flatten().ok_or("The project is not there.")?;
+		less::say_why(self, why);
 		self.voice.tell(Heard::Doing(short(&asked.step, 60)));
-		let ran = run::run(line, &ground, starts_web, &self.nest, &self.over)?;
+		let is_taken = || less::was_taken(&self.voice, &power, now);
+		let is_over = || self.over.load(Ordering::Relaxed) || is_taken();
+		let ran = run::run(line, &ground, starts_web, &self.nest, &is_over)?;
 		self.voice.tell(Heard::Did {
 			text: short(&asked.step, 60),
 			seconds: ran.seconds,
 			command: Some(line.into()),
 			good: ran.good,
 		});
+		if is_taken() {
+			return Err(format!(
+				"The person has just taken back that you run commands in {name}, and it was stopped."
+			));
+		}
 		Ok(ran.said)
 	}
 
@@ -418,12 +447,19 @@ impl Hands {
 		}
 		let mut figures = Vec::new();
 		for picture in &asked.pictures {
-			let ground = self.ground(&picture.project)?;
-			let bytes = ground.picture(&picture.path)?;
+			let (bytes, project) = if picture.page {
+				(card::of_page(self)?.into(), None)
+			} else {
+				let (Some(project), Some(path)) = (&picture.project, &picture.path) else {
+					return Err("Say the `project` and the `path`, or `page`.".into());
+				};
+				let ground = self.ground(project)?;
+				(ground.picture(path)?, Some(ground.project))
+			};
 			figures.push(Figure {
 				picture: Picture::File(self.keep(&bytes)?),
 				text: short(&picture.text, 80),
-				project: Some(ground.project),
+				project,
 			});
 		}
 		self.show(Piece::Pictures {
@@ -517,7 +553,10 @@ impl Hands {
 			_ => return Err("Ask for one thing at a time.".into()),
 		};
 		if let Some(power) = &power {
+			less::is_its_thing(self, power)?;
 			match self.voice.could(power.clone()) {
+				// It is for what it was not let do by itself.
+				Verdict::Yes if less::only_for(self, power).is_some() => {}
 				Verdict::Yes | Verdict::YesOnce => {
 					return Err("You may already do it without asking: do it.".into());
 				}
@@ -547,6 +586,7 @@ impl Hands {
 		let mut powers: Vec<Power> = Vec::new();
 		for lets in &asked.lets {
 			let power = self.power(lets)?;
+			less::is_its_thing(self, &power)?;
 			if !powers.contains(&power) && self.voice.could(power.clone()) != Verdict::Yes {
 				powers.push(power);
 			}
@@ -587,12 +627,15 @@ impl Hands {
 		let (me, wanted) = (self.voice.bot, asked.bot);
 		let found = self.voice.look(move |state, _| {
 			let found = bot(&state.data.world.bots, &wanted).map(|bot| bot.id);
-			found.map(|bot| (bot, state.inside(bot).making))
+			found.map(|bot| (bot, state.inside(bot)))
 		});
 		let other = match found {
 			Some(Ok((other, _))) if other == me => return Err("That is you.".into()),
-			Some(Ok((_, true))) => return Err("That one is not made yet.".into()),
-			Some(Ok((other, false))) => other,
+			Some(Ok((_, it))) if it.making => return Err("That one is not made yet.".into()),
+			Some(Ok((_, it))) if it.paused => {
+				return Err("That one is paused, and only the person wakes it.".into());
+			}
+			Some(Ok((other, _))) => other,
 			Some(Err(why)) => return Err(why.into()),
 			None => return Err("Astreo is closing.".into()),
 		};
@@ -615,7 +658,8 @@ impl Hands {
 			));
 		}
 		let (project, name) = self.project(&asked.project)?;
-		match self.voice.open_task(project, text.into()) {
+		let why = less::because(self, &Power::OpenTasks { project }, asked.why.as_deref())?;
+		match self.voice.open_task(project, text.into(), why) {
 			(Verdict::Yes | Verdict::YesOnce, Some(task)) => {
 				self.opened.fetch_add(1, Ordering::Relaxed);
 				Ok(format!(
@@ -779,10 +823,12 @@ impl Hands {
 		if name.is_empty() || purpose.is_empty() {
 			return Err("Say a name and what you take care of.".into());
 		}
+		let never = less::not_mine(self, &asked.never)?;
 		self.voice.tell(Heard::AboutMe {
 			name,
 			purpose,
 			sentence: short(&asked.sentence, 160),
+			never,
 		});
 		Ok("Noted, and the person sees it.".into())
 	}

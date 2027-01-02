@@ -15,13 +15,13 @@ use astreo_engine::{
 use astreo_ui::{
 	ActiveTheme, BotColor, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
 	Tone, agent_mark, bot, card, chip, code_text, composer, counts, done_ring, file_path, icon,
-	icon_button, inline_code, mention_text, pane, pill, tile,
+	icon_button, inline_code, mention_text, pane, tile,
 };
 use gpui::{
 	AnyElement, App, Background, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
 	Focusable, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-	Render, Role, Stateful, Subscription, Window, canvas, div, fill, img, linear_color_stop,
-	linear_gradient, list, point, prelude::*, px, relative, rgb, size,
+	Render, Role, Subscription, Window, canvas, div, fill, img, linear_color_stop, linear_gradient,
+	list, point, prelude::*, px, relative, rgb, size,
 };
 
 use super::{
@@ -29,10 +29,12 @@ use super::{
 	changes::answers,
 	halt::{self, is_at_work},
 	live,
+	model::model_menu,
 	offer::Draft,
 	plan::PlanCard,
 	pull_request,
 	remembered::remembered,
+	result::result,
 };
 use crate::{
 	AppState, Changed, Layer,
@@ -47,6 +49,10 @@ pub enum ChatEvent {
 	/// The person wants to read the changes: all, or one file.
 	ReadChanges(Option<String>),
 	ReadAudit,
+	/// One line of a file: in the changes if it changed, and among the files if not.
+	OpenLine(String, u32),
+	/// A file as it is, among the files.
+	OpenFile(String),
 }
 
 pub struct Chat {
@@ -78,6 +84,7 @@ pub struct Chat {
 	/// What the person is writing. It stays there while they look at another task.
 	field: Entity<Field>,
 	bring: Entity<Bring>,
+	send_focus: FocusHandle,
 	/// It goes as soon as what was pasted in it is there.
 	is_going: bool,
 	/// It is on its own, with the name of its task, and not beside the panel.
@@ -179,6 +186,7 @@ impl Chat {
 			seen: None,
 			field,
 			bring,
+			send_focus: cx.focus_handle().tab_index(0).tab_stop(true),
 			is_going: false,
 			is_framed: false,
 			_subscriptions: subscriptions,
@@ -374,7 +382,11 @@ impl Chat {
 			Entry::Question(question) if !question.details.is_empty() => {
 				live::options(self.task, question, self.chosen, &self.state, cx).into_any_element()
 			}
-			Entry::Result { name, previews } => result(name, previews, cx).into_any_element(),
+			Entry::Result {
+				name,
+				previews,
+				paths,
+			} => result(index, name, previews, paths, self.task, &self.state, cx).into_any_element(),
 			Entry::Question(question) => self.question(question, cx).into_any_element(),
 			Entry::Guardrail { area, name, tried } => {
 				made(*area, name, *tried, cx).into_any_element()
@@ -584,7 +596,7 @@ impl Chat {
 			.into_any_element()
 	}
 
-	fn question(&self, question: &Question, cx: &App) -> Div {
+	fn question(&self, question: &Question, cx: &Context<Self>) -> Div {
 		let theme = cx.theme();
 		let about = question.about.as_ref().map(|about| {
 			let (code, tokens) = look::code(&about.code);
@@ -595,6 +607,20 @@ impl Chat {
 				.map(|(range, token)| (range.start - cut..range.end - cut, token))
 				.collect();
 			let name = about.path.rsplit('/').next().unwrap_or(&about.path);
+			let (path, number) = (about.path.clone(), about.number);
+			// Taller than its icon, without making its row so.
+			let open = icon_button(
+				("open-about", question.id.0 as usize),
+				IconName::Open,
+				text::open_line(&path, number, cx),
+			)
+			.size(23., 13.)
+			.radius(6.)
+			.color(theme.text_3)
+			.hint(HintSide::Above, HintAlign::Right)
+			.on_click(cx.listener(move |_, _, _, cx| {
+				cx.emit(ChatEvent::OpenLine(path.clone(), number));
+			}));
 			div()
 				.pt(px(9.))
 				.px(px(12.))
@@ -614,7 +640,10 @@ impl Chat {
 						.child(
 							div()
 								.ml_auto()
-								.child(icon(IconName::Open).size(13.).color(theme.text_3)),
+								.my(px(-5.))
+								.mr(px(-5.))
+								.debug_selector(|| "open-about".into())
+								.child(open),
 						),
 				)
 				.child(
@@ -686,6 +715,7 @@ impl Chat {
 			pull: &pull,
 			at_work,
 			of_others: project.origin == Origin::Others,
+			focus: &self.send_focus,
 		};
 		let row = pull_request::row(&line, &self.state, &cx.entity(), cx)?;
 		Some(self.column(row).pt(px(14.)))
@@ -755,7 +785,9 @@ impl Chat {
 				composer.context(context.share(), common::thousands(context.total))
 			})
 			.when(!model.is_empty(), |composer| {
-				composer.child(pill("model", model, Some(mark), cx).ml(px(-4.)))
+				let menu = model_menu(self.task, &self.state, model.into(), mark, cx);
+				let place = div().ml(px(-4.)).debug_selector(|| "task-model".into());
+				composer.child(place.child(menu))
 			})
 			.children(branch.filter(|_| !self.is_framed))
 			.map(|composer| bring::actions(composer, &self.bring, cx))
@@ -919,7 +951,8 @@ fn place_in(list: &ListState, index: usize) -> f32 {
 }
 
 impl Render for Chat {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		self.bring_to_send(window, cx);
 		let settings = matches!(self.state.read(cx).layer, Some(Layer::Settings(_)));
 		// Side by side, the pane and its bar are of the screen that holds it, and what the person
 		// is asked takes the place of the writer.
@@ -1247,7 +1280,7 @@ fn step_row(step: &Step, working: bool, cx: &App) -> AnyElement {
 				.flex_col()
 				.gap(px(13.))
 				.child(head)
-				.child(live::written(lines, cx))
+				.when(!lines.is_empty(), |it| it.child(live::written(lines, cx)))
 				.into_any_element()
 		}
 		Step::Stopped { line } => row(IconName::Shield, theme.bad_ink, text::limit(cx))
@@ -1263,23 +1296,6 @@ fn quiet(what: String, cx: &App) -> Div {
 		.truncate()
 		.text_color(cx.theme().text_2)
 		.child(what)
-}
-
-fn result(name: &str, previews: &[Preview], cx: &App) -> Stateful<Div> {
-	let theme = cx.theme();
-	div()
-		.id("result")
-		.flex()
-		.items_end()
-		.gap(px(8.))
-		.children(previews.iter().map(|sheet| preview(sheet, cx)))
-		.child(
-			div()
-				.pb(px(1.))
-				.small()
-				.text_color(theme.text_3)
-				.child(name.to_owned()),
-		)
 }
 
 /// Something an agent made, small and on paper.
@@ -1328,4 +1344,32 @@ fn page(sheet: Div, photo: bool, lines: &[u8], cx: &App) -> AnyElement {
 				.map(|width| bar(f32::from(*width) / 100., px(2.), ink.opacity(0.55 * ink.a))),
 		)
 		.into_any_element()
+}
+
+impl Chat {
+	/// Brings the keyboard to the button that sends the pull request, once it is in the window,
+	/// when the person asked to open it from somewhere else: a second Enter then sends it.
+	fn bring_to_send(&self, window: &mut Window, cx: &mut Context<Self>) {
+		let state = self.state.read(cx);
+		if self.beside || state.to_send != Some(self.task) {
+			return;
+		}
+		let pull = state.pull(self.task);
+		let sends = (self.conversation.ready).is_some()
+			&& !halt::is_at_work(&state.desk(self.task))
+			&& (pull.opened.is_none() || pull.unsent)
+			&& pull.step.is_none()
+			&& pull.trouble.is_none()
+			&& self.offer.is_none();
+		if !sends {
+			return;
+		}
+		let (state, button) = (self.state.clone(), self.send_focus.clone());
+		window.defer(cx, move |window, cx| {
+			// Only once: the person may go somewhere else in the screen.
+			if state.update(cx, |state, _| state.to_send.take()).is_some() {
+				button.focus(window, cx);
+			}
+		});
+	}
 }

@@ -13,6 +13,7 @@ use std::{
 use minisign::{KeyAlgorithm, KeyPair};
 
 use super::*;
+use crate::engine::Update;
 
 /// Serves the files of a folder, and remembers what was asked.
 fn serve(folder: PathBuf) -> (String, Arc<Mutex<Vec<String>>>) {
@@ -260,3 +261,50 @@ fn versions_are_three_numbers() {
 		assert_eq!(numbers(not), None, "{not}");
 	}
 }
+
+#[test]
+fn with_updating_alone_off_a_newer_one_is_only_said_until_asked() {
+	let release = Release::new();
+	release.publish("2.0.0", &[("astreo/astreo", "new")]);
+	let (tell, told) = std::sync::mpsc::channel();
+	let orders = release
+		.releases
+		.clone()
+		.watch(Some(false), move |update| tell.send(update).is_ok());
+	let next = || told.recv_timeout(Duration::from_secs(30)).unwrap();
+	let newer = |update: Option<Update>| match update {
+		Some(Update::Newer(newer)) => (newer.version.to_string(), newer.fetch),
+		update => panic!("{update:?}"),
+	};
+	assert_eq!(newer(next()), ("2.0.0".into(), Fetch::Waits));
+	assert_eq!(release.now(), "old");
+	let asked = release.asked.lock().unwrap().clone();
+	assert!(!asked.iter().any(|it| it.contains(".tar.gz")), "{asked:?}");
+
+	orders.send(Order::Alone(false)).unwrap();
+	orders.send(Order::Now).unwrap();
+	assert_eq!(newer(next()), ("2.0.0".into(), Fetch::Comes));
+	assert!(matches!(next(), Some(Update::Release(version)) if &*version == "2.0.0"));
+	assert_eq!(release.now(), "new");
+}
+
+#[test]
+fn turning_updating_alone_on_brings_what_waited() {
+	let release = Release::new();
+	release.publish("2.0.0", &[("astreo/astreo", "new")]);
+	let (tell, told) = std::sync::mpsc::channel();
+	let orders = release
+		.releases
+		.clone()
+		.watch(Some(false), move |update| tell.send(update).is_ok());
+	let next = || told.recv_timeout(Duration::from_secs(30)).unwrap();
+	assert!(matches!(next(), Some(Update::Newer(_))));
+	orders.send(Order::Alone(true)).unwrap();
+	assert!(matches!(next(), Some(Update::Newer(newer)) if newer.fetch == Fetch::Comes));
+	assert!(matches!(next(), Some(Update::Release(_))));
+	assert_eq!(release.now(), "new");
+}
+
+// Only where the script installs, and with its tools.
+#[cfg(target_os = "linux")]
+mod installer;

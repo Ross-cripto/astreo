@@ -20,6 +20,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 pub use offer::Offer;
+pub(crate) use send::with_secret;
 pub(crate) use words::how_to_tell_others;
 
 use crate::{
@@ -63,6 +64,9 @@ pub struct Pull {
 	pub unsent: bool,
 	/// What would leave to a project of others, until the person says.
 	pub offer: Option<Arc<Offer>>,
+	/// When its task, once merged, closes by itself. Not for one the person brought back.
+	#[serde(default)]
+	pub closes: Option<SystemTime>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

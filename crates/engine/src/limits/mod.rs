@@ -12,6 +12,7 @@ mod harness;
 mod host;
 mod judge;
 pub(crate) mod path;
+mod picture;
 pub(crate) mod programs;
 mod proposal;
 mod rule;
@@ -26,6 +27,7 @@ pub use guardrail::{
 pub use harness::{Amounts, Harness, Reviewer, Stage, Week};
 pub(crate) use judge::judge;
 pub use judge::{Verdict, commits, only_looks, writes};
+pub use picture::{NewShow, NewSwatch};
 pub use proposal::{Example, NewScript, Problem, Proposal};
 pub use rule::{
 	Act, Attempt, BranchUse, Branches, Deed, Hit, Limit, Measure, PathUse, Place, SecretKind,

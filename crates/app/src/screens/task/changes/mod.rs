@@ -1,6 +1,7 @@
 //! What a task changed, file by file in one long page, with what the person writes on its lines. On
 //! the whole screen it has the files at the side and can show what was there before.
 
+mod answered;
 mod draw;
 mod files;
 mod page;
@@ -10,13 +11,16 @@ mod slide;
 mod tests;
 mod tree;
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+	collections::{HashMap, HashSet},
+	sync::Arc,
+};
 
 use astreo_engine::{
 	Changes, Command, FileChange, LineChange, Note, NoteId, Numbers, Question, Review,
 	ReviewCommand, Row, TaskId,
 };
-use astreo_ui::{Field, FieldEvent, button, code_height};
+use astreo_ui::{Field, FieldEvent, Markdown, button, code_height};
 use gpui::{
 	App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
 	ListState, Pixels, Subscription, Window, div, prelude::*, px,
@@ -59,6 +63,8 @@ pub struct ChangesView {
 	pointed: Option<Place>,
 	picked: Option<Picked>,
 	writing: Option<Writing>,
+	/// What the agent answered to the notes.
+	answered: HashMap<NoteId, Entity<Markdown>>,
 	search: Option<Search>,
 	focus: FocusHandle,
 	_subscription: Subscription,
@@ -133,6 +139,7 @@ impl ChangesView {
 			pointed: None,
 			picked: None,
 			writing: None,
+			answered: HashMap::new(),
 			search: None,
 			focus: cx.focus_handle(),
 			_subscription: subscription,
@@ -146,6 +153,7 @@ impl ChangesView {
 		let changes = self.to_read(state);
 		self.question = state.conversation(self.task).open_question().cloned();
 		self.review = state.review(self.task);
+		self.hear_answers(cx);
 		if !Arc::ptr_eq(&changes, &self.changes) && changes != self.changes {
 			// The rows are others.
 			(self.pointed, self.picked) = (None, None);
@@ -303,6 +311,45 @@ impl ChangesView {
 		if let Some(file) = file {
 			self.go_to(file, cx);
 		}
+	}
+
+	/// The row of the page that is on top, by its file and the number of its line.
+	#[cfg(all(test, feature = "sample"))]
+	pub fn on_top(&self) -> (usize, Vec<u32>) {
+		let top = self.list.logical_scroll_top().item_ix;
+		let shown = self.items.iter().skip(top);
+		let rows = shown.filter_map(|item| Some((item.file()?, item.rows().next()?)));
+		let numbers = rows.take(8).map(|(file, row)| {
+			let numbers = self.numbers[file][row];
+			(file, numbers.new.or(numbers.old).unwrap_or(0))
+		});
+		let numbers: Vec<_> = numbers.collect();
+		let file = numbers.first().map_or(0, |(file, _)| *file);
+		(
+			file,
+			numbers.into_iter().map(|(_, number)| number).collect(),
+		)
+	}
+
+	/// Goes to a line of a file, or to its head when the line is folded away.
+	pub fn show_line(&mut self, path: &str, number: u32, cx: &mut Context<Self>) {
+		let Some(file) = self.changes.files.iter().position(|file| file.path == path) else {
+			return;
+		};
+		let rows = &self.changes.files[file].rows;
+		let found = self.items.iter().position(|item| {
+			item.file() == Some(file) && item.rows().any(|row| is_asked(&rows[row], number))
+		});
+		let Some(at) = found else {
+			return self.go_to(file, cx);
+		};
+		self.list.scroll_to(ListOffset {
+			// With some lines over it.
+			item_ix: at.saturating_sub(3),
+			offset_in_item: px(0.),
+		});
+		self.slide.to(px(0.));
+		cx.notify();
 	}
 
 	fn toggle_read(&mut self, file: usize, cx: &mut Context<Self>) {

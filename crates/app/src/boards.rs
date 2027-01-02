@@ -10,6 +10,7 @@ mod home;
 mod search;
 mod terminals;
 mod usage;
+mod your_turn;
 
 use std::{
 	cell::Cell,

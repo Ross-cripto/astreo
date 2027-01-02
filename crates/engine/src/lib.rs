@@ -24,6 +24,7 @@ mod failure;
 pub mod forge;
 mod git;
 mod harnesses;
+mod idle;
 mod ids;
 mod keys;
 pub mod limits;
@@ -34,6 +35,7 @@ pub mod others;
 mod permissions;
 mod place;
 pub mod plan;
+mod previews;
 pub mod project;
 mod pulls;
 pub mod reach;
@@ -60,8 +62,8 @@ pub use agents::{
 };
 pub use background::{Background, PhotoFailure};
 pub use board::{
-	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, Places, SideBySide,
-	TasksAtOnce, places,
+	Asked, Board, BoardCommand, BoardData, BotTask, Card, Changed, ClosedTask, LastRun, Places,
+	SideBySide, TasksAtOnce, places,
 };
 pub use changes::{Changes, Fate, FileChange, LineChange, Numbers, Row, RowLine, Unshown};
 pub use code::{CodeText, Span, Token};
@@ -69,6 +71,7 @@ pub use computer::{
 	Account, Computer, ComputerFailure, Copies, Device, DeviceId, DeviceKind, Load, ModelChoice,
 	Other, Program, ProgramTrouble, Service, Share, Signing, WITHOUT_WINDOW,
 };
+pub use computer::{BY_ITSELF, set_up_service};
 pub use conversation::{
 	Called, CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready,
 	Said, Step, Work,
@@ -93,7 +96,7 @@ pub use place::Place;
 pub use pulls::{Offer, Opened, Pull, PullCommand, PullStep, Trouble, Waits};
 pub use reach::{Brought, Part, Reach, Reached, Written};
 pub use review::{
-	Columns, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
+	Columns, Exchange, Note, NoteLine, NoteSent, Review, ReviewCommand, ReviewData, Sent, Standing,
 };
 pub use roles::{Duty, Effort, Role, Roles};
 pub use start::{Available, Bases};

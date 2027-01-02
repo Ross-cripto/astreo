@@ -25,7 +25,7 @@ use super::{
 	story::Story,
 	trouble::NOT_FOUND,
 };
-use crate::{Agent, Duty, Effort, Entry, LineId, Question, QuestionId, tools};
+use crate::{Agent, Duty, Effort, Entry, LineId, Preview, Question, QuestionId, tools};
 
 /// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
 /// else is told.
@@ -76,6 +76,11 @@ impl Session {
 	/// Shows in the conversation that something was remembered from it.
 	pub fn remembers(&self, line: LineId, text: String) {
 		self.order(Event::Remembers(line, text));
+	}
+
+	/// Shows what the last turn left to see. `before` is how many entries there were then.
+	pub fn shows(&self, name: String, previews: Vec<Preview>, paths: Vec<String>, before: usize) {
+		self.order(Event::Shows(name, previews, paths, before));
 	}
 
 	/// With the texts of the options that were chosen, or something else. With nothing, the
@@ -142,6 +147,7 @@ impl Drop for Session {
 enum Event {
 	Say(Told),
 	Note(String),
+	Shows(String, Vec<Preview>, Vec<String>, usize),
 	Remembers(LineId, String),
 	Answer(QuestionId, Vec<String>),
 	Stop,
@@ -367,6 +373,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				is_note: true,
 			}),
 			Event::Remembers(line, text) => self.story.remembers(line, text),
+			Event::Shows(name, previews, paths, before) => {
+				self.story.shows(name, previews, paths, before);
+			}
 			Event::Answer(question, answers) => self.answer(question, answers),
 			Event::Stop => self.stop(),
 			Event::Model(model) => self.change_model(model),
@@ -1474,6 +1483,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			quota: self.quota,
 			failing: self.story.failing(),
 			ran: self.story.take_ran(),
+			opened: self.story.take_opened(),
+			began: self.story.turn_began(),
 			unfinished: self.unfinished,
 		}
 	}

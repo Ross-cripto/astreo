@@ -8,7 +8,7 @@ use std::{
 	any::Any,
 	sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use serde_json::Value;
@@ -16,12 +16,13 @@ use serde_json::Value;
 use super::{
 	act::Hands,
 	inputs::{Nothing, WebChoose, WebOpen, WebPress, WebScroll, WebStep, WebWrite, read},
+	less,
 	look::short,
 	place::Nest,
 	seat::own_words,
 };
 use crate::{
-	bots::{self, Heard, Power, Verdict, Voice, What, is_never},
+	bots::{self, Heard, Power, Verdict, Voice, What},
 	browser::{self, Browser, Look, OpenError, Options, Page, Refusal, Reins, Viewport},
 	desk::private_folder,
 	sandbox::{Enclosure, HostRule, Wall, host_name},
@@ -94,8 +95,8 @@ pub(super) struct Web {
 	opened: Mutex<Option<Opened>>,
 	/// There is none from the moment it has to end.
 	page: Mutex<Option<Arc<Page>>>,
-	/// The hosts where it was let go since it was opened.
-	lets: Mutex<Vec<String>>,
+	/// The hosts where it was let go since it was opened, and when.
+	lets: Mutex<Vec<(String, SystemTime)>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -238,7 +239,10 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Result<Reply, Stri
 			let host = host_of(&address)
 				.filter(|host| host.contains('.'))
 				.ok_or("Write the address of a page of the web, such as https://example.com.")?;
-			may_go(hands, web, &host)?;
+			let power = Power::Browse { host: host.clone() };
+			let why = less::because(hands, &power, asked.why.as_deref())?;
+			may_go(hands, web, &host, true)?;
+			less::say_why(hands, why);
 			hands.step(&asked.step, || {
 				let page = web.open()?;
 				tell(hands, &page);
@@ -343,7 +347,7 @@ fn does(
 }
 
 /// The page, if the bot may be where it is now.
-fn on_page(hands: &Hands, web: &Web) -> Result<Arc<Page>, String> {
+pub(super) fn on_page(hands: &Hands, web: &Web) -> Result<Arc<Page>, String> {
 	let page = web.page().ok_or(CLOSED)?;
 	tell(hands, &page);
 	if page.hands() == browser::Hands::Person {
@@ -391,20 +395,25 @@ fn may_be(hands: &Hands, web: &Web, address: &str) -> Result<(), String> {
 	}
 	let host =
 		host_of(address).ok_or("It went where there is no page of the web. Use `web_back`.")?;
-	may_go(hands, web, &host).map_err(|why| {
+	may_go(hands, web, &host, false).map_err(|why| {
 		format!("The browser is now in {host}, and you do not see it. {why} Or use `web_back`.")
 	})
 }
 
 /// Whether the bot may go to the pages of a host. It is asked to the person once while the browser is
-/// open.
-fn may_go(hands: &Hands, web: &Web, host: &str) -> Result<(), String> {
+/// open. `says_why` is whether it gave the reason that some need.
+fn may_go(hands: &Hands, web: &Web, host: &str, says_why: bool) -> Result<(), String> {
 	let power = Power::Browse { host: host.into() };
 	let (wanted, talks) = (power.clone(), hands.why.is_talk());
+	let now = SystemTime::now();
+	let lets = lock(&web.lets).clone();
 	let known = hands.voice.look(move |state, bot| {
 		let inside = state.inside(bot);
-		if is_never(&inside.abilities, &wanted) {
+		if state.is_denied(bot, &wanted) {
 			return Err(());
+		}
+		if matches!(state.asker_may(bot, &wanted, now), Some(Verdict::Ask)) {
+			return Ok(false);
 		}
 		let Power::Browse { host } = &wanted else {
 			return Ok(false);
@@ -413,32 +422,33 @@ fn may_go(hands: &Hands, web: &Web, host: &str) -> Result<(), String> {
 		let left = left.and_then(host_of).is_some_and(|left| left == *host);
 		let talk = state.data.bots.talks.get(&bot).filter(|_| talks);
 		let said = talk.into_iter().flat_map(|talk| talk.said.iter().rev());
+		// Once it was taken back, its name is not enough.
+		let said = said.filter(|_| inside.taken_at(&wanted).is_none());
 		let named = said.take(LAST_SAID).any(|said| match &said.what {
 			What::Person { text } => names(&own_words(text), host),
 			What::Bot { .. } => false,
 		});
-		Ok(left || named)
+		let given = lets.into_iter().any(|(host, since)| {
+			Power::Browse { host }.covers(&wanted) && !state.was_taken(bot, &wanted, since)
+		});
+		Ok(left || named || given)
 	});
 	match known {
 		None => return Err("Astreo is closing.".into()),
 		Some(Err(())) => {
 			return Err(format!("The person does not want you to go to {host}."));
 		}
-		Some(Ok(known)) => {
-			let given = lock(&web.lets).iter().any(|given| {
-				let given = Power::Browse {
-					host: given.clone(),
-				};
-				given.covers(&power)
-			});
-			if known || given {
-				return Ok(());
-			}
-		}
+		Some(Ok(true)) => return Ok(()),
+		Some(Ok(false)) => {}
+	}
+	if !says_why && less::only_for(hands, &power).is_some() {
+		return Err(format!(
+			"The person let you go to {host} for something only: use `web_open` with its address and say `why`."
+		));
 	}
 	match hands.voice.may(power) {
 		Verdict::Yes | Verdict::YesOnce => {
-			lock(&web.lets).push(host.into());
+			lock(&web.lets).push((host.into(), now));
 			Ok(())
 		}
 		Verdict::Ask => Err(format!(
@@ -451,7 +461,7 @@ fn may_go(hands: &Hands, web: &Web, host: &str) -> Result<(), String> {
 }
 
 /// Why something could not be done, for the bot.
-fn refused(hands: &Hands, page: &Page, why: Refusal) -> String {
+pub(super) fn refused(hands: &Hands, page: &Page, why: Refusal) -> String {
 	match why {
 		Refusal::Taken => {
 			hands.voice.tell(Heard::NeedsBrowser);

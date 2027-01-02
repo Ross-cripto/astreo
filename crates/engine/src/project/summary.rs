@@ -295,6 +295,8 @@ pub struct TasksPage {
 	pub copies: Option<String>,
 	/// What a new task can start with, what was used last first.
 	pub models: Vec<Model>,
+	/// What could be done first, from what the person told when it was made. None once it has begun.
+	pub first_steps: Vec<String>,
 }
 
 /// An agent, with the model it worked with the last time.

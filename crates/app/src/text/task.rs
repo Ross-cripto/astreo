@@ -6,6 +6,12 @@ texts! {
 	hide_panel = "Hide the panel" / "Esconder el panel";
 	show_panel = "Show the panel" / "Enseñar el panel";
 	more = "More" / "Más";
+	open_result(path: &str) = "Open {path}" / "Abrir {path}";
+	open_line(path: &str, number: u32) = "Open {path}, line {number}" / "Abrir {path}, línea {number}";
+	model_and_asking = "Model and permissions" / "Modelo y permisos";
+	does_not_ask = "Does not ask" / "No pregunta";
+	asks_first = "Asks first" / "Pregunta antes";
+	only_plans = "Only plans" / "Solo planea";
 	rename = "Rename" / "Cambiar el nombre";
 	copy_branch = "Copy the branch" / "Copiar la rama";
 	show_in_finder = "Show in Finder" / "Mostrar en el Finder";

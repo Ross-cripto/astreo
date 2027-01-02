@@ -200,9 +200,19 @@
 		return { place: at, radius: parseFloat(getComputedStyle(one).borderTopLeftRadius) || 0, spot };
 	};
 
+	// Whether a field of secrets has something in it, wherever the page can be read.
+	const typed = (root) =>
+		[...root.querySelectorAll('*')].some(
+			(one) =>
+				(writes(one) && secret(one) && (one.value ?? one.textContent) !== '') ||
+				(one.shadowRoot && typed(one.shadowRoot)) ||
+				(one.localName === 'iframe' && open(one) && typed(open(one))),
+		);
+
 	globalThis.astreoBot = {
 		look,
 		reach,
+		typed: () => typed(document),
 		// Empties the field that was just pressed, for what the bot writes.
 		clear(number) {
 			const one = parts[number - 1];

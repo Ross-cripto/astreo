@@ -151,6 +151,8 @@ impl State {
 			return Ok(false);
 		};
 		let closed = store.closed_tasks(project)?;
+		let has_begun = !(known.tasks.is_empty() && closed.is_empty());
+		let first_steps = store.first_steps(project, has_begun)?;
 		let mut models = store.last_models()?;
 		if models.is_empty()
 			&& let Some(kept) = self.data.tasks_pages.get(&project)
@@ -195,6 +197,7 @@ impl State {
 					page.closed = closed;
 					page.models = models;
 					page.copies = branch;
+					page.first_steps = first_steps;
 				});
 				state.look_at_pull_requests(project);
 			},

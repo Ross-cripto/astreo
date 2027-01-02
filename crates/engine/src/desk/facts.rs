@@ -12,6 +12,7 @@ use crate::{
 	keys,
 	plan::{Plan, PlanRule, PlanState, Reason},
 	pulls::how_to_tell_others,
+	review::ANSWERS_FILE,
 };
 
 /// What is known of the files that an agent hands in.
@@ -20,6 +21,7 @@ pub(super) struct HandedIn {
 	plan: Option<Version>,
 	audit: Option<Version>,
 	memory: Option<Version>,
+	answers: Option<Version>,
 	/// When the agent came to rest, by its own clock: what it did in its turn is before.
 	pub rested: Option<SystemTime>,
 	/// It is not told again that something is missing until the person says something.
@@ -68,6 +70,12 @@ impl State {
 		});
 		let keys = keys::INSTRUCTIONS.trim();
 		format!("{plan}\n\n{audit}\n\n{memory}\n\n{keys}")
+	}
+
+	/// The private folder of a task, where its agent hands things in.
+	pub(crate) fn private_of(&self, task: TaskId) -> Option<std::path::PathBuf> {
+		let tools = self.places.tools.as_ref()?;
+		Some(Folders::new(tools.data.clone(), task).private)
 	}
 
 	/// What the agent ran that checks something.
@@ -227,6 +235,21 @@ impl State {
 				}
 			}
 		}
+		let answers = version(&folder, ANSWERS_FILE);
+		if answers.is_some()
+			&& self.places.of.get(&task).map(|place| place.handed.answers) != Some(answers)
+		{
+			match self.take_answers(task, &folder) {
+				// While it works, it may not have finished writing it.
+				Err(_) if !rests => {}
+				taken => {
+					self.handed(task, |handed| handed.answers = answers);
+					if let Err(bad) = taken {
+						wrong.get_or_insert((bad, ANSWERS_FILE));
+					}
+				}
+			}
+		}
 		if !rests {
 			return false;
 		}
@@ -264,6 +287,7 @@ impl State {
 		self.handed(task, |handed| (handed.rested, handed.told) = (None, false));
 		if let Some(place) = self.places.of.get_mut(&task) {
 			place.finish.expect();
+			place.results.expect();
 		}
 	}
 
