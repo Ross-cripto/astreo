@@ -123,7 +123,6 @@ impl Search {
 				.label(text::search_everything(cx))
 				.role(Role::SearchInput)
 				.type_size(16., 22.)
-				.plain_caret()
 		});
 		let subscriptions = [
 			cx.subscribe_in(&state, window, |this, _, event, window, cx| match event {

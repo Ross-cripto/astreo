@@ -108,7 +108,6 @@ impl Chat {
 				.rows(1, 10)
 				.enter_sends()
 				.triggers("@/")
-				.plain_caret()
 		});
 		let bring =
 			cx.new(|cx| Bring::new(state.clone(), field.clone(), Beside::Task(task), window, cx));

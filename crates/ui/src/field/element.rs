@@ -432,11 +432,7 @@ impl Field {
 				origin: window.pixel_snap_point(origin),
 				size: size(CARET_WIDTH, height),
 			},
-			if self.options.has_plain_caret {
-				cx.theme().text_1
-			} else {
-				cx.theme().accent
-			},
+			cx.theme().text_1,
 		));
 	}
 

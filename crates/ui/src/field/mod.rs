@@ -93,7 +93,6 @@ struct Options {
 	is_unbroken: bool,
 	triggers: SharedString,
 	is_centered: bool,
-	has_plain_caret: bool,
 	is_disabled: bool,
 	is_read_only: bool,
 }
@@ -199,7 +198,6 @@ impl Field {
 				is_unbroken: false,
 				triggers: SharedString::default(),
 				is_centered: false,
-				has_plain_caret: false,
 				is_disabled: false,
 				is_read_only: false,
 			},
@@ -284,12 +282,6 @@ impl Field {
 	/// For short numbers in a form.
 	pub fn centered(mut self) -> Self {
 		self.options.is_centered = true;
-		self
-	}
-
-	/// The caret has the color of the text, for a field where the accent is for what is brought.
-	pub fn plain_caret(mut self) -> Self {
-		self.options.has_plain_caret = true;
 		self
 	}
 
