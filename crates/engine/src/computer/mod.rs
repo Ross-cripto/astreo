@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Agent, Update, engine::State};
 
 pub(crate) use accounts::SigningIn;
-pub(crate) use apart::{Apart, leave_open_files};
+pub(crate) use apart::{Apart, leave_no_memory, leave_open_files};
 pub(crate) use awake::Awake;
 pub(crate) use load::Meter;
 pub use startup::{BY_ITSELF, WITHOUT_WINDOW, set_up_service};

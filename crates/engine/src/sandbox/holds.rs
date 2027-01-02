@@ -58,12 +58,11 @@ fn try_in(data: &Path, folder: &Path) -> Result<Held, WallError> {
 	})
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
 	use super::*;
 
 	#[test]
-	#[cfg(target_os = "macos")]
 	fn a_wall_of_this_computer_holds_and_leaves_nothing() {
 		let data = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
 		let held = holds(data.path()).unwrap();

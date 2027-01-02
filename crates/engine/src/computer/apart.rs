@@ -75,6 +75,43 @@ pub(crate) fn leave_open_files() {
 	}
 }
 
+/// What breaks leaves nothing of its memory, nor does what it starts. To be called between `fork` and
+/// `exec`.
+///
+/// Linux hands the memory of a program that breaks to the one that keeps those of the computer, and
+/// nobody hears of the end until it has read it all. With as much as a page of a browser reserves that
+/// takes longer than anyone waits, and what was in it stays in a file. The limit of the size of that
+/// file is no use: the system hands it over with zero too, and a browser changes the limit itself.
+#[cfg(target_os = "linux")]
+pub(crate) fn leave_no_memory() -> io::Result<()> {
+	// SAFETY: calls to the system with a text and a descriptor of this function.
+	unsafe {
+		let what = libc::open(
+			c"/proc/self/coredump_filter".as_ptr(),
+			libc::O_WRONLY | libc::O_CLOEXEC,
+		);
+		if what == -1 {
+			let error = io::Error::last_os_error();
+			// A system that was made without it keeps no memory of anyone.
+			return if error.kind() == io::ErrorKind::NotFound {
+				Ok(())
+			} else {
+				Err(error)
+			};
+		}
+		let written = libc::write(what, c"0".as_ptr().cast(), 1);
+		let error = io::Error::last_os_error();
+		libc::close(what);
+		if written == 1 { Ok(()) } else { Err(error) }
+	}
+}
+
+/// macOS keeps none unless its owner asks for it, and then the limits of each program are enough.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn leave_no_memory() -> io::Result<()> {
+	Ok(())
+}
+
 #[cfg(test)]
 mod tests {
 	use std::{
@@ -105,5 +142,16 @@ mod tests {
 		assert!(start.elapsed() < Duration::from_secs(30));
 		stays.kill().unwrap();
 		stays.wait().unwrap();
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn what_a_program_starts_leaves_no_memory_either() {
+		let mut command = Command::new("sh");
+		command.args(["-c", "cat /proc/self/coredump_filter"]);
+		// SAFETY: it only makes calls to the system.
+		unsafe { command.pre_exec(leave_no_memory) };
+		let said = command.output().unwrap().stdout;
+		assert_eq!(said, b"00000000\n");
 	}
 }
