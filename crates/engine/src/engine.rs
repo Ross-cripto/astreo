@@ -23,6 +23,7 @@ use crate::{
 	keys::{KeyCommand, KeyState, Keys},
 	limits::{Area, GuardrailId, Proposal, Scope},
 	notices::{Inbox, NoticeCommand, Ringer},
+	others::{Adding, Others, OthersCommand},
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
 	reach::{self, AtHand, Beside, ProjectFile},
@@ -163,6 +164,7 @@ pub enum Command {
 	/// Look at the code of a project or of a task.
 	Code(CodeOf, CodeCommand),
 	Pull(PullCommand),
+	Others(OthersCommand),
 	/// Try a guardrail and keep it, in place of another if it says which. When it lets more through
 	/// than that one, it waits for the person's yes.
 	KeepGuardrail {
@@ -220,6 +222,8 @@ pub enum Update {
 	Writers(Arc<Vec<Writer>>),
 	Code(CodeOf, CodeUpdate),
 	Pull(TaskId, Arc<crate::Pull>),
+	/// How a project of others is being added.
+	Adding(Arc<Adding>),
 	/// The terminals of a task, in order. What is on their screens comes straight from each one.
 	Terminals(TaskId, Arc<[Session]>),
 	Failed(Failure),
@@ -306,6 +310,7 @@ impl Engine {
 			webs,
 			writers: Writers::default(),
 			pulls: Pulls::default(),
+			others: Others::default(),
 			ringer: Ringer::default(),
 			accounts: Accounts::default(),
 			keys,
@@ -407,6 +412,7 @@ pub(crate) struct State {
 	pub(crate) webs: Webs,
 	pub(crate) writers: Writers,
 	pub(crate) pulls: Pulls,
+	pub(crate) others: Others,
 	pub(crate) ringer: Ringer,
 	pub(crate) accounts: Accounts,
 	pub(crate) keys: KeyState,
@@ -455,6 +461,7 @@ impl State {
 			self.read_wanted_pages();
 			self.load_board();
 			self.tell_drafts();
+			self.load_others();
 			self.load_pulls();
 			self.load_keys();
 		}
@@ -597,6 +604,7 @@ impl State {
 			Command::StopSigningIn(agent) => self.stop_signing_in(agent),
 			Command::Code(of, command) => self.browse(of, command),
 			Command::Pull(command) => self.pull_command(command),
+			Command::Others(command) => self.others_command(command),
 			Command::KeepGuardrail {
 				proposal,
 				scope,

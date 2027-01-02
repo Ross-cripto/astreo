@@ -31,7 +31,7 @@ pub(super) fn is_github(host: &str) -> bool {
 }
 
 /// The owner and name in the path of an address, if they can be part of one of the API's.
-pub(super) fn slug(path: &str) -> Option<Slug> {
+pub(crate) fn slug(path: &str) -> Option<Slug> {
 	let path = path.trim_matches('/');
 	let path = path.strip_suffix(".git").unwrap_or(path);
 	let (owner, name) = path.split_once('/')?;
@@ -39,6 +39,7 @@ pub(super) fn slug(path: &str) -> Option<Slug> {
 		!part.is_empty()
 			&& part != "."
 			&& part != ".."
+			&& !part.starts_with('-')
 			&& part
 				.chars()
 				.all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
@@ -80,5 +81,6 @@ mod tests {
 		assert_eq!(slug("a/b/c"), None);
 		assert_eq!(slug("a/.."), None);
 		assert_eq!(slug("a/{branch}"), None);
+		assert_eq!(slug("--exec/b"), None);
 	}
 }

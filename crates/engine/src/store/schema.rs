@@ -183,6 +183,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		used INTEGER,
 		removed INTEGER NOT NULL
 	);",
+	// What is known of the projects of others: which one it is there and where what is sent goes.
+	"CREATE TABLE others (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		record TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

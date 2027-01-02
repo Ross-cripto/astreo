@@ -1,0 +1,25 @@
+//! Projects of others: where to find a task in one, how it is brought here and how what was done goes
+//! back, which never happens without the person having seen it and said yes.
+//!
+//! What their code can do while it is here is in [`crate::desk`], with its two walls. All that comes
+//! from there was written by people that nobody here knows, so it is only text: it does not say a path,
+//! an option of a command nor an address of something that runs here.
+
+mod clone;
+mod find;
+mod rules;
+mod state;
+#[cfg(test)]
+mod tests;
+pub(crate) mod words;
+
+pub use find::{Busy, Link, Studied, Unfit, Work, tell_issue, tell_projects, tell_work};
+pub use rules::Rules;
+pub use state::{AddStep, AddTrouble, Adding, OfferId, OthersCommand, Stage, Theirs, Took};
+pub use words::is_yes;
+
+pub(crate) use clone::refresh;
+pub(crate) use state::Others;
+
+/// Where their repositories are, in the folder of Astreo.
+pub(crate) const FOLDER: &str = "others";
