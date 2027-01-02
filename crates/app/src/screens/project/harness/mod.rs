@@ -333,13 +333,16 @@ pub fn unreadable(error: &StoreError, scope: Scope, state: &Entity<AppState>, cx
 				.weight(600.)
 				.child(text::unreadable(cx)),
 		)
-		.child(
-			div()
-				.max_w(px(420.))
-				.type_size(13., 19.)
-				.text_color(theme.text_2)
-				.child(detail.unwrap_or_else(|| what.into())),
-		)
+		// What can't be read says more than the error of the program that read it.
+		.when(list.is_none(), |why| {
+			why.child(
+				div()
+					.max_w(px(420.))
+					.type_size(13., 19.)
+					.text_color(theme.text_2)
+					.child(detail.unwrap_or_else(|| what.into())),
+			)
+		})
 		.children(list)
 		.children(repair)
 }

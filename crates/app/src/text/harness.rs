@@ -86,6 +86,7 @@ texts! {
 	no = "No" / "No";
 	yes_add = "Add it" / "Añadirlo";
 	when_it_runs = "runs each time a task ends" / "se ejecuta cada vez que acaba una tarea";
+	lines[count] = "1 line" | "{count} lines" / "1 línea" | "{count} líneas";
 	yes_take_out = "Take it out" / "Quitarlo";
 	yes_change = "Change it" / "Cambiarlo";
 

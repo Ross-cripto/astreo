@@ -2,17 +2,17 @@
 //! the tasks. Nothing changes until the person says yes.
 
 use astreo_engine::{
-	Command, Softer,
+	CodeText, Command, Softer,
 	limits::{Check, Guardrail, Limit, Scope, Script},
 };
-use astreo_ui::{ActiveTheme, ButtonKind, TextExt, Tone, button, card, chip};
+use astreo_ui::{ActiveTheme, ButtonKind, TextExt, Tone, button, card, chip, code_text};
 use gpui::{
 	AnyElement, App, Div, ElementId, Entity, KeyDownEvent, Role, ScrollHandle, Window, div,
 	prelude::*, px,
 };
 
-use super::{kind::code, limits, pieces::edge};
-use crate::{AppState, text::harness as text};
+use super::{limits, pieces::edge};
+use crate::{AppState, look, text::harness as text};
 
 /// What stops holding and what starts to, with its two answers.
 pub fn softer_card(softer: &Softer, state: &Entity<AppState>, cx: &App) -> Div {
@@ -137,6 +137,9 @@ fn rules(check: &Check, others: &[Limit], added: bool, whole: bool, cx: &App) ->
 	}
 }
 
+/// Of the code.
+const LINE: f32 = 19.;
+
 /// What the yes is about. It takes the keyboard when it is longer than its place, to be read whole.
 #[derive(IntoElement)]
 struct Changes {
@@ -147,7 +150,6 @@ struct Changes {
 
 impl RenderOnce for Changes {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		const LINE: f32 = 19.;
 		let theme = cx.theme();
 		let id = ("softer", self.number);
 		let scroll = window.use_keyed_state((ElementId::from(id), "scroll"), cx, |_, _| {
@@ -171,9 +173,10 @@ impl RenderOnce for Changes {
 						.small()
 						.text_color(theme.text_3)
 						.child(div().mono().text_color(theme.text_2).child(script.file))
-						.child(text::when_it_runs(cx)),
+						.child(div().flex_1().child(text::when_it_runs(cx)))
+						.child(text::lines(script.code.len(), cx)),
 				)
-				.child(code(&script.code, self.number, cx).mx_0())
+				.child(whole(&script.code, cx))
 		});
 		div()
 			.id(id)
@@ -212,6 +215,43 @@ impl RenderOnce for Changes {
 			.children(self.rows)
 			.children(program)
 	}
+}
+
+/// The code without anything out of sight: a long line goes on below, and its number says that it
+/// is the same one.
+fn whole(lines: &[CodeText], cx: &App) -> Div {
+	let theme = cx.theme();
+	let lines = lines.iter().enumerate().map(|(at, line)| {
+		let (text, tokens) = look::code(line);
+		div()
+			.flex()
+			.gap(px(12.))
+			.child(
+				div()
+					.flex_none()
+					.w(px(24.))
+					.text_right()
+					.text_color(theme.text_3)
+					.child((at + 1).to_string()),
+			)
+			.child(
+				div()
+					.flex_1()
+					.min_w_0()
+					.min_h(px(LINE))
+					.child(code_text(text, &tokens, cx)),
+			)
+	});
+	div()
+		.rounded(px(8.))
+		.bg(theme.pane)
+		.shadow(edge(theme.line_1, 1.))
+		.py(px(10.))
+		.pl(px(6.))
+		.pr(px(13.))
+		.mono()
+		.type_size(12., LINE)
+		.children(lines)
 }
 
 fn changed(added: bool, what: Div, cx: &App) -> AnyElement {
