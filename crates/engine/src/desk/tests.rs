@@ -126,6 +126,9 @@ while IFS= read -r line; do
 done
 "#;
 
+/// Goes on until it is ended, with the folder of its trial in its line: others can be at the same tests.
+const STAYS: &str = r#"sh -c ": $ACCOUNT/stays; sleep 500; :""#;
+
 fn raise_fake(job: &Job) -> Result<Walls, Halt> {
 	let data = job.folders.data();
 	let account = data.join("account");
@@ -693,6 +696,11 @@ impl Trial {
 		self.until("the guardrail", |seen| seen.harnesses.softer.is_empty());
 	}
 
+	/// Whether [`STAYS`] is running.
+	fn stays(&self) -> bool {
+		is_running(&self.data().join("account/stays").display().to_string())
+	}
+
 	fn asked(&self, what: &str) -> usize {
 		let asked = fs::read_to_string(self.data().join("account/asked"));
 		asked.unwrap_or_default().matches(what).count()
@@ -774,25 +782,21 @@ fn the_same_failure_three_times_is_for_the_person() {
 #[test]
 fn what_looks_is_stopped_with_the_task() {
 	let mut trial = Trial::new(raise_fake);
-	trial.add_program("Slow", "sleep 4217");
+	trial.add_program("Slow", STAYS);
 	trial.say("imprime las recetas");
 	let doing = "Slow".to_owned();
 	trial.until_state(&TaskState::Working { doing });
-	let is_running = || {
-		let found = Program::new("pgrep").args(["-f", "^sleep 4217"]).output();
-		!found.unwrap().stdout.is_empty()
-	};
-	let wait = |is_it: bool| {
+	let wait = |trial: &Trial, is_it: bool| {
 		let start = Instant::now();
-		while is_running() != is_it {
+		while trial.stays() != is_it {
 			assert!(start.elapsed() < Duration::from_secs(20), "{is_it}");
 			thread::sleep(Duration::from_millis(20));
 		}
 	};
-	wait(true);
+	wait(&trial, true);
 	trial.send(Command::Stop(trial.task()));
 	trial.until_it_rests();
-	wait(false);
+	wait(&trial, false);
 	assert_eq!(trial.asked("does not take your work"), 0);
 }
 

@@ -8,8 +8,8 @@ use std::{
 };
 
 use super::{
-	REVIEW, Trial, change,
-	visits::{FINDS, WELL, is_running, wait, with_visitors},
+	REVIEW, STAYS, Trial, change,
+	visits::{FINDS, WELL, wait, with_visitors},
 };
 use crate::{
 	AgentRequest, Agents, Command, LineChange, Listing, Manual, NotLooked, Note, ReviewCommand,
@@ -213,26 +213,26 @@ fn what_a_trial_spends_is_of_the_project_of_the_person() {
 
 #[test]
 fn a_trial_is_stopped_and_leaves_nothing() {
-	let mut trial = with_breaker(&[WELL, "sleep 4251"]);
+	let mut trial = with_breaker(&[WELL, STAYS]);
 	trial.say("imprime las recetas");
 	trial.until_it_can_be_tried();
 	trial.try_breaker();
-	wait("it to be at it", || is_running("^sleep 4251"));
+	wait("it to be at it", || trial.stays());
 	trial.agents(AgentRequest::LeaveTrial);
-	wait("it to end", || !is_running("^sleep 4251"));
+	wait("it to end", || !trial.stays());
 	trial.until("nobody at it", |seen| seen.agents.trying.is_none());
 	trial.until_clean();
 	assert_eq!(breaker(&trial.seen.agents).trial, None);
 
 	// The task it looks at is closed in the middle.
-	trial.looks("sleep 4252");
+	trial.looks(STAYS);
 	trial.try_breaker();
-	wait("it to be at it again", || is_running("^sleep 4252"));
+	wait("it to be at it again", || trial.stays());
 	let task = trial.task();
 	change(trial.engine.as_ref().unwrap(), move |state| {
 		state.leave_place(task);
 	});
-	wait("it to end too", || !is_running("^sleep 4252"));
+	wait("it to end too", || !trial.stays());
 	trial.until("nobody at it", |seen| seen.agents.trying.is_none());
 	trial.until_clean();
 }

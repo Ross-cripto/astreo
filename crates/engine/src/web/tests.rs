@@ -1,7 +1,7 @@
 //! The whole way, with a real wall, a server behind it and a browser of this computer.
 
 use std::{
-	net::{TcpListener, TcpStream},
+	net::TcpStream,
 	process::Command as Process,
 	time::{Duration, Instant},
 };
@@ -9,7 +9,7 @@ use std::{
 use async_channel::Receiver;
 
 use super::*;
-use crate::{Agent, Brought, Command, Engine, browser::Spot, engine::Message};
+use crate::{Agent, Brought, Command, Engine, browser::Spot, engine::Message, needs};
 
 const VIEW: Viewport = Viewport {
 	width: 300,
@@ -133,7 +133,7 @@ fn failed(web: &Web) -> bool {
 
 #[test]
 fn the_web_of_a_task_goes_on_and_off() {
-	if browser::installed().is_empty() {
+	if needs::browser().is_none() {
 		return;
 	}
 	let scene = Scene::new();
@@ -214,22 +214,21 @@ fn the_web_of_a_task_goes_on_and_off() {
 
 #[test]
 fn the_web_is_the_one_that_a_terminal_has_on() {
-	if browser::installed().is_empty() {
+	if needs::browser().is_none() {
 		return;
 	}
 	let scene = Scene::new();
 	let task = scene.task;
-	let free = TcpListener::bind("127.0.0.1:0").unwrap();
-	let port = free.local_addr().unwrap().port();
-	drop(free);
-	let line = ["env", &format!("PORT={port}"), "perl", "server.pl"];
-	let line = line.map(Into::into).to_vec();
 	let (give, wall) = mpsc::channel();
 	scene.run(move |state| {
-		state.open_terminal(task, None, line);
 		state.with_wall(task, move |_, wall| give.send(wall.unwrap()).unwrap());
 	});
 	let wall = wall.recv_timeout(Duration::from_secs(60)).unwrap();
+	// One that is kept for it. Where there are none, the task has all of them for itself.
+	let port = wall.ports().first().copied().unwrap_or(4321);
+	let line = ["env", &format!("PORT={port}"), "perl", "server.pl"];
+	let line = line.map(Into::into).to_vec();
+	scene.run(move |state| state.open_terminal(task, None, line));
 	let until = Instant::now() + Duration::from_secs(20);
 	while !wall.servers().contains(&port) {
 		assert!(Instant::now() < until, "the terminal has nothing on");

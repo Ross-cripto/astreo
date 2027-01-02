@@ -1,10 +1,10 @@
 //! The agents that look at a task from a place of their own: those that come by themselves when it
 //! ends, and those that the person calls.
 
-use std::{fs, net::TcpListener, process::Command as Program, sync::Arc, thread, time::Duration};
+use std::{fs, net::TcpListener, sync::Arc, thread, time::Duration};
 use std::{path::PathBuf, time::Instant};
 
-use super::{OUTSIDE, REVIEW, Seen, Trial, change, others::others, raise_fake};
+use super::{OUTSIDE, REVIEW, STAYS, Seen, Trial, change, others::others, raise_fake};
 use crate::{
 	Agent, AgentRequest, BotShape, Called, Caps, Command, Entry, FindingStatus, NotLooked, Said,
 	Settings, SpecialistId, TaskId, TaskState, Written,
@@ -103,11 +103,6 @@ pub(super) fn wait(what: &str, is_it: impl Fn() -> bool) {
 		assert!(start.elapsed() < Duration::from_secs(20), "{what}");
 		thread::sleep(Duration::from_millis(10));
 	}
-}
-
-pub(super) fn is_running(line: &str) -> bool {
-	let found = Program::new("pgrep").args(["-f", line]).output().unwrap();
-	!found.stdout.is_empty()
 }
 
 impl Trial {
@@ -360,7 +355,7 @@ fn after_the_last_round_what_is_left_is_for_the_person() {
 
 #[test]
 fn a_visit_is_stopped_as_the_agent_is() {
-	let mut trial = with_visitors("sleep 4231");
+	let mut trial = with_visitors(STAYS);
 	trial.say("imprime las recetas");
 	trial.until_looking();
 	let task = trial.task();
@@ -373,12 +368,12 @@ fn a_visit_is_stopped_as_the_agent_is() {
 		"Reviewer"
 	);
 	trial.until("what it does", |seen| seen.agents.mine[0].doing.is_some());
-	wait("it to be at it", || is_running("^sleep 4231"));
+	wait("it to be at it", || trial.stays());
 
 	trial.send(Command::Stop(task));
 	trial.until("nobody there", |seen| seen.desks[&task].visit.is_none());
 	trial.until_told(&["> imprime las recetas", "written"]);
-	wait("it to end", || !is_running("^sleep 4231"));
+	wait("it to end", || !trial.stays());
 	trial.until_clean();
 	trial.until("nobody at it", |seen| seen.agents.mine[0].doing.is_none());
 
@@ -396,10 +391,10 @@ fn a_visit_is_stopped_as_the_agent_is() {
 
 #[test]
 fn what_the_person_says_in_the_middle_goes_first() {
-	let mut trial = with_visitors("sleep 4232");
+	let mut trial = with_visitors(STAYS);
 	trial.say("imprime las recetas");
 	trial.until_looking();
-	wait("it to be at it", || is_running("^sleep 4232"));
+	wait("it to be at it", || trial.stays());
 	trial.looks(WELL);
 	trial.say("en azul");
 	trial.until_told(&[
@@ -409,19 +404,19 @@ fn what_the_person_says_in_the_middle_goes_first() {
 		"written",
 		"Reviewer: All is well",
 	]);
-	wait("it to end", || !is_running("^sleep 4232"));
+	wait("it to end", || !trial.stays());
 	trial.until_clean();
 }
 
 #[test]
 fn closed_in_the_middle_it_goes_on_when_the_person_wants() {
-	let mut trial = with_visitors("sleep 4233");
+	let mut trial = with_visitors(STAYS);
 	trial.say("imprime las recetas");
 	trial.until_looking();
-	wait("it to be at it", || is_running("^sleep 4233"));
+	wait("it to be at it", || trial.stays());
 	trial.looks(WELL);
 	trial.another_day(raise_fake);
-	assert!(!is_running("^sleep 4233"));
+	assert!(!trial.stays());
 	trial.until_clean();
 
 	let task = trial.task();
