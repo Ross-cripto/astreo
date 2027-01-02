@@ -1,17 +1,19 @@
 //! When an agent has to hand in a plan, and what it may do without asking.
 
-use astreo_engine::{Permissions, plan::Delicate};
+use astreo_engine::{Permissions, limits::Scope, plan::Delicate};
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, edge, field_area, form_box, form_row, form_row_with, section,
-	switch,
+	ActiveTheme, Field, FieldEvent, button, edge, field_area, form_box, form_row, form_row_with,
+	section, switch, tile,
 };
 use gpui::{
 	App, Context, Entity, Focusable, Render, SharedString, Subscription, Window, div, prelude::*,
 	px,
 };
 
-use super::{changes, follow, page};
-use crate::{AppState, Changed, chrome, text::settings as words};
+use super::{follow, page};
+use crate::{
+	AppState, Changed, look, screens::project::harness::unreadable, text::settings as words,
+};
 
 pub(super) const BUILT: bool = true;
 
@@ -34,7 +36,7 @@ impl PermissionsPage {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
-		let text = state.read(cx).settings.permissions.files.to_string();
+		let text = permissions(&state, cx).files.to_string();
 		let files = cx.new(|cx| {
 			let mut field = Field::new(window, cx)
 				.label(words::how_many_files(cx))
@@ -46,8 +48,11 @@ impl PermissionsPage {
 			follow(&state, cx),
 			cx.subscribe_in(&state, window, |this, _, event, window, cx| {
 				let focused = this.files.focus_handle(cx).is_focused(window);
-				if matches!(event, Changed::Settings) && !focused && !this.wrong {
-					this.write_files(window, cx);
+				if matches!(event, Changed::Settings | Changed::Harness) {
+					if !focused && !this.wrong {
+						this.write_files(window, cx);
+					}
+					cx.notify();
 				}
 			}),
 			cx.subscribe_in(&files, window, |this, _, event, window, cx| {
@@ -75,9 +80,8 @@ impl PermissionsPage {
 		let written = files(&self.files.read(cx).text());
 		self.wrong = written.is_none();
 		if let Some(files) = written {
-			let state = self.state.read(cx);
-			if state.settings.permissions.files != files {
-				state.change_settings(|settings| settings.permissions.files = files);
+			if permissions(&self.state, cx).files != files {
+				change(&self.state, cx, |permissions| permissions.files = files);
 			}
 			let text = files.to_string();
 			self.files
@@ -87,7 +91,7 @@ impl PermissionsPage {
 
 	/// As the engine has it.
 	fn write_files(&self, window: &mut Window, cx: &mut Context<Self>) {
-		let text = self.state.read(cx).settings.permissions.files.to_string();
+		let text = permissions(&self.state, cx).files.to_string();
 		self.files
 			.update(cx, |field, cx| field.set_text(&text, window, cx));
 	}
@@ -99,8 +103,8 @@ impl PermissionsPage {
 				name,
 				name,
 				permissions.asks_for(delicate),
-				changes(&self.state, move |settings, on| {
-					settings.permissions.ask_for(delicate, on);
+				changes(&self.state, move |permissions, on| {
+					permissions.ask_for(delicate, on);
 				}),
 			)
 		};
@@ -186,11 +190,28 @@ impl PermissionsPage {
 			id,
 			name,
 			on,
-			changes(&self.state, move |settings, on| {
-				*pick(&mut settings.permissions) = on;
-			}),
+			changes(&self.state, move |permissions, on| *pick(permissions) = on),
 		)
 	}
+}
+
+/// Of the project the page is about, or of all.
+fn permissions(state: &Entity<AppState>, cx: &App) -> Permissions {
+	let state = state.read(cx);
+	state.permissions(state.permissions_of)
+}
+
+fn change(state: &Entity<AppState>, cx: &App, change: impl FnOnce(&mut Permissions)) {
+	let state = state.read(cx);
+	state.change_permissions(state.permissions_of, change);
+}
+
+fn changes(
+	state: &Entity<AppState>,
+	set: impl Fn(&mut Permissions, bool) + 'static,
+) -> impl Fn(bool, &mut Window, &mut App) + 'static {
+	let state = state.clone();
+	move |on, _, cx| change(&state, cx, |permissions| set(permissions, on))
 }
 
 /// How many files the person wrote, if it is a number of them.
@@ -216,14 +237,38 @@ pub(super) fn settings(cx: &App) -> Vec<SharedString> {
 
 impl Render for PermissionsPage {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let permissions = self.state.read(cx).settings.permissions.clone();
-		let mut about = words::for_all(cx).to_owned();
-		// The engine keeps what each project has, and no screen changes it yet.
-		if chrome::is_drawing(cx) {
-			about = format!("{about} {}", words::each_can_change(cx));
+		let state = self.state.read(cx);
+		let project = state
+			.permissions_of
+			.and_then(|project| state.world.project(project));
+		let Some(project) = project else {
+			let permissions = permissions(&self.state, cx);
+			return page(words::permissions(cx))
+				.about(format!(
+					"{} {}",
+					words::for_all(cx),
+					words::each_can_change(cx)
+				))
+				.child(self.plan(&permissions, cx))
+				.child(self.alone(&permissions, cx));
+		};
+		let mark = tile(look::tile(project.look), 20.);
+		let back = self.state.clone();
+		let of_project = page(format!("{} · {}", words::permissions(cx), project.name))
+			.mark(mark)
+			.action(
+				button("all-projects", words::all_projects(cx))
+					.height(28.)
+					.on_click(move |_, _, cx| {
+						back.update(cx, |state, cx| state.leave_project_permissions(cx));
+					}),
+			);
+		if let Some(Err(error)) = state.harnesses.permissions.get(&project.id) {
+			let here = Scope::Project(project.id);
+			return of_project.child(unreadable(error, here, &self.state, cx).py(px(24.)));
 		}
-		page(words::permissions(cx))
-			.about(about)
+		let permissions = permissions(&self.state, cx);
+		of_project
 			.child(self.plan(&permissions, cx))
 			.child(self.alone(&permissions, cx))
 	}
