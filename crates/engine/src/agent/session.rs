@@ -296,6 +296,8 @@ struct Worker<T> {
 	tokens: u64,
 	asks: VecDeque<Asked>,
 	queue: VecDeque<Message>,
+	/// What it did without asking before it planned, which is what a yes to the plan gives back.
+	before_plan: Mode,
 	/// The queue waits until the person says something else.
 	held: bool,
 	/// Nothing is sent, whatever the person says.
@@ -346,6 +348,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			tokens: 0,
 			asks: VecDeque::new(),
 			queue: VecDeque::new(),
+			before_plan: allowed(Mode::default(), start.boxed),
 			held: false,
 			on_hold: false,
 			unfinished: start.unfinished && start.session.is_some(),
@@ -411,7 +414,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.start.effort = effort.or(self.start.effort);
 			}
 			Event::Mode(mode) => {
-				self.start.mode = allowed(mode, self.start.boxed);
+				self.take_mode(allowed(mode, self.start.boxed));
 				self.change_mode();
 			}
 			Event::Retry => self.retry(),
@@ -738,11 +741,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			self.closed = true;
 			return;
 		}
-		self.start.mode = if self.start.boxed {
-			Mode::Free
-		} else {
-			Mode::Careful
-		};
+		self.start.mode = self.acts();
 		// Claude changes it with the yes. Codex starts at once with what it may do at that moment.
 		if self.start.agent == Agent::Codex {
 			self.change_mode();
@@ -999,7 +998,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		let Some(link) = &self.link else { return };
 		let asked = match method {
 			"session/request_permission" => {
-				let free = self.start.boxed && self.start.judge.is_none();
+				let free = self.acts() == Mode::Free && self.start.judge.is_none();
 				Asked::permission(id.clone(), params, free)
 			}
 			"elicitation/create" => Asked::form(id.clone(), &params),
@@ -1212,7 +1211,22 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		} = self.start;
 		let judged = self.start.judge.is_some();
 		if let Some(mode) = self.settings.mode(agent, boxed, judged, mode) {
-			self.start.mode = mode;
+			self.take_mode(mode);
+		}
+	}
+
+	fn take_mode(&mut self, mode: Mode) {
+		if mode == Mode::Plan {
+			self.before_plan = self.acts();
+		}
+		self.start.mode = mode;
+	}
+
+	/// How much it does without asking when it does not plan.
+	fn acts(&self) -> Mode {
+		match self.start.mode {
+			Mode::Plan => self.before_plan,
+			mode => mode,
 		}
 	}
 

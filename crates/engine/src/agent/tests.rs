@@ -365,7 +365,7 @@ fn play_plan(fake: &mut Fake) {
 	fake.ask("session/request_permission", json!({
 		"sessionId": "s1",
 		"toolCall": { "toolCallId": "p1", "title": "Ready to code?", "kind": "switch_mode", "rawInput": { "plan": "# The plan" } },
-		"options": [option("exit-plan-auto", "allow_always"), option("exit-plan-bypass", "allow_always"), option("reject", "reject_once")],
+		"options": [option("exit-plan-auto", "allow_always"), option("exit-plan-bypass", "allow_always"), option("exit-plan-default", "allow_once"), option("reject", "reject_once")],
 	}));
 	fake.wait("");
 	fake.reply(&prompt, json!({ "stopReason": "cancelled" }));
@@ -1100,6 +1100,23 @@ fn a_plan_is_read_before_it_is_accepted() {
 	trial.until(|live| live.now == WELL && live.unsent.is_empty());
 	let prompts = trial.received("session/prompt");
 	assert_eq!(prompts[1]["params"]["prompt"][0]["text"], "Make it smaller");
+}
+
+#[test]
+fn a_yes_to_a_plan_gives_back_what_it_did_without_asking_before() {
+	for (before, answer) in [
+		(Mode::Free, "exit-plan-bypass"),
+		(Mode::Careful, "exit-plan-default"),
+	] {
+		let trial = open_with("plan", |start| start.mode = before, limits());
+		trial.session.set_mode(Mode::Plan);
+		trial.say("Plan it");
+		let live = trial.until(|live| live.now == Now::Asking);
+		assert_eq!(live.mode, Mode::Plan);
+		let question = live.ask.as_ref().unwrap().question;
+		trial.session.answer(question, vec![answer.into()]);
+		assert_eq!(trial.rested().mode, before);
+	}
 }
 
 #[test]
