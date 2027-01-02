@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::{
 	Conversation, Entry,
 	audit::{HandIn, Note, handed_in, short},
+	conversation::said_last,
 	limits,
 	reach::{Found, hand},
 };
@@ -32,7 +33,10 @@ pub(super) fn write(
 		.and_then(|json| HandIn::read(&json).ok());
 	let mut body = match &handed {
 		Some(handed) if !handed.changed.is_empty() => of_hand_in(handed),
-		_ => said_last(conversation),
+		_ => {
+			let said = said_last(conversation.entries.iter()).unwrap_or_default();
+			said.trim().to_owned()
+		}
 	};
 	if body.is_empty() {
 		body = asked_first(conversation);
@@ -99,18 +103,6 @@ fn of_hand_in(handed: &HandIn) -> String {
 	.map(|part| part.join("\n"))
 	.collect::<Vec<_>>()
 	.join("\n\n")
-}
-
-fn said_last(conversation: &Conversation) -> String {
-	let said = conversation
-		.entries
-		.iter()
-		.rev()
-		.find_map(|entry| match &**entry {
-			Entry::Agent { text } if !text.trim().is_empty() => Some(text.trim().to_owned()),
-			_ => None,
-		});
-	said.unwrap_or_default()
 }
 
 fn asked_first(conversation: &Conversation) -> String {
