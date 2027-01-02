@@ -217,6 +217,14 @@ fn history_scrolls_and_selects() {
 }
 
 #[test]
+fn a_link_ends_before_what_it_did_not_open() {
+	let mut running = sh("echo '[(https://example.org/a[1](b))].), done'; read a");
+	let screen = running.shows("done");
+	let urls: Vec<_> = screen.links.iter().map(|link| &*link.url).collect();
+	assert_eq!(urls, ["https://example.org/a[1](b)"]);
+}
+
+#[test]
 fn links_are_found_whole() {
 	let long = "https://example.org/a/very/long/path/that/wraps(1)";
 	let mut running = sh(&format!(
