@@ -38,7 +38,7 @@ impl State {
 		format!("{plan}\n\n{audit}\n\n{memory}")
 	}
 
-	fn plan_rule(&self, task: TaskId) -> PlanRule {
+	pub(crate) fn plan_rule(&self, task: TaskId) -> PlanRule {
 		let project = self.data.world.task(task).map(|task| task.project);
 		project
 			.and_then(|project| self.harness(project).ok())

@@ -26,6 +26,10 @@ pub fn keep_open(window: &mut Window, cx: &mut App) {
 pub fn bring_forward(cx: &mut App) {
 	cx.activate(true);
 	for window in cx.windows() {
+		// A notice that is up is not the app.
+		if window.downcast::<crate::alerts::Stack>().is_some() {
+			continue;
+		}
 		window
 			.update(cx, |_, window, _| window.activate_window())
 			.ok();

@@ -25,13 +25,14 @@ use astreo_engine::{
 };
 use astreo_ui::{ActiveTheme, Appearance, ShownHint, TextExt};
 use gpui::{
-	AnyView, App, AppContext, Context, Entity, Focusable, Global, Render, Window, div, prelude::*,
-	px,
+	AnyView, App, AppContext, Context, Entity, Focusable, Global, Render, WeakEntity, Window, div,
+	prelude::*, px,
 };
 use jiff::civil::{Date, date};
 
 use crate::{
 	Changed, Layer, Screen, SettingsPage, Workspace,
+	alerts::Stack,
 	screens::{
 		bots::{
 			chat::{BotScreen, Tab},
@@ -84,11 +85,35 @@ pub fn all() -> Vec<Board> {
 		settings(),
 		search::boards(),
 		terminals::boards(),
+		notices(),
 		welcome(),
 	]
 	.into_iter()
 	.flatten()
 	.collect()
+}
+
+/// The notices are a window of their own, over whatever is on the screen.
+fn notices() -> Vec<Board> {
+	vec![Board {
+		name: "Avisos",
+		size: (392., 340.),
+		appearance: Appearance::Dark,
+		data: sample::data,
+		day: None,
+		set: |workspace, window, cx| {
+			let state = workspace.read(cx).state().clone();
+			state.update(cx, |state, cx| {
+				let inbox = sample::inbox(state.now);
+				state.apply(Update::Inbox(Arc::new(inbox)), cx);
+			});
+			// What the drawing has behind them, where a screen has the desktop.
+			let behind = gpui::rgb(0x09090b).into();
+			window.replace_root(cx, |window, cx| {
+				Stack::new(state, WeakEntity::new_invalid(), Some(behind), window, cx)
+			});
+		},
+	}]
 }
 
 fn board(name: &'static str, set: fn(&Entity<Workspace>, &mut Window, &mut App)) -> Board {
