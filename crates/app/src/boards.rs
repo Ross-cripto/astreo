@@ -522,13 +522,7 @@ fn show_scene_at(
 fn open_settings(page: SettingsPage, workspace: &Entity<Workspace>, cx: &mut App) {
 	let state = workspace.read(cx).state().clone();
 	state.update(cx, |state, cx| {
-		state.change_settings(|settings| {
-			let roles = settings.roles.clone();
-			*settings = astreo_engine::sample::settings();
-			if page != SettingsPage::General {
-				settings.roles = roles;
-			}
-		});
+		state.change_settings(|settings| *settings = astreo_engine::sample::settings());
 		state.show_layer(Some(Layer::Settings(page)), cx);
 	});
 }
@@ -911,7 +905,8 @@ pub fn open_sample_task(workspace: &Entity<Workspace>, cx: &mut App) {
 		if state.exists(task) {
 			state.open(task, cx);
 		}
-		// Every composer is drawn with it, while General has the roles of the first day.
-		state.change_settings(|settings| settings.roles.writes.model = Some("opus".into()));
+		// Every composer is drawn with it, while General has the roles of the first day. The engine is
+		// not told, because with its settings come another language and another appearance.
+		Arc::make_mut(&mut state.settings).roles.writes.model = Some("opus".into());
 	});
 }
