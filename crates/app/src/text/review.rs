@@ -102,6 +102,7 @@ texts! {
 	lines_gone = "these lines are gone" / "estas líneas ya no están";
 	change = "Change" / "Cambiar";
 	remove = "Remove" / "Quitar";
+	reply = "Answer back" / "Contestar";
 	note_about_line(line: u32) = "What about line {line}?" / "¿Qué pasa con la línea {line}?";
 	note_about_lines(first: u32, last: u32) = "What about lines {first} to {last}?" / "¿Qué pasa con las líneas {first} a {last}?";
 	add = "Add" / "Añadir";
