@@ -14,8 +14,9 @@ mod output;
 mod tests;
 
 pub use build::{Acted, Audit, Changed, ChangedFile, Checked, Doubt, Proof, Unchecked};
+pub(crate) use check::TAIL;
 pub use check::{Check, CheckKind, Count, Run};
 pub(crate) use facts::Role;
-pub use facts::{Fact, Facts, Opened, What};
+pub use facts::{Fact, Facts, Looked, Opened, What};
 pub(crate) use hand_in::short;
 pub use hand_in::{BadHandIn, Claim, FileNote, HandIn, Note, handed_in};

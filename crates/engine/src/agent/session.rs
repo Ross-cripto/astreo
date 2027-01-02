@@ -25,7 +25,7 @@ use super::{
 	story::Story,
 	trouble::NOT_FOUND,
 };
-use crate::{Agent, Entry, Question, QuestionId, tools};
+use crate::{Agent, Entry, LineId, Question, QuestionId, tools};
 
 /// An agent at work in a folder, in a thread of its own. Dropping it stops the agent, and nothing
 /// else is told.
@@ -73,6 +73,11 @@ impl Session {
 		self.order(Event::Note(text));
 	}
 
+	/// Shows in the conversation that something was remembered from it.
+	pub fn remembers(&self, line: LineId, text: String) {
+		self.order(Event::Remembers(line, text));
+	}
+
 	/// With the texts of the options that were chosen, or something else. With nothing, the
 	/// question is left without an answer and the agent goes on by itself.
 	pub fn answer(&self, question: QuestionId, answers: Vec<String>) {
@@ -96,6 +101,12 @@ impl Session {
 	/// Goes on after a [`Trouble`], from where it was.
 	pub fn retry(&self) {
 		self.order(Event::Retry);
+	}
+
+	/// What its judge answers is not the same any more. What each thing asks is asked again by itself,
+	/// and this is for what an agent is only told when it starts.
+	pub fn rules_changed(&self) {
+		self.order(Event::Rules);
 	}
 
 	/// Cuts what it is doing and sends nothing else until [`go_on`](Self::go_on). A question that is
@@ -125,11 +136,13 @@ impl Drop for Session {
 enum Event {
 	Say(Told),
 	Note(String),
+	Remembers(LineId, String),
 	Answer(QuestionId, Vec<String>),
 	Stop,
 	Model(Arc<str>),
 	Mode(Mode),
 	Retry,
+	Rules,
 	Hold,
 	GoOn,
 	Close,
@@ -221,6 +234,8 @@ struct Worker<T> {
 	tell: T,
 	events: Sender<Event>,
 	life: u32,
+	/// Whether it was started to look for things in the web. Nothing when it asks each time.
+	searches: Option<bool>,
 	link: Option<Link>,
 	/// When to take the program for lost, once it ended.
 	ending: Option<Instant>,
@@ -274,6 +289,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			tell,
 			events,
 			life: 0,
+			searches: None,
 			link: None,
 			ending: None,
 			phase: Phase::Gone { trouble: None },
@@ -341,6 +357,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				attachments: Vec::new(),
 				is_note: true,
 			}),
+			Event::Remembers(line, text) => self.story.remembers(line, text),
 			Event::Answer(question, answers) => self.answer(question, answers),
 			Event::Stop => self.stop(),
 			Event::Model(model) => {
@@ -352,6 +369,7 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				self.change_mode();
 			}
 			Event::Retry => self.retry(),
+			Event::Rules => self.follow_rules(),
 			Event::Hold => self.on_hold = true,
 			Event::GoOn => self.go_on(),
 			// Of one that was let go there is nothing to hear, and its end says nothing new.
@@ -372,11 +390,8 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 		self.ready = false;
 		self.closed = false;
 		self.greeting = None;
-		if self.start.agent == Agent::Codex
-			&& let Some(judge) = &self.start.judge
-		{
-			let search = Action::Search(String::new());
-			let searches = judge.about(&search, self.start.mode) == Ruling::Go;
+		self.searches = self.may_search();
+		if let Some(searches) = self.searches {
 			codex::guard(&mut self.command, &self.start, searches);
 		}
 		let (events, life) = (self.events.clone(), self.life);
@@ -394,6 +409,43 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 				said: error.to_string(),
 			})),
 		}
+	}
+
+	/// Codex never asks before it searches: it is told when it starts whether it can.
+	fn may_search(&self) -> Option<bool> {
+		let judge = self.start.judge.as_ref();
+		let judge = judge.filter(|_| self.start.agent == Agent::Codex)?;
+		let search = Action::Search(String::new());
+		Some(judge.about(&search, self.start.mode) == Ruling::Go)
+	}
+
+	/// In the middle of something, it starts again with what holds now and goes on from where it was.
+	/// While it rests, it does with the next message.
+	fn follow_rules(&mut self) {
+		if self.may_search() == self.searches {
+			return;
+		}
+		match self.phase {
+			Phase::Starting { .. } => self.start_again(),
+			// What is being cut goes on later, and by then it is known what holds.
+			Phase::Working { .. } if !self.on_hold => {
+				let last = match self.progress {
+					true => Vec::new(),
+					false => mem::take(&mut self.last),
+				};
+				self.unfinished |= self.progress;
+				self.start_again();
+				self.put_back(last);
+			}
+			_ => {}
+		}
+	}
+
+	fn start_again(&mut self) {
+		let held = self.held;
+		self.lose(None);
+		self.held = held;
+		self.begin();
 	}
 
 	fn hear_hello(&mut self, answer: &Value) {
@@ -1144,6 +1196,9 @@ impl<T: FnMut(Live) -> bool> Worker<T> {
 			return;
 		}
 		match self.phase {
+			Phase::Idle { .. } if settled && self.may_search() != self.searches => {
+				self.start_again();
+			}
 			Phase::Idle { .. } if settled => self.prompt(),
 			Phase::Working { .. } if self.can_steer && !self.closed => self.steer(),
 			_ => {}

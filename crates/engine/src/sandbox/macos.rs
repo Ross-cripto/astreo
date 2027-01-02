@@ -23,6 +23,7 @@ use super::{
 	proxy::OwnServer,
 	unique,
 };
+use crate::computer::leave_open_files;
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 pub(super) const SHELL: &str = "/bin/zsh";
@@ -457,7 +458,7 @@ pub(super) fn wake(door: &TcpListener) {
 fn leave_the_app() -> io::Result<()> {
 	/// `libc` has it only for Linux.
 	const TIOCNOTTY: libc::c_ulong = 0x2000_7471;
-	// SAFETY: calls to the system with numbers, a fixed text and a list of this function.
+	// SAFETY: calls to the system with numbers and a fixed text.
 	unsafe {
 		let terminal = libc::open(c"/dev/tty".as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
 		if terminal != -1 {
@@ -467,31 +468,8 @@ fn leave_the_app() -> io::Result<()> {
 				return Err(io::Error::last_os_error());
 			}
 		}
-		let mut files = [libc::proc_fdinfo {
-			proc_fd: 0,
-			proc_fdtype: 0,
-		}; 1024];
-		let size = size_of_val(&files) as c_int;
-		let used = libc::proc_pidinfo(
-			libc::getpid(),
-			libc::PROC_PIDLISTFDS,
-			0,
-			files.as_mut_ptr().cast(),
-			size,
-		);
-		let close_later = |file: c_int| libc::fcntl(file, libc::F_SETFD, libc::FD_CLOEXEC);
-		if used > 0 && used < size {
-			for file in &files[..used as usize / size_of::<libc::proc_fdinfo>()] {
-				if file.proc_fd > 2 {
-					close_later(file.proc_fd);
-				}
-			}
-		} else {
-			for file in 3..libc::getdtablesize() {
-				close_later(file);
-			}
-		}
 	}
+	leave_open_files();
 	Ok(())
 }
 

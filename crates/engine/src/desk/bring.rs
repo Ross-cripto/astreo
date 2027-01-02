@@ -35,6 +35,8 @@ pub(crate) struct Folders {
 	data: PathBuf,
 	/// How the shells of the terminals begin.
 	pub shells: PathBuf,
+	/// The programs of the guardrails, as they are for this task.
+	pub scripts: PathBuf,
 }
 
 /// In the folder of Astreo, the homes of the boxes where the code of others runs.
@@ -47,6 +49,7 @@ impl Folders {
 			private: data.join("tasks").join(task.0.to_string()),
 			apart: data.join(APART).join(task.0.to_string()),
 			shells: data.join("shells"),
+			scripts: data.join("checks").join(task.0.to_string()),
 			data,
 		}
 	}
@@ -177,14 +180,14 @@ pub(crate) fn bring(job: &Job) -> Result<Brought, Halt> {
 
 /// What every task has inside: its copy, its home, the account of its agent and how its shells begin.
 pub(super) fn wall(job: &Job, account: &Path) -> Result<Wall, Halt> {
-	for folder in [&*job.folders.private, account] {
+	for folder in [&*job.folders.private, account, &job.folders.scripts] {
 		private_folder(folder).map_err(|error| Halt::Wall(error.into()))?;
 	}
 	shell::write(&job.folders.shells).map_err(|error| Halt::Wall(error.into()))?;
 	let mut wall = Wall::new(&job.copy.root, &job.folders.private);
 	wall.branch = Some(job.copy.branch.clone());
 	wall.writable = vec![account.to_owned()];
-	wall.readable = vec![job.folders.shells.clone()];
+	wall.readable = vec![job.folders.shells.clone(), job.folders.scripts.clone()];
 	wall.path = agent::person_path();
 	if job.others {
 		wall.who = Who::Reader;

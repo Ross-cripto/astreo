@@ -10,7 +10,7 @@ use crate::{
 	limits::Name,
 };
 
-const WORDS: [(&str, &str); 108] = [
+const WORDS: [(&str, &str); 117] = [
 	("recetario", "recipes"),
 	("tienda", "shop"),
 	("agenda", "calendar"),
@@ -203,6 +203,27 @@ const WORDS: [(&str, &str); 108] = [
 	("FOTOS_CLAVE", "PHOTOS_KEY"),
 	("DATOS_CLAVE", "DATA_KEY"),
 	("CALENDARIO_CLAVE", "CALENDAR_KEY"),
+	(
+		"Los precios siempre con dos decimales",
+		"Prices always with two decimals",
+	),
+	("Los pedidos no se borran", "Orders are never deleted"),
+	("Los clientes no se tocan", "Customers are not touched"),
+	("El pago se prueba entero", "Payment is tested end to end"),
+	(
+		"Ninguna tarjeta en los registros",
+		"No card numbers in the logs",
+	),
+	("La semana empieza en lunes", "The week starts on Monday"),
+	(
+		"Las citas pasadas no se tocan",
+		"Past events are not touched",
+	),
+	("Sin librerías", "No libraries"),
+	(
+		"Cada función tiene su prueba",
+		"Every function has its test",
+	),
 ];
 
 pub fn in_english(mut data: Data) -> Data {
@@ -298,7 +319,10 @@ fn each_text(data: &mut Data, mut change: impl FnMut(&mut String)) {
 					change(&mut question.text);
 					question.options.iter_mut().for_each(&mut change);
 				}
-				Entry::Work(_) | Entry::Files { .. } | Entry::Called(_) => {}
+				Entry::Work(_)
+				| Entry::Files { .. }
+				| Entry::Called(_)
+				| Entry::Remembered { .. } => {}
 			}
 		}
 	}

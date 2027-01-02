@@ -22,8 +22,8 @@ use super::{
 	outcome::{failure, outcome, without_colours, without_times},
 };
 use crate::{
-	CodeLine, CodeText, Context, Conversation, Entry, Outcome, PlanStep, Question, QuestionId,
-	Step, Work, Written, others::words, tools,
+	CodeLine, CodeText, Context, Conversation, Entry, LineId, Outcome, PlanStep, Question,
+	QuestionId, Step, Work, Written, others::words, tools,
 };
 
 /// Turns what the agent tells into the conversation.
@@ -266,6 +266,12 @@ impl Story {
 			self.close_work();
 			self.push(Entry::Agent { text: text.into() });
 		}
+	}
+
+	pub fn remembers(&mut self, line: LineId, text: String) {
+		self.count();
+		self.close_work();
+		self.push(Entry::Remembered { line, text });
 	}
 
 	pub fn ask(&mut self, shown: Shown, about: Option<CodeLine>) -> QuestionId {

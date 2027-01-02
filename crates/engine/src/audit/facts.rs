@@ -3,7 +3,10 @@ use std::{sync::Arc, time::SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::{HandIn, Run};
-use crate::{Preview, limits::Hit};
+use crate::{
+	Preview,
+	limits::{GuardrailId, Hit, Name},
+};
 
 /// What happened in a task that its audit is made from, in order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -40,7 +43,59 @@ pub enum What {
 		hit: Hit,
 		allowed: Option<bool>,
 	},
+	/// The program of a guardrail looked at the result.
+	Looked(Arc<Looked>),
 }
+
+/// What the program of a guardrail said, with the name that the guardrail had then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Looked {
+	pub guardrail: GuardrailId,
+	pub name: Name,
+	/// Its line is the name of the file.
+	pub run: Arc<Run>,
+}
+
+impl Looked {
+	pub fn is_good(&self) -> bool {
+		self.run.exit == Some(0)
+	}
+
+	/// The last thing it said, which is where a program says how it went.
+	pub fn said(&self) -> Option<&str> {
+		let lines = self.run.output.lines().map(str::trim);
+		lines.filter(|line| !line.is_empty()).next_back()
+	}
+}
+
+impl Looked {
+	/// What the agent has to know to do something about it.
+	pub(crate) fn for_agent(&self) -> String {
+		let name = match &self.name {
+			Name::Own(name) => name.as_str(),
+			Name::Starting(_) => self.run.line.as_str(),
+		};
+		if self.is_good() {
+			return format!(
+				"- «{name}» held, but the code changed after it. It is looked at again when you end."
+			);
+		}
+		let how = match self.run.exit {
+			Some(code) => format!("ended with {code}"),
+			None => "did not get to its end".into(),
+		};
+		let said: Vec<&str> = self.run.output.lines().collect();
+		// The whole of it is in the audit for the person.
+		let said = said[said.len().saturating_sub(FOR_AGENT)..].join("\n");
+		format!(
+			"- «{name}» does not hold. `{}` {how}:\n\n```\n{said}\n```",
+			self.run.line
+		)
+	}
+}
+
+/// How many of the last lines of a program its agent gets.
+const FOR_AGENT: usize = 120;
 
 /// A page or a file that was opened and looked at, by a tool whose result we see.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -109,6 +164,7 @@ impl Facts {
 				}
 				(What::Edited { path: old }, What::Edited { path: new }) => old == new,
 				(What::Opened(old), What::Opened(new)) => old.name == new.name,
+				(What::Looked(old), What::Looked(new)) => old.guardrail == new.guardrail,
 				_ => false,
 			})
 			.collect();

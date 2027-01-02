@@ -3,14 +3,14 @@
 
 use std::{collections::HashMap, fs, path::Path, sync::Arc, time::SystemTime};
 
-use super::{Folders, Stage, apart, guard::Scene};
+use super::{Folders, Stage, apart, guard::Scene, remember};
 use crate::{
 	Changes, QuestionId, TaskId,
 	agent::{Ask, AskKind, Choice, Now, Ran},
 	audit::{BadHandIn, HandIn, Run, What, handed_in},
 	engine::State,
 	keys,
-	plan::{Plan, PlanRule, PlanState},
+	plan::{Plan, PlanRule, PlanState, Reason},
 };
 
 /// What is known of the files that an agent hands in.
@@ -18,10 +18,11 @@ use crate::{
 pub(super) struct HandedIn {
 	plan: Option<Version>,
 	audit: Option<Version>,
+	memory: Option<Version>,
 	/// When the agent came to rest, while it does.
-	rested: Option<SystemTime>,
+	pub rested: Option<SystemTime>,
 	/// It is not told again that something is missing until the person says something.
-	told: bool,
+	pub told: bool,
 }
 
 /// It is another file when it has another time or another size.
@@ -32,13 +33,16 @@ impl State {
 	pub(super) fn instructions(&self, task: TaskId, private: &Path) -> String {
 		let plan = self.plan_rule(task).instructions(private);
 		let audit = HandIn::instructions(private);
-		let place = if self.is_of_others(task) {
+		if self.is_of_others(task) {
 			let rules = self.theirs_of(task).map(|theirs| theirs.rules.for_agent());
-			format!("{}\n\n{}", apart::INSTRUCTIONS, rules.unwrap_or_default())
-		} else {
-			keys::INSTRUCTIONS.trim().to_owned()
-		};
-		format!("{plan}\n\n{audit}\n\n{place}")
+			let rules = rules.unwrap_or_default();
+			return format!("{plan}\n\n{audit}\n\n{}\n\n{rules}", apart::INSTRUCTIONS);
+		}
+		let memory = self.data.world.task(task).map_or_else(String::new, |task| {
+			remember::instructions(&self.data.bots.memory, task.project, private)
+		});
+		let keys = keys::INSTRUCTIONS.trim();
+		format!("{plan}\n\n{audit}\n\n{memory}\n\n{keys}")
 	}
 
 	/// What the agent ran that checks something.
@@ -85,6 +89,16 @@ impl State {
 		project
 			.and_then(|project| self.harness(project).ok())
 			.map_or_else(PlanRule::default, |harness| harness.plan)
+	}
+
+	/// Why a plan needs a yes.
+	pub(crate) fn why_plan(&self, task: TaskId, plan: &Plan) -> Vec<Reason> {
+		let reasons = plan.reasons(&self.plan_rule(task));
+		if reasons.is_empty() {
+			// It was asked for before the person changed what needs one.
+			return plan.reasons(&PlanRule::default());
+		}
+		reasons
 	}
 
 	/// The plan that holds from now on.
@@ -196,6 +210,17 @@ impl State {
 				wrong.get_or_insert((bad, HandIn::FILE));
 			}
 		}
+		let memory = version(&folder, remember::FILE);
+		// Who leaves it has read what strangers wrote, and it would be told to every other agent.
+		if memory.is_some()
+			&& !self.is_of_others(task)
+			&& self.places.of.get(&task).map(|place| place.handed.memory) != Some(memory)
+		{
+			self.handed(task, |handed| handed.memory = memory);
+			if let Err(bad) = self.read_lessons(task, &folder) {
+				wrong.get_or_insert((bad, remember::FILE));
+			}
+		}
 		self.ask_for_hand_in(task, &folder, wrong)
 	}
 
@@ -208,11 +233,17 @@ impl State {
 	/// The person said something: what was missing before it does not count, and what will be does.
 	pub(super) fn expect_hand_ins(&mut self, task: TaskId) {
 		self.handed(task, |handed| (handed.rested, handed.told) = (None, false));
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.finish.expect();
+		}
 	}
 
 	/// The person stopped it, so it is left alone.
 	pub(super) fn expect_nothing(&mut self, task: TaskId) {
 		self.handed(task, |handed| handed.told = true);
+		if let Some(place) = self.places.of.get_mut(&task) {
+			place.finish.expect_nothing();
+		}
 	}
 
 	fn read_plan(&mut self, task: TaskId, folder: &Path) -> Result<(), BadHandIn> {
@@ -264,7 +295,7 @@ impl State {
 		let Stage::On(session) = &place.stage else {
 			return false;
 		};
-		if place.handed.told || place.desk.unsent > 0 {
+		if place.handed.told || place.desk.unsent > 0 || place.kept.unfinished {
 			return false;
 		}
 		place.handed.told = true;

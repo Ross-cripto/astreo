@@ -120,6 +120,8 @@ pub enum BotCommand {
 	},
 	/// Takes back a [`MemoryChange`](super::MemoryChange).
 	Undo(LineId),
+	/// The person has seen what was kept there without asking them.
+	SeeMemory(Owner),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -310,7 +312,7 @@ impl State {
 					mind.go(bot, to);
 				}
 			}
-			BotCommand::Keep(keeps) => self.change_memory(|memory| memory.keeps = keeps),
+			BotCommand::Keep(keeps) => self.change_memory(|memory| memory.set_keeps(keeps)),
 			BotCommand::Write { owner, line, text } => self.change_memory(|memory| {
 				memory.write(owner, line, &text, Source::Person, now).ok();
 			}),
@@ -320,9 +322,14 @@ impl State {
 				yes,
 				text,
 			} => self.change_memory(|memory| {
-				memory.answer(proposal, yes, &text).ok();
+				memory.answer(proposal, yes, &text, now).ok();
 			}),
 			BotCommand::Undo(change) => self.change_memory(|memory| memory.undo(change)),
+			BotCommand::SeeMemory(owner) => {
+				if self.data.bots.memory.news(owner).next().is_some() {
+					self.change_memory(|memory| memory.see(owner));
+				}
+			}
 		}
 	}
 
@@ -488,7 +495,9 @@ impl State {
 		self.data.world.bots.retain(|known| known.id != bot);
 		self.data.bots.insides.remove(&bot);
 		self.data.bots.talks.remove(&bot);
-		self.change_memory(|memory| memory.drop_owner(Owner::Bot(bot)));
+		self.change_memory(|memory| {
+			memory.drop_owner(Owner::Bot(bot));
+		});
 		self.set_clock();
 		self.tell_world();
 	}
@@ -496,8 +505,8 @@ impl State {
 	/// What was learnt about a project goes with it.
 	pub(crate) fn forget_project(&mut self, project: ProjectId) {
 		let owner = Owner::Project(project);
-		if self.data.bots.memory.of(owner).next().is_some() {
-			self.change_memory(|memory| memory.drop_owner(owner));
+		if Arc::make_mut(&mut self.data.bots.memory).drop_owner(owner) {
+			self.tell_memory();
 		}
 	}
 

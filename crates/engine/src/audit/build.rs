@@ -6,7 +6,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-	Check, CheckKind, Count, Facts, HandIn, Note, Opened, Run, What, check, facts::Role,
+	Check, CheckKind, Count, Facts, HandIn, Looked, Note, Opened, Run, What, check, facts::Role,
 	hand_in::short,
 };
 use crate::{Changes, FileChange, limits::Hit};
@@ -53,6 +53,8 @@ pub enum Doubt {
 	Failed(Proof),
 	/// The code changed and nothing was run.
 	NothingRan,
+	/// A guardrail that does not hold, or that held before the code changed.
+	Guardrail(Arc<Looked>),
 }
 
 /// A check with the line that it comes from.
@@ -75,6 +77,8 @@ pub enum Checked {
 	},
 	/// Opened without a word about it.
 	Opened(Vec<Opened>),
+	/// A guardrail whose program ended well.
+	Guardrail(Arc<Looked>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -125,6 +129,7 @@ impl Facts {
 		if code && !ran && checked.is_empty() {
 			unchecked.push(Doubt::NothingRan.into());
 		}
+		self.guardrails(&mut checked, &mut unchecked);
 		self.mark_asked(&mut unchecked);
 		Audit {
 			asked: self.title(told.map(|(_, told)| told)),
@@ -254,6 +259,22 @@ impl Facts {
 			}));
 		}
 		(checked, unchecked)
+	}
+
+	/// What the guardrails that are a program said. One that does not hold goes before anything else.
+	fn guardrails(&self, checked: &mut Vec<Checked>, unchecked: &mut Vec<Unchecked>) {
+		let mut broken = Vec::new();
+		for fact in &self.log {
+			let What::Looked(looked) = &fact.what else {
+				continue;
+			};
+			if looked.is_good() && self.is_fresh(CheckKind::Lint, looked.run.when()) {
+				checked.push(Checked::Guardrail(looked.clone()));
+			} else {
+				broken.push(Doubt::Guardrail(looked.clone()).into());
+			}
+		}
+		unchecked.splice(0..0, broken);
 	}
 
 	/// What the agent says that it checked and what it says that it did not.
@@ -483,6 +504,7 @@ impl From<Doubt> for Unchecked {
 			Doubt::Said(note) | Doubt::Unproven(note) => key(&note.what),
 			Doubt::Old(proof) | Doubt::Failed(proof) => format!("ran: {}", proof.run.line),
 			Doubt::NothingRan => "ran: nothing".into(),
+			Doubt::Guardrail(looked) => format!("guardrail: {}", looked.guardrail.0),
 		};
 		Self {
 			key,
@@ -519,6 +541,7 @@ impl Audit {
 					"- Nothing has been run since the change. Run what the project has for it."
 						.into()
 				}
+				Doubt::Guardrail(looked) => looked.for_agent(),
 			})
 			.collect();
 		(!list.is_empty()).then(|| {

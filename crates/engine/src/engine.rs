@@ -24,6 +24,7 @@ use crate::{
 	limits::{Area, GuardrailId, Proposal, Scope},
 	notices::{Inbox, NoticeCommand, Ringer},
 	others::{Adding, Others, OthersCommand},
+	permissions::Permissions,
 	project::{Closing, Pages, Period, Summary, TasksPage},
 	pulls::{PullCommand, Pulls},
 	reach::{self, AtHand, Beside, ProjectFile},
@@ -126,6 +127,12 @@ pub enum Command {
 	/// Look again whether the projects' folders are there.
 	CheckFolders,
 	SetSettings(Settings),
+	/// Only what is different between the two changes: `was` may be from before another change that
+	/// is on its way.
+	ChangeSettings {
+		was: Arc<Settings>,
+		to: Settings,
+	},
 	Bot(BotCommand),
 	/// Find out who is signed in and what is installed.
 	LookAtComputer,
@@ -166,7 +173,7 @@ pub enum Command {
 	Pull(PullCommand),
 	Others(OthersCommand),
 	/// Try a guardrail and keep it, in place of another if it says which. When it lets more through
-	/// than that one, it waits for the person's yes.
+	/// than that one, or it is a program, it waits for the person's yes.
 	KeepGuardrail {
 		proposal: Proposal,
 		scope: Scope,
@@ -179,10 +186,19 @@ pub enum Command {
 		number: u64,
 		yes: bool,
 	},
+	/// Leave out what can't be read of what holds there, so that it can be worked in again. What
+	/// Astreo brings is as it brings it.
+	RepairHarness(Scope),
 	/// The person has seen the guardrails of a kind that hold in a project.
 	SeeGuardrails {
 		project: ProjectId,
 		area: Area,
+	},
+	/// What the agents have to ask in a project, besides what the settings say for all. The stricter of
+	/// the two holds. Nothing leaves only the one of all.
+	SetPermissions {
+		project: ProjectId,
+		own: Option<Permissions>,
 	},
 	/// Say something in the conversation where the harness of a project is made.
 	SayOfHarness {
@@ -445,6 +461,7 @@ impl State {
 			self.tell_settings();
 		}
 		self.read_harnesses();
+		self.read_permissions();
 		self.tell_harnesses();
 		self.tell_harness_talks();
 		self.tell_world();
@@ -574,11 +591,10 @@ impl State {
 				self.look_for_merged();
 				self.refresh_page();
 			}
-			Command::SetSettings(settings) => {
-				let photo = self.settings.photo.clone();
-				self.set_settings(Settings { photo, ..settings });
-				self.start_waiting();
-				self.settle_accounts(SystemTime::now());
+			Command::SetSettings(settings) => self.settings_asked(settings),
+			Command::ChangeSettings { was, to } => {
+				let settings = self.settings.changed(&was, to);
+				self.settings_asked(settings);
 			}
 			Command::TakePhoto { path } => self.take_photo(path),
 			Command::LookAtComputer => self.look_at_computer(),
@@ -620,7 +636,9 @@ impl State {
 				}
 			}
 			Command::AnswerSofter { number, yes } => self.answer_softer(number, yes),
+			Command::RepairHarness(scope) => self.repair_harness(scope),
 			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
+			Command::SetPermissions { project, own } => self.set_permissions(project, own),
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
 			Command::Terminal(task, command) => self.terminal_command(task, command),

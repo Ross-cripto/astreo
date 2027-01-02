@@ -85,13 +85,15 @@ impl Walls {
 /// Puts up the second wall of a task in a project of others.
 pub(super) fn raise(job: &Job) -> Result<Enclosure, Halt> {
 	let failed = |error: io::Error| Halt::Wall(error.into());
-	private_folder(&job.folders.apart).map_err(failed)?;
+	for folder in [&job.folders.apart, &job.folders.scripts] {
+		private_folder(folder).map_err(failed)?;
+	}
 	shell::write(&job.folders.shells).map_err(failed)?;
 	#[cfg(target_os = "macos")]
 	super::bring::give_tools(&job.folders, &job.folders.apart);
 	let mut wall = Wall::new(&job.copy.root, &job.folders.apart);
 	wall.who = Who::Stranger(Limits::default());
-	wall.readable = vec![job.folders.shells.clone()];
+	wall.readable = vec![job.folders.shells.clone(), job.folders.scripts.clone()];
 	wall.path = agent::person_path();
 	wall.hosts.clone_from(&job.packages);
 	Enclosure::raise(wall).map_err(Halt::Wall)

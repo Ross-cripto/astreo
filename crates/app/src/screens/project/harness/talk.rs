@@ -202,6 +202,7 @@ impl Talk {
 			| Entry::Files { .. }
 			| Entry::Work(_)
 			| Entry::Result { .. }
+			| Entry::Remembered { .. }
 			| Entry::Question(_) => div(),
 		}
 	}

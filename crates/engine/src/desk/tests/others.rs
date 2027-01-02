@@ -344,6 +344,7 @@ fn no_other_place_starts_programs() {
 		("release/install.rs", 1),
 		// What is of the project, all in `Walls::code`.
 		("desk/apart.rs", 1),
+		("desk/script.rs", 1),
 		("desk/terminals.rs", 1),
 		("web/serve.rs", 1),
 		// The agent in its wall, and what judges it.

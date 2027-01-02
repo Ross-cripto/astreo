@@ -353,7 +353,6 @@ const WITH_STRANGERS: &[&str] = &[
 	"TaskList",
 	"TaskUpdate",
 	"TodoWrite",
-	"WebFetch",
 	"WebSearch",
 	"Write",
 ];

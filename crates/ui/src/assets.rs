@@ -151,6 +151,7 @@ drawings!(/// The small pieces of a control that are more than a box.
 ShapeName, SHAPES, {
 	Box => "shapes/box.svg",
 	Done => "shapes/done.svg",
+	Person => "shapes/person.svg",
 	Tick => "shapes/tick.svg",
 	Ticked => "shapes/ticked.svg",
 	Unticked => "shapes/unticked.svg",
