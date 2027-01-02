@@ -115,10 +115,11 @@ pub(super) fn scene(
 /// Who thinks for a bot: the one chosen for it or for all, and the other one when that one can't.
 fn thinks(state: &State, own: Option<&Role>) -> Vec<Role> {
 	let chosen = own.unwrap_or(&state.settings.roles.bots).clone();
+	// One that nobody has looked at yet could be the only one there is.
 	let can = |agent| {
 		matches!(
 			state.writer(agent),
-			Some(crate::welcome::WriterState::Ready { .. })
+			None | Some(crate::welcome::WriterState::Ready { .. })
 		)
 	};
 	let could = |agent| {

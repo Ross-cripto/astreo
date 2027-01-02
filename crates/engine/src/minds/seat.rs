@@ -186,6 +186,8 @@ struct Task {
 	given: bool,
 	/// Who can still be tried.
 	left: VecDeque<Role>,
+	/// Why the ones before could not, for when nobody can.
+	stop: Option<Stop>,
 	tried_again: bool,
 	/// The tools it uses, in their order. The first ones may already be running.
 	calls: VecDeque<(Instant, Call)>,
@@ -392,6 +394,7 @@ impl Seat {
 			doing: String::new(),
 			given: false,
 			left: VecDeque::new(),
+			stop: None,
 			tried_again: false,
 			calls: VecDeque::new(),
 			running: 0,
@@ -685,7 +688,17 @@ impl Seat {
 		};
 		let other = matches!(stop.why, Snag::SignedOut { .. } | Snag::Missing { .. })
 			&& !task.hands.spoke.load(Ordering::Relaxed);
-		if other && task.left.len() > 1 {
+		if !other {
+			self.end_task(Some(stop));
+			return;
+		}
+		// Signing in to one that is there is less than installing another one.
+		let first = task.stop.take().filter(|first| {
+			matches!(first.why, Snag::SignedOut { .. }) || matches!(stop.why, Snag::Missing { .. })
+		});
+		let stop = first.unwrap_or(stop);
+		if task.left.len() > 1 {
+			task.stop = Some(stop);
 			task.left.pop_front();
 			task.given = false;
 			task.told.clear();

@@ -127,6 +127,8 @@ fn open_engine() -> Result<Started, StoreError> {
 	if let Some(data) = path.parent() {
 		let minds = astreo_engine::Minds::new(data.to_owned());
 		started.0.set_mind(std::sync::Arc::new(minds));
+		// A bot thinks with the one that is signed in.
+		started.0.send(astreo_engine::Command::FindWriters);
 	}
 	Ok(started)
 }

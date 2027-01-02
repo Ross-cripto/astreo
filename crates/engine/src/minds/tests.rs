@@ -60,14 +60,20 @@ fn fake_agent() {
 			}
 			"session/new" => {
 				let servers = &message["params"]["_meta"]["claudeCode"]["options"]["mcpServers"];
-				let door = servers["astreo"]["args"][1].as_str().unwrap();
+				let (claude, codex) = (&servers["astreo"], &message["params"]["mcpServers"][0]);
+				let door = claude["args"][1].as_str().or(codex["args"][1].as_str());
+				let door = door.unwrap();
 				let tools = UnixStream::connect(door).unwrap();
 				fake.tools = Some(BufReader::new(tools));
 				fake.log("start", &message["params"]);
-				let modes = json!([{ "value": "default", "name": "default" }]);
+				// The one of each in which it asks for everything.
+				let asks = match claude["args"].is_null() {
+					true => "external-sandbox",
+					false => "default",
+				};
 				let mode = json!({
 					"id": "mode", "category": "mode", "type": "select",
-					"currentValue": "default", "options": modes,
+					"currentValue": asks, "options": [{ "value": asks, "name": asks }],
 				});
 				fake.reply(
 					&message,
@@ -280,10 +286,14 @@ impl App {
 
 	/// The same another day.
 	fn reopen(self) -> Self {
+		self.reopen_with(Arc::new(|_, nest| bring(nest)))
+	}
+
+	fn reopen_with(self, bring: Bring) -> Self {
 		let folder = self.folder.clone();
 		self.engine.close().wait();
 		drop(self);
-		let mut app = Self::open(folder, Arc::new(|_, nest| bring(nest)));
+		let mut app = Self::open(folder, bring);
 		app.until("the bot", |app| !app.world.bots.is_empty());
 		app.bot(BotCommand::Open(HELPER));
 		app
@@ -967,6 +977,36 @@ fn what_stops_it_is_told_for_what_it_is() {
 	app.does(json!([[], [say("Here")]]));
 	app.state(|state| state.retry_signed_out_bots(Agent::Claude));
 	app.until("its answer", |app| app.said() == "Here");
+}
+
+#[test]
+fn it_thinks_with_the_agent_that_there_is() {
+	// Nobody has looked yet at which ones there are, and the chosen one is not.
+	let only_codex: Bring = Arc::new(|agent, nest| match agent {
+		Agent::Codex => bring(nest),
+		_ => Err(Stop {
+			why: Snag::Missing { agent },
+			detail: String::new(),
+		}),
+	});
+	let mut app = App::new().reopen_with(only_codex.clone());
+	app.does(json!([[say("Here")]]));
+	app.ask("Hi");
+	assert_eq!(app.said(), "Here");
+
+	// What is said is what takes less: to sign in, and not to install the other one.
+	fs::write(app.place(HELPER).join("signed out"), "").unwrap();
+	let mut app = app.reopen_with(only_codex);
+	app.say("And now?");
+	app.until("the reason", |app| {
+		app.pieces().iter().any(|piece| {
+			let Piece::Trouble { why, .. } = &**piece else {
+				return false;
+			};
+			let agent = Agent::Codex;
+			*why == Snag::SignedOut { agent }
+		})
+	});
 }
 
 #[test]
