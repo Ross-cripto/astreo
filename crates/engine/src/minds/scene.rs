@@ -32,6 +32,8 @@ pub(super) struct Scene {
 	pub language: Language,
 	/// Who can think for it, the first one first.
 	pub thinks: Vec<Role>,
+	/// The one that the person wants for it. It is the last one when it is known that it can't.
+	pub chosen: Agent,
 	/// Which of them can't now, as its account got to where the person stops it.
 	pub stopped: Vec<(Agent, Snag)>,
 	pub card: String,
@@ -88,7 +90,8 @@ pub(super) fn scene(
 			Err(why) => format!("\n{why}"),
 		});
 	}
-	let thinks = thinks(state, inside.role.as_ref());
+	let chosen = inside.role.as_ref().unwrap_or(&state.settings.roles.bots);
+	let thinks = thinks(state, chosen);
 	let stopped = thinks.iter().filter_map(|role| {
 		let why = state.stopped_account(role.agent, SystemTime::now())?;
 		Some((role.agent, why))
@@ -107,6 +110,7 @@ pub(super) fn scene(
 		},
 		language,
 		thinks,
+		chosen: chosen.agent,
 		stopped,
 		card: hide(&card),
 		before: match harness {
@@ -117,8 +121,7 @@ pub(super) fn scene(
 }
 
 /// Who thinks for a bot: the one chosen for it or for all, and the other one when that one can't.
-fn thinks(state: &State, own: Option<&Role>) -> Vec<Role> {
-	let chosen = own.unwrap_or(&state.settings.roles.bots).clone();
+fn thinks(state: &State, chosen: &Role) -> Vec<Role> {
 	// One that nobody has looked at yet could be the only one there is.
 	let can = |agent| {
 		matches!(
@@ -144,7 +147,7 @@ fn thinks(state: &State, own: Option<&Role>) -> Vec<Role> {
 		});
 	let mut all: Vec<Role> = others.collect();
 	let first = if could(chosen.agent) { 0 } else { all.len() };
-	all.insert(first, chosen);
+	all.insert(first, chosen.clone());
 	all
 }
 

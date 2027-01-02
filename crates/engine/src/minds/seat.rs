@@ -186,6 +186,8 @@ struct Task {
 	given: bool,
 	/// Who can still be tried.
 	left: VecDeque<Role>,
+	/// The one that the person wants for it, which can be the last of those.
+	chosen: Option<Agent>,
 	/// Why the ones before could not, for when nobody can.
 	stop: Option<Stop>,
 	tried_again: bool,
@@ -391,6 +393,7 @@ impl Seat {
 			doing: String::new(),
 			given: false,
 			left: VecDeque::new(),
+			chosen: None,
 			stop: None,
 			tried_again: false,
 			calls: VecDeque::new(),
@@ -400,6 +403,7 @@ impl Seat {
 			&& let Some(task) = &mut self.task
 		{
 			task.left = scene.thinks.into();
+			task.chosen = Some(scene.chosen);
 		}
 		self.wake();
 		self.give();
@@ -683,17 +687,19 @@ impl Seat {
 		let Some(task) = &mut self.task else {
 			return;
 		};
-		let other = matches!(stop.why, Snag::SignedOut { .. } | Snag::Missing { .. })
-			&& !task.hands.spoke.load(Ordering::Relaxed);
-		let first = task.stop.take();
-		let stop = first
-			.filter(|first| says_more(&first.why, &stop.why))
-			.unwrap_or(stop);
-		if !other {
-			self.end_task(Some(stop));
-			return;
-		}
-		if task.left.len() > 1 {
+		let own = (task.left.front()).is_none_or(|role| Some(role.agent) == task.chosen);
+		// One that the person chose and is broken is told, and not hidden behind the other one.
+		let goes_on = match own {
+			true => matches!(stop.why, Snag::SignedOut { .. } | Snag::Missing { .. }),
+			false => never_began(&stop.why),
+		};
+		let spoke = task.hands.spoke.load(Ordering::Relaxed);
+		let stop = match (task.stop.take().filter(|_| !spoke), own) {
+			(None, _) => stop,
+			(Some(other), true) => to_tell(stop, other),
+			(Some(chosen), false) => to_tell(chosen, stop),
+		};
+		if goes_on && !spoke && task.left.len() > 1 {
 			task.stop = Some(stop);
 			task.left.pop_front();
 			task.given = false;
@@ -905,21 +911,28 @@ fn found(hands: &Hands, turn: &Turn, brought: &Brought) -> Found {
 	}
 }
 
-/// Whether what stopped the agent it tried first is what the person has to know, and not what stopped
-/// the other one.
-fn says_more(first: &Snag, other: &Snag) -> bool {
-	match other {
-		Snag::Missing { .. } => true,
-		// Nothing says that somebody is signed in to it. To sign in is less than to repair it, or than to
-		// install the first one.
-		Snag::SignedOut { .. }
-		| Snag::NotReady { .. }
-		| Snag::Stopped {
-			trouble: Trouble::NotStarted { .. } | Trouble::Died { .. },
-			..
-		} => matches!(first, Snag::SignedOut { .. }),
-		_ => false,
+/// What the person has to know when neither of the two agents could: what stopped the one they chose,
+/// unless the other one is nearer to work.
+fn to_tell(chosen: Stop, other: Stop) -> Stop {
+	let is_missing = |stop: &Stop| matches!(stop.why, Snag::Missing { .. });
+	match !never_began(&other.why) || is_missing(&chosen) && !is_missing(&other) {
+		true => other,
+		false => chosen,
 	}
+}
+
+/// It stopped before it could be known whether somebody is signed in to it, or because nobody is.
+fn never_began(why: &Snag) -> bool {
+	matches!(
+		why,
+		Snag::SignedOut { .. }
+			| Snag::Missing { .. }
+			| Snag::NotReady { .. }
+			| Snag::Stopped {
+				trouble: Trouble::NotStarted { .. } | Trouble::Died { .. },
+				..
+			}
+	)
 }
 
 fn snag(agent: Agent, trouble: &Trouble) -> Snag {

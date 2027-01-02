@@ -66,7 +66,7 @@ pub enum WriterState {
 
 #[derive(Default)]
 pub(crate) struct Writers {
-	list: Vec<Writer>,
+	pub(crate) list: Vec<Writer>,
 	programs: HashMap<Agent, PathBuf>,
 	/// What ends the wait of each sign-in that is going on.
 	signing_in: HashMap<Agent, Arc<AtomicBool>>,

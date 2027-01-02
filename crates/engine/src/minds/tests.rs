@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
 	Agent, BotId, BotState, Command, Conversation, Engine, Entry, Permissions, ProjectId, Spender,
-	Update, Usage, WeekCaps, World,
+	Update, Usage, WeekCaps, World, Writer, WriterState,
 	agent::Trouble,
 	bots::{Ability, BotCommand, Helping, Inside, Leave, Owner, Piece, Power, Snag, Talk, What},
 	engine::{Message, State},
@@ -1090,13 +1090,33 @@ fn it_thinks_with_the_agent_that_there_is() {
 		_ => bring(nest),
 	});
 	let mut app = app.reopen_with(broken_codex);
-	app.say("And now?");
-	app.until("the reason", |app| {
-		app.pieces().iter().any(|piece| {
-			let agent = Agent::Claude;
-			matches!(&**piece, Piece::Trouble { why, .. } if *why == Snag::SignedOut { agent })
-		})
-	});
+	app.until("what was said", |app| app.talks.contains_key(&HELPER));
+	let agent = Agent::Claude;
+	let mut reason = |known: Option<WriterState>| {
+		app.state(move |state| {
+			let known = known.map(|state| Writer {
+				agent,
+				state,
+				has_specialists: false,
+			});
+			state.writers.list = known.into_iter().collect();
+		});
+		let before = app.talks[&HELPER].said.len();
+		app.say("And now?");
+		app.until("the reason", |app| {
+			app.talks[&HELPER].said.len() == before + 2
+		});
+		app.rests();
+		let pieces = app.pieces();
+		let signed_out = Snag::SignedOut { agent };
+		assert!(
+			matches!(&*pieces[0], Piece::Trouble { why, .. } if *why == signed_out),
+			"{pieces:?}"
+		);
+	};
+	reason(None);
+	// The other one goes first when it is known that the chosen one can't.
+	reason(Some(WriterState::SignedOut { tried: false }));
 }
 
 #[test]
