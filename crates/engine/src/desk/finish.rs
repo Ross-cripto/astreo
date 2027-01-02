@@ -373,6 +373,7 @@ impl State {
 		for hit in hits {
 			self.add_fact(task, now, What::Limit { hit, allowed: None });
 		}
+		self.end_results(task);
 		if self.set_ready(task) {
 			self.tell_conversation(task);
 		}
