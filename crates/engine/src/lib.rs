@@ -26,6 +26,7 @@ mod harnesses;
 mod ids;
 mod keys;
 pub mod limits;
+pub mod link;
 mod notices;
 mod place;
 pub mod plan;

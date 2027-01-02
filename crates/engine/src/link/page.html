@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="@LANGUAGE@">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Astreo</title>
+<style>
+	:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif }
+	body { margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 24px; padding: 24px; box-sizing: border-box; text-align: center }
+	h1 { font-size: 20px; font-weight: 600; margin: 0 }
+	p { margin: 0; opacity: .7 }
+	a { color: inherit }
+	.open { font-weight: 500; text-decoration: none; border: 1px solid; border-radius: 8px; padding: 8px 16px }
+	code { font: 15px ui-monospace, monospace; user-select: all; opacity: 1 }
+	[hidden] { display: none }
+</style>
+<h1>@TITLE@</h1>
+<p id="phone" hidden>@PHONE@</p>
+<a class="open" id="open" hidden>@OPEN@</a>
+<p id="hand" hidden>@BY_HAND@<br><code id="both"></code></p>
+<p id="get" hidden>@GET_IT@<br><a href="@GET@" rel="noreferrer">@GET@</a></p>
+<script>
+	const code = location.hash.slice(1);
+	const both = "@ADDRESS@/" + code;
+	const show = (...names) => names.forEach((name) => document.getElementById(name).hidden = false);
+	// An iPad says that it is a Mac.
+	if (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent)) {
+		show("phone");
+	} else if (/^\d{3}-\d{3}$/.test(code)) {
+		document.getElementById("open").href = "astreo://" + both;
+		document.getElementById("both").textContent = both;
+		show("open", "hand", "get");
+	} else {
+		show("get");
+	}
+</script>

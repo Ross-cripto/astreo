@@ -1,0 +1,25 @@
+#!/bin/sh
+# Opens Astreo in this computer, for it to work with the projects of another. It does nothing else.
+main() {
+	case "$1" in
+		[0-9][0-9][0-9]-[0-9][0-9][0-9]) ;;
+		*)
+			printf '%s\n' @NO_CODE@ >&2
+			return 1
+			;;
+	esac
+	to=astreo://@ADDRESS@/$1/@KEY@
+	# Its installed app first, then the program.
+	if command -v open >/dev/null && open -b app.astreo.Astreo "$to" 2>/dev/null; then
+		return 0
+	fi
+	if command -v astreo >/dev/null; then
+		# It goes on after this terminal is closed, and keeps nothing of it.
+		(astreo "$to" </dev/null &)
+		return 0
+	fi
+	printf '%s\n%s\n' @MISSING@ @GET@ >&2
+	return 1
+}
+# At the end, so that half of it does nothing.
+main "$1"
