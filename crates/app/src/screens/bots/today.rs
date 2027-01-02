@@ -231,7 +231,10 @@ impl TodayScreen {
 		}
 		let see = match &brings.see {
 			Some(see) => see.clone().into(),
-			None if brings.tasks.is_empty() => SharedString::from(text::open_bot(cx)),
+			// What is asked without choices is answered in the conversation.
+			None if brings.tasks.is_empty() || brings.question.is_some() => {
+				SharedString::from(text::open_bot(cx))
+			}
 			None => return row,
 		};
 		row.child(

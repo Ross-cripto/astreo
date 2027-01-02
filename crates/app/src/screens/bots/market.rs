@@ -831,11 +831,12 @@ impl MarketScreen {
 				}
 			}
 		};
-		let enter = bring.clone();
+		let (enter, focus) = (bring.clone(), self.focus.clone());
 		scroll("permission")
 			.track_focus(&self.focus)
-			.on_key_down(move |event: &KeyDownEvent, _, cx| {
-				if event.keystroke.key == "enter" {
+			.on_key_down(move |event: &KeyDownEvent, window, cx| {
+				// On a switch or on «not now» it is for them, and not a yes.
+				if event.keystroke.key == "enter" && focus.is_focused(window) {
 					enter(cx);
 				}
 			})
@@ -1634,4 +1635,56 @@ fn no_orphan(mut text: String) -> String {
 fn matches(query: &str, texts: &[&str]) -> bool {
 	let all = plain(&texts.join(" "));
 	query.split_whitespace().all(|word| all.contains(word))
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::{Duration, Instant};
+
+	use astreo_engine::{Data, Engine, sample};
+	use gpui::{KeyUpEvent, Keystroke, TestAppContext};
+
+	use super::*;
+
+	#[gpui::test]
+	fn the_enter_of_a_switch_is_not_a_yes(cx: &mut TestAppContext) {
+		cx.executor().allow_parking();
+		let data = Data {
+			agents: sample::agents::newcomer(),
+			..Data::default()
+		};
+		let state = cx.update(|cx| {
+			crate::prepare(cx);
+			crate::start(Engine::start(data), cx)
+		});
+		let of_window = state.clone();
+		let (market, cx) = cx.add_window_view(|window, cx| {
+			MarketScreen::new(MarketPage::Yours, of_window, window, cx)
+		});
+		let start = Instant::now();
+		let allowed = |cx: &mut gpui::VisualTestContext| {
+			cx.run_until_parked();
+			state.read_with(cx, |state, _| {
+				let installed = state.agents.installed.iter();
+				installed.map(|it| it.allowed).collect::<Vec<_>>()
+			})
+		};
+		while allowed(cx).is_empty() {
+			assert!(start.elapsed() < Duration::from_secs(5), "nothing came");
+			std::thread::sleep(Duration::from_millis(2));
+		}
+		cx.update(|window, cx| window.focus_next(cx));
+		cx.simulate_keystrokes("enter");
+		let keystroke = Keystroke::parse("enter").unwrap();
+		cx.simulate_event(KeyUpEvent { keystroke });
+		market.read_with(cx, |market, _| assert_eq!(market.left_out.len(), 1));
+
+		market.update_in(cx, |market, window, cx| market.focus.focus(window, cx));
+		cx.simulate_keystrokes("enter");
+		while !allowed(cx).contains(&true) {
+			assert!(start.elapsed() < Duration::from_secs(5), "no yes came");
+			std::thread::sleep(Duration::from_millis(2));
+		}
+		assert_eq!(allowed(cx), [false, true]);
+	}
 }
