@@ -173,7 +173,7 @@ fn installed(computer: &Computer, cx: &App) -> impl IntoElement + use<> {
 		true,
 	);
 	let programs = computer.programs.iter().map(|program| {
-		let (says, color) = match program.trouble {
+		let (says, color) = match &program.trouble {
 			None => (
 				program.version.clone().unwrap_or_default().into(),
 				theme.text_3,

@@ -30,6 +30,8 @@ pub enum Welcome {
 	Writers,
 	/// Whether to bring the agents the person already had.
 	OwnAgents,
+	/// From which other computers it is used.
+	Devices,
 	Tour,
 	Done,
 }

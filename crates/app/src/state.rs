@@ -10,10 +10,11 @@ use std::{
 use astreo_engine::{
 	AccountUse, Agent, Agents, Available, Bases, Board, BotId, Changes, Command, Computer,
 	Conversation, Desk, Engine, Failure, GitError, Harnesses, Inbox, KeyCommand, Keys, Place,
-	Project, ProjectId, Pull, Review, Settings, Task, TaskId, Update, Usage, Welcome, World,
-	Writer,
+	Project, ProjectId, Pull, Review, Settings, Task, TaskId, TaskState, Update, Usage, Welcome,
+	World, Writer,
 	bots::{BotCommand, Face, Inside, Memory, Talk},
 	browse::{CodeCommand, CodeOf},
+	link::{Connection, Folders, Invitation, Linking, There},
 	project::{Period, Summary, TasksPage},
 	terminal::Session,
 	web::Web,
@@ -22,6 +23,7 @@ use gpui::{Context, EventEmitter, PathPromptOptions, TaskExt};
 
 use crate::{
 	backgrounds::Behind,
+	far,
 	known_code::KnownCode,
 	reach::{AtReach, key_of_screen},
 	screens::adding::Adding,
@@ -100,6 +102,14 @@ pub struct AppState {
 	pub now: SystemTime,
 	/// The picture behind the window.
 	pub behind: Behind,
+	/// How adding another computer goes, while somebody waits for it.
+	pub linking: Option<Arc<Linking>>,
+	/// The computer that has the projects, when it is not this window's own engine.
+	pub there: Option<Arc<There>>,
+	/// Since when it is not there.
+	silent_since: Option<SystemTime>,
+	/// The address that Astreo was opened with, for the person to say yes or no.
+	pub invitation: Option<Invitation>,
 }
 
 struct ExpectedBot {
@@ -157,6 +167,12 @@ pub enum Layer {
 	About,
 	/// The licenses of everything Astreo is built with.
 	Notices,
+	/// Using the projects of another computer.
+	Join,
+	/// Whether the agents of this computer go to the one that is used.
+	TakeAgents,
+	/// A folder of the computer that is used: where that project is now, or one to add.
+	Folders(Option<ProjectId>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -242,6 +258,12 @@ pub enum Changed {
 	Background,
 	/// What interrupts the person.
 	Inbox,
+	/// How adding another computer goes.
+	Linking,
+	/// The computer that is used answers or not.
+	There,
+	/// Astreo was opened with the address of another computer.
+	Invitation,
 }
 
 impl EventEmitter<Changed> for AppState {}
@@ -268,6 +290,8 @@ fn is_in(world: &World, screen: Screen) -> bool {
 
 const TIME_MOVES: Duration = Duration::from_secs(20);
 const UNDO_LASTS: Duration = Duration::from_secs(8);
+/// What a connection that comes back by itself may take without anybody being told.
+const SILENCE: Duration = Duration::from_secs(2);
 
 impl AppState {
 	pub fn new(engine: Engine, cx: &mut Context<Self>) -> Self {
@@ -281,6 +305,7 @@ impl AppState {
 			}
 		})
 		.detach();
+		far::files_in(None, cx);
 		// Nothing that runs in a task is left behind.
 		cx.on_app_quit(|state, _| state.engine.close()).detach();
 		Self {
@@ -331,6 +356,10 @@ impl AppState {
 			release: None,
 			now: SystemTime::now(),
 			behind: Behind::default(),
+			linking: None,
+			there: None,
+			silent_since: None,
+			invitation: None,
 		}
 	}
 
@@ -401,6 +430,11 @@ impl AppState {
 				self.behind.hear_settings(&self.settings, &settings);
 				self.settings = settings;
 				cx.emit(Changed::Settings);
+				// A window of a computer whose engine runs without one. In a device nobody is new.
+				let is_here = self.there.as_ref().is_some_and(|there| there.here);
+				if is_here && !self.ready && self.exists(Screen::Welcome) {
+					self.open(Screen::Welcome, cx);
+				}
 			}
 			Update::Computer(computer) => {
 				self.computer = computer;
@@ -478,7 +512,76 @@ impl AppState {
 				self.available = Some(agents);
 				cx.emit(Changed::Start);
 			}
+			Update::Linking(linking) => {
+				self.linking = linking;
+				cx.emit(Changed::Linking);
+			}
+			Update::There(there) => self.hear_there(there, cx),
 		}
+	}
+
+	fn hear_there(&mut self, there: Arc<There>, cx: &mut Context<Self>) {
+		if there.connection == Connection::On {
+			if self.silent_since.take().is_some() {
+				self.behind.hear_back();
+				far::ask_again(cx);
+			}
+		} else if self.silent_since.is_none() {
+			self.silent_since = Some(SystemTime::now());
+			cx.spawn(async move |state, cx| {
+				cx.background_executor().timer(SILENCE).await;
+				state.update(cx, |_, cx| cx.emit(Changed::There)).ok();
+			})
+			.detach();
+		}
+		if self.there.is_none() && !there.here {
+			far::files_in(Some(self.engine.clone()), cx);
+		}
+		self.there = Some(there);
+		cx.emit(Changed::There);
+	}
+
+	/// Whether the projects are in another computer, whose files and screen are not at hand.
+	pub fn is_device(&self) -> bool {
+		self.there.as_ref().is_some_and(|there| !there.here)
+	}
+
+	/// Whether the computer that has the projects can be asked for something now.
+	pub fn is_there(&self) -> bool {
+		self.silent_since.is_none()
+	}
+
+	/// The computer that is used and can't be worked with now, and since when.
+	pub fn silence(&self) -> Option<(&There, SystemTime)> {
+		let (there, since) = (self.there.as_deref()?, self.silent_since?);
+		let lasts = since.elapsed().unwrap_or_default() >= SILENCE;
+		(there.connection != Connection::Away || lasts).then_some((there, since))
+	}
+
+	/// Asks the person whether to use the computer of that address.
+	pub fn invite(&mut self, invitation: Invitation, cx: &mut Context<Self>) {
+		self.invitation = Some(invitation);
+		cx.emit(Changed::Invitation);
+		self.show_layer(Some(Layer::Join), cx);
+	}
+
+	/// The folders of the computer that is used, in its home unless it is somewhere else.
+	pub fn far_folders(
+		&self,
+		at: Option<PathBuf>,
+	) -> impl Future<Output = Option<Folders>> + use<> {
+		self.engine.far_folders(at)
+	}
+
+	/// Whether an agent is at work in this computer.
+	pub fn works_here(&self) -> bool {
+		let mut tasks = self.world.projects.iter().flat_map(|it| &it.tasks);
+		!self.is_device() && tasks.any(|it| matches!(it.state, TaskState::Working { .. }))
+	}
+
+	/// Ends the engine, and waits until all is saved.
+	pub fn close(&self) -> impl Future<Output = ()> + use<> {
+		self.engine.close()
 	}
 
 	/// Only an agent at work says which models it has. The next task can choose among them.
@@ -811,13 +914,20 @@ impl AppState {
 	}
 
 	/// Lets the person choose a folder of their computer to work in.
-	pub fn choose_project(&self, cx: &mut Context<Self>) {
+	pub fn choose_project(&mut self, cx: &mut Context<Self>) {
+		if self.is_device() {
+			return self.show_layer(Some(Layer::Folders(None)), cx);
+		}
 		Self::choose_folder(|path| Command::AddProject { path }, cx);
 	}
 
 	/// Adds the folders among `paths`, which were dropped on the window. Other files are for
 	/// whoever they are dropped on.
 	pub fn add_dropped(&self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+		// They are of this computer, and the projects are in the other.
+		if self.is_device() {
+			return;
+		}
 		// A disk that does not answer would stop the window.
 		let folders = cx.background_executor().spawn(async move {
 			paths
@@ -833,7 +943,10 @@ impl AppState {
 	}
 
 	/// Lets the person say where the folder of a project is now.
-	pub fn find_project(&self, project: ProjectId, cx: &mut Context<Self>) {
+	pub fn find_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+		if self.is_device() {
+			return self.show_layer(Some(Layer::Folders(Some(project))), cx);
+		}
 		Self::choose_folder(move |path| Command::PointProject { project, path }, cx);
 	}
 

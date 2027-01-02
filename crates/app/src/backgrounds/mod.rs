@@ -11,7 +11,7 @@ mod tile;
 
 use std::{sync::Arc, time::Duration};
 
-use astreo_engine::{Background, Command, Failure, PhotoFailure, Settings};
+use astreo_engine::{Background, Command, Failure, PhotoFailure, Settings, reach::Dropped};
 use astreo_ui::{Backdrop, set_backdrop, set_over_picture};
 use gpui::{
 	App, AppContext, AsyncApp, Context, Entity, FocusHandle, FutureExt, KeyDownEvent,
@@ -23,7 +23,7 @@ pub use catalog::GROUPS;
 pub use menu::{BackgroundMenu, choices};
 pub use tile::{Choice, Thumbs, add_tile, reveal};
 
-use crate::{AppState, Changed, Screen};
+use crate::{AppState, Changed, Screen, far::Kept};
 use develop::{Developed, Source};
 
 /// What is behind the window, and what is on its way.
@@ -71,14 +71,24 @@ impl Behind {
 	pub(crate) fn hear_failure(&mut self) {
 		self.taking_photo = false;
 	}
+
+	/// The photo may be in another computer that was not there. It is read again the next time that
+	/// the settings are told.
+	pub(crate) fn hear_back(&mut self) {
+		if self.shown.is_none() {
+			self.wanted = None;
+		}
+	}
 }
 
-fn source(settings: &Settings) -> Option<Source> {
+fn source(settings: &Settings, cx: &App) -> Option<Source> {
 	match &settings.background {
 		Background::None => None,
 		// A newer Astreo may have had one that this one does not.
 		Background::Picture(id) => catalog::find(id).map(Source::Picture),
-		Background::Photo => settings.photo.clone().map(Source::Photo),
+		Background::Photo => {
+			(settings.photo.clone()).map(|path| Source::Photo(Kept::new(path, cx)))
+		}
 	}
 }
 
@@ -90,7 +100,7 @@ impl AppState {
 
 	/// Starts to develop the picture of the settings, unless it is the one there is.
 	pub(crate) fn develop_background(&mut self, dark: bool, cx: &mut Context<Self>) {
-		let wanted = source(&self.settings).map(|source| (source, dark));
+		let wanted = source(&self.settings, cx).map(|source| (source, dark));
 		if wanted == self.behind.wanted {
 			return;
 		}
@@ -111,7 +121,10 @@ impl AppState {
 			state
 				.update(cx, |state, cx| {
 					state.behind.shown = developed.ok().map(Arc::new);
-					if let (None, Source::Photo(path)) = (&state.behind.shown, source) {
+					let (is_there, photo) = (state.is_there(), source);
+					if let (None, Source::Photo(Kept { path, .. }), true) =
+						(&state.behind.shown, photo, is_there)
+					{
 						state.failure = Some(Failure::Photo(PhotoFailure::NotFound { path }));
 						cx.emit(Changed::Failure);
 					}
@@ -123,10 +136,11 @@ impl AppState {
 
 	/// What the person chose.
 	pub fn background(&self) -> Choice {
-		match source(&self.settings) {
-			None => Choice::None,
-			Some(Source::Picture(picture)) => Choice::Picture(picture),
-			Some(Source::Photo(_)) => Choice::Photo,
+		match &self.settings.background {
+			Background::None => Choice::None,
+			Background::Picture(id) => catalog::find(id).map_or(Choice::None, Choice::Picture),
+			Background::Photo if self.settings.photo.is_some() => Choice::Photo,
+			Background::Photo => Choice::None,
 		}
 	}
 
@@ -171,7 +185,7 @@ impl AppState {
 			state.update(cx, |state, cx| {
 				if let Some(path) = paths.into_iter().next() {
 					state.behind.taking_photo = true;
-					state.send(Command::TakePhoto { path });
+					state.send(Command::TakePhoto(Dropped::File(path)));
 					cx.emit(Changed::Background);
 				}
 			})

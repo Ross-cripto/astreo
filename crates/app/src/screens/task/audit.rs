@@ -657,6 +657,9 @@ impl Render for AuditView {
 		let Some(audit) = &review.audit else {
 			return empty::audit(cx);
 		};
+		// The system of this computer can't open what is in another.
+		let is_device = self.state.read(cx).is_device();
+		let copy = review.copy.as_ref().filter(|_| !is_device);
 		let changed = &audit.changed;
 		let has_changes = !changed.notes.is_empty() || !changed.others.is_empty();
 		let sections = div()
@@ -666,7 +669,7 @@ impl Render for AuditView {
 			.gap(px(2.))
 			.children(self.unchecked(audit, cx))
 			.when(!audit.checked.is_empty(), |sections| {
-				sections.child(self.checked(audit, review.copy.as_ref(), cx))
+				sections.child(self.checked(audit, copy, cx))
 			})
 			.when(has_changes, |sections| {
 				sections.child(self.changed(audit, cx))

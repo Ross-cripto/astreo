@@ -19,6 +19,7 @@ use gpui::{
 	div, list, prelude::*, px,
 };
 
+pub use self::notices::{silence, use_own};
 use self::{
 	project::{Dragged, Renaming},
 	rows::{Line, Row},
@@ -110,7 +111,7 @@ impl Sidebar {
 				Changed::Screen => this.reveal_open(cx),
 				// Which of the tasks side by side is in focus is on the board.
 				Changed::Time | Changed::Failure | Changed::Release | Changed::Board => cx.notify(),
-				Changed::Background => cx.notify(),
+				Changed::Background | Changed::There => cx.notify(),
 				_ => {}
 			}),
 			cx.on_focus_in(&focus, window, |this, window, cx| this.enter(window, cx)),
@@ -903,7 +904,11 @@ impl Render for Sidebar {
 			)
 			.children(Self::failed_notice(&self.state, cx))
 			.children(self.undo_notice(cx))
-			.children(self.silent_notice(cx))
+			.children(Self::silent_notice(
+				&self.state,
+				self.drawn.silent_since,
+				cx,
+			))
 			.children(self.release_notice(cx))
 			.child(Self::settings_row(&self.state, cx))
 	}

@@ -25,7 +25,6 @@ texts! {
 	agents_group = "Agents" / "Agentes";
 	two(one: &str, other: &str) = "{one} and {other}" / "{one} y {other}";
 	computer_and_devices = "Computer and devices" / "PC y dispositivos";
-	computer_group = "Computer" / "PC";
 }
 
 texts! {

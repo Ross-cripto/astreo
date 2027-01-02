@@ -46,6 +46,10 @@ impl Global for Watching {}
 
 /// Tells the person of what waits, from now on. `main` is the window of the app.
 pub fn watch(state: &Entity<AppState>, main: AnyWindowHandle, cx: &mut App) {
+	// The notices of another engine lead nowhere in this one.
+	if let Some(Watching(before)) = cx.try_global() {
+		before.clone().update(cx, |it, cx| it.close(cx));
+	}
 	let alerts = cx.new(|cx| {
 		cx.subscribe(state, |this: &mut Alerts, _, event, cx| match event {
 			Changed::Inbox => this.hear(cx),

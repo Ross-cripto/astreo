@@ -12,6 +12,7 @@ use super::{
 	catalog,
 	develop::{Developed, Source, develop},
 };
+use crate::far::Kept;
 
 const LEAST: f32 = 4.5;
 /// How many pixels of a window are one here: about the width of a letter.
@@ -223,7 +224,7 @@ fn what_is_written_over_every_picture_can_be_read() {
 	let pictures = catalog::GROUPS.iter().flat_map(|group| group.pictures);
 	let sources: Vec<(&str, Source)> = pictures
 		.map(|picture| (picture.id, Source::Picture(picture)))
-		.chain([("a photo", Source::Photo(photo.clone()))])
+		.chain([("a photo", Source::Photo(Kept::here(photo.clone())))])
 		.collect();
 	let wrong: Vec<String> = std::thread::scope(|scope| {
 		let parts: Vec<_> = sources

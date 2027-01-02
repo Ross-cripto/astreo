@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use super::{face::flat, inner_line};
-use crate::{AppState, Changed, text::bots as text};
+use crate::{AppState, Changed, far::Kept, text::bots as text};
 
 /// The page of the browser. The picture of before stays until the new one can be painted, so a
 /// page that changes does not blink.
@@ -79,10 +79,14 @@ impl Page {
 			return;
 		};
 		let svgs = cx.svg_renderer();
+		let kept = match picture {
+			Picture::File(path) => Ok(Kept::new(path, cx)),
+			Picture::Bytes(bytes) => Err(bytes),
+		};
 		let read = cx.background_spawn(async move {
-			let bytes = match picture {
-				Picture::File(path) => std::fs::read(path).ok()?,
-				Picture::Bytes(bytes) => bytes.to_vec(),
+			let bytes = match kept {
+				Ok(kept) => kept.read().ok()?,
+				Err(bytes) => bytes.to_vec(),
 			};
 			image(bytes).to_image_data(svgs).ok()
 		});

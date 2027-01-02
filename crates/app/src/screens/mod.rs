@@ -12,7 +12,9 @@ pub mod adding;
 pub mod backgrounds;
 pub mod board;
 pub mod bots;
+pub mod folders;
 pub mod home;
+pub mod joining;
 pub mod project;
 pub mod search;
 pub mod settings;
@@ -92,6 +94,12 @@ pub fn build_layer(
 		Layer::About => with_focus(cx.new(|cx| about::About::new(state, cx)), cx),
 		Layer::Notices => with_focus(cx.new(|cx| about::Notices::new(state, window, cx)), cx),
 		Layer::Search => with_focus(cx.new(|cx| search::Search::new(state, window, cx)), cx),
+		Layer::Join => with_focus(cx.new(|cx| joining::Joining::new(state, window, cx)), cx),
+		Layer::TakeAgents => with_focus(cx.new(|cx| joining::TakeAgents::new(state, cx)), cx),
+		Layer::Folders(project) => with_focus(
+			cx.new(|cx| folders::ChooseFolder::new(project, state, cx)),
+			cx,
+		),
 		Layer::Settings(page) => with_focus(
 			cx.new(|cx| settings::SettingsView::new(page, state, window, cx)),
 			cx,

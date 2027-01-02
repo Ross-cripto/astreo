@@ -36,7 +36,7 @@ use super::{
 use crate::{
 	AppState, Changed, Layer,
 	bring::{self, Bring, mention},
-	look,
+	far, look,
 	marks::{self, Mark},
 	screens::project::harness::pieces::made,
 	text::{board as words, common, review, task as text},
@@ -986,7 +986,7 @@ fn picture(preview: &Preview, cx: &App) -> Div {
 	let ring = gpui::BoxShadow::new(px(0.), px(0.), theme.fill_3).spread_radius(px(1.));
 	match preview {
 		Preview::Image(path) => div().rounded(px(12.)).shadow(vec![ring]).child(
-			img(path.clone())
+			img(far::picture(path, cx))
 				.w(px(236.))
 				.max_h(px(320.))
 				.object_fit(gpui::ObjectFit::Cover)
@@ -1278,7 +1278,7 @@ pub fn preview(preview: &Preview, cx: &App) -> AnyElement {
 	match preview {
 		Preview::Image(path) => sheet
 			.overflow_hidden()
-			.child(img(path.clone()).size_full())
+			.child(img(far::picture(path, cx)).size_full())
 			.into_any_element(),
 		Preview::Page { photo, lines } => page(sheet, *photo, lines, cx),
 	}

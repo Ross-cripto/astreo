@@ -611,12 +611,12 @@ fn welcome() -> Vec<Board> {
 		}),
 		board("Dispositivos", |workspace, window, cx| {
 			welcome_at(workspace, window, cx, |welcome, window, cx| {
-				welcome.show_devices(false, window, cx);
+				welcome.show(Welcome::Devices, window, cx);
 			});
 		}),
 		board("DispositivoMac", |workspace, window, cx| {
 			welcome_at(workspace, window, cx, |welcome, window, cx| {
-				welcome.show_devices(true, window, cx);
+				welcome.show_joined(window, cx);
 			});
 		}),
 		board("Tour", |workspace, window, cx| {

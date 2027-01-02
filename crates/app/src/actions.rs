@@ -52,6 +52,7 @@ actions!(
 		About,
 		ShowNotices,
 		AddProject,
+		UseComputer,
 		CloseWindow,
 		Minimize,
 		Zoom,

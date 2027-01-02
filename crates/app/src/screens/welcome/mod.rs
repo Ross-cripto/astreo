@@ -1,6 +1,7 @@
 //! The first time: what Astreo is, who writes the code and a look around.
 
 use astreo_engine::{Command, Welcome};
+use astreo_ui::ButtonKind;
 use gpui::{
 	AnyElement, App, Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window,
 	div, prelude::*, px,
@@ -13,15 +14,16 @@ use crate::{
 		UndoClose, WELCOME,
 	},
 	chrome::{is_drawing, title_bar, window_buttons},
+	text::{devices as words, welcome as text},
 };
+use devices::AddDevice;
 use intro::{Begin, Intro};
 use own_agents::Permission;
 use steps::Place;
 use tour::{Seen, Tour};
 
 mod constellation;
-#[cfg(feature = "sample")]
-mod devices;
+pub mod devices;
 mod intro;
 mod motion;
 mod own_agents;
@@ -45,8 +47,7 @@ enum Page {
 	Intro(Entity<Intro>, #[expect(dead_code)] Subscription),
 	Writers,
 	OwnAgents(Permission),
-	#[cfg(feature = "sample")]
-	Devices(Entity<devices::Devices>, #[expect(dead_code)] Subscription),
+	Devices(Entity<AddDevice>, #[expect(dead_code)] Subscription),
 	Tour(Entity<Tour>, #[expect(dead_code)] Subscription),
 }
 
@@ -105,6 +106,12 @@ impl WelcomeScreen {
 				Page::Writers
 			}
 			Welcome::OwnAgents => Page::OwnAgents(Permission::default()),
+			Welcome::Devices => {
+				let devices = cx.new(|cx| AddDevice::new(self.state.clone(), cx));
+				self.page = self.devices_page(devices, cx);
+				self.focus.focus(window, cx);
+				return cx.notify();
+			}
 			Welcome::Tour => {
 				let tour = cx.new(|cx| Tour::new(&self.state, window, cx));
 				let seen = cx.subscribe(&tour, |this, _, _: &Seen, cx| this.leave(cx));
@@ -120,18 +127,19 @@ impl WelcomeScreen {
 		cx.notify();
 	}
 
-	/// Shows the step of the devices, which no other leads to yet. With `mac`, one has just joined.
+	/// Shows the step of the devices when one has just come, as it was drawn.
 	#[cfg(feature = "sample")]
-	pub(crate) fn show_devices(&mut self, mac: bool, window: &mut Window, cx: &mut Context<Self>) {
-		let devices = cx.new(|_| devices::Devices::new(mac));
-		let go_on = cx.subscribe_in(
-			&devices,
-			window,
-			|this, _, _: &devices::GoOn, window, cx| this.go_on(window, cx),
-		);
-		self.page = Page::Devices(devices, go_on);
+	pub(crate) fn show_joined(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let devices = cx.new(|cx| AddDevice::new(self.state.clone(), cx).drawn());
+		self.page = self.devices_page(devices, cx);
 		self.focus.focus(window, cx);
 		cx.notify();
+	}
+
+	fn devices_page(&self, devices: Entity<AddDevice>, cx: &mut Context<Self>) -> Page {
+		// The button at the foot is another when one has come.
+		let joined = cx.subscribe(&devices, |_, _, _: &devices::Joined, cx| cx.notify());
+		Page::Devices(devices, joined)
 	}
 
 	/// Goes to the next step, and keeps it so that closing the app comes back there.
@@ -139,8 +147,7 @@ impl WelcomeScreen {
 		let next = match &self.page {
 			Page::Intro(..) => Welcome::Writers,
 			Page::Writers if !self.sources(cx).is_empty() => Welcome::OwnAgents,
-			Page::Writers | Page::OwnAgents(_) => Welcome::Tour,
-			#[cfg(feature = "sample")]
+			Page::Writers | Page::OwnAgents(_) => Welcome::Devices,
 			Page::Devices(..) => Welcome::Tour,
 			Page::Tour(..) => Welcome::Done,
 		};
@@ -182,9 +189,7 @@ impl WelcomeScreen {
 				self.go_on(window, cx);
 			}
 			Page::OwnAgents(_) => self.bring_agents(cx),
-			#[cfg(feature = "sample")]
 			Page::Devices(devices, _) if devices.read(cx).any() => self.go_on(window, cx),
-			#[cfg(feature = "sample")]
 			Page::Devices(..) => {}
 			Page::Tour(tour, _) => tour.update(cx, |tour, cx| tour.next(cx)),
 		}
@@ -192,12 +197,41 @@ impl WelcomeScreen {
 
 	fn place(&self, at: usize, cx: &App) -> Place {
 		let own_agents = usize::from(!self.sources(cx).is_empty());
-		// The drawings count the step of the devices, which the app does not have yet.
-		let devices = usize::from(is_drawing(cx));
 		Place {
 			at,
-			of: 1 + own_agents + devices,
+			of: 2 + own_agents,
 		}
+	}
+
+	/// The last step that asks for something.
+	fn devices(
+		&self,
+		devices: &Entity<AddDevice>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> AnyElement {
+		let (id, label, kind) = if devices.read(cx).any() {
+			("go-on", text::go_on(cx), ButtonKind::Main)
+		} else {
+			("not-now", text::not_now(cx), ButtonKind::Flat)
+		};
+		let go_on = steps::step_button(id, label, kind)
+			.on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)));
+		// It hangs from a fixed place, so what opens under the boxes does not move them.
+		let top = (f32::from(window.viewport_size().height) / 2. - 240.).max(40.);
+		let place = self.place(0, cx);
+		let last = Place {
+			at: place.of,
+			..place
+		};
+		steps::step(
+			Some(top),
+			steps::question(words::add_device(cx), None, cx),
+			devices.clone(),
+			steps::foot(last, go_on, cx),
+			cx,
+		)
+		.into_any_element()
 	}
 }
 
@@ -224,8 +258,7 @@ impl Render for WelcomeScreen {
 			Page::OwnAgents(permission) => {
 				self.own_agents(permission, self.place(2, cx), window, cx)
 			}
-			#[cfg(feature = "sample")]
-			Page::Devices(devices, _) => devices.clone().into_any_element(),
+			Page::Devices(devices, _) => self.devices(devices, window, cx),
 			Page::Tour(tour, _) => tour.clone().into_any_element(),
 		};
 		let place = match self.page {

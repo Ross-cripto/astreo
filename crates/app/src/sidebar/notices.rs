@@ -2,15 +2,20 @@
 
 use std::time::SystemTime;
 
-use astreo_ui::{
-	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, button, dot, icon, icon_button,
+use astreo_engine::{
+	Command,
+	link::{Connection, LinkCommand, There},
 };
-use gpui::{App, Context, Div, Entity, Role, Stateful, div, prelude::*, px};
+use astreo_ui::{
+	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, button, dot, edge, icon,
+	icon_button,
+};
+use gpui::{App, Context, Div, Entity, Role, Stateful, Window, div, prelude::*, px};
 
 use super::Sidebar;
 use crate::{
-	AppState,
-	text::{app, common, failure, sidebar as text},
+	AppState, change_engine,
+	text::{app, common, devices, failure, sidebar as text},
 	updates,
 };
 
@@ -121,42 +126,100 @@ impl Sidebar {
 		)
 	}
 
-	/// The computer where the work is done does not answer.
-	pub(super) fn silent_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+	/// The computer where the work is done does not answer, or can't be used. `drawn` is for the
+	/// drawing, where there is none.
+	pub fn silent_notice(
+		state: &Entity<AppState>,
+		drawn: Option<SystemTime>,
+		cx: &App,
+	) -> Option<impl IntoElement + use<>> {
 		let theme = cx.theme();
-		let since: SystemTime = self.drawn.silent_since?;
-		let passed = common::ago(since, self.state.read(cx).now, cx);
+		let (what, since, act) = match drawn {
+			Some(since) => (text::computer_silent(cx).to_owned(), since, Act::Try),
+			None => {
+				let (there, since) = state.read(cx).silence()?;
+				let (what, act) = why_silent(there, cx);
+				(what, since, act)
+			}
+		};
+		let passed = common::ago(since, state.read(cx).now, cx);
+		let act = match act {
+			Act::Try => Some((text::try_computer(cx), act)),
+			Act::UseOwn => Some((devices::use_own(cx), act)),
+			Act::None => None,
+		};
 		Some(
 			notice("silent", Role::Alert)
 				.pl(px(8.))
 				.bg(theme.warn_soft)
 				.child(icon(IconName::Warning).color(theme.warn))
 				.child(
-					div()
-						.flex_1()
-						.min_w_0()
-						.child(text::computer_silent(cx))
-						.child(
-							div()
-								.mt(px(1.))
-								.small()
-								.text_color(theme.text_2)
-								.child(text::for_a_while(&passed, cx)),
-						),
+					div().flex_1().min_w_0().child(what).child(
+						div()
+							.mt(px(1.))
+							.small()
+							.text_color(theme.text_2)
+							.child(text::for_a_while(&passed, cx)),
+					),
 				)
-				.child(
+				.children(act.map(|(label, act)| {
+					let state = state.clone();
+					let (over, accent) = (theme.fill_3, theme.accent);
 					div()
+						.id("silent-act")
+						.role(Role::Button)
+						.aria_label(label)
+						.tab_index(0)
+						.flex_none()
 						.flex()
 						.items_center()
 						.h(px(24.))
 						.px(px(10.))
 						.rounded(px(7.))
 						.bg(theme.fill_2)
+						.hover(move |style| style.bg(over))
+						.focus_visible(move |style| style.shadow(edge(accent)))
 						.weight(500.)
-						.child(text::try_computer(cx)),
-				),
+						.child(label)
+						.on_click(move |_, window, cx| match act {
+							Act::UseOwn => use_own(&state, window, cx),
+							// Anything that is asked makes it try at once.
+							_ => state.read(cx).send(Command::LookAtComputer),
+						})
+				})),
 		)
 	}
+}
+
+/// What the person can do while the other computer is not there.
+#[derive(Clone, Copy)]
+enum Act {
+	Try,
+	/// Going back to the projects of this one.
+	UseOwn,
+	None,
+}
+
+/// Why it can't be worked with.
+pub fn silence(there: &There, cx: &App) -> String {
+	why_silent(there, cx).0
+}
+
+fn why_silent(there: &There, cx: &App) -> (String, Act) {
+	let name = there.name.as_str();
+	match there.connection {
+		Connection::On | Connection::Away => (devices::silent(name, cx), Act::Try),
+		Connection::NotLetIn => (devices::not_let_in(name, cx), Act::UseOwn),
+		Connection::TakenOut => (devices::taken_out(name, cx), Act::UseOwn),
+		Connection::UpdateThis => (devices::update_this(name, cx), Act::None),
+		Connection::UpdateThat => (devices::update_that(name, cx), Act::None),
+	}
+}
+
+/// Goes back to the projects of this computer. The other one is told, if it can be.
+pub fn use_own(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+	state.read(cx).send(Command::Link(LinkCommand::Leave));
+	change_engine(state, None, window, cx);
 }
 
 fn notice(id: &'static str, role: Role) -> Stateful<Div> {

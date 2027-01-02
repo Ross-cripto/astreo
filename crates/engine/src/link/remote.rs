@@ -622,7 +622,7 @@ impl Remote {
 	}
 
 	/// This computer works with its own projects again. The other one is told, if it can be.
-	async fn leave(self: Rc<Self>) {
+	fn leave(self: Rc<Self>) {
 		let Way::Far { folder, .. } = &self.way else {
 			return;
 		};
@@ -630,12 +630,14 @@ impl Remote {
 			return self.tell(Update::Failed(StoreError::from(error).into()));
 		}
 		self.ask(Command::Link(LinkCommand::Leave));
-		self.all_arrives().await;
-		if let Some(connecting) = self.connecting.take() {
-			connecting.abort();
-		}
-		self.line.cut();
-		self.tell_how(Connection::TakenOut);
+		spawn_local(async move {
+			self.all_arrives().await;
+			if let Some(connecting) = self.connecting.take() {
+				connecting.abort();
+			}
+			self.line.cut();
+			self.tell_how(Connection::TakenOut);
+		});
 	}
 
 	fn tell(&self, update: Update) {
@@ -821,8 +823,7 @@ impl Remote {
 
 	fn take(self: Rc<Self>, command: Command) {
 		if matches!(command, Command::Link(LinkCommand::Leave)) {
-			spawn_local(self.leave());
-			return;
+			return self.leave();
 		}
 		match road(&command) {
 			Road::OnlyThere if matches!(self.way, Way::Here(_)) => self.ask(command),

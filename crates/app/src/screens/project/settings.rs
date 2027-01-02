@@ -118,10 +118,12 @@ impl RenderOnce for ProjectSettings {
 			move |window, cx| Asking::new(state, project, window, cx)
 		});
 		let world = state.read(cx).world.clone();
+		// The system of this computer can't open what is in another.
+		let is_device = state.read(cx).is_device();
 		let known = world.project(project);
 		let name = known.map(|known| known.name.clone()).unwrap_or_default();
 		let folder = known
-			.filter(|known| !known.missing)
+			.filter(|known| !known.missing && !is_device)
 			.map(|known| known.path.clone());
 
 		let ask = |what: Ask| {

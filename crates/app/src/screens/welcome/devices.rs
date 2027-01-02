@@ -1,102 +1,170 @@
-//! Adding another computer or a phone. Only with the sample: Astreo does not reach other devices
-//! yet, so the welcome does not stop here.
+//! Adding another computer: what has to be done in it, and whether it has come.
 
 use std::{f32::consts::PI, rc::Rc, time::Duration};
 
-use astreo_engine::{Agent, sample};
-use astreo_ui::{ActiveTheme, ButtonKind, IconName, TextExt, button, edge, icon, piece};
-use gpui::{
-	Animation, AnimationExt, AnyElement, App, Bounds, ClipboardItem, Context, Div, EventEmitter,
-	PathBuilder, Pixels, Render, Role, Task, Window, canvas, div, fill, point, prelude::*, px,
-	size, white,
+use astreo_engine::{
+	Agent, Command, DeviceId,
+	link::{LinkCommand, Linking, Waiting, Way},
 };
+use astreo_ui::{
+	ActiveTheme, ButtonKind, IconName, TextExt, button, edge, icon, icon_button, piece,
+};
+use gpui::{
+	Animation, AnimationExt, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity,
+	EventEmitter, PathBuilder, Pixels, Render, Role, SharedString, Subscription, Task, Window,
+	canvas, div, fill, point, prelude::*, px, size, white,
+};
+use qrcodegen::{QrCode, QrCodeEcc, QrSegment};
 
 use super::{
 	motion::arrive,
-	steps::{self, Order, Place, arrives, copied_line, mark_tile, spinner, step, step_button},
+	steps::{self, Order, arrives, copied_line, mark_tile, spinner},
 };
-use crate::{look::mark, text::welcome as text};
+use crate::{
+	AppState, Changed,
+	look::{agent_name, mark},
+	text::{self, devices as words},
+};
 
-/// How long the sample takes to say that a device joined.
-const JOINS: Duration = Duration::from_millis(4200);
 const COPIED_LASTS: Duration = Duration::from_millis(1600);
 const MOVES: Duration = Duration::from_millis(350);
+/// The side of the code for a camera.
+const SQUARES: f32 = 125.;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Device {
+/// How the other one comes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+	/// A command in its terminal.
 	Mac,
+	/// A page that it opens.
 	Other,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Joining {
-	Not,
-	Waits,
-	Joined,
 }
 
 /// What is under the two boxes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {
 	Mac,
-	Agents,
 	Other,
+	/// There is no code to give, and why.
+	Trouble,
+	/// The agents that came with it.
+	Agents(usize),
+	/// As it was drawn: the app asks it in the device, which is where they are.
+	#[cfg(feature = "sample")]
+	Asks,
 }
 
 impl Panel {
 	fn height(panel: Option<Self>) -> f32 {
 		match panel {
 			None => 0.,
-			Some(Self::Agents) => 92.,
 			Some(Self::Mac) => 128.,
 			Some(Self::Other) => 172.,
+			Some(Self::Trouble) => 76.,
+			Some(_) => 92.,
 		}
 	}
 }
 
-pub struct Devices {
-	mac: Joining,
-	other: Joining,
+/// The two boxes and what opens under them. Nobody can come any more when it goes away.
+pub struct AddDevice {
+	state: Entity<AppState>,
+	/// The one the person chose.
+	by: Option<By>,
+	joined: Vec<(By, DeviceId)>,
 	panel: Option<Panel>,
 	/// What the panel was before, and how many times it changed.
 	before: Option<Panel>,
 	turns: usize,
-	brought: bool,
+	/// Which of the addresses of this computer is given.
+	way: usize,
 	copied: bool,
 	forgets: Task<()>,
-	joins: [Task<()>; 2],
+	_subscriptions: [Subscription; 2],
 }
 
-/// The person goes on to the next step.
-pub struct GoOn;
+pub struct Joined;
 
-impl EventEmitter<GoOn> for Devices {}
+impl EventEmitter<Joined> for AddDevice {}
 
-impl Devices {
-	/// With `mac`, one has just joined.
-	pub fn new(mac: bool) -> Self {
+impl AddDevice {
+	pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+		let subscriptions = [
+			cx.subscribe(&state, |this, _, event, cx| {
+				if matches!(event, Changed::Linking | Changed::Computer) {
+					this.follow(cx);
+				}
+			}),
+			cx.on_release(|this, cx| {
+				let state = this.state.read(cx);
+				if state.linking.is_some() {
+					state.send(Command::Link(LinkCommand::Stop));
+				}
+			}),
+		];
 		Self {
-			mac: if mac { Joining::Joined } else { Joining::Not },
-			other: Joining::Not,
-			panel: mac.then_some(Panel::Agents),
+			state,
+			by: None,
+			joined: Vec::new(),
+			panel: None,
 			before: None,
 			turns: 0,
-			brought: false,
+			way: 0,
 			copied: false,
 			forgets: Task::ready(()),
-			joins: [Task::ready(()), Task::ready(())],
+			_subscriptions: subscriptions,
 		}
+	}
+
+	/// As it was drawn, when one has just come.
+	#[cfg(feature = "sample")]
+	pub fn drawn(mut self) -> Self {
+		self.joined.push((By::Mac, DeviceId(0)));
+		self.panel = Some(Panel::Asks);
+		self
 	}
 
 	pub fn any(&self) -> bool {
-		[self.mac, self.other].contains(&Joining::Joined)
+		!self.joined.is_empty()
 	}
 
-	fn of(&mut self, device: Device) -> &mut Joining {
-		match device {
-			Device::Mac => &mut self.mac,
-			Device::Other => &mut self.other,
+	fn has_joined(&self, by: By) -> bool {
+		self.joined.iter().any(|(joined, _)| *joined == by)
+	}
+
+	fn linking<'a>(&self, cx: &'a App) -> Option<&'a Linking> {
+		self.state.read(cx).linking.as_deref()
+	}
+
+	/// What the engine says of the code, or of the device that came.
+	fn follow(&mut self, cx: &mut Context<Self>) {
+		let Some(by) = self.by else {
+			return;
+		};
+		let (joined, panel) = match self.linking(cx) {
+			None | Some(Linking::Opening) => (None, None),
+			Some(Linking::Waiting(_)) => match by {
+				By::Mac => (None, Some(Panel::Mac)),
+				By::Other => (None, Some(Panel::Other)),
+			},
+			Some(Linking::Joined(device)) => (Some(*device), self.agents_of(*device, cx)),
+			Some(Linking::Ended(_) | Linking::NoNetwork | Linking::Failed { .. }) => {
+				(None, Some(Panel::Trouble))
+			}
+		};
+		if let Some(device) = joined
+			&& !self.joined.contains(&(by, device))
+		{
+			self.joined.push((by, device));
+			cx.emit(Joined);
 		}
+		self.open(panel, cx);
+	}
+
+	fn agents_of(&self, device: DeviceId, cx: &App) -> Option<Panel> {
+		let devices = &self.state.read(cx).computer.devices;
+		let count = devices.iter().find(|it| it.id == device)?.agent_count;
+		(count > 0).then_some(Panel::Agents(count))
 	}
 
 	fn open(&mut self, panel: Option<Panel>, cx: &mut Context<Self>) {
@@ -108,31 +176,32 @@ impl Devices {
 		cx.notify();
 	}
 
-	fn press(&mut self, device: Device, cx: &mut Context<Self>) {
-		let (asks, then) = match device {
-			Device::Mac => (Panel::Mac, Some(Panel::Agents)),
-			Device::Other => (Panel::Other, None),
-		};
-		match self.of(device) {
-			Joining::Joined => self.open(then, cx),
-			Joining::Waits => self.open(Some(asks), cx),
-			joining => {
-				*joining = Joining::Waits;
-				self.open(Some(asks), cx);
-				self.joins[device as usize] = cx.spawn(async move |this, cx| {
-					cx.background_executor().timer(JOINS).await;
-					_ = this.update(cx, |this, cx| {
-						*this.of(device) = Joining::Joined;
-						let panel = if this.panel == Some(asks) {
-							then
-						} else {
-							this.panel
-						};
-						this.open(panel, cx);
-					});
-				});
-			}
+	fn press(&mut self, by: By, cx: &mut Context<Self>) {
+		self.by = Some(by);
+		match self.linking(cx) {
+			// The same code is good for both.
+			Some(Linking::Opening | Linking::Waiting(_)) => self.follow(cx),
+			_ => self.wait(cx),
 		}
+	}
+
+	/// Asks for a new code.
+	fn wait(&mut self, cx: &mut Context<Self>) {
+		#[cfg(feature = "sample")]
+		if crate::chrome::is_drawing(cx) || crate::sampled() {
+			return self.state.update(cx, |state, cx| {
+				let waiting = astreo_engine::sample::linking(state.now);
+				state.apply(astreo_engine::Update::Linking(Some(waiting.into())), cx);
+			});
+		}
+		let words = words::words(text::language(cx));
+		let add = LinkCommand::Add(words);
+		self.state.read(cx).send(Command::Link(add));
+		cx.notify();
+	}
+
+	fn way<'a>(&self, waiting: &'a Waiting) -> Option<&'a Way> {
+		waiting.ways.get(self.way % waiting.ways.len().max(1))
 	}
 
 	fn copy(&mut self, line: String, cx: &mut Context<Self>) {
@@ -153,15 +222,19 @@ impl Devices {
 		Rc::new(move |_, cx| this.update(cx, |this, cx| this.copy(line.clone(), cx)))
 	}
 
-	fn device(&self, device: Device, cx: &mut Context<Self>) -> AnyElement {
+	fn device(&self, by: By, cx: &mut Context<Self>) -> AnyElement {
 		let theme = cx.theme();
-		let (joining, drawing, label) = match (device, self.mac, self.other) {
-			(Device::Mac, Joining::Joined, _) => (self.mac, IconName::Mac, text::your_mac(cx)),
-			(Device::Mac, ..) => (self.mac, IconName::Mac, text::a_mac(cx)),
-			(Device::Other, _, Joining::Joined) => {
-				(self.other, IconName::Devices, text::your_device(cx))
-			}
-			(Device::Other, ..) => (self.other, IconName::Devices, text::other_device(cx)),
+		let is_awaited = self.by == Some(by)
+			&& matches!(
+				self.linking(cx),
+				Some(Linking::Opening | Linking::Waiting(_))
+			);
+		let has_joined = self.has_joined(by) && !is_awaited;
+		let (drawing, label) = match (by, has_joined) {
+			(By::Mac, false) => (IconName::Mac, words::a_mac(cx)),
+			(By::Mac, true) => (IconName::Mac, words::your_mac(cx)),
+			(By::Other, false) => (IconName::Devices, words::other_device(cx)),
+			(By::Other, true) => (IconName::Devices, words::your_device(cx)),
 		};
 		let badge = div()
 			.absolute()
@@ -172,19 +245,21 @@ impl Devices {
 			.items_center()
 			.justify_center()
 			.rounded_full();
-		let badge = match joining {
-			Joining::Not => badge
-				.bg(theme.fill_2)
-				.child(icon(IconName::Plus).size(14.).stroke(1.5)),
-			Joining::Waits => badge.child(spinner(("joins", device as usize), cx)),
-			Joining::Joined => badge
+		let badge = if has_joined {
+			badge
 				.bg(theme.ok_soft)
 				.text_color(theme.ok_ink)
-				.child(icon(IconName::Check).size(14.).stroke(1.8)),
+				.child(icon(IconName::Check).size(14.).stroke(1.8))
+		} else if is_awaited {
+			badge.child(spinner(("joins", by as usize), cx))
+		} else {
+			badge
+				.bg(theme.fill_2)
+				.child(icon(IconName::Plus).size(14.).stroke(1.5))
 		};
 		let (over, line, accent) = (theme.fill_1, theme.line_3, theme.accent);
 		let frame = div()
-			.id(("device", device as usize))
+			.id(("device", by as usize))
 			.role(Role::Button)
 			.aria_label(label)
 			.tab_index(0)
@@ -198,8 +273,10 @@ impl Devices {
 			.justify_center()
 			.gap(px(12.))
 			.focus_visible(move |style| style.shadow(edge(accent)))
-			.on_click(cx.listener(move |this, _, _, cx| this.press(device, cx)));
-		let frame = if joining == Joining::Not {
+			.on_click(cx.listener(move |this, _, _, cx| this.press(by, cx)));
+		let frame = if has_joined || is_awaited {
+			frame.bg(theme.card).shadow(edge(theme.line_2))
+		} else {
 			frame.hover(move |style| style.bg(over)).child(
 				canvas(
 					|_, _, _| {},
@@ -208,8 +285,6 @@ impl Devices {
 				.absolute()
 				.inset_0(),
 			)
-		} else {
-			frame.bg(theme.card).shadow(edge(theme.line_2))
 		};
 		frame
 			.child(badge)
@@ -221,23 +296,46 @@ impl Devices {
 	fn panel(&self, cx: &mut Context<Self>) -> AnyElement {
 		let panel = self.panel.map(|panel| {
 			let inside = match panel {
-				Panel::Mac => {
-					let line = format!("{}{}", sample::MAC_LINE, sample::MAC_CODE);
-					let line_ = vec![
-						piece("$ ").color(cx.theme().text_3),
-						piece(sample::MAC_LINE),
-						piece(sample::MAC_CODE).color(cx.theme().accent_ink),
-					];
-					let order = Order {
-						title: text::paste_in_mac(cx).into(),
-						line: line_,
-						copied: self.copied,
-						copy: Self::copies(line, cx),
+				Panel::Mac => self.command(cx),
+				Panel::Other => self.page(cx),
+				Panel::Trouble => self.trouble(cx),
+				Panel::Agents(count) => {
+					let brought = match count {
+						1 => words::brought_one(cx).to_owned(),
+						_ => words::brought(count, cx),
 					};
-					steps::order("copy-mac", order, cx)
+					let device = self.joined.last().map(|(_, device)| *device);
+					let devices = &self.state.read(cx).computer.devices;
+					let device = devices.iter().find(|it| Some(it.id) == device);
+					let agents = device.map_or_else(Vec::new, |it| it.agents.clone());
+					agents_card(&agents, brought, None, None, cx)
 				}
-				Panel::Agents => self.agents(cx),
-				Panel::Other => self.other_device(cx),
+				#[cfg(feature = "sample")]
+				Panel::Asks => {
+					let seen = [(Agent::Claude, 3), (Agent::Cursor, 2)];
+					let buttons = div()
+						.flex_none()
+						.flex()
+						.gap(px(6.))
+						.child(
+							button("no", words::no(cx))
+								.kind(ButtonKind::Bare)
+								.height(34.),
+						)
+						.child(
+							button("bring", text::welcome::bring(cx))
+								.kind(ButtonKind::Main)
+								.height(34.)
+								.padding(14.),
+						);
+					agents_card(
+						&seen.map(|(agent, _)| agent),
+						words::bring_its_agents(cx),
+						seen_agents(&seen, cx),
+						Some(buttons),
+						cx,
+					)
+				}
 			};
 			arrives(("inside", self.turns), inside.h_full())
 		});
@@ -268,87 +366,65 @@ impl Devices {
 			.into_any_element()
 	}
 
-	fn agents(&self, cx: &mut Context<Self>) -> Div {
-		let theme = cx.theme();
-		let card_color = theme.card;
-		let quiet = theme.text_2;
-		let line = || div().type_size(17., 23.).weight(600.);
-		let words = if self.brought {
-			div().child(line().child(text::brought(sample::MAC_AGENTS, cx)))
-		} else {
-			div()
-				.child(
-					line()
-						.letter_spacing(-0.01)
-						.child(text::bring_its_agents(cx)),
-				)
-				.child(
-					div()
-						.mt(px(2.))
-						.type_size(14., 20.)
-						.text_color(quiet)
-						.child(text::seen_agents(
-							sample::MAC_AGENTS,
-							"Claude Code",
-							"Cursor",
-							cx,
-						)),
-				)
-		};
-		let buttons = (!self.brought).then(|| {
-			div()
-				.flex_none()
-				.flex()
-				.gap(px(6.))
-				.child(
-					button("no", text::no(cx))
-						.kind(ButtonKind::Bare)
-						.height(34.)
-						.on_click(cx.listener(|this, _, _, cx| this.open(None, cx))),
-				)
-				.child(
-					button("bring", text::bring(cx))
-						.kind(ButtonKind::Main)
-						.height(34.)
-						.padding(14.)
-						.on_click(cx.listener(|this, _, _, cx| {
-							this.brought = true;
-							cx.notify();
-						})),
-				)
-		});
-		div()
-			.flex()
-			.items_center()
-			.gap(px(18.))
-			.px(px(22.))
-			.child(
-				div()
-					.flex_none()
-					.flex()
-					.child(mark_tile(mark(Agent::Claude), 44., cx))
-					.child(
-						div()
-							.ml(px(-10.))
-							.rounded(px(11.))
-							.bg(card_color)
-							.shadow(vec![
-								gpui::BoxShadow::new(px(0.), px(0.), card_color)
-									.spread_radius(px(3.)),
-							])
-							.child(mark_tile(mark(Agent::Cursor), 44., cx)),
-					),
-			)
-			.child(words.flex_1().min_w_0())
-			.children(buttons)
+	/// The code in another colour, and what goes before it.
+	fn with_code(line: &str, code: &str, cx: &App) -> Vec<astreo_ui::Piece> {
+		let before = line.strip_suffix(code).unwrap_or(line);
+		vec![
+			piece(before.to_owned()),
+			piece(code.to_owned()).color(cx.theme().accent_ink),
+		]
 	}
 
-	fn other_device(&self, cx: &mut Context<Self>) -> Div {
-		let line = format!("{}{}", sample::ADDRESS, sample::DEVICE_CODE);
-		let pieces = vec![
-			piece(sample::ADDRESS),
-			piece(sample::DEVICE_CODE).color(cx.theme().accent_ink),
-		];
+	/// This computer may be in several networks, and the other in only one of them.
+	fn other_way(&self, waiting: &Waiting, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+		(waiting.ways.len() > 1).then(|| {
+			icon_button("other-way", IconName::Globe, words::another_network(cx))
+				.size(24., 13.)
+				.on_click(cx.listener(|this, _, _, cx| {
+					this.way += 1;
+					this.copied = false;
+					cx.notify();
+				}))
+		})
+	}
+
+	fn command(&self, cx: &mut Context<Self>) -> Div {
+		let Some(Linking::Waiting(waiting)) = self.linking(cx).cloned() else {
+			return div();
+		};
+		let Some(way) = self.way(&waiting) else {
+			return div();
+		};
+		// Who has to answer is a long key, which is copied and nobody reads.
+		let shown = match way.mac.split_once("https://") {
+			Some((_, address)) => format!("curl … {address}"),
+			None => way.mac.clone(),
+		};
+		let mut line = vec![piece("$ ").color(cx.theme().text_3)];
+		line.extend(Self::with_code(&shown, &waiting.code.to_string(), cx));
+		let order = Order {
+			title: words::paste_in_mac(cx).into(),
+			line,
+			copied: self.copied,
+			copy: Self::copies(way.mac.clone(), cx),
+		};
+		let other = self
+			.other_way(&waiting, cx)
+			.map(|other| div().absolute().top(px(20.)).right(px(22.)).child(other));
+		steps::order("copy-mac", order, cx)
+			.relative()
+			.children(other)
+	}
+
+	fn page(&self, cx: &mut Context<Self>) -> Div {
+		let Some(Linking::Waiting(waiting)) = self.linking(cx).cloned() else {
+			return div();
+		};
+		let Some(way) = self.way(&waiting) else {
+			return div();
+		};
+		let shown = way.page.strip_prefix("http://").unwrap_or(&way.page);
+		let pieces = Self::with_code(shown, &waiting.code.to_string(), cx);
 		div()
 			.flex()
 			.items_center()
@@ -360,7 +436,7 @@ impl Devices {
 					.p(px(10.))
 					.rounded(px(12.))
 					.bg(white())
-					.child(squares(&sample::DEVICE_SQUARES, 5.)),
+					.child(squares(&way.page)),
 			)
 			.child(
 				div()
@@ -368,37 +444,187 @@ impl Devices {
 					.min_w_0()
 					.child(
 						div()
+							.flex()
+							.items_center()
+							.justify_between()
 							.type_size(15., 21.)
 							.weight(550.)
-							.child(text::point_the_camera(cx)),
+							.child(words::point_the_camera(cx))
+							.children(self.other_way(&waiting, cx)),
 					)
 					.child(copied_line(
 						"copy-address",
 						pieces,
 						self.copied,
-						Self::copies(line, cx),
+						Self::copies(way.page.clone(), cx),
 						cx,
 					)),
 			)
 	}
+
+	fn trouble(&self, cx: &mut Context<Self>) -> Div {
+		let (what, again, detail) = match self.linking(cx) {
+			Some(Linking::Ended(end)) => (words::ended(*end, cx), words::another_code(cx), None),
+			Some(Linking::NoNetwork) => (words::no_network(cx), words::look_again(cx), None),
+			Some(Linking::Failed { detail }) => (
+				words::not_open(cx),
+				words::look_again(cx),
+				Some(detail.clone()),
+			),
+			_ => return div(),
+		};
+		div()
+			.flex()
+			.items_center()
+			.gap(px(18.))
+			.px(px(22.))
+			.child(
+				div()
+					.flex_1()
+					.min_w_0()
+					.child(div().type_size(15., 21.).weight(550.).child(what))
+					.children(detail.map(|detail| {
+						div().truncate().text_color(cx.theme().text_3).child(detail)
+					})),
+			)
+			.child(
+				button("again", again)
+					.height(34.)
+					.padding(14.)
+					.on_click(cx.listener(|this, _, _, cx| this.wait(cx))),
+			)
+	}
 }
 
-/// The square code a camera reads.
-fn squares(rows: &'static [u32; 25], side: f32) -> impl IntoElement {
-	let count = rows.len();
+impl Render for AddDevice {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		div()
+			.child(
+				div()
+					.flex()
+					.gap(px(12.))
+					.child(self.device(By::Mac, cx))
+					.child(self.device(By::Other, cx)),
+			)
+			.child(self.panel(cx))
+	}
+}
+
+/// How many agents there are and of which programs, if there are any.
+pub fn seen_agents(seen: &[(Agent, usize)], cx: &App) -> Option<String> {
+	let count = seen.iter().map(|(_, count)| count).sum();
+	match seen {
+		[] => None,
+		[(one, _)] => Some(words::seen_in_one(count, agent_name(*one), cx)),
+		[(one, _), (other, _), ..] => Some(words::seen_agents(
+			count,
+			agent_name(*one),
+			agent_name(*other),
+			cx,
+		)),
+	}
+}
+
+/// The programs some agents are of, and what is said or asked of them.
+pub fn agents_card(
+	agents: &[Agent],
+	title: impl Into<SharedString>,
+	detail: Option<String>,
+	buttons: Option<Div>,
+	cx: &App,
+) -> Div {
+	let theme = cx.theme();
+	let card_color = theme.card;
+	let tiles = agents.iter().take(2).enumerate().map(|(at, agent)| {
+		let tile = mark_tile(mark(*agent), 44., cx);
+		if at == 0 {
+			return tile;
+		}
+		div()
+			.ml(px(-10.))
+			.rounded(px(11.))
+			.bg(card_color)
+			.shadow(vec![
+				gpui::BoxShadow::new(px(0.), px(0.), card_color).spread_radius(px(3.)),
+			])
+			.child(tile)
+	});
+	let has_detail = detail.is_some();
+	div()
+		.flex()
+		.items_center()
+		.gap(px(18.))
+		.px(px(22.))
+		.child(div().flex_none().flex().children(tiles))
+		.child(
+			div()
+				.flex_1()
+				.min_w_0()
+				.child(
+					div()
+						.type_size(17., 23.)
+						.weight(600.)
+						.when(has_detail, |title| title.letter_spacing(-0.01))
+						.child(title.into()),
+				)
+				.children(detail.map(|detail| {
+					div()
+						.mt(px(2.))
+						.type_size(14., 20.)
+						.text_color(theme.text_2)
+						.child(detail)
+				})),
+		)
+		.children(buttons)
+}
+
+/// An address as the square code that a camera reads, with as few squares as it can have.
+fn qr_code(address: &str) -> Option<QrCode> {
+	// Capitals take less, and only what goes after the `#` could tell them apart.
+	let pieces: Vec<QrSegment> = address
+		.to_uppercase()
+		.split_inclusive('#')
+		.flat_map(|piece| {
+			let (text, mark) = piece
+				.strip_suffix('#')
+				.map_or((piece, None), |text| (text, Some(b"#")));
+			let text = if QrSegment::is_alphanumeric(text) {
+				QrSegment::make_alphanumeric(text)
+			} else {
+				QrSegment::make_bytes(text.as_bytes())
+			};
+			[text]
+				.into_iter()
+				.chain(mark.map(|mark| QrSegment::make_bytes(mark)))
+		})
+		.collect();
+	// What does not fit in one is not an address of a computer.
+	QrCode::encode_segments(&pieces, QrCodeEcc::Low).ok()
+}
+
+fn squares(address: &str) -> impl IntoElement + use<> {
+	let code = qr_code(address);
 	canvas(
 		|_, _, _| {},
 		move |bounds, _, window, _| {
-			for (y, row) in rows.iter().enumerate() {
-				for x in (0..count).filter(|x| row >> (count - 1 - x) & 1 == 1) {
-					let at = bounds.origin + point(px(x as f32 * side), px(y as f32 * side));
-					let square = Bounds::new(at, size(px(side), px(side)));
+			let Some(code) = &code else {
+				return;
+			};
+			let count = code.size();
+			// Each one covers whole points of the screen, or there would be lines between them.
+			let points = (SQUARES * window.scale_factor() / count as f32).floor();
+			let side = points / window.scale_factor();
+			let margin = (SQUARES - side * count as f32) / 2.;
+			for y in 0..count {
+				for x in (0..count).filter(|x| code.get_module(*x, y)) {
+					let at = point(px(margin + x as f32 * side), px(margin + y as f32 * side));
+					let square = Bounds::new(bounds.origin + at, size(px(side), px(side)));
 					window.paint_quad(fill(square, gpui::rgb(0x09090b)));
 				}
 			}
 		},
 	)
-	.size(px(count as f32 * side))
+	.size(px(SQUARES))
 }
 
 /// A line of dashes along the edge, as many as fit whole, from the first corner on.
@@ -427,34 +653,5 @@ fn dashed(bounds: Bounds<Pixels>, color: gpui::Hsla, window: &mut Window) {
 	}
 	if let Ok(path) = path.build() {
 		window.paint_path(path, color);
-	}
-}
-
-impl Render for Devices {
-	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let (id, label, kind) = if self.any() {
-			("go-on", text::go_on(cx), ButtonKind::Main)
-		} else {
-			("not-now", text::not_now(cx), ButtonKind::Flat)
-		};
-		let go_on = step_button(id, label, kind).on_click(cx.listener(|_, _, _, cx| cx.emit(GoOn)));
-		let body = div()
-			.child(
-				div()
-					.flex()
-					.gap(px(12.))
-					.child(self.device(Device::Mac, cx))
-					.child(self.device(Device::Other, cx)),
-			)
-			.child(self.panel(cx));
-		// It hangs from a fixed place, so what opens under the boxes does not move them.
-		let top = (f32::from(window.viewport_size().height) / 2. - 240.).max(40.);
-		step(
-			Some(top),
-			steps::question(text::add_device(cx), None, cx),
-			body,
-			steps::foot(Place { at: 3, of: 3 }, go_on, cx),
-			cx,
-		)
 	}
 }

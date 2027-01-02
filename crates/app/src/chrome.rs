@@ -7,7 +7,7 @@ use gpui::{
 };
 use smallvec::SmallVec;
 
-use crate::{AppState, actions::ToggleSidebar, keys, text};
+use crate::{AppState, actions::ToggleSidebar, keys, sidebar::silence, text};
 
 /// The height of the bars on top of the sidebar and of the main area.
 pub const BAR: f32 = 40.;
@@ -133,6 +133,15 @@ impl RenderOnce for TopBar {
 							state.update(cx, |state, cx| state.toggle_sidebar(cx));
 						}),
 				)
+				// The sidebar says it when it is in sight.
+				.children(self.state.read(cx).silence().map(|(there, _)| {
+					let state = self.state.clone();
+					icon_button("silent", IconName::Warning, silence(there, cx))
+						.color(cx.theme().warn)
+						.on_click(move |_, _, cx| {
+							state.update(cx, |state, cx| state.toggle_sidebar(cx));
+						})
+				}))
 		});
 		title_bar("top-bar", window, cx)
 			.w_full()

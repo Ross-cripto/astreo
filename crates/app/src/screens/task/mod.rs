@@ -208,7 +208,11 @@ impl TaskScreen {
 	fn more(&self, branch: Option<String>, cx: &mut Context<Self>) -> Menu {
 		let (this, state, task) = (cx.entity(), self.state.clone(), self.task);
 		let review = self.state.read(cx).review(task);
-		let copy = review.copy.clone();
+		// The system of this computer can't open what is in another.
+		let copy = review
+			.copy
+			.clone()
+			.filter(|_| !self.state.read(cx).is_device());
 		let show = if cfg!(target_os = "macos") {
 			text::show_in_finder(cx)
 		} else {

@@ -330,12 +330,6 @@ fn groups(state: &Entity<AppState>, cx: &App) -> Vec<(Option<SharedString>, Vec<
 		[one] => one.to_owned(),
 		[one, other, ..] => words::two(one, other, cx),
 	};
-	let has_devices = !computer.devices.is_empty();
-	let machines = if has_devices {
-		words::computer_and_devices(cx)
-	} else {
-		words::computer_group(cx)
-	};
 	let group = |title: Option<SharedString>, entries: Vec<Option<Entry>>| {
 		(title, entries.into_iter().flatten().collect())
 	};
@@ -370,11 +364,11 @@ fn groups(state: &Entity<AppState>, cx: &App) -> Vec<(Option<SharedString>, Vec<
 			],
 		),
 		group(
-			Some(machines.into()),
+			Some(words::computer_and_devices(cx).into()),
 			vec![
 				entry(Secrets, IconName::Key, words::secrets(cx), secrets::BUILT),
 				entry(Computer, IconName::Terminal, words::computer(cx), true),
-				entry(Devices, IconName::Devices, words::devices(cx), has_devices),
+				entry(Devices, IconName::Devices, words::devices(cx), true),
 			],
 		),
 	]

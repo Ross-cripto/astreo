@@ -355,6 +355,10 @@ impl Preview {
 		let WebStage::On(served) = &self.web(cx).stage else {
 			return None;
 		};
+		// Its address is only of the computer where it runs.
+		if self.state.read(cx).is_device() {
+			return None;
+		}
 		let now = self.page()?.read(cx).sight().address.clone();
 		let outside = served.outside.as_ref()?;
 		let to = format!("{outside}{}", path_in(&now, &served.address).unwrap_or("/"));

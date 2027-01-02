@@ -1,22 +1,34 @@
-//! The other machines of the person. The menu has this page once the engine knows one.
+//! The other machines of the person: those that work with this one, and the one that this one uses.
 
 use std::collections::HashSet;
 
-use astreo_engine::{Command, Device, DeviceId, DeviceKind};
+use astreo_engine::{
+	Command, Device, DeviceId, DeviceKind,
+	link::{Connection, There},
+};
 use astreo_ui::{
 	ActiveTheme, ButtonKind, IconName, TextExt, agent_mark, button, dot, edge, form_box, icon,
 };
 use gpui::{
-	AnyElement, App, Context, Div, Entity, Render, Role, Subscription, Window, div, prelude::*, px,
+	AnyElement, App, Context, Div, Entity, Render, Role, Stateful, Subscription, Window, div,
+	prelude::*, px,
 };
 
 use super::{follow, page};
-use crate::{AppState, MarketPage, Screen, chrome, look::mark, text::settings as words};
+use crate::{
+	AppState, Changed, MarketPage, Screen,
+	look::mark,
+	screens::welcome::devices::{AddDevice, Joined},
+	sidebar::{silence, use_own},
+	text::{devices as texts, settings as words},
+};
 
 pub(super) struct DevicesPage {
 	state: Entity<AppState>,
 	open: HashSet<DeviceId>,
-	_subscription: Subscription,
+	/// One is being added.
+	adding: Option<(Entity<AddDevice>, Subscription)>,
+	_subscriptions: [Subscription; 2],
 }
 
 impl DevicesPage {
@@ -24,7 +36,15 @@ impl DevicesPage {
 		let first = state.read(cx).computer.devices.first();
 		Self {
 			open: first.map(|device| device.id).into_iter().collect(),
-			_subscription: follow(&state, cx),
+			adding: None,
+			_subscriptions: [
+				follow(&state, cx),
+				cx.subscribe(&state, |_, _, event, cx| {
+					if *event == Changed::There {
+						cx.notify();
+					}
+				}),
+			],
 			state,
 		}
 	}
@@ -152,18 +172,85 @@ impl DevicesPage {
 	}
 }
 
+impl DevicesPage {
+	/// The computer that has the projects, when this one is a device of it.
+	fn in_use(&self, there: &There, cx: &mut Context<Self>) -> Stateful<Div> {
+		let theme = cx.theme();
+		let is_on = there.connection == Connection::On;
+		let (color, says) = if is_on {
+			(theme.ok, words::connected(cx).to_owned())
+		} else {
+			(theme.warn, silence(there, cx))
+		};
+		let state = self.state.clone();
+		let stop = button("stop-using", texts::stop_using(cx))
+			.height(28.)
+			.on_click(move |_, window, cx| use_own(&state, window, cx));
+		div()
+			.id("in-use")
+			.flex()
+			.items_center()
+			.gap(px(13.))
+			.h(px(52.))
+			.px(px(14.))
+			.role(Role::Group)
+			.aria_label(texts::in_use(cx))
+			.child(
+				icon(IconName::Mac)
+					.size(20.)
+					.stroke(1.1)
+					.color(theme.text_2),
+			)
+			.child(
+				div()
+					.flex_1()
+					.min_w_0()
+					.truncate()
+					.weight(500.)
+					.child(there.name.clone()),
+			)
+			.child(
+				dot(color, 7.)
+					.id("connection")
+					.role(Role::Image)
+					.aria_label(says),
+			)
+			.child(stop)
+	}
+
+	fn add(&mut self, cx: &mut Context<Self>) {
+		let adding = cx.new(|cx| AddDevice::new(self.state.clone(), cx));
+		let joined = cx.subscribe(&adding, |this, _, _: &Joined, cx| {
+			// It is in the list, with all that there is to say of it.
+			if let Some(device) = this.state.read(cx).computer.devices.last() {
+				this.open.insert(device.id);
+			}
+			this.adding = None;
+			cx.notify();
+		});
+		self.adding = Some((adding, joined));
+		cx.notify();
+	}
+}
+
 impl Render for DevicesPage {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let theme = cx.theme();
-		let computer = self.state.read(cx).computer.clone();
+		let state = self.state.read(cx);
+		let computer = state.computer.clone();
+		let there = state.there.clone().filter(|there| !there.here);
 		let devices: Vec<_> = computer
 			.devices
 			.iter()
 			.map(|device| self.device(device, cx))
 			.collect();
-		// Adding one is part of connecting with it, which is not built.
-		let add = chrome::is_drawing(cx).then(|| {
-			div()
+		let add = match &self.adding {
+			Some((adding, _)) => adding.clone().into_any_element(),
+			None => div()
+				.id("add-device")
+				.role(Role::Button)
+				.aria_label(texts::add_device(cx))
+				.tab_index(0)
 				.flex()
 				.items_center()
 				.gap(px(13.))
@@ -171,6 +258,8 @@ impl Render for DevicesPage {
 				.px(px(14.))
 				.rounded(px(10.))
 				.shadow(edge(theme.line_1))
+				.hover(|style| style.bg(theme.fill_1))
+				.focus_visible(|style| style.shadow(edge(theme.accent)))
 				.text_color(theme.text_2)
 				.child(
 					div()
@@ -180,10 +269,13 @@ impl Render for DevicesPage {
 						.child(icon(IconName::Plus).size(16.)),
 				)
 				.child(words::add(cx))
-		});
+				.on_click(cx.listener(|this, _, _, cx| this.add(cx)))
+				.into_any_element(),
+		};
 		page(words::devices(cx))
 			.gap(10.)
-			.child(form_box().rows(devices))
-			.children(add)
+			.children(there.map(|there| form_box().rows([self.in_use(&there, cx)])))
+			.children((!devices.is_empty()).then(|| form_box().rows(devices)))
+			.child(add)
 	}
 }

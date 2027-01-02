@@ -53,18 +53,3 @@ texts! {
 	i_stay_here = "And this is where I stay" / "Y aquí me quedo yo";
 	ask_me = "Ask me anything." / "Pregúntame lo que sea.";
 }
-
-#[cfg(feature = "sample")]
-texts! {
-	add_device = "Add a device" / "Añade un dispositivo";
-	a_mac = "A Mac" / "Un Mac";
-	your_mac = "Your Mac" / "Tu Mac";
-	other_device = "Another device" / "Otro dispositivo";
-	your_device = "Your device" / "Tu dispositivo";
-	paste_in_mac = "Paste it in the Mac’s terminal" / "Pégalo en la terminal del Mac";
-	point_the_camera = "Point the camera or open" / "Apunta con la cámara o abre";
-	bring_its_agents = "Shall I bring its agents too?" / "¿Traigo también sus agentes?";
-	seen_agents(count: usize, one: &str, other: &str) = "I have seen {count}, from {one} and {other}" / "He visto {count}, de {one} y {other}";
-	brought(count: usize) = "All {count} are here" / "Ya están aquí los {count}";
-	no = "No" / "No";
-}

@@ -15,7 +15,7 @@ use crate::{
 	AppState, Changed, Screen,
 	actions::{
 		About, AddProject, ChooseBackground, CloseLayer, LAYER, NewTask, OpenSettings, Search,
-		ShowNotices, ToggleSidebar, UndoClose,
+		ShowNotices, ToggleSidebar, UndoClose, UseComputer,
 	},
 	backgrounds::{self, BackgroundMenu},
 	keys, motion, place,
@@ -372,6 +372,9 @@ impl Render for Workspace {
 			}))
 			.on_action(cx.listener(|this, _: &About, _, cx| {
 				this.toggle_layer(Layer::About, cx);
+			}))
+			.on_action(cx.listener(|this, _: &UseComputer, _, cx| {
+				this.toggle_layer(Layer::Join, cx);
 			}))
 			.on_action(cx.listener(|this, _: &ShowNotices, _, cx| {
 				this.state

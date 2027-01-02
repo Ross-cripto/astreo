@@ -4,7 +4,9 @@
 //! No agent does: the walls let none out to a socket that is not its own.
 
 use std::{
-	fs, io,
+	fs,
+	future::pending,
+	io::{self, IsTerminal},
 	os::unix::fs::PermissionsExt,
 	path::Path,
 	sync::{Arc, mpsc},
@@ -48,12 +50,20 @@ pub fn wait_to_be_stopped() -> io::Result<()> {
 	runtime.block_on(async {
 		let mut asked = signal(SignalKind::terminate())?;
 		let mut typed = signal(SignalKind::interrupt())?;
-		// Its terminal is closed.
-		let mut left = signal(SignalKind::hangup())?;
+		// Its terminal is closed. Without one, such as with `nohup`, it is meant to stay.
+		let mut left = (io::stdout().is_terminal())
+			.then(|| signal(SignalKind::hangup()))
+			.transpose()?;
+		let left = async {
+			match &mut left {
+				Some(left) => left.recv().await,
+				None => pending().await,
+			}
+		};
 		tokio::select! {
 			_ = asked.recv() => {}
 			_ = typed.recv() => {}
-			_ = left.recv() => {}
+			_ = left => {}
 		}
 		Ok(())
 	})

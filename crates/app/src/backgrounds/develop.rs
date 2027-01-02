@@ -1,10 +1,6 @@
 //! Opens a picture and leaves it as it goes on screen. Slow: never in the window's thread.
 
-use std::{
-	io,
-	path::{Path, PathBuf},
-	sync::Arc,
-};
+use std::{io, sync::Arc};
 
 use gpui::{DevicePixels, Edges, Pixels, RenderImage, SvgRenderer, SvgSize, point, size};
 use image::{
@@ -13,12 +9,13 @@ use image::{
 };
 
 use super::catalog::{Daylight, Drawing, Look, PHOTO, Picture};
+use crate::far::Kept;
 
 /// What can be behind the window.
 #[derive(Clone, PartialEq)]
 pub enum Source {
 	Picture(&'static Picture),
-	Photo(PathBuf),
+	Photo(Kept),
 }
 
 impl Source {
@@ -68,7 +65,7 @@ pub fn develop(source: &Source, dark: bool, svg: &SvgRenderer) -> io::Result<Dev
 	}
 	let mut whole = match source {
 		Source::Picture(picture) => open(picture.full, SHARP, svg)?,
-		Source::Photo(path) => open_photo(path, dark)?,
+		Source::Photo(photo) => open_photo(photo, dark)?,
 	};
 	if !dark {
 		daylight(&mut whole, look.daylight);
@@ -106,7 +103,7 @@ pub fn develop_small(
 			Some(closer) => decode(closer)?,
 			None => open(picture.small, tile.0, svg)?,
 		},
-		Source::Photo(path) => open_photo(path, dark)?,
+		Source::Photo(photo) => open_photo(photo, dark)?,
 	};
 	// Painting takes four pixels to make one, so a much bigger picture would look broken.
 	let scale = (small.width() as f32 / tile.0 as f32).min(small.height() as f32 / tile.1 as f32);
@@ -255,8 +252,8 @@ fn decode(jpeg: &[u8]) -> io::Result<RgbaImage> {
 }
 
 /// A photo is brighter than any picture of the app, and words have to be read over it too.
-fn open_photo(path: &Path, dark: bool) -> io::Result<RgbaImage> {
-	let mut photo = decode(&std::fs::read(path)?)?;
+fn open_photo(photo: &Kept, dark: bool) -> io::Result<RgbaImage> {
+	let mut photo = decode(&photo.read()?)?;
 	if dark {
 		let darker: [u8; 256] =
 			std::array::from_fn(|v| (255. * (v as f32 / 255.).powf(1.35) * 0.62) as u8);

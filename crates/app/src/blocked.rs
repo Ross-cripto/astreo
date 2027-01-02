@@ -2,10 +2,12 @@
 
 use astreo_engine::StoreError;
 use astreo_ui::{ActiveTheme, ButtonKind, TextExt, button};
-use gpui::{AsyncApp, Context, Render, Role, Window, WindowOptions, div, prelude::*, px};
+use gpui::{
+	App, AsyncApp, Context, Entity, Render, Role, Window, WindowOptions, div, prelude::*, px,
+};
 
 use crate::{
-	Started, Workspace, alerts, backgrounds, chrome::title_bar, open_engine, start,
+	AppState, Started, Workspace, alerts, backgrounds, chrome::title_bar, open_engine, start,
 	text::failure as text,
 };
 
@@ -41,17 +43,36 @@ pub async fn open_window(
 	Ok(())
 }
 
+/// Shows that engine in a window that is open, in place of what it had.
+pub fn show(
+	engine: Result<Started, StoreError>,
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<Entity<AppState>> {
+	match engine {
+		Ok(engine) => {
+			crate::watch_releases(&engine.0, cx);
+			let state = start(engine, cx);
+			let shown = state.clone();
+			window.replace_root(cx, |window, cx| Workspace::new(shown, window, cx));
+			alerts::watch(&state, window.window_handle(), cx);
+			Some(state)
+		}
+		Err(error) => {
+			window.replace_root(cx, |_, _| Blocked { error });
+			None
+		}
+	}
+}
+
 impl Blocked {
 	fn try_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match open_engine() {
 			Ok(engine) => {
-				let state = start(engine, cx);
 				if let Some(database) = astreo_engine::default_database() {
 					crate::hear_later_starts(&database, cx);
 				}
-				let shown = state.clone();
-				window.replace_root(cx, |window, cx| Workspace::new(shown, window, cx));
-				alerts::watch(&state, window.window_handle(), cx);
+				show(Ok(engine), window, cx);
 			}
 			Err(error) => {
 				self.error = error;

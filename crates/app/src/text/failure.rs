@@ -8,6 +8,7 @@ use gpui::{App, SharedString};
 use super::{harness, secrets, texts};
 
 texts! {
+	only_there = "That is done on the computer that has the projects" / "Eso se hace en el ordenador que tiene los proyectos";
 	close = "Close" / "Cerrar";
 	try_again = "Try again" / "Probar otra vez";
 	quit = "Quit" / "Salir";
@@ -82,6 +83,7 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 		},
 		Failure::Harness(failure) => (harness::failure(failure, cx).into(), None),
 		Failure::Key(failure) => secrets::failure(failure, cx),
+		Failure::OnlyThere => (only_there(cx).into(), None),
 		Failure::Photo(failure) => {
 			let (what, path) = match failure {
 				PhotoFailure::NotFound { path } => (no_photo(cx), path),

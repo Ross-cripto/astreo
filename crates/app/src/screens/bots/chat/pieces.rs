@@ -26,7 +26,7 @@ use super::{
 	talk::{Place, TalkEvent, TalkView},
 };
 use crate::{
-	AppState, Screen, look,
+	AppState, Screen, far, look,
 	text::{bots as text, sidebar},
 };
 
@@ -405,7 +405,7 @@ impl TalkView {
 			.enumerate()
 			.map(|(index, figure)| {
 				let known = self.pictures.entry((place, index));
-				known.or_insert_with(|| source(&figure.picture)).clone()
+				known.or_insert_with(|| source(&figure.picture, cx)).clone()
 			})
 			.collect();
 		let theme = cx.theme();
@@ -1059,9 +1059,9 @@ fn is_page(link: &str) -> bool {
 	link.starts_with("https://") || link.starts_with("http://")
 }
 
-fn source(picture: &Picture) -> ImageSource {
+fn source(picture: &Picture, cx: &App) -> ImageSource {
 	match picture {
-		Picture::File(path) => path.clone().into(),
+		Picture::File(path) => far::picture(path, cx),
 		Picture::Bytes(bytes) => Arc::new(image(bytes.to_vec())).into(),
 	}
 }

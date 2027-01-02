@@ -14,6 +14,7 @@ pub mod bots;
 pub mod browser;
 pub mod code;
 pub mod common;
+pub mod devices;
 pub mod failure;
 pub mod halt;
 pub mod harness;
@@ -40,7 +41,7 @@ pub enum Language {
 impl Global for Language {}
 
 impl Language {
-	fn of_the_system() -> Self {
+	pub fn of_the_system() -> Self {
 		let spanish = sys_locale::get_locale().is_some_and(|locale| locale.starts_with("es"));
 		if spanish {
 			Self::Spanish

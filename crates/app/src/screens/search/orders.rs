@@ -10,11 +10,11 @@ use crate::{
 		About, AddProject, ChooseBackground, FindInChanges, MarkRead, NewTask, NextFile, OpenHelp,
 		OpenSettings, PreviousFile, Quit, ReportProblem, SendComments, ShowAudit, ShowChanges,
 		ShowFiles, ShowNotices, ShowPreview, ShowTerminal, StopAgent, TogglePanel, ToggleSidebar,
-		UndoClose,
+		UndoClose, UseComputer,
 	},
 	keys,
 	screens::{about::NOTICES, task::is_at_work},
-	text::{app as words, review, search as text, settings, sidebar, task},
+	text::{app as words, devices, review, search as text, settings, sidebar, task},
 };
 
 pub struct Order {
@@ -133,6 +133,9 @@ pub fn orders(
 		(IconName::Close, text::quit(cx), || Box::new(Quit)),
 		(IconName::Folder, sidebar::add_project(cx), || {
 			Box::new(AddProject)
+		}),
+		(IconName::Devices, devices::use_another(cx), || {
+			Box::new(UseComputer)
 		}),
 	];
 	if state.screen != Screen::Welcome {

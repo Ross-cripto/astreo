@@ -1,42 +1,26 @@
-use crate::{Agent, Writer, WriterState};
+use std::time::{Duration, SystemTime};
 
-/// What to type in a Mac to add it, and the code that says to whom it belongs.
-pub const MAC_LINE: &str = "curl -fsSL astreo.example/mac | sh -s ";
-pub const MAC_CODE: &str = "482-916";
-/// The specialists the Mac that joined has.
-pub const MAC_AGENTS: usize = 5;
-/// Where another device opens Astreo, and its code.
-pub const ADDRESS: &str = "astreo.example/";
-pub const DEVICE_CODE: &str = "735-204";
+use crate::{
+	Agent, Writer, WriterState,
+	link::{Linking, Waiting, Way},
+};
 
-/// The same address for a camera, a row of 25 squares in each number.
-pub const DEVICE_SQUARES: [u32; 25] = [
-	0b1111111110101101111111111,
-	0b1000001110110001011000001,
-	0b1011101011110100101011101,
-	0b1011101111011011001011101,
-	0b1011101100001011011011101,
-	0b1000001010000100011000001,
-	0b1111111000010000111111111,
-	0b0111110111011000011100111,
-	0b1001111000000100001110111,
-	0b1111111100111110010111101,
-	0b1001010000111000110000001,
-	0b0111110010001111100000010,
-	0b0000101001100111001000101,
-	0b1000010011110111011001000,
-	0b0111101000100010110000010,
-	0b0001000000100011111100010,
-	0b0100101000110111010111001,
-	0b0001110111001100011011000,
-	0b1111111101011001101111111,
-	0b1000001010111110010010100,
-	0b1011101100010001111101110,
-	0b1011101001111111000101111,
-	0b1011101001011111111000000,
-	0b1000001110100100000100000,
-	0b1111111000011111000000100,
-];
+/// This computer waits for a device that comes with the code.
+pub fn linking(now: SystemTime) -> Linking {
+	let code = "482-916".parse().expect("it is a code");
+	let address = "192.168.1.20:46916".parse().expect("it is an address");
+	Linking::Waiting(Waiting {
+		code,
+		until: now + Duration::from_secs(600),
+		ways: vec![Way {
+			address,
+			mac: format!("curl -fsSL astreo.example/mac | sh -s {code}"),
+			linux: format!("curl -fsSL astreo.example/linux | sh -s {code}"),
+			page: format!("http://astreo.example/#{code}"),
+			invitation: format!("astreo://{address}/{code}"),
+		}],
+	})
+}
 
 /// A computer with both agents installed, and nobody signed in to them yet.
 pub fn writers() -> Vec<Writer> {

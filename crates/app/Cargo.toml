@@ -21,6 +21,7 @@ gpui_platform.workspace = true
 image = { workspace = true, features = ["jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
 jiff.workspace = true
 nucleo-matcher = "0.3"
+qrcodegen = "1.8"
 serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true

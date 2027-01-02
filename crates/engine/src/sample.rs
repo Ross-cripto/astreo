@@ -58,7 +58,7 @@ use crate::{
 
 pub use usage::{all_at_work, nothing_spent};
 pub use web::{flights, payment, pointed, web, web_at, web_over_another};
-pub use welcome::{ADDRESS, DEVICE_CODE, DEVICE_SQUARES, MAC_AGENTS, MAC_CODE, MAC_LINE, writers};
+pub use welcome::{linking, writers};
 /// The task open in most screens.
 pub const PDF: TaskId = TaskId(1);
 pub const AYUDANTE: BotId = BotId(1);

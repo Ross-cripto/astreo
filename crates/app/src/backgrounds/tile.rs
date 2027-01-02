@@ -15,7 +15,7 @@ use super::{
 	catalog::{Drawing, Picture},
 	develop::{Source, develop_lines, develop_small, stretched},
 };
-use crate::text::backgrounds as text;
+use crate::{far::Kept, text::backgrounds as text};
 
 #[derive(Clone, PartialEq)]
 pub enum Choice {
@@ -94,7 +94,7 @@ impl Thumbs {
 				Choice::Picture(picture) if picture.is_lines() => continue,
 				Choice::Picture(picture) => Source::Picture(picture),
 				Choice::Photo => match &self.photo {
-					Some(path) => Source::Photo(path.clone()),
+					Some(path) => Source::Photo(Kept::new(path.clone(), cx)),
 					None => continue,
 				},
 			};
