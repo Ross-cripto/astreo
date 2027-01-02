@@ -121,10 +121,7 @@ impl Render for FirstWords {
 
 #[cfg(all(test, feature = "sample"))]
 mod tests {
-	use std::{
-		sync::Arc,
-		time::{Duration, Instant, SystemTime},
-	};
+	use std::time::{Duration, Instant, SystemTime};
 
 	use astreo_engine::{
 		Engine,
@@ -180,8 +177,10 @@ mod tests {
 		}
 	}
 
-	fn last(state: &AppState) -> Option<Arc<astreo_engine::bots::Said>> {
-		state.talk(sample::AYUDANTE).said.last().cloned()
+	/// Anywhere in the talk: the engine may have answered already.
+	fn was_said(state: &AppState, is_it: impl Fn(&What) -> bool) -> bool {
+		let talk = state.talk(sample::AYUDANTE);
+		talk.said.iter().any(|said| is_it(&said.what))
 	}
 
 	#[gpui::test]
@@ -193,8 +192,8 @@ mod tests {
 		cx.simulate_keystrokes("enter");
 		until(&state, cx, |state| {
 			state.screen == Screen::Bot(sample::AYUDANTE)
-				&& last(state).is_some_and(|said| {
-					matches!(&said.what, What::Person { text }
+				&& was_said(state, |what| {
+					matches!(what, What::Person { text }
 						if text.as_text() == Some("A page for my plants"))
 				})
 		});
@@ -207,8 +206,8 @@ mod tests {
 		cx.simulate_click(way.center(), Modifiers::none());
 		until(&state, cx, |state| {
 			state.screen == Screen::Bot(sample::AYUDANTE)
-				&& last(state).is_some_and(|said| {
-					matches!(&said.what, What::Bot { pieces }
+				&& was_said(state, |what| {
+					matches!(what, What::Bot { pieces }
 						if matches!(pieces.first().map(|it| &**it), Some(Piece::NewProject)))
 				})
 		});
