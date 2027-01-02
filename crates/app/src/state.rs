@@ -739,6 +739,7 @@ impl AppState {
 				purpose: text::bots::helper_purpose(cx).into(),
 				hello: text::bots::helper_hello(cx).into(),
 			});
+			self.send_bots(BotCommand::Mornings(text::bots::mornings(cx)));
 		}
 	}
 

@@ -147,6 +147,8 @@ impl TodayScreen {
 				TaskState::Waiting(Need::Answer) => text::needs_answer(cx),
 				TaskState::Waiting(Need::Plan) => text::needs_plan(cx),
 				TaskState::Waiting(Need::Review { .. }) => text::needs_review(cx),
+				// Only one with something to do in it is brought.
+				TaskState::Sent => text::needs_review(cx),
 				_ => "",
 			};
 			let id = task.id;
