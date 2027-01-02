@@ -98,6 +98,7 @@ impl Panel {
 
 	pub(super) fn width(&self, cx: &App) -> f32 {
 		match self.tab(cx) {
+			Tab::Jobs if self.state.read(cx).inside(self.bot).jobs.is_empty() => 484.,
 			Tab::Jobs | Tab::Terminal => 400.,
 			Tab::Browser => 660.,
 			Tab::Profile if self.tabs(cx).contains(&Tab::Terminal) => 380.,
