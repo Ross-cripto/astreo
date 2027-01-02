@@ -13,6 +13,7 @@ mod code_look;
 mod code_view;
 mod composer;
 mod controls;
+mod cursor;
 mod field;
 mod form;
 mod hint;
@@ -46,6 +47,7 @@ pub use composer::{Composer, composer, pill};
 pub use controls::{
 	Tone, badge, chip, counts, dot, file_path, kbd, progress_dashes, row_label, segmented, tick,
 };
+pub use cursor::Cursor;
 pub use field::{
 	Field, FieldEvent, Mention, MentionText, MenuKey, Piece as FieldPiece, Query,
 	actions as field_actions, can_dictate, field_area, mention_text, set_enter_sends,

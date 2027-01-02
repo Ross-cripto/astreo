@@ -255,7 +255,7 @@ impl RenderOnce for Switch {
 	}
 }
 
-fn toggled(on: bool) -> Toggled {
+pub(crate) fn toggled(on: bool) -> Toggled {
 	if on { Toggled::True } else { Toggled::False }
 }
 
