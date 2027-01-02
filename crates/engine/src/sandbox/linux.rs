@@ -815,10 +815,6 @@ impl System {
 		let mut doors = self.doors.lock().unwrap_or_else(PoisonError::into_inner);
 		doors.retain(|port, _| ports.contains(port));
 	}
-
-	pub(super) fn can_commit(&self, repository: &Repository) -> bool {
-		matches!(repository, Repository::Whole)
-	}
 }
 
 /// Cuts the last ties with the app: its open files, its terminal, where keys could be written, and the

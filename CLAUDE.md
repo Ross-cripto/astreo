@@ -40,6 +40,7 @@ Two things decide every doubt: it looks and works **exactly** as designed, and i
 - Check what you touch: `cargo check -p <crate>`, `cargo test -p astreo-engine --features sample <filter>`
 - Format your crate only: `cargo fmt -p <crate>`. Never `cargo fmt --all`: it would rewrite `vendor`.
 - Try an agent for real without the window: `cargo run -p astreo-engine --example work -- <empty folder> <project> <what to do>`
+- A test waits with what `testing.rs` of its crate has (`eventually`, `heard`, `Patience`; `until` in the app), which gives up at the same limit everywhere. Never a limit or a loop of its own.
 - GitHub builds and tests every push to `main` on macOS and Linux (`.github/workflows/check.yml`).
 - Open it with the data of the drawings: `cargo run -p astreo --features sample -- --sample`
 

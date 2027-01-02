@@ -1,3 +1,4 @@
+use crate::testing::heard;
 use std::{fs, path::PathBuf, sync::Arc};
 
 use async_channel::Receiver;
@@ -43,13 +44,9 @@ impl Open {
 		self.engine.send(Command::Reach(asked));
 	}
 
-	fn until<T>(&self, mut wanted: impl FnMut(Update) -> Option<T>) -> T {
-		loop {
-			let update = self.updates.recv_blocking().expect("the engine is there");
-			if let Some(found) = wanted(update) {
-				return found;
-			}
-		}
+	#[track_caller]
+	fn until<T>(&self, wanted: impl FnMut(Update) -> Option<T>) -> T {
+		heard(&self.updates, wanted)
 	}
 
 	fn world(&self, ready: impl Fn(&crate::World) -> bool) -> Arc<crate::World> {

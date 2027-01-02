@@ -5,6 +5,7 @@ mod others;
 mod proof;
 mod visits;
 
+use crate::testing::{PATIENCE, Patience, eventually};
 use std::{
 	collections::HashMap,
 	fs,
@@ -271,8 +272,9 @@ impl Trial {
 		self.send(Command::Say { task, text });
 	}
 
+	#[track_caller]
 	fn until(&mut self, what: &str, is_it: impl Fn(&Seen) -> bool) {
-		let start = Instant::now();
+		let patience = Patience::new();
 		while !is_it(&self.seen) {
 			match self.updates.try_recv() {
 				Ok(Update::World(world)) => self.seen.world = world,
@@ -320,18 +322,16 @@ impl Trial {
 				Ok(Update::Failed(failure)) => panic!("{failure:?}"),
 				Ok(_) => {}
 				Err(_) => {
-					assert!(
-						start.elapsed() < Duration::from_secs(30),
-						"{what} did not come: {:?} {:?}",
-						self.seen.world,
-						self.seen.desks
-					);
-					std::thread::sleep(Duration::from_millis(5));
+					patience.rest(format_args!(
+						"{what}: {:?} {:?}",
+						self.seen.world, self.seen.desks
+					));
 				}
 			}
 		}
 	}
 
+	#[track_caller]
 	fn until_state(&mut self, state: &TaskState) {
 		self.until(&format!("{state:?}"), |seen| {
 			seen.world
@@ -361,11 +361,7 @@ impl Trial {
 
 	#[track_caller]
 	fn until_asked(&self, what: &str) {
-		let start = Instant::now();
-		while self.asked(what) == 0 {
-			assert!(start.elapsed() < Duration::from_secs(20), "{what}");
-			thread::sleep(Duration::from_millis(20));
-		}
+		eventually(what, || (self.asked(what) > 0).then_some(()));
 	}
 
 	fn said(&self) -> Vec<String> {
@@ -383,11 +379,13 @@ impl Trial {
 }
 
 /// What the window would do with it.
+#[track_caller]
 fn wait_for(what: impl Future<Output = ()>) {
 	let mut what = std::pin::pin!(what);
 	let mut context = Context::from_waker(Waker::noop());
+	let patience = Patience::new();
 	while what.as_mut().poll(&mut context).is_pending() {
-		std::thread::sleep(Duration::from_millis(2));
+		patience.rest("the answer");
 	}
 }
 
@@ -521,10 +519,7 @@ fn a_task_asks_for_a_key_and_has_it_without_starting_over() {
 	assert!(trial.seen.keys.asked.is_empty());
 	let start = Instant::now();
 	while !inside(&trial, read).starts_with("astreo_") {
-		assert!(
-			start.elapsed() < Duration::from_secs(10),
-			"the wall did not get it"
-		);
+		assert!(start.elapsed() < PATIENCE, "the wall did not get it");
 	}
 	trial.send(Command::CloseTask(task));
 	trial.until("its end", |seen| seen.world.tasks().next().is_none());
@@ -852,7 +847,7 @@ fn that_git_cannot_say_what_changed_is_told() {
 	fs::write(own.join("index"), "broken").unwrap();
 	let start = Instant::now();
 	let failure = loop {
-		assert!(start.elapsed() < Duration::from_secs(20));
+		assert!(start.elapsed() < PATIENCE, "the failure did not come");
 		match trial.updates.try_recv() {
 			Ok(Update::Failed(failure)) => break failure,
 			Ok(_) => {}
@@ -884,7 +879,10 @@ fn the_same_failure_three_times_is_for_the_person() {
 	trial.until("it to try again", |_| true);
 	let start = Instant::now();
 	while trial.asked("does not take your work") < 4 {
-		assert!(start.elapsed() < Duration::from_secs(20));
+		assert!(
+			start.elapsed() < PATIENCE,
+			"what it is told again did not come"
+		);
 		thread::sleep(Duration::from_millis(20));
 	}
 	trial.until_it_rests();
@@ -939,7 +937,7 @@ fn what_looks_is_stopped_with_the_task() {
 	let wait = |trial: &Trial, is_it: bool| {
 		let start = Instant::now();
 		while trial.stays() != is_it {
-			assert!(start.elapsed() < Duration::from_secs(20), "{is_it}");
+			assert!(start.elapsed() < PATIENCE, "{is_it}");
 			thread::sleep(Duration::from_millis(20));
 		}
 	};
@@ -956,7 +954,10 @@ fn a_library_that_nobody_approved_is_told_once() {
 	trial.say("LIBRARY");
 	let start = Instant::now();
 	while trial.asked("does not take your work") == 0 {
-		assert!(start.elapsed() < Duration::from_secs(20));
+		assert!(
+			start.elapsed() < PATIENCE,
+			"its question to the program did not come"
+		);
 		thread::sleep(Duration::from_millis(20));
 	}
 	trial.until_it_rests();
@@ -1386,7 +1387,7 @@ fn a_closed_task_leaves_the_disk_and_comes_back() {
 			.any(|other| other.id != task && other.state == REVIEW)
 	});
 	trial.send(Command::DeleteClosedCopies);
-	let end = Instant::now() + Duration::from_secs(10);
+	let end = Instant::now() + PATIENCE;
 	while folders.private.exists() && Instant::now() < end {
 		thread::sleep(Duration::from_millis(20));
 	}
@@ -1764,6 +1765,7 @@ impl Trial {
 	}
 
 	/// Waits until the last one is open.
+	#[track_caller]
 	fn until_open(&mut self, count: usize) -> (SessionId, Opened) {
 		let task = self.task();
 		self.until("the terminal", |seen| {
@@ -1781,8 +1783,9 @@ impl Trial {
 }
 
 /// The first screen that has that.
+#[track_caller]
 fn until_shown(opened: &Opened, what: impl Fn(&Screen, &str) -> bool) -> Arc<Screen> {
-	let start = Instant::now();
+	let patience = Patience::new();
 	let mut last = String::new();
 	loop {
 		if let Ok(screen) = opened.screens.try_recv() {
@@ -1791,8 +1794,7 @@ fn until_shown(opened: &Opened, what: impl Fn(&Screen, &str) -> bool) -> Arc<Scr
 				return screen;
 			}
 		}
-		assert!(start.elapsed() < Duration::from_secs(20), "{last}");
-		std::thread::sleep(Duration::from_millis(2));
+		patience.rest(format_args!("the screen looked for:\n{last}"));
 	}
 }
 

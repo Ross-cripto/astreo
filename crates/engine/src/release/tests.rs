@@ -1,5 +1,6 @@
 //! Against a server of this computer, with a key made for each test and thrown away.
 
+use crate::testing::PATIENCE;
 use std::{
 	fs,
 	io::{BufRead, BufReader, Cursor, Write},
@@ -134,6 +135,13 @@ impl Release {
 			.count()
 			- 1
 	}
+}
+
+/// What the watch does once it is to bring the newest.
+fn update(releases: &Releases) -> Result<Option<String>, ReleaseError> {
+	newest(releases)?
+		.map(|found| install_found(releases, found))
+		.transpose()
 }
 
 #[test]
@@ -300,7 +308,7 @@ fn with_updating_alone_off_a_newer_one_is_only_said_until_asked() {
 		.releases
 		.clone()
 		.watch(Some(false), move |update| tell.send(update).is_ok());
-	let next = || told.recv_timeout(Duration::from_secs(30)).unwrap();
+	let next = || told.recv_timeout(PATIENCE).unwrap();
 	let newer = |update: Option<Update>| match update {
 		Some(Update::Newer(newer)) => (newer.version.to_string(), newer.fetch),
 		update => panic!("{update:?}"),
@@ -326,7 +334,7 @@ fn turning_updating_alone_on_brings_what_waited() {
 		.releases
 		.clone()
 		.watch(Some(false), move |update| tell.send(update).is_ok());
-	let next = || told.recv_timeout(Duration::from_secs(30)).unwrap();
+	let next = || told.recv_timeout(PATIENCE).unwrap();
 	assert!(matches!(next(), Some(Update::Newer(_))));
 	orders.send(Order::Alone(true)).unwrap();
 	assert!(matches!(next(), Some(Update::Newer(newer)) if newer.fetch == Fetch::Comes));

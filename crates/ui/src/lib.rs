@@ -41,7 +41,7 @@ pub use button::{Button, ButtonKind, IconButton, button, focus, icon_button};
 pub use code::{
 	CodeLine, LineChange, Token, code_height, code_letter, code_line, code_text, inline_code, note,
 };
-pub use code_look::{code_family, set_code_look};
+pub use code_look::set_code_look;
 pub use code_view::{BarKind, CODE, CodeRow, CodeShape, CodeView, CodeViewEvent, code_keys};
 pub use composer::{Composer, composer, pill};
 pub use controls::{
@@ -54,7 +54,7 @@ pub use field::{
 };
 pub use form::{
 	FormBox, LevelBars, Section, Stepper, Switch, checkbox, choice, form_box, form_row,
-	form_row_with, keycap, level_bars, meter, section, select, select_face, stepper, switch,
+	form_row_with, keycap, level_bars, meter, section, select, stepper, switch,
 };
 pub use hint::{Hint, HintAlign, HintSide, ShownHint, hint};
 pub use icon::{

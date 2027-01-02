@@ -62,7 +62,7 @@ impl Settings {
 		let stored = serde_json::from_str::<Value>(stored);
 		let whole = stored
 			.as_ref()
-			.map_err(|error| serde::de::Error::custom(error))
+			.map_err(serde::de::Error::custom)
 			.and_then(|stored| self.with(&at, stored.clone()));
 		match whole {
 			Ok(whole) => *self = whole,

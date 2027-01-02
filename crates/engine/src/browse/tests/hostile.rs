@@ -1,7 +1,7 @@
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process};
 
 use super::*;
-use crate::project::{History, blame, branches, history, line_changes, makeup, read_file};
+use crate::project::{History, blame, branches, history, line_changes, read_file};
 
 /// Gives a repository all the ways there are to run a command while someone reads it. Each one
 /// leaves a file if it runs.
@@ -93,7 +93,6 @@ fn nothing_that_a_repository_says_runs_while_it_is_read() {
 	history(folder, History::default(), None, 10).unwrap();
 	line_changes(folder, None, None).unwrap();
 	branches(folder).unwrap();
-	makeup(folder).unwrap();
 
 	let (engine, updates) = engine(&project);
 	for of in [PROJECT, TASK] {

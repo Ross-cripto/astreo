@@ -9,7 +9,6 @@ mod content;
 mod first_steps;
 mod history;
 mod lines;
-mod makeup;
 mod pages;
 mod summary;
 mod tree;
@@ -22,9 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub use blame::{Blame, BlameCommit, blame};
 pub use chrono::{Datelike, NaiveDate as Day};
 pub use content::{Content, Encoding, MOST_BYTES, read_file};
-use history::last_commit;
 pub use history::{Commit, Cursor, FileStat, History, Page, branches, history, line_changes};
-pub use makeup::{Language, Makeup, Script, makeup};
 pub(crate) use pages::Pages;
 use serde::{Deserialize, Serialize};
 pub use summary::{

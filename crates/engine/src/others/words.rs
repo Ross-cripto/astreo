@@ -3,6 +3,8 @@
 
 use std::hash::{BuildHasher, RandomState};
 
+use crate::unseen::hides_or_joins;
+
 /// What moves or colours a terminal, and what is not drawn, can hide from a person what a model reads.
 pub(crate) fn clean(text: &str) -> String {
 	let mut clean = String::with_capacity(text.len());
@@ -16,25 +18,11 @@ pub(crate) fn clean(text: &str) -> String {
 			},
 			'\n' | '\t' => clean.push(letter),
 			'\r' if letters.peek() != Some(&'\n') => clean.push('\n'),
-			_ if letter.is_control() || is_unseen(letter) => {}
+			_ if letter.is_control() || hides_or_joins(letter) => {}
 			_ => clean.push(letter),
 		}
 	}
 	clean
-}
-
-/// Letters that are not drawn, or that turn around the ones at their side.
-fn is_unseen(letter: char) -> bool {
-	matches!(
-		letter,
-		'\u{ad}'
-			| '\u{200b}'..='\u{200f}'
-			| '\u{202a}'..='\u{202e}'
-			| '\u{2060}'..='\u{206f}'
-			| '\u{feff}'
-			| '\u{fff9}'..='\u{fffb}'
-			| '\u{e0000}'..='\u{e007f}'
-	)
 }
 
 /// In one line and with an end, for where a person or a model expects a name.

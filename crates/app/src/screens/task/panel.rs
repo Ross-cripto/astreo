@@ -344,12 +344,6 @@ impl Panel {
 			.update(cx, |terminals, cx| terminals.open(cx));
 	}
 
-	pub fn await_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.terminals
-			.update(cx, |terminals, _| terminals.expect_one());
-		self.show(PanelView::Terminal, window, cx);
-	}
-
 	fn shows(&self, view: PanelView) -> bool {
 		self.view == view || self.below == Some(view)
 	}

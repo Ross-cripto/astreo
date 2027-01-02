@@ -47,10 +47,9 @@ pub enum GitError {
 	NotOwned,
 	/// The folder, the branch or the commit is not there any more.
 	Gone,
-	/// The copy has work that is nowhere else: files without a commit, and commits no other branch has.
+	/// The copy has files that would not come back if its folder were deleted.
 	OnlyHere {
 		files: usize,
-		commits: usize,
 	},
 	/// Another git is working in it. It can be tried again.
 	Busy,

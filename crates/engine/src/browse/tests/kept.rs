@@ -1,9 +1,10 @@
 //! A commit keeps its task once git can't tell it any more.
 
+use crate::testing::Patience;
 use std::{
 	task::{Context, Waker},
 	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use async_channel::Receiver;
@@ -49,7 +50,7 @@ impl Kitchen {
 		shut(&engine);
 		let kitchen = Self {
 			project,
-			copies: copies,
+			copies,
 			data,
 			id,
 		};
@@ -86,9 +87,10 @@ impl Kitchen {
 			.collect()
 	}
 
+	#[track_caller]
 	fn wait_for_kept(&self, count: i64) {
 		let db = self.db();
-		let began = Instant::now();
+		let patience = Patience::new();
 		loop {
 			let kept: i64 = db
 				.query_row("SELECT COUNT(*) FROM task_commits", [], |row| row.get(0))
@@ -96,8 +98,7 @@ impl Kitchen {
 			if kept == count {
 				return;
 			}
-			assert!(began.elapsed() < Duration::from_secs(20), "{kept} kept");
-			thread::sleep(Duration::from_millis(10));
+			patience.rest(format_args!("{count} kept, there are {kept}"));
 		}
 	}
 

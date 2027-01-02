@@ -488,7 +488,7 @@ mod tests {
 		);
 		let many = format!(
 			r#"{{"findings": [{}]}}"#,
-			vec![r#"{"what": "a"}"#; MOST + 1].join(",")
+			[r#"{"what": "a"}"#; MOST + 1].join(",")
 		);
 		for wrong in [
 			"All is well",

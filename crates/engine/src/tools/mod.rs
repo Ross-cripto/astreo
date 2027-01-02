@@ -79,10 +79,6 @@ impl Reply {
 		self
 	}
 
-	pub fn has_failed(&self) -> bool {
-		self.failed
-	}
-
 	/// All that it says in words.
 	pub fn words(&self) -> String {
 		let words = self.content.iter().filter_map(|it| it["text"].as_str());

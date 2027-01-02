@@ -114,17 +114,22 @@ fn address(glyphs: &[Glyph]) -> Option<usize> {
 		})
 		.count();
 	// Punctuation that ends a sentence, and brackets that the address did not open.
+	let unopened = |open: char, close: char| {
+		glyphs[..length].iter().fold(0_isize, |over, glyph| {
+			over + isize::from(glyph.c == close) - isize::from(glyph.c == open)
+		})
+	};
+	// How many more close than open, counted once: a line can be long.
+	let mut round = unopened('(', ')');
+	let mut square = unopened('[', ']');
 	while length > scheme.len() {
-		let last = glyphs[length - 1].c;
-		let unopened = |open: char, close: char| {
-			let count = |c: char| glyphs[..length].iter().filter(|g| g.c == c).count();
-			last == close && count(close) > count(open)
-		};
-		if ".,;:!?".contains(last) || unopened('(', ')') || unopened('[', ']') {
-			length -= 1;
-		} else {
-			break;
+		match glyphs[length - 1].c {
+			')' if round > 0 => round -= 1,
+			']' if square > 0 => square -= 1,
+			'.' | ',' | ';' | ':' | '!' | '?' => {}
+			_ => break,
 		}
+		length -= 1;
 	}
 	(length > scheme.len()).then_some(length)
 }

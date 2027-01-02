@@ -51,9 +51,12 @@ pub mod sample;
 pub mod sandbox;
 mod start;
 mod store;
+#[cfg(test)]
+mod testing;
 use astreo_syntax as syntax;
 pub mod terminal;
 pub mod tools;
+mod unseen;
 mod untrusted;
 mod usage;
 pub mod web;
@@ -111,6 +114,7 @@ pub use store::{
 	Appearance, Language, Motion, Opens, ProjectFailure, Settings, StoreError, default_database,
 };
 pub use syntax::color;
+pub use unseen::hides_or_joins;
 pub use usage::{
 	AccountUse, Cap, Caps, DayTokens, Mark, RecentTask, Spender, SpenderTokens, Spending, Usage,
 	WeekCaps, add_up, runs_out,

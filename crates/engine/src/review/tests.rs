@@ -1,3 +1,4 @@
+use crate::testing::heard;
 use std::{
 	path::PathBuf,
 	sync::{
@@ -288,16 +289,14 @@ impl Open {
 		self.send(Command::Review(self.task, command));
 	}
 
+	#[track_caller]
 	fn until<T>(&self, mut wanted: impl FnMut(Update) -> Option<T>) -> T {
-		loop {
-			let update = self.updates.recv_blocking().expect("the engine is there");
+		heard(&self.updates, |update| {
 			if let Update::Failed(failure) = &update {
 				panic!("{failure:?}");
 			}
-			if let Some(found) = wanted(update) {
-				return found;
-			}
-		}
+			wanted(update)
+		})
 	}
 
 	fn told(&self, ready: impl Fn(&Review) -> bool) -> Arc<Review> {

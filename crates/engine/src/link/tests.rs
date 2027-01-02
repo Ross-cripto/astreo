@@ -1,3 +1,4 @@
+use crate::testing::PATIENCE;
 use std::{
 	io,
 	net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -23,8 +24,6 @@ use super::{
 	tls,
 };
 
-const SOON: Duration = Duration::from_secs(10);
-
 /// A computer with its door open only for this same computer.
 struct Computer {
 	me: Arc<Identity>,
@@ -41,7 +40,7 @@ impl Computer {
 		let tell = Mutex::new(tell);
 		let tell = move |event| drop(tell.lock().unwrap().send(event));
 		let door = Door::open(me.clone(), "home".into(), here, Some(0), devices, tell).unwrap();
-		let Event::At(at) = events.recv_timeout(SOON).unwrap() else {
+		let Event::At(at) = events.recv_timeout(PATIENCE).unwrap() else {
 			panic!("it says where it is first");
 		};
 		Self {
@@ -69,7 +68,7 @@ impl Computer {
 	}
 
 	fn event(&self) -> Event {
-		self.events.recv_timeout(SOON).unwrap()
+		self.events.recv_timeout(PATIENCE).unwrap()
 	}
 }
 
@@ -88,7 +87,7 @@ fn run<T>(what: impl Future<Output = T>) -> T {
 		.enable_all()
 		.build()
 		.unwrap()
-		.block_on(async { tokio::time::timeout(SOON * 2, what).await.unwrap() })
+		.block_on(async { tokio::time::timeout(PATIENCE * 2, what).await.unwrap() })
 }
 
 /// All that comes until the other hangs up, which it has to do.

@@ -233,7 +233,7 @@ mod tests {
 			act: Act::Stop,
 		};
 		let (old, new) = (path(&[]), path(&["data/tmp/**"]));
-		assert_eq!(missing(&old, &[new.clone()]), Some(old.clone()));
+		assert_eq!(missing(&old, std::slice::from_ref(&new)), Some(old.clone()));
 		assert_eq!(missing(&new, &[old]), Some(new));
 	}
 }

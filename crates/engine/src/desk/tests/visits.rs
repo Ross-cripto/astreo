@@ -1,8 +1,9 @@
 //! The agents that look at a task from a place of their own: those that come by themselves when it
 //! ends, and those that the person calls.
 
-use std::{fs, net::TcpListener, sync::Arc, thread, time::Duration};
-use std::{path::PathBuf, time::Instant};
+use crate::testing::eventually;
+use std::path::PathBuf;
+use std::{fs, net::TcpListener, sync::Arc};
 
 use super::{
 	OUTSIDE, REVIEW, STAYS, Seen, Trial, change, leave_question, others::others, raise_fake,
@@ -99,12 +100,9 @@ fn faces(seen: &Seen, task: TaskId) -> impl Iterator<Item = &Called> {
 	})
 }
 
+#[track_caller]
 pub(super) fn wait(what: &str, is_it: impl Fn() -> bool) {
-	let start = Instant::now();
-	while !is_it() {
-		assert!(start.elapsed() < Duration::from_secs(20), "{what}");
-		thread::sleep(Duration::from_millis(10));
-	}
+	eventually(what, || is_it().then_some(()));
 }
 
 impl Trial {
@@ -148,6 +146,7 @@ impl Trial {
 	}
 
 	/// Until all this was said and nobody does anything else.
+	#[track_caller]
 	pub(super) fn until_told(&mut self, told: &[&str]) {
 		let task = self.task();
 		let count = told.len();
@@ -162,6 +161,7 @@ impl Trial {
 		assert_eq!(self.told(), told);
 	}
 
+	#[track_caller]
 	fn until_looking(&mut self) {
 		let task = self.task();
 		self.until("who looks", |seen| {
@@ -172,6 +172,7 @@ impl Trial {
 	}
 
 	/// Nothing of what was made for the visits is left.
+	#[track_caller]
 	pub(super) fn until_clean(&self) {
 		let visits = self.data().join("visits");
 		wait("the copies to go", || {

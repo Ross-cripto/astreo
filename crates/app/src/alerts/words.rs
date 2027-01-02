@@ -1,5 +1,7 @@
 //! The words of an agent, made fit for a notice: they are someone else's text.
 
+use astreo_engine::hides_or_joins;
+
 /// What two lines of a notice hold.
 const ROOM: usize = 84;
 
@@ -17,7 +19,7 @@ pub fn permission(said: &str) -> Sentence {
 		.chars()
 		.take(ROOM * 3)
 		.map(|it| match it {
-			it if hidden(it) => '\u{fffd}',
+			it if hides_or_joins(it) => '\u{fffd}',
 			it if it.is_control() || it.is_whitespace() => ' ',
 			it => it,
 		})
@@ -61,7 +63,7 @@ pub fn sentence(said: &str) -> Sentence {
 		.replace("**", "")
 		.replace("__", "")
 		.chars()
-		.filter(|&it| it != '`' && it != '*' && !hidden(it))
+		.filter(|&it| it != '`' && it != '*' && !hides_or_joins(it))
 		.map(|it| if it.is_control() { ' ' } else { it })
 		.collect();
 	let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -81,11 +83,6 @@ fn unmarked(line: &str) -> &str {
 		.iter()
 		.find_map(|mark| line.strip_prefix(mark))
 		.unwrap_or(line)
-}
-
-/// Characters that are not seen, among them those that turn the reading around.
-fn hidden(it: char) -> bool {
-	matches!(it, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
 /// The last sentence that asks, if there is one.

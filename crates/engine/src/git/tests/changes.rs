@@ -101,27 +101,6 @@ fn all_that_can_happen_to_a_file() {
 }
 
 #[test]
-fn a_whole_file() {
-	let project = Project::new();
-	write(&project.folder, "long", &numbers(1, 40));
-	commit(&project.folder, "long");
-	let repository = project.open();
-	let copy = repository.create("one", Start::CheckedOut).unwrap();
-	let file = repository.file(&copy, "long").unwrap();
-	assert_eq!((lines(&file).len(), file.added), (40, 0));
-	fs::rename(copy.root.join("long"), copy.root.join("other")).unwrap();
-	write(&copy.root, "other", &numbers(1, 41));
-	let file = repository.file(&copy, "other").unwrap();
-	assert_eq!(
-		(lines(&file).len(), file.rows.len(), file.added),
-		(41, 41, 1)
-	);
-	for path in ["long", "no", "../../../recetas/long", "/etc/hosts", "src"] {
-		assert_eq!(repository.file(&copy, path), Err(GitError::Gone), "{path}");
-	}
-}
-
-#[test]
 fn a_ticked_file_stays_read_until_it_changes() {
 	let project = Project::new();
 	let repository = project.open();

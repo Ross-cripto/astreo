@@ -476,14 +476,6 @@ impl Enclosure {
 	pub fn temporary(&self) -> &Path {
 		&self.places.temporary
 	}
-
-	/// Whether the task can commit. In a worktree on Linux it can't, because there it isn't possible to
-	/// let it add to the objects of the project without letting it remove them. It can in a copy with a
-	/// repository of its own, such as `git clone --shared` makes, if the objects of the project are in
-	/// [`Wall::readable`].
-	pub fn can_commit(&self) -> bool {
-		self.system.can_commit(&self.places.repository)
-	}
 }
 
 /// Something that runs behind a wall and ends before it, with all that it started.

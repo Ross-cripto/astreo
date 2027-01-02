@@ -1,5 +1,6 @@
 //! The whole way, with a real wall, a server behind it and a browser of this computer.
 
+use crate::testing::PATIENCE;
 use std::{
 	net::TcpStream,
 	process::Command as Process,
@@ -109,7 +110,7 @@ impl Scene {
 
 	/// The next web that is as it should.
 	fn web(&self, wanted: impl Fn(&Web) -> bool) -> Arc<Web> {
-		let until = Instant::now() + Duration::from_secs(60);
+		let until = Instant::now() + PATIENCE;
 		let mut last = None;
 		while Instant::now() < until {
 			match self.updates.try_recv() {
@@ -147,7 +148,7 @@ fn the_web_of_a_task_goes_on_and_off() {
 		panic!("it is not on: {web:?}");
 	};
 	let page = web.page.clone().unwrap();
-	let until = Instant::now() + Duration::from_secs(20);
+	let until = Instant::now() + PATIENCE;
 	while page.sight().address != format!("{}/", served.address) || page.sight().loading {
 		assert!(Instant::now() < until, "{:?}", page.sight());
 		thread::sleep(Duration::from_millis(10));
@@ -184,7 +185,7 @@ fn the_web_of_a_task_goes_on_and_off() {
 
 	scene.ask(WebCommand::Stop);
 	scene.web(|web| web.stage == WebStage::Off && web.page.is_none());
-	let until = Instant::now() + Duration::from_secs(20);
+	let until = Instant::now() + PATIENCE;
 	while TcpStream::connect(outside).is_ok() {
 		assert!(Instant::now() < until, "the server is still there");
 		thread::sleep(Duration::from_millis(50));
@@ -230,13 +231,13 @@ fn the_web_is_the_one_that_a_terminal_has_on() {
 	scene.run(move |state| {
 		state.with_wall(task, move |_, wall| give.send(wall.unwrap()).unwrap());
 	});
-	let wall = wall.recv_timeout(Duration::from_secs(60)).unwrap();
+	let wall = wall.recv_timeout(PATIENCE).unwrap();
 	// One that is kept for it. Where there are none, the task has all of them for itself.
 	let port = wall.ports().first().copied().unwrap_or(4321);
 	let line = ["env", &format!("PORT={port}"), "perl", "server.pl"];
 	let line = line.map(Into::into).to_vec();
 	scene.run(move |state| state.open_terminal(task, None, line));
-	let until = Instant::now() + Duration::from_secs(20);
+	let until = Instant::now() + PATIENCE;
 	while !wall.servers().contains(&port) {
 		assert!(Instant::now() < until, "the terminal has nothing on");
 		thread::sleep(Duration::from_millis(50));

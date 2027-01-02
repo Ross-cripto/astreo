@@ -66,7 +66,8 @@ pub(super) fn added(patch: &[u8]) -> Vec<(String, String)> {
 }
 
 impl Repository {
-	/// Keeps how the copy is now, and gives the name to go back to it with.
+	/// Keeps how the copy is now, and gives the name of that.
+	#[cfg(test)]
 	pub fn snapshot(&self, copy: &WorkCopy) -> Result<String, GitError> {
 		let tree = self.tree(copy)?;
 		let index = tree.index_to_snapshot()?;
@@ -91,36 +92,6 @@ impl Repository {
 	) -> Result<Vec<(String, String)>, GitError> {
 		let there = format!("--remotes={remote}");
 		self.git.adds_of(&[commit, "--not", &there])
-	}
-
-	/// Leaves the files of the copy as they were in a snapshot. The commits made since then are undone
-	/// too, unless a server has them already. What the project ignores stays as it is. It gives the
-	/// name of how the copy was before, which undoes this.
-	pub fn go_back(&self, copy: &WorkCopy, snapshot: &str) -> Result<String, GitError> {
-		let tree = self.tree(copy)?;
-		let target = self
-			.snapshots(&copy.branch)?
-			.into_iter()
-			.find(|known| known.id == snapshot)
-			.ok_or(GitError::Gone)?;
-		let held = tree.hold()?;
-		let index = tree.index_to_snapshot()?;
-		tree.keep_hidden(&index, &target.id)?;
-		let before = self.keep(&tree, &index)?;
-
-		// The commits first: if it can't be, nothing has been touched yet.
-		let mut head = tree.git.line(["rev-parse", "--verify", "HEAD^{commit}"])?;
-		if head != target.head
-			&& tree.is_on_its_branch()?
-			&& tree.branch()? == target.branch
-			&& !tree.has_pushed(&head, &target.head)?
-		{
-			self.move_branch(&copy.branch, &target.head, Some(&head))?;
-			head = target.head;
-		}
-		index.run(["read-tree", "--reset", "-u", &target.id])?;
-		tree.unstage(&index, held, &head)?;
-		Ok(before)
 	}
 
 	pub(super) fn keep(&self, tree: &Tree, index: &Git) -> Result<String, GitError> {
@@ -272,14 +243,5 @@ impl Tree {
 	/// The copy has the branch of its task checked out, and not another or none.
 	pub(super) fn is_on_its_branch(&self) -> Result<bool, GitError> {
 		Ok(self.branch()? == format!("refs/heads/{}", self.origin.branch))
-	}
-
-	/// Whether a server has any of the commits that are in `head` and not in `before`.
-	fn has_pushed(&self, head: &str, before: &str) -> Result<bool, GitError> {
-		let count = |more: &[&str]| {
-			let ask = ["rev-list", "--count", head, "--not", before];
-			self.git.line(ask.iter().chain(more))
-		};
-		Ok(count(&[])? != count(&["--remotes"])?)
 	}
 }

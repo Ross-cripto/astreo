@@ -1,9 +1,10 @@
+use crate::testing::PATIENCE;
 use std::{
 	sync::{
 		Arc,
 		mpsc::{self, Receiver},
 	},
-	time::{Duration, Instant},
+	time::Instant,
 };
 
 use super::{
@@ -20,9 +21,6 @@ struct Watch {
 	told: Receiver<Told>,
 	_project: Project,
 }
-
-/// Much longer than it takes, for a computer that is doing other things.
-const PATIENCE: Duration = Duration::from_secs(20);
 
 impl Watch {
 	fn new(one_by_one: bool, prepare: impl FnOnce(&Path)) -> Self {
@@ -44,6 +42,7 @@ impl Watch {
 	}
 
 	/// Waits until what is told is this.
+	#[track_caller]
 	fn until(&self, is_it: impl Fn(&Changes) -> bool) -> Arc<Changes> {
 		let end = Instant::now() + PATIENCE;
 		let mut last = None;
@@ -57,6 +56,7 @@ impl Watch {
 		}
 	}
 
+	#[track_caller]
 	fn until_told(&self, expected: &[&str]) -> Arc<Changes> {
 		self.until(|changes| told(changes) == expected)
 	}
@@ -137,7 +137,8 @@ fn the_person_opens_folds_and_ticks_files() {
 	write(&watch.copy.root, "long", &text.replace("line 31\n", ""));
 	let changes = watch.until(|changes| changes.read() == 0);
 	assert_eq!(lines(&changes.files[0]).len(), 35);
-	watch.watching.open_all(&changes.files[0]);
+	let fold = changes.files[0].rows.len() - 1;
+	watch.watching.open(&changes.files[0], fold);
 	watch.until(|changes| changes.files[0].rows.len() == 61);
 }
 

@@ -120,13 +120,13 @@ fn each_refusal_has_its_name() {
 	];
 	for (said, code, expected) in cases {
 		let (github, _folder) = gh("", said, code);
-		assert_eq!(github.account(), Err(expected), "{said}");
+		assert_eq!(github.get("user"), Err(expected), "{said}");
 	}
 	let missing = GitHub {
 		gh: None,
 		..GitHub::default()
 	};
-	assert_eq!(missing.account(), Err(Error::NotInstalled));
+	assert_eq!(missing.get("user"), Err(Error::NotInstalled));
 }
 
 #[test]

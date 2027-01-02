@@ -303,6 +303,7 @@ impl Render for WelcomeScreen {
 // Only a drawing does not look for the agents of the computer where this runs.
 #[cfg(all(test, feature = "sample"))]
 mod tests {
+	use crate::testing::until;
 	use std::{path::Path, time::Duration};
 
 	use astreo_engine::{Engine, StoreError};
@@ -330,18 +331,14 @@ mod tests {
 		cx.add_window_view(|window, cx| Workspace::new(state, window, cx))
 	}
 
-	fn is_at(workspace: &Entity<Workspace>, step: Welcome, cx: &mut VisualTestContext) -> bool {
-		for _ in 0..400 {
-			cx.run_until_parked();
+	#[track_caller]
+	fn reaches(workspace: &Entity<Workspace>, step: Welcome, cx: &mut VisualTestContext) {
+		until(cx, format_args!("{step:?}"), |cx| {
 			let kept = workspace.read_with(cx, |workspace, cx| {
 				workspace.state().read(cx).settings.welcome
 			});
-			if kept == step {
-				return true;
-			}
-			std::thread::sleep(Duration::from_millis(5));
-		}
-		false
+			kept == step
+		});
 	}
 
 	#[gpui::test]
@@ -357,21 +354,21 @@ mod tests {
 
 		let (workspace, window) = open(&data, cx);
 		let welcome = workspace.read_with(window, |it, _| it.welcome().unwrap());
-		assert!(is_at(&workspace, Welcome::Intro, window));
+		reaches(&workspace, Welcome::Intro, window);
 		window.simulate_keystrokes("enter");
-		assert!(is_at(&workspace, Welcome::Writers, window));
+		reaches(&workspace, Welcome::Writers, window);
 		window.simulate_keystrokes("enter");
 		assert!(
 			!welcome.read_with(window, |it, cx| it.can_write(cx)),
 			"without an agent there is no going on"
 		);
-		assert!(is_at(&workspace, Welcome::Writers, window));
+		reaches(&workspace, Welcome::Writers, window);
 		drop((welcome, workspace));
 		window.update(|window, _| window.remove_window());
 		cx.run_until_parked();
 
 		let (workspace, window) = open(&data, cx);
-		assert!(is_at(&workspace, Welcome::Writers, window));
+		reaches(&workspace, Welcome::Writers, window);
 		let welcome = workspace.read_with(window, |it, _| it.welcome().unwrap());
 		let state = workspace.read_with(window, |it, _| it.state().clone());
 		window.update(|window, cx| {
@@ -384,7 +381,7 @@ mod tests {
 		for _ in 0..7 {
 			window.simulate_keystrokes("right");
 		}
-		assert!(is_at(&workspace, Welcome::Done, window));
+		reaches(&workspace, Welcome::Done, window);
 		assert_eq!(state.read_with(window, |it, _| it.screen), Screen::Home);
 		drop((welcome, state, workspace));
 		window.update(|window, _| window.remove_window());

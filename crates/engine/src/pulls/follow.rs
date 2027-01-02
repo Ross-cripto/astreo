@@ -9,7 +9,7 @@ use std::{
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::{Opened, Waits};
+use super::{Opened, Waits, date};
 use crate::{
 	TaskId,
 	engine::State,
@@ -88,8 +88,7 @@ impl State {
 			Ok(read) => read,
 			Err(error) => return self.change_pull(task, |pull| pull.unread = Some(error)),
 		};
-		if let Some(answered) = record.answered {
-			let since = UNIX_EPOCH + Duration::from_secs(answered);
+		if let Some(since) = record.answered.and_then(date) {
 			let is_new = |comment: &forge::Comment| comment.at.is_none_or(|at| at > since);
 			Arc::make_mut(&mut read).to_answer.retain(is_new);
 		}

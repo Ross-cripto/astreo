@@ -83,7 +83,7 @@ fn a_repository_cannot_make_git_run_anything() {
 	let copy = repository.create("one", Start::CheckedOut).unwrap();
 	write(&copy.root, "src/a.ts", "export const a = 2;\n");
 	write(&copy.root, "src/new.ts", "1");
-	let one = repository.snapshot(&copy).unwrap();
+	repository.snapshot(&copy).unwrap();
 	assert_eq!(
 		repository
 			.changes(&copy, &Ticks::new())
@@ -94,12 +94,9 @@ fn a_repository_cannot_make_git_run_anything() {
 	);
 	repository.state(&copy).unwrap();
 	repository.commit_all(&copy, "one").unwrap().unwrap();
-	repository.go_back(&copy, &one).unwrap();
-	repository.commit_all(&copy, "one").unwrap().unwrap();
-	assert!(repository.remove(&copy, false).is_err());
 	fs::remove_dir_all(&copy.root).unwrap();
 	repository.recover(&copy).unwrap();
-	repository.remove(&copy, true).unwrap();
+	repository.put_away(&copy, || true).unwrap();
 	assert!(!trap.exists(), "{}", fs::read_to_string(&trap).unwrap());
 	assert_eq!(commits, "2");
 }
@@ -159,9 +156,8 @@ fn no_link_takes_what_we_read_or_write_out_of_a_copy() {
 		_ = fs::remove_file(own.join(name));
 		symlink(&theirs, own.join(name)).unwrap();
 	}
-	let one = repository.snapshot(&copy).unwrap();
+	repository.snapshot(&copy).unwrap();
 	repository.commit_all(&copy, "one").unwrap().unwrap();
-	repository.go_back(&copy, &one).unwrap();
 	repository.changes(&copy, &Ticks::new()).unwrap();
 	assert!(is_whole());
 	assert_eq!(read(&copy.root, "src/a.ts"), "2");
@@ -170,6 +166,7 @@ fn no_link_takes_what_we_read_or_write_out_of_a_copy() {
 	let history = project.folder.join(".git/logs/refs/heads/one");
 	fs::remove_file(&history).unwrap();
 	symlink(&theirs, &history).unwrap();
+	write(&copy.root, "src/a.ts", "3");
 	assert!(repository.commit_all(&copy, "one").is_err());
 	assert!(is_whole());
 }
@@ -202,8 +199,7 @@ fn a_commit_of_ours_moves_only_the_branch_of_its_task() {
 		repository.commit_all(&copy, "on main"),
 		Err(GitError::OtherBranch)
 	);
-	let snapshot = repository.snapshot(&copy).unwrap();
-	repository.go_back(&copy, &snapshot).unwrap();
+	repository.snapshot(&copy).unwrap();
 	assert_eq!(git(&project.folder, &["rev-parse", "main"]), main);
 }
 

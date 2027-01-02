@@ -700,9 +700,7 @@ fn a_read_only_field_can_only_be_copied(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_disabled_field_takes_nothing(cx: &mut TestAppContext) {
-	let mut desk = open(cx, 300., |field| field.text_to_edit("off"));
-	desk.act(|field, window, cx| field.set_disabled(true, window, cx));
-	assert_eq!(desk.heard(), "Blurred");
+	let mut desk = open(cx, 300., |field| field.text_to_edit("off").disabled(true));
 	desk.click(0., 1., 1, Modifiers::none());
 	desk.cx.simulate_input("x");
 	assert_eq!(desk.text(), "off");

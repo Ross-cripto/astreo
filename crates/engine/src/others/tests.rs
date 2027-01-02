@@ -1,11 +1,12 @@
 //! Adding a project of others, with a script in the place of `gh` and a folder in the place of its
 //! address.
 
+use crate::testing::Patience;
 use std::{
 	fs,
 	path::{Path, PathBuf},
 	sync::{Arc, mpsc},
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use async_channel::Receiver;
@@ -121,8 +122,9 @@ impl Trial {
 		self.engine.send(Command::Others(command));
 	}
 
+	#[track_caller]
 	fn until(&mut self, what: &str, is_it: impl Fn(&Stage) -> bool) -> Stage {
-		let start = Instant::now();
+		let patience = Patience::new();
 		loop {
 			if let Some(adding) = &self.adding
 				&& is_it(&adding.stage)
@@ -134,9 +136,7 @@ impl Trial {
 				Ok(Update::Adding(adding)) => self.adding = Some(adding),
 				Ok(_) => {}
 				Err(_) => {
-					let late = start.elapsed() > Duration::from_secs(30);
-					assert!(!late, "{what} did not come: {:?}", self.adding);
-					std::thread::sleep(Duration::from_millis(5));
+					patience.rest(format_args!("{what}: {:?}", self.adding));
 				}
 			}
 		}

@@ -178,14 +178,6 @@ impl TaskScreen {
 		}
 	}
 
-	/// Puts in sight the terminal that another part has just asked the engine for, and the keyboard
-	/// in it as soon as it opens.
-	pub fn await_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.set_panel_open(true, cx);
-		self.panel
-			.update(cx, |panel, cx| panel.await_terminal(window, cx));
-	}
-
 	/// The question is answered where its line is: in the changes when they show it, in the
 	/// conversation when they don't.
 	fn place_question(&mut self, cx: &mut Context<Self>) {

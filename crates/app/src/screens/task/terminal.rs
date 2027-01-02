@@ -118,12 +118,6 @@ impl TerminalsView {
 		self.send(TerminalCommand::Open, cx);
 	}
 
-	/// One is about to open that was not asked for here.
-	pub fn expect_one(&mut self) {
-		self.is_asked = true;
-		self.wants_focus = true;
-	}
-
 	pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
 		let tab = self.tab();
 		tab.is_some_and(|tab| tab.view.focus_handle(cx).is_focused(window))

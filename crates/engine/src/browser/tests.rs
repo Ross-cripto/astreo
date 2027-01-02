@@ -1,5 +1,6 @@
 //! With a real browser of this computer.
 
+use crate::testing::{PATIENCE, eventually};
 use std::{
 	collections::HashMap,
 	io::{Read, Write},
@@ -25,17 +26,6 @@ const VIEW: Viewport = Viewport {
 	phone: false,
 	dark: false,
 };
-
-fn eventually<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
-	let until = Instant::now() + Duration::from_secs(30);
-	loop {
-		if let Some(found) = ask() {
-			return found;
-		}
-		assert!(Instant::now() < until, "it never happened: {what}");
-		thread::sleep(Duration::from_millis(10));
-	}
-}
 
 /// A proxy that is all the web there is.
 pub(crate) struct Web {
@@ -213,7 +203,7 @@ impl Scene {
 	fn becomes(&self, script: &str, value: impl Into<Value>) {
 		let value = value.into();
 		let mut last = Value::Null;
-		let until = Instant::now() + Duration::from_secs(10);
+		let until = Instant::now() + PATIENCE;
 		while Instant::now() < until {
 			last = self.run(script);
 			if last == value {
@@ -562,7 +552,7 @@ fn a_page_goes_out_only_through_the_proxy() {
 		.unwrap();
 	let mut hits: Vec<String> = Vec::new();
 	let mut missing = vec!["/img", "/fetch", "/socket", "/beacon", "/worker", "udp"];
-	let until = Instant::now() + Duration::from_secs(20);
+	let until = Instant::now() + PATIENCE;
 	while !missing.is_empty() && Instant::now() < until {
 		thread::sleep(Duration::from_millis(50));
 		hits.extend(outside.hits());
