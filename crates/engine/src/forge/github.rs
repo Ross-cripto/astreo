@@ -46,8 +46,10 @@ pub struct GitHub {
 
 impl Default for GitHub {
 	fn default() -> Self {
+		// A test never gets the one of who runs it, which has their account.
+		let gh = find_program("gh").filter(|_| !cfg!(test));
 		Self {
-			gh: find_program("gh").map(|path| vec![path.into_os_string()]),
+			gh: gh.map(|path| vec![path.into_os_string()]),
 			web: format!("https://{HOST}"),
 		}
 	}
