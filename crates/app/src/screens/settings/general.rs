@@ -6,8 +6,8 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, AgentMark, HintAlign, HintSide, IconName, ServiceMark, TextExt, agent_mark,
-	choice, dashes, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu, menu_item,
-	section, service_mark, spot, stepper,
+	button, choice, dashes, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu,
+	menu_item, section, service_mark, spot, stepper,
 };
 use gpui::{
 	AnyElement, App, ClipboardItem, Context, Div, Entity, Render, Role, SharedString, Subscription,
@@ -16,9 +16,12 @@ use gpui::{
 
 use super::{changes, follow, page, sends};
 use crate::{
-	AppState, keys,
+	AppState,
+	actions::About,
+	keys,
 	look::mark,
-	text::{self, Language, settings as words},
+	menus,
+	text::{self, Language, app, settings as words},
 };
 
 const SEND: &str = "field::Send";
@@ -429,7 +432,14 @@ impl GeneralPage {
 				.row(form_row(words::when_it_opens(cx)).child(opens))
 				.row(form_row(words::send_with(cx)).child(send))
 				.row(form_row(words::close_after(cx)).child(close))
-				.row(form_row(words::language_(cx)).child(language)),
+				.row(form_row(words::language_(cx)).child(language))
+				.rows((!menus::HAS_BAR).then(|| {
+					let version = app::version(env!("CARGO_PKG_VERSION"), cx);
+					form_row(app::about(cx)).child(
+						button("about", version)
+							.on_click(|_, window, cx| window.dispatch_action(Box::new(About), cx)),
+					)
+				})),
 		)
 	}
 }
@@ -450,6 +460,9 @@ pub(super) fn settings(state: &Entity<AppState>, cx: &App) -> Vec<SharedString> 
 		words::close_after(cx),
 		words::language_(cx),
 	]);
+	if !menus::HAS_BAR {
+		names.push(app::about(cx));
+	}
 	names.into_iter().map(SharedString::from).collect()
 }
 
