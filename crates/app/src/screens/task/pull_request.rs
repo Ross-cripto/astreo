@@ -8,7 +8,9 @@ use astreo_ui::{
 	ActiveTheme, Button, ButtonKind, HintAlign, HintSide, IconName, TextExt, button, card, counts,
 	icon, icon_button,
 };
-use gpui::{App, Div, Entity, Hsla, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+	App, Div, Entity, FocusHandle, Hsla, Role, SharedString, Stateful, div, prelude::*, px,
+};
 
 use super::chat::{Chat, ChatEvent};
 use crate::{
@@ -30,6 +32,15 @@ pub struct Line<'a> {
 	pub at_work: bool,
 	/// It goes to a project of others, who are the ones that merge it.
 	pub of_others: bool,
+	/// Of the button that sends it.
+	pub focus: &'a FocusHandle,
+}
+
+impl Line<'_> {
+	/// Whether there is something to send: the first time, or what came after.
+	fn can_send(&self) -> bool {
+		self.ready.is_some() && !self.at_work && (self.pull.opened.is_none() || self.pull.unsent)
+	}
 }
 
 /// None when there is nothing to send and no pull request.
@@ -41,6 +52,7 @@ pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App)
 		pull,
 		at_work,
 		of_others,
+		focus,
 	} = *line;
 	let trouble = pull
 		.trouble
@@ -79,8 +91,7 @@ pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App)
 		.opened
 		.as_ref()
 		.is_none_or(|it| matches!(it.state, forge::State::Open | forge::State::Draft));
-	// There is something to send: the first time, or what came after.
-	let send = ready.is_some() && !at_work && (pull.opened.is_none() || pull.unsent);
+	let send = line.can_send();
 
 	// They count from where the task started, so they say nothing of what a pull request lacks.
 	let changes = ready.filter(|_| pull.opened.is_none());
@@ -161,7 +172,8 @@ pub fn row(line: &Line, state: &Entity<AppState>, chat: &Entity<Chat>, cx: &App)
 			task::open_pull_request(cx)
 		};
 		let state = state.clone();
-		action("open-pull-request", label, ButtonKind::Main).on_click(move |_, _, cx| {
+		let button = action("open-pull-request", label, ButtonKind::Main).focus(focus);
+		button.on_click(move |_, _, cx| {
 			state.read(cx).send(Command::Pull(PullCommand::Send(task)));
 		})
 	});

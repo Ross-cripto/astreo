@@ -2,11 +2,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use astreo_engine::{Bases, Data, Engine, Update, World, sample};
+use astreo_engine::{Bases, Data, Engine, Pull, Update, World, sample};
 use astreo_ui::{ActiveTheme, ShownHint, TextExt};
 use gpui::{AnyView, App, AppContext, Context, Div, Entity, Render, Window, div, prelude::*, px};
 
-use super::{Board, board};
+use super::{Board, board, search::saturday};
 use crate::{
 	AppState, ProjectPage, Screen, Workspace,
 	screens::{bots::chat::BotScreen, project::tasks::ProjectTasksScreen},
@@ -97,7 +97,7 @@ fn sidebars(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
 	let mut closed = (*pdf).clone();
 	closed.title = "Unidades en los ingredientes".into();
 
-	let open = |world: World, screen, cx: &mut App| {
+	let open_at = |now, world: World, screen, cx: &mut App| {
 		let told = Arc::new(world.clone());
 		let data = Data {
 			world,
@@ -111,13 +111,26 @@ fn sidebars(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
 		});
 		state
 	};
+	let open = |world, screen, cx: &mut App| open_at(now, world, screen, cx);
 	let plain = || sample::data(now).world;
 	let task = |id| Screen::Task(id);
 	let all = open(plain(), task(pdf.id), cx);
-	let over = open(plain(), task(pdf.id), cx);
-	over.update(cx, |state, _| state.closed = Some(Arc::new(closed)));
+	// A Wednesday at the same hour, so that three days later is the Saturday that is drawn.
+	let wednesday = saturday(now) - Duration::from_secs(3 * 24 * 60 * 60);
+	let over = open_at(wednesday, sample::data(wednesday).world, task(pdf.id), cx);
+	over.update(cx, |state, cx| {
+		state.closed = Some(Arc::new(closed));
+		let merged = Pull {
+			closes: Some(wednesday + Duration::from_secs(3 * 24 * 60 * 60)),
+			..Pull::default()
+		};
+		state.apply(Update::Pull(photos.id, Arc::new(merged)), cx);
+	});
 	let yours = open(plain(), task(payment.id), cx);
-	let lost = open(sample::lost(now), task(pdf.id), cx);
+	let lost = open(plain(), task(pdf.id), cx);
+	lost.update(cx, |state, cx| {
+		state.draw_lost("El PC", now - Duration::from_secs(180), cx);
+	});
 
 	cx.set_global(ShownHint("hovered-task".into()));
 	window.replace_root(cx, |window, cx| {
@@ -136,7 +149,7 @@ fn sidebars(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
 			(
 				"Al pasar por encima de una tarea",
 				column(over, &|sidebar, _| {
-					sidebar.draw_hovered(photos.id, "o sola, el sábado");
+					sidebar.draw_hovered(photos.id);
 				}),
 			),
 			(
@@ -145,12 +158,7 @@ fn sidebars(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
 					sidebar.set_filter(Filter::YourTurn, cx)
 				}),
 			),
-			(
-				"Si el PC deja de responder",
-				column(lost, &|sidebar, _| {
-					sidebar.draw_silent(now - Duration::from_secs(180));
-				}),
-			),
+			("Si el PC deja de responder", column(lost, &|_, _| {})),
 		])
 	});
 }

@@ -15,6 +15,7 @@ pub mod folders;
 pub mod home;
 pub mod joining;
 pub mod project;
+mod project_terminal;
 pub mod search;
 pub mod settings;
 pub mod task;
@@ -94,6 +95,10 @@ pub fn build_layer(
 		Layer::TakeAgents => with_focus(cx.new(|cx| joining::TakeAgents::new(state, cx)), cx),
 		Layer::Folders(project) => with_focus(
 			cx.new(|cx| folders::ChooseFolder::new(project, state, cx)),
+			cx,
+		),
+		Layer::ProjectTerminal(project) => with_focus(
+			cx.new(|cx| project_terminal::ProjectTerminal::new(project, state, window, cx)),
 			cx,
 		),
 		Layer::Settings(page) => with_focus(

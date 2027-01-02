@@ -477,7 +477,7 @@ impl Render for BotsSidebar {
 					.children(none),
 			)
 			.children(Sidebar::failed_notice(&self.state, cx))
-			.children(Sidebar::silent_notice(&self.state, None, cx))
+			.children(Sidebar::silent_notice(&self.state, cx))
 			.child(Sidebar::settings_row(&self.state, cx))
 	}
 }

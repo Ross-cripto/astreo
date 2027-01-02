@@ -78,6 +78,7 @@ pub struct Chat {
 	/// What the person is writing. It stays there while they look at another task.
 	field: Entity<Field>,
 	bring: Entity<Bring>,
+	send_focus: FocusHandle,
 	/// It goes as soon as what was pasted in it is there.
 	is_going: bool,
 	/// It is on its own, with the name of its task, and not beside the panel.
@@ -179,6 +180,7 @@ impl Chat {
 			seen: None,
 			field,
 			bring,
+			send_focus: cx.focus_handle().tab_index(0).tab_stop(true),
 			is_going: false,
 			is_framed: false,
 			_subscriptions: subscriptions,
@@ -686,6 +688,7 @@ impl Chat {
 			pull: &pull,
 			at_work,
 			of_others: project.origin == Origin::Others,
+			focus: &self.send_focus,
 		};
 		let row = pull_request::row(&line, &self.state, &cx.entity(), cx)?;
 		Some(self.column(row).pt(px(14.)))
@@ -919,7 +922,8 @@ fn place_in(list: &ListState, index: usize) -> f32 {
 }
 
 impl Render for Chat {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		self.bring_to_send(window, cx);
 		let settings = matches!(self.state.read(cx).layer, Some(Layer::Settings(_)));
 		// Side by side, the pane and its bar are of the screen that holds it, and what the person
 		// is asked takes the place of the writer.
@@ -1328,4 +1332,32 @@ fn page(sheet: Div, photo: bool, lines: &[u8], cx: &App) -> AnyElement {
 				.map(|width| bar(f32::from(*width) / 100., px(2.), ink.opacity(0.55 * ink.a))),
 		)
 		.into_any_element()
+}
+
+impl Chat {
+	/// Brings the keyboard to the button that sends the pull request, once it is in the window,
+	/// when the person asked to open it from somewhere else: a second Enter then sends it.
+	fn bring_to_send(&self, window: &mut Window, cx: &mut Context<Self>) {
+		let state = self.state.read(cx);
+		if self.beside || state.to_send != Some(self.task) {
+			return;
+		}
+		let pull = state.pull(self.task);
+		let sends = (self.conversation.ready).is_some()
+			&& !halt::is_at_work(&state.desk(self.task))
+			&& (pull.opened.is_none() || pull.unsent)
+			&& pull.step.is_none()
+			&& pull.trouble.is_none()
+			&& self.offer.is_none();
+		if !sends {
+			return;
+		}
+		let (state, button) = (self.state.clone(), self.send_focus.clone());
+		window.defer(cx, move |window, cx| {
+			// Only once: the person may go somewhere else in the screen.
+			if state.update(cx, |state, _| state.to_send.take()).is_some() {
+				button.focus(window, cx);
+			}
+		});
+	}
 }

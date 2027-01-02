@@ -5,7 +5,7 @@ mod items;
 
 use std::sync::Arc;
 
-use astreo_engine::{BoardCommand, Command, ProjectId, Task, TaskId, TaskState};
+use astreo_engine::{BoardCommand, Command, Need, ProjectId, Task, TaskId, TaskState};
 use astreo_ui::{ActiveTheme, IconName, TextExt, icon, pane};
 use gpui::{
 	AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, ListAlignment,
@@ -172,12 +172,33 @@ impl BoardScreen {
 			}
 			"enter" => {
 				if let Some(Key::Task(task)) = self.selected {
-					self.open(task, event.keystroke.modifiers.secondary(cx), cx);
+					// The card of one to review says that Enter opens its pull request.
+					let beside = event.keystroke.modifiers.secondary(cx);
+					let state = self.state.read(cx);
+					let reviews = state.world.task(task).is_some_and(|task| {
+						matches!(task.state, TaskState::Waiting(Need::Review { .. }))
+					}) && state
+						.board
+						.cards
+						.get(&task)
+						.is_some_and(|card| card.can_open);
+					if reviews && !beside {
+						self.open_to_send(task, cx);
+					} else {
+						self.open(task, beside, cx);
+					}
 				}
 			}
 			_ => return,
 		}
 		cx.stop_propagation();
+	}
+
+	/// Opens a task with its pull request ready to send, without sending it: the person sees what
+	/// goes first.
+	fn open_to_send(&mut self, task: TaskId, cx: &mut Context<Self>) {
+		self.state.update(cx, |state, _| state.to_send = Some(task));
+		self.open(task, false, cx);
 	}
 
 	/// Opens a task, alone or `beside` the others, bringing it back if it was closed.

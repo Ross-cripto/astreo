@@ -260,8 +260,13 @@ impl BoardScreen {
 		match need {
 			Need::Review { .. } => {
 				if card.can_open {
-					let main =
-						open("open-pr", words::open_pull_request(cx), cx).kind(ButtonKind::Main);
+					let this = cx.weak_entity();
+					let main = button(("open-pr", id.0 as u64), words::open_pull_request(cx))
+						.kind(ButtonKind::Main)
+						.on_click(move |_, _, cx| {
+							cx.stop_propagation();
+							this.update(cx, |this, cx| this.open_to_send(id, cx)).ok();
+						});
 					buttons.push(if on { main.key("⏎") } else { main });
 				}
 				if card.changed.is_some() {
