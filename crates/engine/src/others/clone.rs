@@ -4,6 +4,7 @@
 use std::{
 	fs,
 	io::{self, BufRead, BufReader},
+	os::unix::process::CommandExt,
 	path::{Path, PathBuf},
 	process::Stdio,
 	time::Duration,
@@ -12,7 +13,7 @@ use std::{
 use super::stop::Stop;
 use crate::{
 	GitError,
-	computer::Apart,
+	computer::{Apart, watched},
 	forge::{Listing, Slug},
 	git::run::{Git, STRANGERS},
 };
@@ -21,6 +22,8 @@ pub(super) const BRING: Duration = Duration::from_secs(30 * 60);
 /// A task that starts does not wait more than this for what is new.
 const REFRESH: Duration = Duration::from_secs(60);
 pub(super) const SPREAD: Duration = Duration::from_secs(10 * 60);
+/// Listing what a commit has.
+const LISTS: Duration = Duration::from_secs(2 * 60);
 
 /// Of one larger than this, only the last part of its history is brought.
 const LARGE: u64 = 300 << 20;
@@ -169,34 +172,36 @@ fn weigh(git: &Git, commit: &str, files: usize, bytes: u64) -> Result<(), GitErr
 	let failed = |error: io::Error| GitError::Failed(error.to_string());
 	let mut command = git.command(["ls-tree", "-r", "-l", "-z", "--end-of-options", commit])?;
 	command.stdin(Stdio::null()).stderr(Stdio::null());
-	let mut child = command
-		.stdout(Stdio::piped())
-		.apart()
-		.spawn()
-		.map_err(failed)?;
+	command.stdout(Stdio::piped()).process_group(0);
+	let mut child = command.apart().spawn().map_err(failed)?;
 	let listed = child.stdout.take().into_iter();
 	let mut so_far = (0, 0_u64);
 	let mut fits = true;
-	// `<mode> <kind> <name> <size>`, a tab and the path.
-	for entry in listed.flat_map(|listed| BufReader::new(listed).split(0)) {
-		let entry = entry.map_err(failed)?;
-		let about = entry
-			.split(|byte| *byte == b'\t')
-			.next()
-			.unwrap_or_default();
-		let size = String::from_utf8_lossy(about);
-		let size = size
-			.split_whitespace()
-			.last()
-			.and_then(|it| it.parse().ok());
-		so_far = (so_far.0 + 1, so_far.1.saturating_add(size.unwrap_or(0)));
-		if so_far.0 > files || so_far.1 > bytes {
-			fits = false;
-			break;
+	let read = || {
+		// `<mode> <kind> <name> <size>`, a tab and the path.
+		for entry in listed.flat_map(|listed| BufReader::new(listed).split(0)) {
+			let entry = entry?;
+			let about = entry
+				.split(|byte| *byte == b'\t')
+				.next()
+				.unwrap_or_default();
+			let size = String::from_utf8_lossy(about);
+			let size = size
+				.split_whitespace()
+				.last()
+				.and_then(|it| it.parse().ok());
+			so_far = (so_far.0 + 1, so_far.1.saturating_add(size.unwrap_or(0)));
+			if so_far.0 > files || so_far.1 > bytes {
+				fits = false;
+				break;
+			}
 		}
-	}
+		io::Result::Ok(())
+	};
+	let read = watched(&child, LISTS, read);
 	_ = child.kill();
 	_ = child.wait();
+	read.and_then(|read| read).map_err(failed)?;
 	fits.then_some(())
 		.ok_or_else(|| GitError::Failed("its files do not fit in this computer".into()))
 }

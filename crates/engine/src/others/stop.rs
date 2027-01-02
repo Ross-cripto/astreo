@@ -1,22 +1,16 @@
 //! What lets the person stop something that can take half an hour.
 
 use std::{
-	io::Read,
-	os::unix::process::CommandExt,
-	process::{Command, Stdio},
+	io,
+	process::Command,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
-use rustix::process::{Pid, Signal, kill_process_group};
-
-use crate::{GitError, computer::Apart};
-
-const LOOKS: Duration = Duration::from_millis(20);
+use crate::{GitError, computer::run_until_stopped};
 
 /// Whether the person wants something to go on.
 #[derive(Clone, Default)]
@@ -33,46 +27,31 @@ impl Stop {
 
 	/// Waits for a command of git. If it is stopped or takes too long it ends, with all that it began.
 	pub(super) fn wait(&self, mut command: Command, most: Duration) -> Result<(), GitError> {
-		let failed = |error: std::io::Error| GitError::Failed(error.to_string());
-		command.stdin(Stdio::null()).stdout(Stdio::null());
-		command.stderr(Stdio::piped()).process_group(0);
-		let mut child = command
-			.apart()
-			.spawn()
-			.map_err(|error| match error.kind() {
-				std::io::ErrorKind::NotFound => GitError::NoGit,
-				_ => failed(error),
+		let output =
+			run_until_stopped(&mut command, most, &self.0).map_err(|error| match error.kind() {
+				io::ErrorKind::NotFound => GitError::NoGit,
+				io::ErrorKind::TimedOut | io::ErrorKind::Interrupted => {
+					GitError::Failed("it took too long".into())
+				}
+				_ => GitError::Failed(error.to_string()),
 			})?;
-		let pipe = child.stderr.take();
-		let said = thread::spawn(move || {
-			let mut said = Vec::new();
-			// One that is well never says more than this.
-			pipe.map(|pipe| pipe.take(1 << 20).read_to_end(&mut said));
-			said
-		});
-		let end = Instant::now() + most;
-		let status = loop {
-			match child.try_wait() {
-				Ok(None) if !self.is_set() && Instant::now() < end => thread::sleep(LOOKS),
-				Ok(status) => break status,
-				Err(_) => break None,
-			}
-		};
-		if status.is_none() {
-			_ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-			child.wait().map_err(failed)?;
-		}
-		match status {
-			Some(status) if status.success() => Ok(()),
-			Some(_) => Err(GitError::from_git(&said.join().unwrap_or_default())),
-			None => Err(GitError::Failed("it took too long".into())),
+		if output.status.success() {
+			Ok(())
+		} else {
+			Err(GitError::from_git(&output.stderr))
 		}
 	}
 }
 
 #[cfg(test)]
 mod tests {
+	use std::{thread, time::Instant};
+
+	use rustix::process::Pid;
+
 	use super::*;
+
+	const LOOKS: Duration = Duration::from_millis(20);
 
 	#[test]
 	fn what_is_stopped_ends_with_all_that_it_began() {

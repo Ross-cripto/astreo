@@ -10,15 +10,16 @@ use std::{
 	ffi::{OsStr, OsString},
 	fs,
 	io::{self, BufRead, BufReader, Read, Write},
-	os::unix::{ffi::OsStringExt, fs::MetadataExt},
+	os::unix::{ffi::OsStringExt, fs::MetadataExt, process::CommandExt},
 	path::{Path, PathBuf},
 	process::{Command, Output, Stdio},
 	sync::{Arc, Mutex, OnceLock, PoisonError},
 	thread,
+	time::Duration,
 };
 
 use super::GitError;
-use crate::computer::Apart;
+use crate::computer::{Apart, run, watched};
 
 /// What git is told in each run, whatever the project or the person say.
 const ALWAYS: &[(&str, &str)] = &[
@@ -51,6 +52,28 @@ pub(crate) const STRANGERS: (&str, &str) = ("astreo.strangers", "true");
 /// program that answers.
 const PROTOCOLS: &str = if cfg!(test) { "ssh:file" } else { "https:ssh" };
 
+/// How long what only reads can take. Nothing it reads is that long to read, but an agent can put a
+/// pipe that nobody writes to where git looks for a file, as `HEAD`.
+const READS: Duration = Duration::from_secs(2 * 60);
+
+/// How long what writes the files of a whole project can take.
+const LONG: Duration = Duration::from_secs(10 * 60);
+
+/// What of git writes as much as the project has. The rest only reads, or writes little.
+const LONG_ONES: &[&str] = &[
+	"add",
+	"checkout",
+	"commit",
+	"fetch",
+	"merge-tree",
+	"push",
+	"read-tree",
+	"reset",
+	"update-index",
+	"worktree",
+	"write-tree",
+];
+
 /// Where programs are that a window does not find, because it was not opened from a terminal.
 const MORE_PROGRAMS: &str = "/opt/homebrew/bin:/usr/local/bin";
 
@@ -62,6 +85,8 @@ pub(crate) struct Git {
 	/// It can talk to a server. Otherwise nothing it does goes out of this computer.
 	goes_out: bool,
 	config: Arc<Config>,
+	/// Instead of the limit that each command has by what it is.
+	within: Option<Duration>,
 }
 
 /// The files where a project configures git, and what is said to git to undo what they can run.
@@ -129,6 +154,7 @@ impl Git {
 				only_reads: false,
 				known: Mutex::new(None),
 			}),
+			within: None,
 		}
 	}
 
@@ -169,6 +195,7 @@ impl Git {
 				only_reads: false,
 				known: Mutex::new(None),
 			}),
+			within: None,
 		}
 	}
 
@@ -197,6 +224,27 @@ impl Git {
 		let mut git = self.clone();
 		git.places.push(("GIT_DIR", own.to_owned()));
 		git
+	}
+
+	/// The same, with another limit of time for all that it is told.
+	pub(super) fn within(&self, time: Duration) -> Self {
+		let mut git = self.clone();
+		git.within = Some(time);
+		git
+	}
+
+	fn time(&self, command: &Command) -> Duration {
+		let mut arguments = command.get_args();
+		// `-c` and what it sets go before what is asked.
+		while let Some(argument) = arguments.next() {
+			if argument == "-c" {
+				arguments.next();
+				continue;
+			}
+			let is_long = LONG_ONES.iter().any(|long| argument == *long);
+			return self.within.unwrap_or(if is_long { LONG } else { READS });
+		}
+		self.within.unwrap_or(READS)
 	}
 
 	pub(super) fn in_folder(mut self, folder: &Path) -> Self {
@@ -280,26 +328,17 @@ impl Git {
 	}
 
 	pub(super) fn output(&self, mut command: Command, input: &[u8]) -> Result<Output, GitError> {
-		command.stdout(Stdio::piped()).stderr(Stdio::piped());
-		command.stdin(if input.is_empty() {
-			Stdio::null()
-		} else {
-			Stdio::piped()
-		});
-		let mut child = (command.apart().spawn()).map_err(|error| self.not_started(error))?;
-		let stdin = child.stdin.take();
-		thread::scope(|scope| {
-			// Both at once: git writes before it has read all.
-			scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
-			child.wait_with_output()
-		})
-		.map_err(|error| GitError::Failed(error.to_string()))
+		let time = self.time(&command);
+		let input = (!input.is_empty()).then(|| input.to_vec());
+		run(&mut command, input, time).map_err(|error| self.failed(error))
 	}
 
-	fn not_started(&self, error: io::Error) -> GitError {
+	/// A run that could not be seen to its end.
+	fn failed(&self, error: io::Error) -> GitError {
 		match error.kind() {
 			io::ErrorKind::NotFound if self.folder.is_dir() => GitError::NoGit,
 			io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => GitError::Gone,
+			io::ErrorKind::TimedOut => GitError::Failed("it took too long".into()),
 			_ => GitError::Failed(error.to_string()),
 		}
 	}
@@ -311,21 +350,27 @@ impl Git {
 		}
 		let mut command = self.command(["cat-file", "--batch"])?;
 		command.stdin(Stdio::piped()).stdout(Stdio::piped());
-		command.stderr(Stdio::null());
-		let mut child = (command.apart().spawn()).map_err(|error| self.not_started(error))?;
+		command.stderr(Stdio::null()).process_group(0);
+		let time = self.time(&command);
+		let mut child = (command.apart().spawn()).map_err(|error| self.failed(error))?;
 		let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
 		let input = names.join("\n") + "\n";
-		let objects = thread::scope(|scope| {
-			scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input.as_bytes())));
-			// It closes here when something is wrong, and that ends the thread that writes.
-			let mut stdout = BufReader::new(stdout.ok_or(io::ErrorKind::BrokenPipe)?);
-			names
-				.iter()
-				.map(|_| read_object(&mut stdout, largest))
-				.collect::<io::Result<Vec<_>>>()
-		});
+		let read = || {
+			thread::scope(|scope| {
+				scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input.as_bytes())));
+				// It closes here when something is wrong, and that ends the thread that writes.
+				let mut stdout = BufReader::new(stdout.ok_or(io::ErrorKind::BrokenPipe)?);
+				names
+					.iter()
+					.map(|_| read_object(&mut stdout, largest))
+					.collect::<io::Result<Vec<_>>>()
+			})
+		};
+		let objects = watched(&child, time, read);
 		_ = child.wait();
-		objects.map_err(|error| GitError::Failed(error.to_string()))
+		objects
+			.and_then(|read| read)
+			.map_err(|error| self.failed(error))
 	}
 }
 
@@ -398,9 +443,9 @@ fn program() -> Result<&'static Path, GitError> {
 		return Ok(program);
 	}
 	let mut command = Command::new("git");
-	command.arg("--exec-path").stdin(Stdio::null());
+	command.arg("--exec-path");
 	clean(&mut command);
-	let output = command.apart().output().map_err(|_| GitError::NoGit)?;
+	let output = run(&mut command, None, READS).map_err(|_| GitError::NoGit)?;
 	if !output.status.success() {
 		// Without the developer tools, macOS has a `git` that only asks to install them.
 		return Err(GitError::NoGit);
@@ -754,5 +799,20 @@ mod tests {
 		assert!(undo(b"local\0include.path\n../x\0", false).1);
 		assert!(undo(b"local\0includeif.gitdir:x.path\n../x\0", false).1);
 		assert!(!undo(b"global\0include.path\n../x\0", false).1);
+	}
+
+	#[test]
+	fn a_pipe_in_the_place_of_head_holds_no_git_for_ever() {
+		let project = crate::project::testing::Folder::repository();
+		project.write("one.txt", "one\n");
+		project.commit("one");
+		let (root, own) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+		let pipe = Command::new("mkfifo").arg(own.path().join("HEAD")).status();
+		assert!(pipe.unwrap().success());
+		let git = Git::of_copy(root.path(), &project.path().join(".git"), own.path())
+			.within(Duration::from_millis(500));
+		let late = GitError::Failed("it took too long".into());
+		assert_eq!(git.run(["rev-parse", "HEAD"]), Err(late.clone()));
+		assert_eq!(git.objects(&["HEAD".into()], 100).err(), Some(late));
 	}
 }

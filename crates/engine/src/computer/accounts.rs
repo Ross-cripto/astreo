@@ -16,7 +16,9 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Account, Apart, ComputerFailure, Other, Program, ProgramTrouble, Service, Signing};
+use super::{
+	Account, Apart, ComputerFailure, Other, Program, ProgramTrouble, Service, Signing, run,
+};
 use crate::{
 	Agent, Update,
 	agent::{self, FindError, SignIn},
@@ -129,7 +131,7 @@ fn github_status(program: &Path) -> SignIn {
 		"--json",
 		"hosts",
 	]);
-	match agent::run(&mut command, ANSWER) {
+	match run(&mut command, None, ANSWER) {
 		Ok(output) => read_github_status(&output.stdout),
 		Err(_) => SignIn::Unknown,
 	}
@@ -290,7 +292,7 @@ fn sign_in_to_github(
 fn sign_out_of_github(program: &Path) -> bool {
 	let mut command = agent::ask(program);
 	command.args(["auth", "logout", "--hostname", "github.com"]);
-	agent::run(&mut command, ANSWER).is_ok_and(|output| output.status.success())
+	run(&mut command, None, ANSWER).is_ok_and(|output| output.status.success())
 }
 
 /// Reads to the end, or the program would stop when nobody takes what it says.

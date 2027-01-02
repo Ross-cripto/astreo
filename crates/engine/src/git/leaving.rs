@@ -16,11 +16,7 @@ use super::{
 	run::Git,
 	snapshots::{ONLY_ADDED, added},
 };
-use crate::{
-	Changes,
-	others::words,
-	project::cli::{RunError, run},
-};
+use crate::{Changes, others::words};
 
 const MERGE: Duration = Duration::from_secs(120);
 /// So many files are not a change that anybody reads before saying yes to it.
@@ -254,15 +250,11 @@ impl Git {
 			ours,
 			theirs,
 		];
-		let output = run(self.command(merge)?, None, MERGE).map_err(|error| match error {
-			RunError::NotFound => GitError::NoGit,
-			RunError::TimedOut => GitError::Failed("it took too long".into()),
-			RunError::Io(detail) => GitError::Failed(detail),
-		})?;
-		let is_clean = match output.code {
+		let output = self.within(MERGE).output(self.command(merge)?, &[])?;
+		let is_clean = match output.status.code() {
 			Some(0) => true,
 			Some(1) => false,
-			_ => return Err(GitError::from_git(output.stderr.as_bytes())),
+			_ => return Err(GitError::from_git(&output.stderr)),
 		};
 		let files = output.stdout.split(|byte| *byte == 0).next();
 		let files = String::from_utf8_lossy(files.unwrap_or_default());

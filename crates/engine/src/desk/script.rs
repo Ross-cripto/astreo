@@ -18,6 +18,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use super::bring::private_folder;
 use crate::{
 	audit::{Run, TAIL},
+	computer::Apart,
 	limits::{GuardrailId, Script},
 	sandbox::{Enclosure, Errand, WallError},
 };
@@ -70,7 +71,7 @@ impl Look {
 			error => format!("the wall did not go up: {error:?}"),
 		});
 		Some(command.and_then(|(command, errand)| {
-			let child = self.ready(command).spawn();
+			let child = self.ready(command).apart().spawn();
 			let child = child.map_err(|error| format!("{program}: {error}"))?;
 			Ok((child, errand))
 		}))

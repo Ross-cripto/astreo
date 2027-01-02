@@ -2,9 +2,8 @@
 //! they say about themselves is trusted.
 
 use std::{
-	fs::{self, File, OpenOptions},
-	io::{self, Cursor, Read, Write},
-	os::unix::fs::OpenOptionsExt,
+	fs::{self, File},
+	io::{self, Cursor, Read},
 	path::{Path, PathBuf},
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -15,7 +14,7 @@ use image::{
 };
 
 use super::{PhotoFailure, convert};
-use crate::{Failure, StoreError, reach::Dropped};
+use crate::{Failure, Readers, StoreError, reach::Dropped, replace};
 
 /// The heaviest file that is read.
 const MOST_BYTES: u64 = 200 * 1024 * 1024;
@@ -208,25 +207,10 @@ fn encode(photo: &RgbImage) -> Vec<u8> {
 	bytes
 }
 
-/// Writes it apart and then gives it its name, so a photo is there whole or not at all.
 fn keep(bytes: &[u8], folder: &Path) -> io::Result<PathBuf> {
-	let half = temporary(folder, "half");
-	let written = (|| {
-		let mut file = OpenOptions::new()
-			.write(true)
-			.create_new(true)
-			.mode(0o600)
-			.open(&half)?;
-		file.write_all(bytes)?;
-		file.sync_all()?;
-		let path = folder.join(format!("background-{}.jpg", moment()));
-		fs::rename(&half, &path)?;
-		Ok(path)
-	})();
-	if written.is_err() {
-		fs::remove_file(&half).ok();
-	}
-	written
+	let path = folder.join(format!("background-{}.jpg", moment()));
+	replace(&path, bytes, Readers::Private)?;
+	Ok(path)
 }
 
 fn temporary(folder: &Path, what: &str) -> PathBuf {

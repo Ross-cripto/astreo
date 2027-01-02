@@ -189,7 +189,7 @@ impl Holder {
 				)
 			});
 		}
-		visitor.status()?;
+		visitor.apart().status()?;
 		// Before 5.10 Linux takes the option and does nothing with it.
 		let first = self.first.as_raw_nonzero();
 		let mounts = fs::read(format!("/proc/{first}/mountinfo"))?;
@@ -319,7 +319,7 @@ impl Network {
 				Ok(())
 			});
 		}
-		visitor.status()?;
+		visitor.apart().status()?;
 		// With it goes the other end, so there is always an answer.
 		drop(visitor);
 		let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
@@ -750,6 +750,7 @@ impl System {
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
 			.stderr(fs::File::create(&said)?)
+			.apart()
 			.status()?;
 		match done.code() {
 			Some(0) => Ok(()),

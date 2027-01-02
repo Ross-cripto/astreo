@@ -18,7 +18,7 @@ use super::{
 	copies::{Tree, is_commit},
 	run::Git,
 };
-use crate::untrusted;
+use crate::{Readers, replace, untrusted};
 
 /// More than the index of any project there is.
 const LARGEST_INDEX: u64 = 512 * 1024 * 1024;
@@ -66,7 +66,8 @@ impl Held {
 	/// Leaves in its place the index that another git made.
 	pub(super) fn put(mut self, made: &Apart) -> Result<(), GitError> {
 		// The lock was made by us, and a link that came after in its place goes away in the same way.
-		untrusted::put(&self.lock, &fs::read(made.folder.join("index"))?)?;
+		let index = fs::read(made.folder.join("index"))?;
+		replace(&self.lock, &index, Readers::Shared)?;
 		fs::rename(&self.lock, &self.index)?;
 		self.is_over = true;
 		Ok(())

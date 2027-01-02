@@ -19,11 +19,9 @@ mod websocket;
 use std::{
 	collections::BTreeMap,
 	ffi::OsString,
-	fmt, fs,
-	io::{self, Write},
+	fmt, io,
 	net::TcpStream,
-	os::unix::fs::OpenOptionsExt,
-	path::{Path, PathBuf},
+	path::PathBuf,
 	sync::{Arc, PoisonError, RwLock},
 };
 
@@ -31,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_rustls::rustls::{self, crypto::CryptoProvider};
 
-use crate::Secret;
+use crate::{Readers, Secret, replace};
 use authority::Authority;
 pub(super) use trust::Trust;
 
@@ -145,8 +143,10 @@ impl Keys {
 		ring: Option<Arc<dyn Keyring>>,
 	) -> io::Result<Self> {
 		let authority = Authority::new()?;
-		write(&folder, ROOTS, &trust.with(authority.certificate()))?;
-		write(&folder, FOR_JAVA, &trust.for_java(authority.certificate()))?;
+		let roots = trust.with(authority.certificate());
+		replace(&folder.join(ROOTS), &roots, Readers::Private)?;
+		let java = trust.for_java(authority.certificate());
+		replace(&folder.join(FOR_JAVA), &java, Readers::Private)?;
 		let keys = Self {
 			ring,
 			held: RwLock::default(),
@@ -241,7 +241,8 @@ impl Keys {
 			let hosts = key.hosts.join(", ");
 			text += &format!("# for {hosts}\nexport {}={}\n", key.name, key.stand_in.0);
 		}
-		write(&self.folder, VARIABLES, text.as_bytes())
+		let file = self.folder.join(VARIABLES);
+		replace(&file, text.as_bytes(), Readers::Private)
 	}
 }
 
@@ -256,17 +257,4 @@ fn provider() -> Arc<CryptoProvider> {
 		reason = "what it lacks, keys against quantum computers, no host asks for yet"
 	)]
 	Arc::new(rustls::crypto::ring::default_provider())
-}
-
-/// Writes it apart and puts it in its place whole: somebody may be reading.
-fn write(folder: &Path, name: &str, content: &[u8]) -> io::Result<()> {
-	let fresh = folder.join(format!("{name}.new"));
-	let _ = fs::remove_file(&fresh);
-	let mut file = fs::OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.mode(0o600)
-		.open(&fresh)?;
-	file.write_all(content)?;
-	fs::rename(fresh, folder.join(name))
 }

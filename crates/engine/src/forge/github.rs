@@ -1,6 +1,7 @@
 use std::{
 	env,
 	ffi::OsString,
+	io,
 	path::{Path, PathBuf},
 	process::Command,
 	time::{Duration, SystemTime},
@@ -13,7 +14,7 @@ use super::{
 	Check, CheckState, Comment, Decision, Error, Found, Merging, NewPullRequest, PullRequest,
 	Repository, Review, Slug, State, Verdict, remote,
 };
-use crate::project::cli::{RunError, run};
+use crate::computer::run;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -257,7 +258,7 @@ impl GitHub {
 	/// The address that git keeps for a repository, as the person told `gh` that they want it.
 	pub(crate) fn address_to_keep(&self, repository: &Slug) -> String {
 		let asked = self.command(&["config", "get", "git_protocol", "--host", HOST]);
-		let said = asked.map(|command| run(command, None, TIMEOUT));
+		let said = asked.map(|mut command| run(&mut command, None, TIMEOUT));
 		match said {
 			Ok(Ok(output)) if output.stdout.trim_ascii() == b"ssh" => {
 				format!("git@{HOST}:{repository}.git")
@@ -289,24 +290,25 @@ impl GitHub {
 			body: Value::Null,
 			error,
 		};
-		let command = self.command(args).map_err(bare)?;
-		let output = run(command, input, TIMEOUT).map_err(|error| {
-			bare(match error {
-				RunError::NotFound => Error::NotInstalled,
-				RunError::TimedOut => Error::TimedOut,
-				RunError::Io(detail) => Error::Failed(detail),
+		let mut command = self.command(args).map_err(bare)?;
+		let output = run(&mut command, input, TIMEOUT).map_err(|error| {
+			bare(match error.kind() {
+				io::ErrorKind::NotFound => Error::NotInstalled,
+				io::ErrorKind::TimedOut => Error::TimedOut,
+				_ => Error::Failed(error.to_string()),
 			})
 		})?;
 		let body: Option<Value> = serde_json::from_slice(&output.stdout).ok();
-		match (output.code, body) {
+		let said = String::from_utf8_lossy(&output.stderr);
+		match (output.status.code(), body) {
 			(Some(0), Some(body)) => Ok(body),
 			(Some(0), None) => Err(bare(unexpected())),
 			(code, body) => {
 				let body = body.unwrap_or(Value::Null);
-				let status = status_of(&output.stderr);
+				let status = status_of(&said);
 				Err(Refusal {
 					status,
-					error: classify(code, status, &output.stderr, &body),
+					error: classify(code, status, &said, &body),
 					body,
 				})
 			}

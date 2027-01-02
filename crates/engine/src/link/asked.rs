@@ -14,11 +14,13 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-	identity::{Print, write_private},
+	identity::Print,
 	talk::{new_run, read, write},
 	wire::MOST,
 };
-use crate::{Command, StoreError, Update, engine::State, keys::KeyCommand, reach::Reach};
+use crate::{
+	Command, Readers, StoreError, Update, engine::State, keys::KeyCommand, reach::Reach, replace,
+};
 
 const FILE: &str = "asked";
 /// What goes with a command in what is sent.
@@ -186,7 +188,7 @@ impl Asked {
 			next: self.next,
 			waiting: waiting.collect::<io::Result<_>>()?,
 		};
-		write_private(file, &write(&file_now)?)
+		replace(file, &write(&file_now)?, Readers::Private)
 	}
 }
 
