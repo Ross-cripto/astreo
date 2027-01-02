@@ -201,11 +201,6 @@ impl ProjectTasksScreen {
 		this
 	}
 
-	#[cfg(feature = "sample")]
-	pub fn empty(&self) -> &Entity<EmptyProject> {
-		&self.empty
-	}
-
 	fn ask(&self, cx: &App) {
 		self.state.read(cx).send(Command::OpenTasks(self.project));
 	}

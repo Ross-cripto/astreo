@@ -38,6 +38,7 @@ use crate::{
 };
 
 mod others;
+mod own;
 mod powers;
 mod today;
 

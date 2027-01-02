@@ -12,7 +12,7 @@ use std::{
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use super::{Rules, Studied, Unfit, clone, find::unfit};
+use super::{Rules, Studied, Unfit, clone, find::unfit, stop::Stop};
 use crate::{
 	GitError, ProjectId, TaskId, Update,
 	engine::{Back, State},
@@ -34,6 +34,10 @@ pub enum OthersCommand {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fork {
+	/// The person can write in it, so it is one of theirs and there is no need of a copy.
+	Own,
+	/// Not everybody can see it, and the person can only read it. Nothing is sent there.
+	Private,
 	/// Nothing is going to be sent.
 	Not,
 	/// The one that they have. None is made.
@@ -107,6 +111,8 @@ pub enum AddTrouble {
 	NoCopy,
 	/// Astreo was closed before it ended.
 	Cut,
+	/// The person did not want to wait for it.
+	Stopped,
 }
 
 /// What is kept of a project of others.
@@ -122,7 +128,7 @@ pub struct Theirs {
 #[derive(Default)]
 pub(crate) struct Others {
 	of: HashMap<ProjectId, Theirs>,
-	adding: Vec<Adding>,
+	adding: Vec<(Adding, Stop)>,
 	/// Who waits for one to end.
 	waiting: Vec<(Slug, Sender<Adding>)>,
 	offers: u64,
@@ -143,6 +149,7 @@ struct Job {
 	github: GitHub,
 	back: Back,
 	copy: Copy,
+	stop: Stop,
 }
 
 enum Copy {
@@ -218,13 +225,13 @@ impl State {
 	}
 
 	fn adding(&mut self, slug: &Slug) -> Option<&mut Adding> {
-		let mut adding = self.others.adding.iter_mut();
+		let mut adding = self.others.adding.iter_mut().map(|(adding, _)| adding);
 		adding.find(|adding| adding.project.is(slug))
 	}
 
 	/// For somebody that has just come.
 	pub(crate) fn tell_addings(&self) {
-		for adding in &self.others.adding {
+		for (adding, _) in &self.others.adding {
 			self.tell(Update::Adding(Arc::new(adding.clone())));
 		}
 	}
@@ -234,7 +241,20 @@ impl State {
 			.is_some_and(|adding| adding.is_under_way())
 	}
 
-	fn change_adding(&mut self, slug: &Slug, change: impl FnOnce(&mut Adding)) {
+	/// The person does not want to wait for what is on its way. It says so when it is not any more.
+	pub(crate) fn stop_adding(&self) {
+		for (adding, stop) in &self.others.adding {
+			if adding.is_under_way() {
+				stop.now();
+			}
+		}
+	}
+
+	pub(super) fn not_added(&mut self, slug: &Slug, trouble: AddTrouble) {
+		self.change_adding(slug, |adding| adding.stage = Stage::Failed(trouble));
+	}
+
+	pub(super) fn change_adding(&mut self, slug: &Slug, change: impl FnOnce(&mut Adding)) {
 		let Some(adding) = self.adding(slug) else {
 			return;
 		};
@@ -266,9 +286,13 @@ impl State {
 		}
 		self.others
 			.adding
-			.retain(|adding| !adding.project.is(&project));
+			.retain(|(adding, _)| !adding.project.is(&project));
 		let adding = Adding::new(project.clone(), fork.clone());
-		self.others.adding.push(adding);
+		let stop = Stop::default();
+		self.others.adding.push((adding, stop.clone()));
+		if matches!(fork, Fork::Own | Fork::Private) {
+			return self.bring_own(project, fork == Fork::Private, stop);
+		}
 		if let Some((id, theirs)) = self.known_theirs(&project)
 			&& (fork == Fork::Not || theirs.copy.is_some())
 		{
@@ -280,18 +304,15 @@ impl State {
 		self.work(
 			"look at a project",
 			move || look(&github, &slug, sends),
-			move |state, looked| {
-				match looked.and_then(|found| copy(fork, found)) {
-					Ok(copy) => state.bring_theirs(&project, copy),
-					Err(trouble) => state.change_adding(&project, |adding| {
-						adding.stage = Stage::Failed(trouble);
-					}),
-				};
+			move |state, looked| match looked.and_then(|found| copy(fork, found)) {
+				_ if stop.is_set() => state.not_added(&project, AddTrouble::Stopped),
+				Ok(copy) => state.bring_theirs(&project, copy, stop),
+				Err(trouble) => state.not_added(&project, trouble),
 			},
 		);
 	}
 
-	fn bring_theirs(&mut self, slug: &Slug, copy: Copy) {
+	fn bring_theirs(&mut self, slug: &Slug, copy: Copy, stop: Stop) {
 		let Some(data) = self.data_folder() else {
 			return;
 		};
@@ -306,6 +327,7 @@ impl State {
 			github: self.pulls.github.clone(),
 			back: self.back(),
 			copy,
+			stop: stop.clone(),
 		};
 		let slug = slug.clone();
 		self.work(
@@ -313,14 +335,13 @@ impl State {
 			move || bring(job),
 			move |state, done| match done {
 				Ok((place, theirs)) => state.brought_theirs(&slug, place, theirs),
-				Err(trouble) => {
-					state.change_adding(&slug, |adding| adding.stage = Stage::Failed(trouble));
-				}
+				Err(_) if stop.is_set() => state.not_added(&slug, AddTrouble::Stopped),
+				Err(trouble) => state.not_added(&slug, trouble),
 			},
 		);
 	}
 
-	fn brought_theirs(&mut self, slug: &Slug, place: PathBuf, theirs: Theirs) {
+	pub(super) fn brought_theirs(&mut self, slug: &Slug, place: PathBuf, theirs: Theirs) {
 		let name = theirs.project.name.clone();
 		let id = self.insert_theirs(place, name);
 		// What is kept of it is at its side there.
@@ -335,10 +356,13 @@ type Account = (String, Option<Slug>);
 
 /// What the copy has to be for what is wanted of a project, as its things are now.
 pub(crate) fn needs(github: &GitHub, slug: &Slug, sends: bool) -> Result<Fork, AddTrouble> {
-	Ok(match look(github, slug, sends)? {
-		None => Fork::Not,
-		Some((_, Some(_))) => Fork::Known,
-		Some((account, None)) => Fork::In(account),
+	Ok(match look(github, slug, sends) {
+		Err(AddTrouble::Unfit(Unfit::Own)) => Fork::Own,
+		Err(AddTrouble::Unfit(Unfit::Private)) => Fork::Private,
+		Err(trouble) => return Err(trouble),
+		Ok(None) => Fork::Not,
+		Ok(Some((_, Some(_)))) => Fork::Known,
+		Ok(Some((account, None))) => Fork::In(account),
 	})
 }
 
@@ -401,7 +425,7 @@ fn bring(job: Job) -> Result<(PathBuf, Theirs), AddTrouble> {
 		}
 	};
 	let listing = github.listing(&job.project).map_err(AddTrouble::Forge)?;
-	let place = clone::bring(&job.folder, &listing).map_err(AddTrouble::Git)?;
+	let place = clone::bring(&job.folder, &listing, &job.stop).map_err(AddTrouble::Git)?;
 	if let Some(copy) = &copy {
 		clone::add_fork(&place, copy).map_err(AddTrouble::Git)?;
 	}

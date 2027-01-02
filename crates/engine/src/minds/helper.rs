@@ -70,10 +70,7 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Result<String, Str
 			hands.step(&asked.step, || find_folder(hands, &asked.name))
 		}
 		"add_project" => add_project(hands, read(input)?),
-		"new_project" => {
-			let asked: NewProject = read(input)?;
-			new_project(hands, &asked.name)
-		}
+		"new_project" => new_project(hands, read(input)?),
 		"guardrails" => {
 			let asked: Guardrails = read(input)?;
 			let (project, _) = hands.project(&asked.project)?;
@@ -405,15 +402,15 @@ fn add_project(hands: &Hands, asked: AddProject) -> Result<String, String> {
 		}
 	}
 	let empty = is_empty(&path);
-	added(hands, path, empty)
+	added(hands, path, empty, Vec::new())
 }
 
 /// Begins a project in a folder of its own. What is already there is never touched.
-fn new_project(hands: &Hands, name: &str) -> Result<String, String> {
+fn new_project(hands: &Hands, asked: NewProject) -> Result<String, String> {
 	if hands.why != Why::Person {
 		return Err(NO_PERSON.into());
 	}
-	let name = new_name(name)?;
+	let name = new_name(&asked.name)?;
 	let place = &hands.nest.projects;
 	let folder = place.join(name);
 	let made = fs::create_dir_all(place).and_then(|()| fs::create_dir(&folder));
@@ -435,7 +432,7 @@ fn new_project(hands: &Hands, name: &str) -> Result<String, String> {
 			_ => "Git could not begin in its folder.".into(),
 		});
 	}
-	added(hands, folder, true)
+	added(hands, folder, true, asked.first_steps)
 }
 
 /// A name that is also the one of a folder.
@@ -454,11 +451,17 @@ fn new_name(name: &str) -> Result<&str, String> {
 }
 
 /// Adds a folder and shows it in the conversation.
-fn added(hands: &Hands, path: PathBuf, empty: bool) -> Result<String, String> {
+fn added(
+	hands: &Hands,
+	path: PathBuf,
+	empty: bool,
+	first_steps: Vec<String>,
+) -> Result<String, String> {
 	let (answer, answered) = mpsc::channel();
 	let asked = hands.voice.ask(move |state, _| {
 		state.add_project_apart(path, move |state, added| {
 			let added = added.map(|id| {
+				state.keep_first_steps(id, &first_steps);
 				let project = state.data.world.project(id);
 				(id, project.map(|it| (it.name.clone(), it.git)))
 			});

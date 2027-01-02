@@ -82,6 +82,7 @@ impl TalkView {
 			}
 			Piece::NewProject => return None,
 			Piece::Adding(adding) => self.adding(place, adding, last, cx).into_any_element(),
+			Piece::Upload(upload) => self.upload(place, upload, last, cx).into_any_element(),
 			Piece::Project { project, empty } => {
 				let about = empty.then(|| adding::empty_ready(cx));
 				self.project(*project, about, cx)?.into_any_element()
@@ -598,6 +599,7 @@ impl TalkView {
 		});
 		let job = question.job.clone().zip(when);
 		let job = job.map(|(job, when)| NewJob { when, ..job });
+		let public = self.will_be_public(id, question.power.as_ref());
 		let answers = question.options.iter().enumerate().map(|(index, option)| {
 			let (answer, job) = (option.clone(), job.clone());
 			button(("answer", index), option.clone())
@@ -608,11 +610,20 @@ impl TalkView {
 				})
 				.height(28.)
 				.on_click(cx.listener(move |this, _, _, cx| {
-					this.state.read(cx).send_bots(BotCommand::Answer {
-						bot: this.bot,
-						question: id,
-						answer: answer.clone(),
-						job: job.clone(),
+					let (bot, question, answer) = (this.bot, id, answer.clone());
+					this.state.read(cx).send_bots(match public {
+						Some(public) => BotCommand::Upload {
+							bot,
+							question,
+							answer,
+							public,
+						},
+						None => BotCommand::Answer {
+							bot,
+							question,
+							answer,
+							job: job.clone(),
+						},
 					});
 				}))
 		});
@@ -638,12 +649,14 @@ impl TalkView {
 				))
 		});
 		let answers = div()
+			.debug_selector(|| "answers".into())
 			.flex()
 			.flex_wrap()
 			.items_center()
 			.gap(px(6.))
 			.children(answers)
-			.children(when);
+			.children(when)
+			.children(public.map(|public| self.who_sees(id, public, cx)));
 		let lets = question.power.as_ref().map(|power| {
 			div()
 				.flex()
@@ -910,6 +923,7 @@ fn sign_of(power: &Power) -> IconName {
 			Deed::OpenTasks => IconName::Tasks,
 			Deed::Browse => IconName::Globe,
 		},
+		Power::UploadProject { .. } => IconName::Branch,
 	}
 }
 

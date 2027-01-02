@@ -2,6 +2,7 @@
 
 use std::{
 	collections::{HashMap, VecDeque},
+	path::PathBuf,
 	sync::Arc,
 	time::SystemTime,
 };
@@ -22,6 +23,7 @@ use crate::{
 	browser::{Hands, Page},
 	clients::Viewer,
 	engine::State,
+	others::Upload,
 };
 
 /// What the window asks about the bots.
@@ -96,6 +98,19 @@ pub enum BotCommand {
 	/// Tries again to bring the project that it could not, as the person wanted it. `answer` is how
 	/// they say so.
 	BringAgain {
+		bot: BotId,
+		answer: String,
+	},
+	/// Chooses an answer of the question about uploading a project, with who will see it as the person
+	/// left it there. Any other way to say yes is to one that nobody else sees.
+	Upload {
+		bot: BotId,
+		question: QuestionId,
+		answer: String,
+		public: bool,
+	},
+	/// The same with a project that could not be uploaded, as the person wanted it.
+	UploadAgain {
 		bot: BotId,
 		answer: String,
 	},
@@ -223,6 +238,10 @@ impl Bots {
 	/// One is thinking, or a harness is being made.
 	pub(crate) fn at_work(&self) -> bool {
 		!self.turns.is_empty() || self.in_harness.values().any(InHarness::is_busy)
+	}
+
+	pub(crate) fn projects(&self) -> Option<PathBuf> {
+		self.mind.as_ref()?.projects()
 	}
 
 	/// For when the engine ends. Nobody is told anything more.
@@ -367,6 +386,7 @@ impl State {
 				if let Some(mind) = self.bots.mind.clone() {
 					mind.stop(bot);
 				}
+				self.stop_bringing(bot);
 				self.bots.later.remove(&bot);
 				self.change_queued(bot);
 				self.change_browser(bot, |browser| browser.awaited = false);
@@ -388,6 +408,25 @@ impl State {
 					self.close_questions(bot);
 					self.note_person(bot, answer.as_str().into(), now);
 					self.bring_as_said(bot, project, fork, now);
+					self.give_turn(bot, Why::Person, answer.into());
+				}
+			}
+			BotCommand::Upload {
+				bot,
+				question,
+				answer,
+				public,
+			} => {
+				if public {
+					self.will_be_public(bot, question);
+				}
+				self.answer_bot(bot, question, answer, None, now);
+			}
+			BotCommand::UploadAgain { bot, answer } => {
+				if let Some(upload) = self.failed_to_upload(bot) {
+					self.close_questions(bot);
+					self.note_person(bot, answer.as_str().into(), now);
+					self.upload_as_said(bot, upload, now);
 					self.give_turn(bot, Why::Person, answer.into());
 				}
 			}
@@ -786,6 +825,14 @@ impl State {
 					self.bring_as_said(bot, project, fork, now);
 					None
 				}
+				Some(Power::UploadProject {
+					project,
+					to,
+					public,
+				}) => {
+					self.upload_as_said(bot, Upload::new(project, to, public), now);
+					None
+				}
 				power => power,
 			};
 			self.change_inside(bot, |inside| {
@@ -885,7 +932,7 @@ impl State {
 				false => Verdict::Ask,
 			};
 		}
-		if let Power::BringProject { .. } = power {
+		if let Power::BringProject { .. } | Power::UploadProject { .. } = power {
 			return if inside.helper {
 				Verdict::Ask
 			} else {
@@ -1846,7 +1893,7 @@ fn options(said: &Said) -> Vec<String> {
 	};
 	let options = pieces.iter().find_map(|piece| match &**piece {
 		Piece::Question(question) => match question.power {
-			Some(Power::BringProject { .. }) => None,
+			Some(Power::BringProject { .. } | Power::UploadProject { .. }) => None,
 			_ => Some(question.options.clone()),
 		},
 		_ => None,

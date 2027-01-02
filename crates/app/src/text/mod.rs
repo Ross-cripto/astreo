@@ -30,6 +30,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod task;
 pub mod terminal;
+pub mod upload;
 pub mod usage;
 pub mod welcome;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

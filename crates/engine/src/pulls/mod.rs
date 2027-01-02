@@ -20,6 +20,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 pub use offer::Offer;
+pub(crate) use send::with_secret;
 pub(crate) use words::how_to_tell_others;
 
 use crate::{

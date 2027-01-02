@@ -215,7 +215,7 @@ pub(super) struct Ask {
 	/// A folder that the first answer makes a project. Only Astreo's own helper can.
 	#[serde(default)]
 	pub add_project: Option<String>,
-	/// A project of others, as `owner/name`, that the first answer brings. Only Astreo's own helper can,
+	/// A project of GitHub, as `owner/name`, that the first answer brings. Only Astreo's own helper can,
 	/// when `bring_project` said that it has to be asked.
 	#[serde(default)]
 	pub bring: Option<String>,
@@ -526,6 +526,11 @@ pub(super) struct AddProject {
 pub(super) struct NewProject {
 	/// What it is called, in one to three words. It is also the name of its folder.
 	pub name: String,
+	/// What could be done first in it, from what the person told you and in their language: up to three,
+	/// each in three to eight words, the first one a first version that can be seen. They are shown to the
+	/// person to choose from, and none of them is begun by itself.
+	#[serde(default)]
+	pub first_steps: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -551,6 +556,20 @@ pub(super) struct MakeBot {
 	#[serde(default)]
 	pub job: Option<JobIn>,
 	/// The answer that makes it, and the one that does not, in one to four words each.
+	pub yes: String,
+	pub no: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UploadProject {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The name or the number of the project.
+	pub project: String,
+	/// What it is called there: only letters without accents, numbers, `-`, `_` and `.`.
+	pub name: String,
+	/// A plain yes and a plain no and nothing more, in the person's language, such as «Sí» and «No».
 	pub yes: String,
 	pub no: String,
 }
@@ -882,8 +901,18 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				time: super::others::TIME,
 				..tool::<BringProject>(
 					"bring_project",
-					"Bring a project of others to this computer. It says if the person has to be asked first. \
-					 It waits until it is here, which can be minutes, and the person sees each step.",
+					"Bring a project of GitHub to this computer, of the person or of others. It says if the \
+					 person has to be asked first. It waits until it is here, which can be minutes, and the person sees each step.",
+				)
+			},
+			Tool {
+				time: super::others::TIME,
+				..tool::<UploadProject>(
+					"upload_project",
+					"Propose to send a project that is only in this computer to the person's account of GitHub, \
+					 when they ask for it. Write first, in one sentence, what you would do. They see the account \
+					 and the name, choose whether only they see it, and say yes or no, and your turn ends. If \
+					 they say yes it is done, and you use this again to know how it went.",
 				)
 			},
 		]);

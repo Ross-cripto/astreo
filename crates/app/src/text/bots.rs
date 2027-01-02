@@ -214,6 +214,9 @@ pub fn power(power: &Power, world: &World, cx: &App) -> String {
 			Deed::Browse => browses_anywhere(cx),
 		}
 		.to_owned(),
+		Power::UploadProject { project, to, .. } => {
+			super::upload::uploads(&name(*project), &to.owner, &to.name, cx)
+		}
 	}
 }
 

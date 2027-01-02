@@ -28,7 +28,7 @@ pub struct Repository {
 	/// Where git keeps what all the working folders share.
 	pub(super) common: PathBuf,
 	/// The project from the root of the repository. Empty when they are the same.
-	inside: PathBuf,
+	pub(super) inside: PathBuf,
 	name: String,
 	/// The folder of Astreo where the copies are. Nothing out of it is ever deleted.
 	copies: PathBuf,
@@ -316,7 +316,7 @@ impl Repository {
 		})
 	}
 
-	fn start(&self, start: Start) -> Result<(String, Option<String>), GitError> {
+	pub(super) fn start(&self, start: Start) -> Result<(String, Option<String>), GitError> {
 		if let Start::Branch(branch) = start {
 			return match self.newest(&branch)? {
 				Some(commit) => Ok((commit, Some(branch))),

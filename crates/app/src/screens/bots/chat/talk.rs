@@ -98,6 +98,7 @@ pub struct TalkView {
 	/// What the person has changed of what a bot offers, before they say yes.
 	pub(super) whens: HashMap<QuestionId, Schedule>,
 	pub(super) per_day: HashMap<QuestionId, Option<u32>>,
+	pub(super) publics: HashSet<QuestionId>,
 	/// What is beside the conversation: whether it is the browser, and how wide it would like to be.
 	beside: Option<(bool, f32)>,
 	maker: Entity<Maker>,
@@ -192,6 +193,7 @@ impl TalkView {
 			pictures: HashMap::new(),
 			opened: HashSet::new(),
 			whens: HashMap::new(),
+			publics: HashSet::new(),
 			per_day: HashMap::new(),
 			beside: None,
 			maker,

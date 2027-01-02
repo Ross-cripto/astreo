@@ -380,20 +380,30 @@ pub(super) fn stay_secret(job: &Job, files: &[(String, String)]) -> Result<(), T
 		branch: Some(job.copy.branch.clone()),
 		protected: Vec::new(),
 	};
-	for (file, text) in files {
-		let goes = match &job.harness {
+	match with_secret(&job.harness, &place, files) {
+		Some(file) => Err(Trouble::Secret { file: file.into() }),
+		None => Ok(()),
+	}
+}
+
+/// The first file with something that the limits of a project do not let out.
+pub(crate) fn with_secret<'a>(
+	harness: &Result<Harness, StoreError>,
+	place: &Place,
+	files: &'a [(String, String)],
+) -> Option<&'a str> {
+	let goes = |text: &String| {
+		match harness {
 			Ok(harness) => !matches!(
-				harness.judge(&place, &Attempt::Say(text.clone())).act(),
+				harness.judge(place, &Attempt::Say(text.clone())).act(),
 				Some(Act::Stop | Act::Ask)
 			),
 			// Nobody knows what the person said of it.
 			Err(_) => secret::find(text).is_empty(),
-		};
-		if !goes {
-			return Err(Trouble::Secret { file: file.clone() });
 		}
-	}
-	Ok(())
+	};
+	let secret = files.iter().find(|(_, text)| !goes(text));
+	secret.map(|(file, _)| file.as_str())
 }
 
 /// The name of a branch, however it is written.

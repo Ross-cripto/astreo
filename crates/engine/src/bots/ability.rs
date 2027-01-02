@@ -29,6 +29,13 @@ pub enum Power {
 	BringProject { project: Slug, fork: Fork },
 	/// The same in all the projects or all the web, also in what is still to come.
 	Everywhere { deed: Deed },
+	/// Send a project to the account of the person for the first time, asked and done as that one.
+	/// `public` is only what the person chose in the question: a bot never asks for it.
+	UploadProject {
+		project: ProjectId,
+		to: Slug,
+		public: bool,
+	},
 }
 
 /// What a bot does, wherever it is.
@@ -66,7 +73,10 @@ impl Power {
 			Self::OpenTasks { .. } => Some(Deed::OpenTasks),
 			Self::Browse { .. } => Some(Deed::Browse),
 			Self::Everywhere { deed } => Some(*deed),
-			Self::Tool { .. } | Self::AddProject { .. } | Self::BringProject { .. } => None,
+			Self::Tool { .. }
+			| Self::AddProject { .. }
+			| Self::BringProject { .. }
+			| Self::UploadProject { .. } => None,
 		}
 	}
 
@@ -83,9 +93,10 @@ impl Power {
 	/// The project it is about.
 	pub fn project(&self) -> Option<ProjectId> {
 		match self {
-			Self::Read { project } | Self::Run { project } | Self::OpenTasks { project } => {
-				Some(*project)
-			}
+			Self::Read { project }
+			| Self::Run { project }
+			| Self::OpenTasks { project }
+			| Self::UploadProject { project, .. } => Some(*project),
 			Self::Browse { .. }
 			| Self::Tool { .. }
 			| Self::AddProject { .. }

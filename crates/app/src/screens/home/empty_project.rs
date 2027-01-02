@@ -14,8 +14,6 @@ pub struct EmptyProject {
 	project: ProjectId,
 	state: Entity<AppState>,
 	starter: Entity<Starter>,
-	/// Things that could be done in it, when somebody has thought of them.
-	ideas: Vec<SharedString>,
 }
 
 impl Focusable for EmptyProject {
@@ -36,26 +34,21 @@ impl EmptyProject {
 			project,
 			state,
 			starter,
-			ideas: Vec::new(),
 		}
-	}
-
-	#[cfg(feature = "sample")]
-	pub fn set_ideas(&mut self, ideas: Vec<SharedString>, cx: &mut Context<Self>) {
-		self.ideas = ideas;
-		cx.notify();
 	}
 }
 
 impl Render for EmptyProject {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let world = &self.state.read(cx).world;
-		let name = world
+		let state = self.state.read(cx);
+		let name = state
+			.world
 			.project(self.project)
 			.map_or(String::new(), |project| project.name.clone());
-		let ideas = self.ideas.iter().enumerate().map(|(ix, idea)| {
-			let words = idea.clone();
-			way_in(("idea", ix), IconName::Pencil, 15., idea.clone(), cx).on_click(cx.listener(
+		let page = state.tasks_page(self.project);
+		let ideas = page.first_steps.iter().enumerate().map(|(ix, idea)| {
+			let words = SharedString::from(idea);
+			way_in(("idea", ix), IconName::Pencil, 15., words.clone(), cx).on_click(cx.listener(
 				move |this, _, window, cx| {
 					this.starter
 						.update(cx, |starter, cx| starter.write(&words, window, cx));

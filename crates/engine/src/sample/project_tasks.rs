@@ -88,5 +88,19 @@ pub fn tasks_page(now: SystemTime) -> TasksPage {
 				name: String::new(),
 			},
 		],
+		first_steps: Vec::new(),
+	}
+}
+
+/// The page of a project that was just made by talking.
+pub fn first_tasks_page() -> TasksPage {
+	let steps = [
+		"Una primera versión, para verla ya",
+		"Apuntar un riego con un toque",
+		"Avisarme cuando toque regar",
+	];
+	TasksPage {
+		first_steps: steps.map(Into::into).into(),
+		..TasksPage::default()
 	}
 }

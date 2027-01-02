@@ -5,21 +5,21 @@ use std::{
 	fs,
 	io::{self, BufRead, BufReader},
 	path::{Path, PathBuf},
-	process::{Command, Stdio},
+	process::Stdio,
 	time::Duration,
 };
 
+use super::stop::Stop;
 use crate::{
 	GitError,
 	forge::{Listing, Slug},
 	git::run::{Git, STRANGERS},
-	project::cli::{RunError, run},
 };
 
-const BRING: Duration = Duration::from_secs(30 * 60);
+pub(super) const BRING: Duration = Duration::from_secs(30 * 60);
 /// A task that starts does not wait more than this for what is new.
 const REFRESH: Duration = Duration::from_secs(60);
-const SPREAD: Duration = Duration::from_secs(10 * 60);
+pub(super) const SPREAD: Duration = Duration::from_secs(10 * 60);
 
 /// Of one larger than this, only the last part of its history is brought.
 const LARGE: u64 = 300 << 20;
@@ -34,7 +34,7 @@ const MOST_BYTES: u64 = 20 << 30;
 const ARRIVED: &str = "refs/astreo/arrived";
 
 /// What its repository says to any git, also to the one that the person opens there by hand.
-const SETTINGS: &[(&str, &str)] = &[
+pub(super) const SETTINGS: &[(&str, &str)] = &[
 	STRANGERS,
 	("core.hooksPath", "/dev/null"),
 	("core.fsmonitor", "false"),
@@ -59,10 +59,10 @@ pub(super) fn place(folder: &Path, slug: &Slug) -> PathBuf {
 }
 
 /// Brings a project, or only what is new if it was here. It is there whole or not at all.
-pub(super) fn bring(folder: &Path, listing: &Listing) -> Result<PathBuf, GitError> {
+pub(super) fn bring(folder: &Path, listing: &Listing, stop: &Stop) -> Result<PathBuf, GitError> {
 	let place = place(folder, &listing.slug);
 	if place.join(".git").is_dir() {
-		arrive(&place, &listing.default_branch, None, BRING)?;
+		arrive(&place, &listing.default_branch, None, BRING, stop)?;
 		return Ok(place);
 	}
 	let failed = |error: io::Error| GitError::Failed(error.to_string());
@@ -71,7 +71,7 @@ pub(super) fn bring(folder: &Path, listing: &Listing) -> Result<PathBuf, GitErro
 		.join(".half")
 		.join(listing.slug.to_string().to_lowercase());
 	_ = fs::remove_dir_all(&half);
-	let made = begin(&half, listing).and_then(|()| {
+	let made = begin(&half, listing, stop).and_then(|()| {
 		fs::create_dir_all(place.parent().unwrap_or(folder)).map_err(failed)?;
 		fs::rename(&half, &place).map_err(failed)
 	});
@@ -79,7 +79,7 @@ pub(super) fn bring(folder: &Path, listing: &Listing) -> Result<PathBuf, GitErro
 	made.map(|()| place)
 }
 
-fn begin(half: &Path, listing: &Listing) -> Result<(), GitError> {
+fn begin(half: &Path, listing: &Listing, stop: &Stop) -> Result<(), GitError> {
 	fs::create_dir_all(half).map_err(|error| GitError::Failed(error.to_string()))?;
 	let git = Git::new(half);
 	git.run(["init", "--quiet", "--template=", "--initial-branch=astreo"])?;
@@ -89,12 +89,12 @@ fn begin(half: &Path, listing: &Listing) -> Result<(), GitError> {
 	let url = format!("https://github.com/{}", listing.slug);
 	git.run(["config", "remote.origin.url", &url])?;
 	let last = (listing.size > LARGE).then_some(LAST);
-	arrive(half, &listing.default_branch, last, BRING)
+	arrive(half, &listing.default_branch, last, BRING, stop)
 }
 
 /// Brings what is new of a project, if it can be reached. A task starts from the last there is.
 pub(crate) fn refresh(place: &Path, branch: &str) {
-	_ = arrive(place, branch, None, REFRESH);
+	_ = arrive(place, branch, None, REFRESH, &Stop::default());
 }
 
 /// Brings a commit of a branch of the copy of the person, where others can have added to it.
@@ -103,8 +103,8 @@ pub(crate) fn take(place: &Path, fork: &Slug, branch: &str, commit: &str) -> Res
 	let wanted = format!("+refs/heads/{branch}:refs/remotes/fork/{branch}");
 	let mut fetch = vec!["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
 	fetch.extend(["--end-of-options", "fork", &wanted]);
-	wait(Git::going_out(place).command(fetch)?, REFRESH)?;
-	weigh(&Git::new(place), commit, MOST_FILES, MOST_BYTES)
+	Stop::default().wait(Git::going_out(place).command(fetch)?, REFRESH)?;
+	fits(&Git::new(place), commit)
 }
 
 /// Notes where the copy of the person is, which is where what they send goes.
@@ -117,7 +117,13 @@ pub(crate) fn add_fork(place: &Path, fork: &Slug) -> Result<(), GitError> {
 }
 
 /// Brings the main branch and leaves the folder as it is there.
-fn arrive(place: &Path, branch: &str, last: Option<&str>, most: Duration) -> Result<(), GitError> {
+fn arrive(
+	place: &Path,
+	branch: &str,
+	last: Option<&str>,
+	most: Duration,
+	stop: &Stop,
+) -> Result<(), GitError> {
 	let git = Git::new(place);
 	let theirs = format!("refs/heads/{branch}");
 	if branch.starts_with('-') || git.ask(["check-ref-format", &theirs])?.is_none() {
@@ -127,26 +133,30 @@ fn arrive(place: &Path, branch: &str, last: Option<&str>, most: Duration) -> Res
 	let mut fetch = vec!["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
 	fetch.extend(last);
 	fetch.extend(["--end-of-options", "origin", &wanted]);
-	wait(Git::going_out(place).command(fetch)?, most)?;
+	stop.wait(Git::going_out(place).command(fetch)?, most)?;
 	let commit = git.line(["rev-parse", "--verify", &format!("{ARRIVED}^{{commit}}")])?;
-	weigh(&git, &commit, MOST_FILES, MOST_BYTES)?;
+	fits(&git, &commit)?;
 	let known = format!("refs/remotes/origin/{branch}");
 	git.run(["update-ref", "--no-deref", &known, &commit])?;
 	git.run(["symbolic-ref", "refs/remotes/origin/HEAD", &known])?;
-	wait(
+	if is_of_the_person(&git)? {
+		return Ok(());
+	}
+	stop.wait(
 		git.command(["checkout", "--quiet", "--detach", &commit, "--"])?,
 		SPREAD,
 	)
 }
 
-fn wait(command: Command, most: Duration) -> Result<(), GitError> {
-	match run(command, None, most) {
-		Ok(output) if output.code == Some(0) => Ok(()),
-		Ok(output) => Err(GitError::from_git(output.stderr.as_bytes())),
-		Err(RunError::NotFound) => Err(GitError::NoGit),
-		Err(RunError::TimedOut) => Err(GitError::Failed("it took too long".into())),
-		Err(RunError::Io(detail)) => Err(GitError::Failed(detail)),
-	}
+/// One that is where the person works is on a branch, and its files are not touched.
+fn is_of_the_person(git: &Git) -> Result<bool, GitError> {
+	Ok(git.ask(["symbolic-ref", "--quiet", "HEAD"])?.is_some()
+		&& (git.ask(["rev-parse", "--verify", "--quiet", "HEAD"])?).is_some())
+}
+
+/// Says no to what has to stay out of this computer.
+pub(super) fn fits(git: &Git, commit: &str) -> Result<(), GitError> {
+	weigh(git, commit, MOST_FILES, MOST_BYTES)
 }
 
 /// Says no to a commit that does not fit in a computer.
@@ -205,7 +215,7 @@ mod tests {
 		let here = tempfile::tempdir().unwrap();
 		let (project, listing) = theirs(here.path());
 		let folder = here.path().join("others");
-		let place = bring(&folder, &listing).unwrap();
+		let place = bring(&folder, &listing, &Stop::default()).unwrap();
 		assert_eq!(place, folder.join("trazos/trazos"));
 		assert_eq!(
 			fs::read_to_string(place.join("leeme.txt")).unwrap(),
@@ -247,7 +257,10 @@ mod tests {
 		let folder = here.path().join("others");
 		for branch in ["--upload-pack=touch x", "other", "a b"] {
 			listing.default_branch = branch.into();
-			assert!(bring(&folder, &listing).is_err(), "{branch}");
+			assert!(
+				bring(&folder, &listing, &Stop::default()).is_err(),
+				"{branch}"
+			);
 		}
 		assert!(!place(&folder, &listing.slug).exists());
 		assert!(!folder.join(".half").exists());

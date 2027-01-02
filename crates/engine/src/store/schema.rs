@@ -223,6 +223,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		task INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE,
 		card TEXT NOT NULL
 	);",
+	// What a new project can begin with, until its first task.
+	"CREATE TABLE first_steps (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		steps TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {
