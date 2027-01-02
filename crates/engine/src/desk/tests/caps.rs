@@ -9,6 +9,7 @@ use super::{Trial, change, raise_fake};
 use crate::{
 	Agent, Cap, Caps, Command, Entry, Halt, Mark, Settings, TaskId, TaskState, Update, WeekCaps,
 	agent::{Now, Quota, Window},
+	notices::Quiet,
 	project::Period,
 };
 
@@ -50,6 +51,11 @@ fn trial(caps: Caps) -> Trial {
 	fs::write(trial.data().join("bin/agent"), AGENT).unwrap();
 	trial.send(Command::SetSettings(Settings {
 		caps,
+		// What is told does not wait for the morning, at whatever hour this runs.
+		quiet: Quiet {
+			on: false,
+			..Quiet::default()
+		},
 		..Settings::default()
 	}));
 	trial

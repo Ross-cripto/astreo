@@ -588,6 +588,7 @@ fn start(folder: &Path, session: Option<&str>) -> Start {
 		instructions: Some("Be kind".into()),
 		tools: None,
 		bare: false,
+		strange: false,
 		judge: None,
 		model: None,
 		effort: None,

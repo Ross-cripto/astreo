@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, fs, path::Path, sync::Arc, time::SystemTime};
 
-use super::{Folders, Stage, guard::Scene};
+use super::{Folders, Stage, apart, guard::Scene};
 use crate::{
 	Changes, QuestionId, TaskId,
 	agent::{Ask, AskKind, Choice, Now, Ran},
@@ -32,7 +32,13 @@ impl State {
 	pub(super) fn instructions(&self, task: TaskId, private: &Path) -> String {
 		let plan = self.plan_rule(task).instructions(private);
 		let audit = HandIn::instructions(private);
-		format!("{plan}\n\n{audit}\n\n{}", keys::INSTRUCTIONS.trim())
+		let place = if self.is_of_others(task) {
+			let rules = self.theirs_of(task).map(|theirs| theirs.rules.for_agent());
+			format!("{}\n\n{}", apart::INSTRUCTIONS, rules.unwrap_or_default())
+		} else {
+			keys::INSTRUCTIONS.trim().to_owned()
+		};
+		format!("{plan}\n\n{audit}\n\n{place}")
 	}
 
 	/// What the agent ran that checks something.

@@ -334,7 +334,12 @@ impl<S: Fn(WebStage, Option<&Browser>) -> bool> Serving<'_, S> {
 			// It is an address of the web: it was just written.
 			let _ = browser.page().go(&address);
 		}
-		let outside = self.ground.wall.reach(port).ok();
+		// The browser of the person has what they left open in other pages, and it is not for the page of
+		// people that nobody knows.
+		let is_known = !self.ground.strange;
+		let outside = is_known
+			.then(|| self.ground.wall.reach(port).ok())
+			.flatten();
 		let outside = outside.map(|at| format!("{scheme}://localhost:{}", at.port()));
 		self.show(WebStage::On(Served {
 			address,

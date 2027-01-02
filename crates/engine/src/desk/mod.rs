@@ -3,8 +3,10 @@
 //!
 //! The first that needs it, a message for the agent or a terminal, brings the copy and puts the wall
 //! up, and each step that fails leaves who waited for it stopped with its [`Halt`]. Nothing of a task
-//! ever runs without its wall, which is only one and stays up until the task or Astreo is closed.
+//! ever runs without its wall, which stays up until the task or Astreo is closed. It is only one, but
+//! for the projects of others, which have [`apart`] another for all that is not the agent.
 
+mod apart;
 mod bring;
 mod caps;
 mod facts;
@@ -16,15 +18,16 @@ mod tests;
 
 use std::{
 	collections::HashMap,
-	io, mem,
+	fs, io, mem,
 	path::{Path, PathBuf},
 	process::Command,
 	sync::Arc,
 	thread::{self, JoinHandle},
-	time::{Duration, SystemTime},
+	time::SystemTime,
 };
 
-pub(crate) use bring::{Brought, libraries, own_hosts, private_folder};
+use apart::{Runner, Walls};
+pub(crate) use bring::{APART, Brought, libraries, own_hosts, private_folder};
 use bring::{Folders, Job, bring, raise};
 use facts::HandedIn;
 use guard::{Guard, Scene};
@@ -32,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use terminals::Held;
 
 use crate::{
-	Agent, Cap, Changes, Conversation, Entry, GitError, Need, ProjectId, QuestionId, Ready,
+	Agent, Cap, Changes, Conversation, Entry, GitError, Need, Origin, ProjectId, QuestionId, Ready,
 	Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
@@ -42,7 +45,10 @@ use crate::{
 	board::places,
 	engine::State,
 	keys::TaskKeys,
-	sandbox::{Enclosure, WallError},
+	limits::{Act, Attempt},
+	others,
+	sandbox::{Enclosure, HostRule, WallError},
+	tools::Server,
 };
 
 /// How the agent of a task is right now: what its conversation does not say.
@@ -87,6 +93,8 @@ pub enum Halt {
 	/// The agent is not in this computer, or is not one that Astreo can work with.
 	Agent(FindError),
 	Adapter(AdapterError),
+	/// It only works with a shell, and it has none in a project of others.
+	NeedsShell,
 	/// The wall did not go up, and without it nothing runs.
 	Wall(WallError),
 	/// The system gave no terminal, or its program did not start.
@@ -163,7 +171,7 @@ pub(crate) struct CopyAt {
 
 pub(crate) struct Tools {
 	pub(crate) data: PathBuf,
-	raise: fn(&Job) -> Result<Enclosure, Halt>,
+	raise: fn(&Job) -> Result<Walls, Halt>,
 	bring: fn(&Job) -> Result<Brought, Halt>,
 }
 
@@ -175,6 +183,8 @@ pub(crate) struct Place {
 	/// The same for the start of the agent.
 	turn: u64,
 	stage: Stage,
+	/// The ones its agent has in a project of others.
+	tools: Option<Server>,
 	/// What the agent has spent that is already noted in the task.
 	noted: Spent,
 	/// The tokens of the task since its first day.
@@ -196,7 +206,7 @@ pub(crate) struct Place {
 	pub(crate) saved: Kept,
 }
 
-/// What waits for the wall, and is neither the agent nor a terminal.
+/// What waits for the wall, and is neither the agent nor a terminal. It gets [`Walls::code`].
 type Waiting = Box<dyn FnOnce(&mut State, Result<Arc<Enclosure>, Halt>) + Send>;
 
 enum Stage {
@@ -212,7 +222,7 @@ enum Barrier {
 	Rising,
 	/// Who starts something behind it has it only for that moment, so that the task can end it. The web
 	/// keeps it, and is left before the place is.
-	Up(Arc<Enclosure>),
+	Up(Walls),
 }
 
 impl Place {
@@ -235,15 +245,14 @@ impl Place {
 		self.waiting.clear();
 		let wall = mem::replace(&mut self.wall, Barrier::Down);
 		let stage = mem::replace(&mut self.stage, Stage::Off);
+		let tools = self.tools.take();
 		let terminals = mem::take(&mut self.terminals);
 		move || {
 			drop(stage);
+			drop(tools);
 			terminals::end(terminals.into_iter().map(|held| held.shown.stage).collect());
-			if let Barrier::Up(mut wall) = wall {
-				while let Err(held) = Arc::try_unwrap(wall) {
-					wall = held;
-					thread::sleep(Duration::from_millis(2));
-				}
+			if let Barrier::Up(walls) = wall {
+				walls.fall();
 			}
 		}
 	}
@@ -282,6 +291,7 @@ impl State {
 				wall: Barrier::Down,
 				turn: 0,
 				stage: Stage::Off,
+				tools: None,
 				noted: Spent::default(),
 				spent,
 				quota: None,
@@ -530,7 +540,16 @@ impl State {
 		};
 		let had_terminals = !place.terminals.is_empty();
 		let ending = place.leave();
-		self.places.end(ending);
+		// What the code of others left in its box lives only as long as the task is open.
+		let apart = (self.places.tools.as_ref())
+			.map(|tools| Folders::new(tools.data.clone(), task).apart)
+			.filter(|_| self.is_of_others(task));
+		self.places.end(move || {
+			ending();
+			if let Some(apart) = apart {
+				_ = fs::remove_dir_all(apart);
+			}
+		});
 		self.forget_asked_keys(task);
 		if had_terminals {
 			self.tell_terminals(task);
@@ -655,10 +674,10 @@ impl State {
 		let Some(place) = self.places.of.get_mut(&task) else {
 			return;
 		};
-		let Barrier::Up(wall) = &place.wall else {
+		let Barrier::Up(walls) = &place.wall else {
 			return;
 		};
-		let wall = wall.clone();
+		let wall = walls.code.clone();
 		for then in mem::take(&mut place.waiting) {
 			then(self, Ok(wall.clone()));
 		}
@@ -688,11 +707,22 @@ impl State {
 		let known = place.kept.copy.clone();
 		let base = place.kept.base.unwrap_or(crate::Start::CheckedOut);
 		self.places.turns = rise;
+		// In one of others only its main branch is here, as it was the last time it was brought.
+		let theirs = self.theirs_of(task).map(|it| it.default_branch.clone());
+		let theirs = theirs.filter(|_| known.is_none());
+		let base = theirs
+			.as_ref()
+			.map_or(base, |_| crate::Start::DefaultBranch);
 		let folders = Folders::new(data, task);
 		let copies = folders.copies.clone();
 		self.work(
 			"copy",
-			move || bring::copy(&project, &copies, &title, base, known),
+			move || {
+				if let Some(branch) = theirs {
+					others::refresh(&project, &branch);
+				}
+				bring::copy(&project, &copies, &title, base, known)
+			},
 			move |state, copy| state.copied(task, rise, folders, copy),
 		);
 	}
@@ -728,15 +758,23 @@ impl State {
 			self.change_task(task, |task| task.branch = Some(branch));
 		}
 		self.watch(task);
-		let keys = Arc::new(self.task_keys(task, agent));
+		let others = self.is_of_others(task);
+		// Codex reads and writes through its shell, and there is none there.
+		if others && agent != Agent::Claude {
+			return self.no_wall(task, Halt::NeedsShell);
+		}
+		let keys = (!others).then(|| Arc::new(self.task_keys(task, agent)));
+		let packages = self.packages(task, &copy);
 		if let Some(place) = self.places.of.get_mut(&task) {
-			place.keys = Some(keys.clone());
+			place.keys.clone_from(&keys);
 		}
 		let job = Job {
 			agent,
 			copy,
 			folders,
-			keys: Some(keys),
+			keys,
+			others,
+			packages,
 		};
 		let Some(raise) = self.places.tools.as_ref().map(|tools| tools.raise) else {
 			return;
@@ -748,15 +786,38 @@ impl State {
 		);
 	}
 
-	fn raised(&mut self, task: TaskId, rise: u64, raised: Result<Enclosure, Halt>) {
+	/// The code of the task is of people that the person does not answer for.
+	pub(crate) fn is_of_others(&self, task: TaskId) -> bool {
+		let project = self.data.world.task(task).map(|task| task.project);
+		let project = project.and_then(|project| self.data.world.project(project));
+		project.is_some_and(|project| project.origin == Origin::Others)
+	}
+
+	/// The registries that the person lets the code of others reach.
+	fn packages(&self, task: TaskId, copy: &WorkCopy) -> Vec<HostRule> {
+		let Some(project) = self.data.world.task(task).map(|task| task.project) else {
+			return Vec::new();
+		};
+		let Ok(harness) = self.harness(project) else {
+			return Vec::new();
+		};
+		let place = Scene::new(project, copy, &copy.root).place;
+		apart::packages(libraries(), |host| {
+			let url = format!("https://{host}/");
+			let verdict = harness.judge(&place, &Attempt::Reach { url, sends: true });
+			verdict.act() != Some(Act::Stop)
+		})
+	}
+
+	fn raised(&mut self, task: TaskId, rise: u64, raised: Result<Walls, Halt>) {
 		let place = self.places.of.get_mut(&task);
 		let Some(place) = place.filter(|place| place.rise == rise) else {
 			self.places.end(move || drop(raised));
 			return;
 		};
 		match raised {
-			Ok(wall) => {
-				place.wall = Barrier::Up(Arc::new(wall));
+			Ok(walls) => {
+				place.wall = Barrier::Up(walls);
 				self.renew_keys(task);
 				self.bring_agent(task);
 				self.run_terminals(task);
@@ -788,7 +849,7 @@ impl State {
 		let (Some(tools), Some(place)) = (&self.places.tools, self.places.of.get(&task)) else {
 			return;
 		};
-		let (Stage::Starting, Barrier::Up(wall)) = (&place.stage, &place.wall) else {
+		let (Stage::Starting, Barrier::Up(walls)) = (&place.stage, &place.wall) else {
 			return;
 		};
 		let (Some(copy), Some(known)) = (&place.kept.copy, self.data.world.task(task)) else {
@@ -799,21 +860,44 @@ impl State {
 			copy: copy.clone(),
 			folders: Folders::new(tools.data.clone(), task),
 			keys: None,
+			others: self.is_of_others(task),
+			packages: Vec::new(),
 		};
 		let (bring, turn, agent) = (tools.bring, place.turn, known.agent);
-		let wall = Arc::downgrade(wall);
+		let wall = Arc::downgrade(&walls.agent);
+		let runner = job.others.then(|| {
+			let back = self.back();
+			Arc::new(Runner {
+				wall: Arc::downgrade(&walls.code),
+				folder: copy.folder.clone(),
+				guard: place.guard.clone(),
+				scene: self.scene(task, known.project, known.agent, copy, &tools.data),
+				ran: Box::new(move |ran| {
+					back.apply(move |state| state.note_runs(task, vec![ran]));
+				}),
+			})
+		});
 		self.work(
 			"agent",
 			move || {
 				let brought = bring(&job)?;
 				// It is gone when the task was closed meanwhile.
-				let wall = wall.upgrade();
-				wall.map(|wall| brought(&wall))
-					.transpose()
-					.map_err(Halt::Wall)
+				let Some(wall) = wall.upgrade() else {
+					return Ok(None);
+				};
+				let command = brought(&wall).map_err(Halt::Wall)?;
+				let server = runner.map(|runner| {
+					let take = move |call| runner.take(call);
+					Server::open(wall.temporary(), vec![apart::tool()], take)
+				});
+				let server = server.transpose();
+				Ok(Some((
+					command,
+					server.map_err(|error| Halt::Wall(error.into()))?,
+				)))
 			},
 			move |state, command| match command {
-				Ok(Some(command)) => state.brought(task, turn, agent, command),
+				Ok(Some((command, server))) => state.brought(task, turn, agent, command, server),
 				Ok(None) => {}
 				Err(halt) => {
 					if state.at_turn(task, turn).is_some() {
@@ -824,7 +908,30 @@ impl State {
 		);
 	}
 
-	fn brought(&mut self, task: TaskId, turn: u64, agent: Agent, command: Command) {
+	/// Where the agent of a task is, for who judges what it does.
+	fn scene(
+		&self,
+		task: TaskId,
+		project: ProjectId,
+		agent: Agent,
+		copy: &WorkCopy,
+		data: &Path,
+	) -> Scene {
+		let folders = Folders::new(data.to_owned(), task);
+		let plans = Account::of(agent, data).plans();
+		Scene::new(project, copy, &folders.private)
+			.plans_in(plans)
+			.apart_in(self.is_of_others(task).then_some(folders.apart))
+	}
+
+	fn brought(
+		&mut self,
+		task: TaskId,
+		turn: u64,
+		agent: Agent,
+		command: Command,
+		server: Option<Server>,
+	) {
 		let back = self.back();
 		let project = self.data.world.task(task).map(|task| task.project);
 		let harness = project.and_then(|project| self.harness(project).ok());
@@ -852,19 +959,19 @@ impl State {
 			.collect();
 		let writes = &self.settings.roles.writes;
 		let writes = (writes.agent == agent).then(|| writes.clone());
-		let Some(place) = self.at_turn(task, turn) else {
-			return;
-		};
-		let Barrier::Up(wall) = &place.wall else {
-			return;
-		};
 		let Some((at, project)) = at.zip(project) else {
 			return;
 		};
-		let private = Folders::new(at.data.clone(), task).private;
-		let plans = Account::of(agent, &at.data).plans();
-		let mut scene = Scene::new(project, &at.copy, &private).plans_in(plans);
-		scene.place.writable.push(wall.temporary().to_owned());
+		let mut scene = self.scene(task, project, agent, &at.copy, &at.data);
+		let strange = self.is_of_others(task);
+		let Some(place) = self.at_turn(task, turn) else {
+			return;
+		};
+		let Barrier::Up(walls) = &place.wall else {
+			return;
+		};
+		let temporary = walls.agent.temporary().to_owned();
+		scene.place.writable.push(temporary);
 		place
 			.guard
 			.change(|rules| (rules.harness, rules.plan) = (harness, plan));
@@ -909,8 +1016,9 @@ impl State {
 				boxed: true,
 				judge: Some(judge),
 				instructions,
-				tools: None,
+				tools: server.as_ref().map(Server::door),
 				bare: false,
+				strange,
 				mode: place.kept.mode,
 				model: (place.kept.model.clone())
 					.or_else(|| writes.as_ref()?.model.as_deref().map(Into::into)),
@@ -925,6 +1033,7 @@ impl State {
 		);
 		place.noted = Spent::default();
 		(place.quota, place.cap) = (None, None);
+		place.tools = server;
 		place.stage = Stage::On(session);
 	}
 
@@ -934,6 +1043,11 @@ impl State {
 			let project = self.data.world.task(*task).map(|task| task.project);
 			let harness = project.and_then(|project| self.harness(project).ok());
 			place.guard.change(|rules| rules.harness = harness);
+			if self.is_of_others(*task)
+				&& let (Barrier::Up(walls), Some(copy)) = (&place.wall, &place.kept.copy)
+			{
+				walls.code.set_hosts(self.packages(*task, copy));
+			}
 		}
 	}
 
@@ -962,10 +1076,13 @@ impl State {
 	/// Makes the wall of a task take the keys that there are now. What changes while it goes up would be
 	/// missed otherwise.
 	fn renew_keys(&self, task: TaskId) {
-		let Some(Barrier::Up(wall)) = self.places.of.get(&task).map(|place| &place.wall) else {
+		if self.is_of_others(task) {
+			return;
+		}
+		let Some(Barrier::Up(walls)) = self.places.of.get(&task).map(|place| &place.wall) else {
 			return;
 		};
-		let wall = Arc::downgrade(wall);
+		let wall = Arc::downgrade(&walls.agent);
 		self.work(
 			"renew keys",
 			move || wall.upgrade().map_or(Ok(()), |wall| wall.renew_keys()),

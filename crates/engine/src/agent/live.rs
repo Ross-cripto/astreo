@@ -191,6 +191,9 @@ pub struct Start {
 	pub tools: Option<Door>,
 	/// It has no tool of its maker, nor is told anything but the instructions.
 	pub bare: bool,
+	/// It works on code of people that nobody knows: it has no shell, and what the project says to the
+	/// agents that open it does nothing by itself.
+	pub strange: bool,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,
 	/// How much it thinks, if it is not for the agent to say.

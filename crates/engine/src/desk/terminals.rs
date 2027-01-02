@@ -1,4 +1,5 @@
-//! The terminals of a task: what the person runs in its copy, behind the same wall as its agent.
+//! The terminals of a task: what the person runs in its copy, behind the same wall as its agent, or in
+//! the box apart when the project is of others.
 
 use std::{
 	ffi::OsString,
@@ -130,13 +131,13 @@ impl State {
 		let (Some(tools), Some(place)) = (&self.places.tools, self.places.of.get(&task)) else {
 			return;
 		};
-		let (Barrier::Up(wall), Some(copy)) = (&place.wall, &place.kept.copy) else {
+		let (Barrier::Up(walls), Some(copy)) = (&place.wall, &place.kept.copy) else {
 			return;
 		};
 		let Some(held) = place.terminals.iter().find(|held| held.shown.id == id) else {
 			return;
 		};
-		let wall = Arc::downgrade(wall);
+		let wall = Arc::downgrade(&walls.code);
 		let line = held.line.clone();
 		let branch = copy.branch.clone();
 		let shells = Folders::new(tools.data.clone(), task).shells;

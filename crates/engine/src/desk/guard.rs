@@ -15,6 +15,9 @@ use crate::{
 
 const NO_LIMITS: &str = "Astreo could not read the limits of the person, so nothing can be done. End your turn and say so.";
 const NO_COMMIT: &str = "Astreo could not read what this commit would add, so it was stopped. Do not try another way. Go on without it, or say so.";
+const NO_SHELL: &str = "Your shell is off in this project, because its code is of people that nobody here knows. Use the tool `run` of astreo: it runs the command in another box, in the same folder.";
+const NO_WAY_OUT: &str = "In this project you only see its copy and what you hand in. Go on without anything from outside.";
+const NO_UNKNOWN: &str = "This tool is off in this project. Go on without it.";
 const NO_HIT: &str =
 	"Stopped by a limit of the person. Go on without it, or say what you need it for.";
 
@@ -43,6 +46,8 @@ pub(super) struct Scene {
 	pub private: PathBuf,
 	/// Where it writes the plan that it shows before it starts.
 	pub plans: Option<PathBuf>,
+	/// The box where the code of the project runs, when it is of others.
+	pub apart: Option<Place>,
 }
 
 impl Scene {
@@ -62,7 +67,18 @@ impl Scene {
 			},
 			private: private.to_owned(),
 			plans: None,
+			apart: None,
 		}
+	}
+
+	/// The project is of others, and what it brings runs in a box with this private folder.
+	pub fn apart_in(mut self, folder: Option<PathBuf>) -> Self {
+		self.apart = folder.map(|folder| Place {
+			home: folder.join("home"),
+			writable: vec![folder],
+			..self.place.clone()
+		});
+		self
 	}
 
 	pub fn plans_in(mut self, folder: Option<PathBuf>) -> Self {
@@ -72,7 +88,38 @@ impl Scene {
 	}
 }
 
+impl Scene {
+	/// What the agent can't do by itself in a project of others, whatever the person allows. It may be
+	/// doing what the project tells it, and at its side is its own sign-in.
+	fn keeps_from(&self, attempt: &Attempt) -> Option<&'static str> {
+		match attempt {
+			Attempt::Run(_) => Some(NO_SHELL),
+			Attempt::Read(file) | Attempt::Write(file) | Attempt::Delete(file) => {
+				let file = path::join(Some(&self.place.folder), file)
+					.filter(|_| !file.starts_with('~'))
+					.map(|file| path::real(&file));
+				let is_inside = file.is_some_and(|file| {
+					file.starts_with(path::real(&self.place.copy)) || self.is_handed_in(&file)
+				});
+				(!is_inside).then_some(NO_WAY_OUT)
+			}
+			_ => None,
+		}
+	}
+
+	/// What it hands in, such as a plan, is not a change of the project. Its home is not that: each
+	/// shell it opens begins with what is there.
+	fn is_handed_in(&self, file: &Path) -> bool {
+		let is_in = |folder: &Path| file.starts_with(path::real(folder));
+		self.plans.as_deref().is_some_and(is_in) || is_in(&self.private) && !is_in(&self.place.home)
+	}
+}
+
 impl Guard {
+	pub fn look<T>(&self, look: impl FnOnce(&Rules) -> T) -> T {
+		look(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+	}
+
 	pub fn change(&self, change: impl FnOnce(&mut Rules)) {
 		change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
 	}
@@ -125,6 +172,16 @@ impl Rules {
 		self.let_through.clear();
 	}
 
+	/// What is against a command in the other box, whoever let it through before.
+	pub fn against(&self, scene: &Scene, line: &str) -> Option<String> {
+		let (Some(harness), Some(place)) = (&self.harness, &scene.apart) else {
+			return Some(NO_LIMITS.into());
+		};
+		let verdict = harness.judge(place, &Attempt::Run(line.to_owned()));
+		(verdict.act() == Some(Act::Stop))
+			.then(|| verdict.for_agent().unwrap_or_else(|| NO_HIT.into()))
+	}
+
 	fn rule(
 		&mut self,
 		scene: &Scene,
@@ -136,12 +193,25 @@ impl Rules {
 		let Some(harness) = &self.harness else {
 			return (stop(NO_LIMITS.into()), None);
 		};
-		let attempt = match action {
-			Action::Search(_) if self.searches => return (Ruling::Go, None),
-			Action::Search(_) => return (Ruling::Ask(None), None),
-			Action::Try(attempt) => attempt,
+		let run;
+		let (place, attempt) = match (action, &scene.apart) {
+			(Action::Search(_), _) if self.searches => return (Ruling::Go, None),
+			(Action::Search(_), _) | (Action::Unknown, None) => return (Ruling::Ask(None), None),
+			(Action::Unknown, Some(_)) | (Action::Apart(_), None) => {
+				return (stop(NO_UNKNOWN.into()), None);
+			}
+			(Action::Apart(line), Some(apart)) => {
+				run = Attempt::Run(line.clone());
+				(apart, &run)
+			}
+			(Action::Try(attempt), None) => (&scene.place, attempt),
+			(Action::Try(attempt), Some(_)) => {
+				if let Some(why) = scene.keeps_from(attempt) {
+					return (stop(why.into()), None);
+				}
+				(&scene.place, attempt)
+			}
 		};
-		let place = &scene.place;
 		let touched: Vec<String> = self
 			.changed
 			.iter()
@@ -186,16 +256,8 @@ impl Rules {
 		match attempt {
 			Attempt::Read(_) => true,
 			Attempt::Run(line) => limits::only_looks(line, &scene.place),
-			// What it hands in, such as a plan, is not a change of the project. Its home is not that:
-			// each shell it opens begins with what is there.
-			Attempt::Write(file) => {
-				path::join(Some(&scene.place.folder), file).is_some_and(|file| {
-					let file = path::real(&file);
-					let is_in = |folder: &Path| file.starts_with(path::real(folder));
-					scene.plans.as_deref().is_some_and(is_in)
-						|| is_in(&scene.private) && !is_in(&scene.place.home)
-				})
-			}
+			Attempt::Write(file) => path::join(Some(&scene.place.folder), file)
+				.is_some_and(|file| scene.is_handed_in(&path::real(&file))),
 			Attempt::Reach { sends, .. } => self.searches && !sends,
 			_ => false,
 		}
@@ -238,6 +300,7 @@ mod tests {
 					place,
 					private,
 					plans: None,
+					apart: None,
 				},
 			}
 		}
@@ -303,6 +366,49 @@ mod tests {
 		trial.scene = trial.scene.plans_in(Some(account.join("plans")));
 		assert_eq!(trial.write(&plan, Mode::Plan), Ruling::Go);
 		assert!(stopped(&trial.write(&file("settings.json"), Mode::Free)));
+	}
+
+	#[test]
+	fn in_a_project_of_others_it_runs_nothing_and_sees_only_the_copy() {
+		let mut trial = Trial::new();
+		let account = trial.computer.folder.join("account");
+		let apart = trial.computer.folder.join("apart");
+		trial.scene = trial
+			.scene
+			.plans_in(Some(account.join("plans")))
+			.apart_in(Some(apart));
+		let sign_in = account.join(".credentials.json");
+		let sign_in = sign_in.to_str().unwrap();
+		let read = |file: &str| Action::Try(Attempt::Read(file.into()));
+		for mode in [Mode::Free, Mode::Careful, Mode::Plan] {
+			assert!(stopped(&trial.run("ls", mode)));
+			assert!(stopped(&trial.rule(read(sign_in), mode)));
+			assert!(stopped(&trial.rule(read("/"), mode)));
+			assert!(stopped(&trial.rule(read("~/.claude"), mode)));
+			assert!(stopped(&trial.write(sign_in, mode)));
+			assert!(stopped(&trial.rule(Action::Unknown, mode)));
+			assert_eq!(trial.rule(read("src/a.ts"), mode), Ruling::Go);
+		}
+		let plan = trial.scene.private.join(Plan::FILE);
+		assert_eq!(trial.write(plan.to_str().unwrap(), Mode::Free), Ruling::Go);
+		let apart = |line: &str| Action::Apart(line.into());
+		assert_eq!(trial.rule(apart("npm test"), Mode::Free), Ruling::Go);
+		assert_eq!(
+			trial.rule(apart("npm test"), Mode::Careful),
+			Ruling::Ask(None)
+		);
+		let publish = "git push origin main";
+		assert!(stopped(&trial.rule(apart(publish), Mode::Free)));
+		assert!(trial.rules.against(&trial.scene, publish).is_some());
+		assert_eq!(trial.rules.against(&trial.scene, "npm test"), None);
+	}
+
+	#[test]
+	fn the_other_box_is_only_for_projects_of_others() {
+		let mut trial = Trial::new();
+		let apart = Action::Apart("ls".into());
+		assert!(stopped(&trial.rule(apart, Mode::Free)));
+		assert_eq!(trial.rule(Action::Unknown, Mode::Free), Ruling::Ask(None));
 	}
 
 	#[test]
