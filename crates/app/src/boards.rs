@@ -269,6 +269,10 @@ fn bots() -> Vec<Board> {
 					.update(cx, |panel, cx| panel.open_first_job(window, cx));
 			});
 		}),
+		board("BotSinTareas", |workspace, window, cx| {
+			show_scene(workspace, BotScene::Jobless, Screen::Bot, cx);
+			on_bot(workspace, window, cx, |bot, _, cx| bot.show(Tab::Jobs, cx));
+		}),
 		board("BotNuevo", |workspace, _, cx| {
 			show_scene(workspace, BotScene::Making, Screen::Bot, cx);
 		}),
