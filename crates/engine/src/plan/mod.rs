@@ -11,6 +11,7 @@ mod tests;
 use serde::{Deserialize, Serialize};
 
 pub use rule::{Delicate, Halt, PlanRule, Reason};
+pub(crate) use rule::{pair, words};
 
 use crate::audit::{BadHandIn, short};
 

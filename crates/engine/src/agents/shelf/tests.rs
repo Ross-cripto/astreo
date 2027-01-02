@@ -3,7 +3,7 @@ use std::{fs, time::Duration};
 use async_channel::Receiver;
 
 use super::*;
-use crate::{Command, Engine, engine::Message, project::testing::Folder};
+use crate::{Command, Concern, Engine, engine::Message, project::testing::Folder};
 
 const AGENT: &str = "---\nname: mine\ndescription: d\n---\nbody";
 
@@ -110,4 +110,23 @@ fn an_agent_of_the_app_is_added_once_and_can_be_replaced() {
 	let both = until(&updates, |agents| has(agents, "reviewer"));
 	assert!(has(&both, "tests"));
 	assert_eq!(both.mine.len(), 2);
+}
+
+#[test]
+fn when_an_agent_comes_is_what_the_person_says() {
+	let folder = Folder::new();
+	let (engine, updates) = start(&folder);
+	engine.send(Command::Agents(AgentRequest::Add("security".into())));
+	let one = until(&updates, |agents| !agents.mine.is_empty());
+	let when = |agents: &Agents| agents.mine.first().map(|agent| agent.when());
+	assert_eq!(when(&one), Some(When::Touches(Concern::Access)));
+
+	let each = AgentRequest::When(one.mine[0].id, When::AfterEach);
+	engine.send(Command::Agents(each));
+	until(&updates, |agents| when(agents) == Some(When::AfterEach));
+	drop(engine);
+	while updates.recv_blocking().is_ok() {}
+	let (engine, updates) = start(&folder);
+	engine.send(Command::Agents(AgentRequest::Open));
+	until(&updates, |agents| when(agents) == Some(When::AfterEach));
 }

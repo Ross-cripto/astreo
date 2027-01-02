@@ -81,6 +81,7 @@ pub fn calling() -> Conversation {
 		},
 		Entry::Called(Called {
 			name: "Interfaz".into(),
+			included: None,
 			shape: BotShape::Capsule,
 			color: 0x5b86e0,
 			said: vec![

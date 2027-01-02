@@ -13,7 +13,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-	Agents, Found, Installed, Source, Specialist, SpecialistId, Title, catalog,
+	Agents, Found, Installed, Source, Specialist, SpecialistId, Title, When, catalog,
 	read::{self, Place},
 };
 use crate::{Agent, Look, ProjectId, StoreError, Update, engine::State};
@@ -33,6 +33,8 @@ pub enum AgentRequest {
 	AddFound(PathBuf),
 	/// Use one of the market instead of one in use.
 	Replace { old: SpecialistId, with: String },
+	/// Say when one comes by itself.
+	When(SpecialistId, When),
 	/// Stop using one. Its original file is not touched.
 	Remove(SpecialistId),
 	/// Put this in place of what there is, to draw the design.
@@ -82,6 +84,7 @@ impl State {
 					self.remove_agent(old);
 				}
 			}
+			AgentRequest::When(id, when) => self.choose_when(id, when),
 			AgentRequest::Remove(id) => self.remove_agent(id),
 			#[cfg(feature = "sample")]
 			AgentRequest::Show(agents) => self.data.agents = *agents,
@@ -293,6 +296,19 @@ impl State {
 		self.data.agents.mine.push(Arc::new(agent));
 	}
 
+	fn choose_when(&mut self, id: SpecialistId, when: When) {
+		let mut mine = self.data.agents.mine.iter_mut();
+		let Some(agent) = mine.find(|agent| agent.id == id) else {
+			return;
+		};
+		Arc::make_mut(agent).when = Some(when);
+		if let Some(store) = &self.store
+			&& let Err(error) = replace(store.db(), agent)
+		{
+			self.tell(Update::Failed(error.into()));
+		}
+	}
+
 	fn remove_agent(&mut self, id: SpecialistId) {
 		if let Some(store) = &self.store {
 			if let Err(error) = store
@@ -424,11 +440,28 @@ fn saved(db: &Connection) -> Result<Saved, StoreError> {
 }
 
 fn insert(db: &Connection, agent: &Specialist) -> Result<SpecialistId, StoreError> {
-	let data = serde_json::to_string(agent).map_err(|error| StoreError::Other {
-		detail: error.to_string(),
-	})?;
-	db.execute("INSERT INTO specialists (data) VALUES (?1)", [data])?;
+	db.execute("INSERT INTO specialists (data) VALUES (?1)", [data(agent)?])?;
 	Ok(SpecialistId(db.last_insert_rowid()))
+}
+
+fn replace(db: &Connection, agent: &Specialist) -> Result<(), StoreError> {
+	db.execute(
+		"UPDATE specialists SET data = ?2 WHERE id = ?1",
+		params![agent.id.0, data(agent)?],
+	)?;
+	Ok(())
+}
+
+/// What is kept of one. Where it has looked is in a table of its own.
+fn data(agent: &Specialist) -> Result<String, StoreError> {
+	let agent = Specialist {
+		uses: None,
+		doing: None,
+		..agent.clone()
+	};
+	serde_json::to_string(&agent).map_err(|error| StoreError::Other {
+		detail: error.to_string(),
+	})
 }
 
 /// Where the copies of the agents' files go: beside the database.

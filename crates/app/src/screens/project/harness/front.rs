@@ -15,7 +15,7 @@ use crate::{
 	AppState, Screen, look,
 	marks::{self, Mark},
 	state::Side,
-	text::{common, harness as text},
+	text::{agents, common, harness as text},
 };
 
 /// How many show before the way in to all.
@@ -100,15 +100,16 @@ impl HarnessScreen {
 			.last_ran
 			.map(|at| note(common::ago(at, app.now, cx), cx));
 		let state = self.state.clone();
+		let name = agents::named(&reviewer.name, reviewer.included, cx);
 		div().child(
-			row(("agent", at), reviewer.name.clone(), cx)
+			row(("agent", at), name.clone(), cx)
 				.child(row_start(bot(
 					("reviewer", at),
 					look::bot_shape(reviewer.shape),
 					BotColor(reviewer.color),
 					22.,
 				)))
-				.child(div().min_w_0().truncate().child(reviewer.name.clone()))
+				.child(div().min_w_0().truncate().child(name))
 				.child(row_end().children(ran).child(next(cx)))
 				.on_click(move |_, _, cx| open_agents(&state, cx)),
 		)

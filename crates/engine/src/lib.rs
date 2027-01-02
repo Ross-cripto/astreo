@@ -56,9 +56,9 @@ mod welcome;
 mod world;
 
 pub use agents::{
-	AgentRequest, Agents, Face, Finding, FindingStatus, Found, Included, Installed, Listing,
+	AgentRequest, Agents, Concern, Face, Finding, FindingStatus, Found, Included, Installed, Listing,
 	Machine, Manual, Section, Side, Source, Specialist, SpecialistId, Spotlight, Title, Touch,
-	Trial, TrialRow, compare, read_own_agents, see_own_agents,
+	Trial, TrialRow, When, compare, read_own_agents, see_own_agents,
 };
 pub use background::{Background, PhotoFailure};
 pub use board::{
@@ -73,7 +73,7 @@ pub use computer::{
 };
 pub use computer::{BY_ITSELF, set_up_service};
 pub use conversation::{
-	Called, CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready,
+	Called, CodeLine, Context, Conversation, Entry, NotLooked, Outcome, PlanStep, Preview, Question, Ready,
 	Said, Step, Work,
 };
 pub use desk::{Desk, Halt};
