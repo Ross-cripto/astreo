@@ -84,7 +84,8 @@ impl State {
 			let mut rows = query.query([])?;
 			let mut talks = Vec::new();
 			while let Some(row) = rows.next()? {
-				let talk = keep::from_json::<Conversation>(&row.get::<_, String>(1)?);
+				let talk = keep::content(row);
+				let talk = talk.and_then(|text| keep::from_json::<Conversation>(&text));
 				talks.push((ProjectId(row.get(0)?), talk));
 			}
 			Ok::<_, crate::StoreError>(talks)

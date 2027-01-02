@@ -176,16 +176,16 @@ fn what_could_not_be_read_is_never_written_over() {
 	open.close();
 	let all = [
 		"SELECT content FROM memory",
-		"SELECT content FROM bot_insides WHERE bot = 2",
+		"SELECT quote(content) FROM bot_insides WHERE bot = 1",
 		"SELECT count(*) || '' FROM bot_talk",
 	];
-	let before = all.map(|what| temp.kept(what));
-	assert!(before[0][0].contains("Lugo"));
-	// The first row can't be read, so nobody knows what comes after it.
+	// The first row, so that the other one is what comes after it.
 	let row = temp
 		.kept("SELECT content FROM bot_insides WHERE bot = 1")
 		.remove(0);
 	temp.damage("UPDATE bot_insides SET content = X'00' WHERE bot = 1");
+	let before = all.map(|what| temp.kept(what));
+	assert!(before[0][0].contains("Lugo"));
 
 	let mut open = temp.open();
 	open.fails();
@@ -207,6 +207,46 @@ fn what_could_not_be_read_is_never_written_over() {
 	));
 	let (open, _) = temp.open_again([]);
 	assert!(open.insides[&HELPER].helper);
+}
+
+#[test]
+fn a_line_of_a_conversation_that_cannot_be_read_hides_no_other_and_stays() {
+	let temp = Temp::new("line");
+	let mut open = temp.open();
+	open.send(helper());
+	open.until(|open| open.world.bots.len() == 1);
+	open.mind([vec![text("Vale.")]]);
+	open.send(say("Hola"));
+	open.until(|open| open.bot(HELPER).last == "Vale");
+	open.settle();
+	open.close();
+	let rows = "SELECT position || ' ' || quote(content) FROM bot_talk ORDER BY position";
+	let before = temp.kept(rows);
+	assert_eq!(before.len(), 3);
+	// The first and the last, so that what comes after goes over neither.
+	temp.damage("UPDATE bot_talk SET content = X'00' WHERE position = 0");
+	temp.damage("UPDATE bot_talk SET content = 'half' WHERE position = 2");
+	let damaged = temp.kept(rows);
+
+	let mut open = temp.open();
+	open.send(BotCommand::Open(HELPER));
+	open.fails();
+	open.until(|open| open.talks.contains_key(&HELPER));
+	assert_eq!(open.talks[&HELPER].said.len(), 1);
+	open.mind([vec![text("Hecho.")]]);
+	open.send(say("Otra cosa"));
+	open.until(|open| {
+		let bot = open.world.bot(HELPER);
+		bot.is_some_and(|bot| bot.last == "Hecho")
+	});
+	open.settle();
+	open.close();
+
+	let after = temp.kept(rows);
+	assert_eq!(after[..3], damaged);
+	assert_eq!(after.len(), 5);
+	assert!(after[3].starts_with("3 ") && after[3].contains("Otra cosa"));
+	assert!(after[4].starts_with("4 ") && after[4].contains("Hecho"));
 }
 
 #[test]
@@ -233,7 +273,7 @@ fn a_conversation_of_a_harness_that_cannot_be_read_hides_no_other_and_stays() {
 	open.close();
 	let kept = "SELECT content FROM harness_talk ORDER BY project";
 	assert_eq!(temp.kept(kept).len(), 2);
-	temp.damage("UPDATE harness_talk SET content = 'half' WHERE project = 1");
+	temp.damage("UPDATE harness_talk SET content = X'00' WHERE project = 1");
 
 	let mut open = temp.open();
 	open.fails();
@@ -246,9 +286,10 @@ fn a_conversation_of_a_harness_that_cannot_be_read_hides_no_other_and_stays() {
 	says(&open, 2, "Y otra cosa");
 	open.settle();
 	open.close();
-	let kept = temp.kept(kept);
-	assert_eq!(kept[0], "half");
-	assert!(kept[1].contains("Y otra cosa"), "{}", kept[1]);
+	let blobs = "SELECT typeof(content) FROM harness_talk ORDER BY project";
+	assert_eq!(temp.kept(blobs), ["blob", "text"]);
+	let kept = temp.kept("SELECT content FROM harness_talk WHERE project = 2");
+	assert!(kept[0].contains("Y otra cosa"), "{}", kept[0]);
 }
 
 #[test]
