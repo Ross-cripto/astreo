@@ -38,6 +38,7 @@ fn open(
 		state.read_with(cx, |state, _| !state.world.projects.is_empty())
 	});
 	let here = Screen::Task(sample::PDF);
+	cx.update(|_, cx| left::open_first(sample::PDF, cx));
 	state.update(cx, |state, cx| state.open(here, cx));
 	cx.run_until_parked();
 	let screen: Entity<TaskScreen> =

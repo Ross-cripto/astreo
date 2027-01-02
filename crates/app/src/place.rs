@@ -2,7 +2,7 @@
 //! next to the database: it is of this computer and of the window, not of what the person does.
 
 use std::{
-	fs,
+	fs, io,
 	path::{Path, PathBuf},
 	time::Duration,
 };
@@ -160,10 +160,16 @@ fn write(cx: &mut App) {
 		return;
 	};
 	// Losing it only means the window opens in the middle.
-	let fresh = kept.file.with_extension("json.new");
-	if let Err(error) = fs::write(&fresh, written).and_then(|()| fs::rename(&fresh, &kept.file)) {
+	if let Err(error) = replace(&kept.file, &written) {
 		eprintln!("astreo: the place of the window was not kept: {error}");
 	}
+}
+
+/// Never leaves half a file, also if the computer goes off.
+pub fn replace(file: &Path, written: &[u8]) -> io::Result<()> {
+	let fresh = file.with_extension("json.new");
+	fs::write(&fresh, written)?;
+	fs::rename(&fresh, file)
 }
 
 #[cfg(test)]

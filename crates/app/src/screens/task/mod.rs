@@ -6,6 +6,7 @@ pub(crate) mod chat;
 mod empty;
 mod files;
 mod halt;
+pub(crate) mod left;
 mod live;
 mod model;
 mod offer;
@@ -89,6 +90,7 @@ impl TaskScreen {
 			}),
 			cx.subscribe_in(&panel, window, |this, _, event, window, cx| match event {
 				PanelEvent::Moved => {
+					this.keep_panel(cx);
 					this.place_question(cx);
 					cx.notify();
 				}
@@ -110,12 +112,18 @@ impl TaskScreen {
 				}
 			}),
 		];
+		let left = left::of(task, cx);
+		if left != left::Left::default() {
+			panel.update(cx, |panel, cx| {
+				panel.bring_back(left.view, left.below, window, cx);
+			});
+		}
 		let mut this = Self {
 			task,
 			state,
 			chat,
 			panel,
-			panel_open: true,
+			panel_open: left.open,
 			renaming: None,
 			_subscriptions: subscriptions,
 		};
@@ -129,8 +137,19 @@ impl TaskScreen {
 
 	pub fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
 		self.panel_open = open;
+		self.keep_panel(cx);
 		self.place_question(cx);
 		cx.notify();
+	}
+
+	fn keep_panel(&self, cx: &mut Context<Self>) {
+		let (view, below) = self.panel.read(cx).left();
+		let left = left::Left {
+			open: self.panel_open,
+			view,
+			below,
+		};
+		left::keep(self.task, left, cx);
 	}
 
 	fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {

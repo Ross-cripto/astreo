@@ -271,7 +271,10 @@ impl Tour {
 		};
 		state.update(cx, |state, cx| state.open(screen, cx));
 		if let Some(task) = task {
-			let panel = task.read(cx).panel().clone();
+			let panel = task.update(cx, |task, cx| {
+				task.set_panel_open(true, cx);
+				task.panel().clone()
+			});
 			let shown = if view == View::Audit {
 				PanelView::Audit
 			} else {

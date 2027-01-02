@@ -89,6 +89,7 @@ pub fn run() {
 		menus::init(cx);
 		if let Some(database) = &database {
 			place::init(database, cx);
+			screens::task::left::init(database, cx);
 		}
 		let mut options = workspace::window_options(cx);
 		place::restore(&mut options, cx);

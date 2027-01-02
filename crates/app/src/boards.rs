@@ -46,7 +46,7 @@ use crate::{
 			harness::{HarnessScreen, Page},
 		},
 		task::{
-			Preview,
+			Preview, left,
 			panel::{Panel, PanelView},
 		},
 		welcome::WelcomeScreen,
@@ -917,6 +917,7 @@ fn choose_background(workspace: &Entity<Workspace>, id: &str, cx: &mut App) {
 
 /// Opens the task most boards start from.
 pub fn open_sample_task(workspace: &Entity<Workspace>, cx: &mut App) {
+	left::open_first(sample::PDF, cx);
 	let state = workspace.read(cx).state().clone();
 	cx.update_entity(&state, |state, cx| {
 		let task = Screen::Task(sample::PDF);
