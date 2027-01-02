@@ -1034,7 +1034,10 @@ fn what_is_said_while_it_starts_waits_its_turn() {
 	let task = trial.task();
 	trial.until("both answers", |seen| {
 		let desk = seen.desks.get(&task);
+		// It is also at rest before it has anything to do.
+		let entries = seen.conversations.get(&task).map(|it| it.entries.len());
 		desk.is_some_and(|desk| desk.unsent == 0 && matches!(desk.now, Now::Idle { .. }))
+			&& entries.is_some_and(|entries| entries > 2)
 	});
 	let said = trial.said();
 	assert!(said.contains(&"> uno".into()) && said.contains(&"> dos".into()));

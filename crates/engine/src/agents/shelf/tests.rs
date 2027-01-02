@@ -49,7 +49,9 @@ fn nothing_is_read_until_allowed_and_using_one_keeps_a_copy() {
 	let ask = |request| engine.send(Command::Agents(request));
 
 	ask(AgentRequest::Open);
-	let before = until(&updates, |agents| !agents.looking);
+	let before = until(&updates, |agents| {
+		!agents.looking && !agents.installed.is_empty()
+	});
 	assert!(before.found.is_empty());
 	assert_eq!(before.installed.len(), 1);
 	assert!(!before.installed[0].allowed);
@@ -87,22 +89,25 @@ fn an_agent_of_the_app_is_added_once_and_can_be_replaced() {
 	ask(AgentRequest::Add("reviewer".into()));
 	ask(AgentRequest::Add("reviewer".into()));
 	let one = until(&updates, |agents| !agents.mine.is_empty());
-	let two = until(&updates, |_| true);
-	assert_eq!(two.mine.len(), 1);
-	assert!(two.market.iter().any(|listing| listing.added));
+	assert!(one.market.iter().any(|listing| listing.added));
 
 	ask(AgentRequest::Replace {
 		old: one.mine[0].id,
 		with: "tests".into(),
 	});
-	let replaced = until(&updates, |_| true);
-	let keys: Vec<_> = replaced.mine.iter().map(|mine| &mine.listing).collect();
-	assert_eq!(keys, [&Some("tests".to_owned())]);
+	let has = |agents: &Agents, key: &str| {
+		(agents.mine.iter()).any(|mine| mine.listing.as_deref() == Some(key))
+	};
+	let replaced = until(&updates, |agents| has(agents, "tests"));
+	assert_eq!(replaced.mine.len(), 1);
 
 	// One that is not there takes nothing away.
 	ask(AgentRequest::Replace {
 		old: replaced.mine[0].id,
 		with: "nothing".into(),
 	});
-	assert_eq!(until(&updates, |_| true).mine.len(), 1);
+	ask(AgentRequest::Add("reviewer".into()));
+	let both = until(&updates, |agents| has(agents, "reviewer"));
+	assert!(has(&both, "tests"));
+	assert_eq!(both.mine.len(), 2);
 }
