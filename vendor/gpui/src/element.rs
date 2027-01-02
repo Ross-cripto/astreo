@@ -235,7 +235,7 @@ pub struct GlobalElementId {
 /// [`PathHash::extend`], one id at a time, so the window can keep the hash of each prefix
 /// of its id stack and never re-hash a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PathHash(u64);
+pub(crate) struct PathHash(pub(crate) u64);
 
 impl PathHash {
     /// The hash of an empty id path.

@@ -603,25 +603,45 @@ mod tests {
 		state.read_with(cx, |state, _| assert_eq!(state.layer, None));
 	}
 
+	/// What a screen reader is told of the window.
+	fn told_to_a_reader(cx: &mut gpui::VisualTestContext) -> serde_json::Value {
+		cx.run_until_parked();
+		let tree = cx
+			.update(|window, _| window.debug_a11y_tree_json())
+			.expect("there is a tree");
+		let mut tree: serde_json::Value = serde_json::from_str(&tree).expect("it is JSON");
+		// The number of the frame and its hour.
+		tree.as_object_mut().expect("an object").remove("frame");
+		tree
+	}
+
 	#[gpui::test]
 	fn a_screen_reader_keeps_what_is_not_drawn_again(cx: &mut TestAppContext) {
 		let (_, workspace, cx) = window_over_the_sample(cx);
 		cx.simulate_accessibility_activation();
-		let told = |cx: &mut gpui::VisualTestContext| {
-			cx.run_until_parked();
-			let tree = cx
-				.update(|window, _| window.debug_a11y_tree_json())
-				.expect("there is a tree");
-			let mut tree: serde_json::Value = serde_json::from_str(&tree).expect("it is JSON");
-			// The number of the frame and its hour.
-			tree.as_object_mut().expect("an object").remove("frame");
-			tree
-		};
-		let whole = told(cx);
+		let whole = told_to_a_reader(cx);
 		// Only the window is drawn again: the sidebar and the screen are kept as they were.
 		for _ in 0..2 {
 			workspace.update(cx, |_, cx| cx.notify());
-			assert_eq!(told(cx), whole);
+			assert_eq!(told_to_a_reader(cx), whole);
+		}
+	}
+
+	#[gpui::test]
+	fn a_screen_reader_is_told_what_was_said_in_a_task(cx: &mut TestAppContext) {
+		let (state, workspace, cx) = window_over_the_sample(cx);
+		cx.simulate_accessibility_activation();
+		state.update(cx, |state, cx| state.open(Screen::Task(sample::PDF), cx));
+		until(cx, "the talk", |cx| {
+			workspace.read_with(cx, |workspace, _| workspace.task(sample::PDF).is_some())
+		});
+		let tree = told_to_a_reader(cx).to_string();
+		for told in [
+			"Quiero descargar cada receta en PDF",
+			"Cada receta tiene ya su botón",
+			"Ready, with a question",
+		] {
+			assert!(tree.contains(told), "{told} isn't in {tree}");
 		}
 	}
 

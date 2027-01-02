@@ -152,6 +152,8 @@ pub(crate) struct A11y {
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    /// How many texts were told under each path of ids in this frame, which tells them apart.
+    texts_told: FxHashMap<u64, u64>,
     /// What the frame before this one told, for the views that are not rendered again.
     last_frame: LastFrame,
     /// The window's title, used to label the root node so assistive
@@ -166,6 +168,33 @@ pub(crate) struct A11y {
     /// Maps a view's [`EntityId`] to its `Render` type name
     #[cfg(debug_assertions)]
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
+}
+
+/// Whether assistive technology takes something of this role as one thing, whatever is inside.
+fn has_no_parts(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button
+            | Role::DefaultButton
+            | Role::Link
+            | Role::CheckBox
+            | Role::RadioButton
+            | Role::Switch
+            | Role::Tab
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::MenuListOption
+            | Role::ListBoxOption
+            | Role::Image
+            | Role::ProgressIndicator
+            | Role::Meter
+            | Role::ScrollBar
+            | Role::Slider
+            | Role::TextInput
+            | Role::MultilineTextInput
+            | Role::SearchInput
+    )
 }
 
 #[derive(Default)]
@@ -195,6 +224,7 @@ impl A11y {
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
+            texts_told: FxHashMap::default(),
             last_frame: LastFrame::default(),
             window_title,
             last_focus_without_node: None,
@@ -302,7 +332,28 @@ impl A11y {
             #[cfg(debug_assertions)]
             node_info: std::mem::take(&mut self.nodes.node_info),
         };
+        self.texts_told.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
+    }
+
+    /// Whether a text on the screen has to be told on its own. What has a name of its own, like a
+    /// button, already says it.
+    pub(crate) fn has_to_tell(&self, text: &str) -> bool {
+        if !self.is_active() || text.trim().is_empty() {
+            return false;
+        }
+        self.nodes.nodes_stack.last().is_none_or(|around| {
+            let label = around.label();
+            let is_named_control = label.is_some() && has_no_parts(around.role());
+            !is_named_control && label != Some(text) && around.value() != Some(text)
+        })
+    }
+
+    /// The place of the next text told under `path`.
+    pub(crate) fn next_text(&mut self, path: u64) -> u64 {
+        let told = self.texts_told.entry(path).or_default();
+        *told += 1;
+        *told
     }
 
     /// How many nodes are finished in this frame. What a view adds sits between what this says

@@ -8294,6 +8294,27 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// Tells assistive technology a text that is on the screen, unless what it is in says it
+    /// already.
+    pub(crate) fn tell_text(&mut self, text: &str, bounds: Bounds<Pixels>) {
+        if !self.a11y.has_to_tell(text) {
+            return;
+        }
+        let path = self.element_id_stack.hash();
+        let place = self.a11y.next_text(path.0);
+        let id = path.extend(&ElementId::NamedInteger("text told".into(), place));
+        let scale = f64::from(self.scale_factor());
+        let mut node = accesskit::Node::new(accesskit::Role::Label);
+        node.set_value(text);
+        node.set_bounds(accesskit::Rect {
+            x0: bounds.left().to_f64() * scale,
+            y0: bounds.top().to_f64() * scale,
+            x1: bounds.right().to_f64() * scale,
+            y1: bounds.bottom().to_f64() * scale,
+        });
+        self.a11y.nodes.push_leaf(accesskit::NodeId(id.0), node);
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
