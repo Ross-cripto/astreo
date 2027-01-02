@@ -5,12 +5,15 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use crate::computer::Apart;
+
 /// Runs a short program to its end, or stops it when it takes longer than `limit`.
 pub(crate) fn run(command: &mut Command, limit: Duration) -> io::Result<Output> {
 	let mut child = command
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
+		.apart()
 		.spawn()?;
 	let out = read_apart(child.stdout.take());
 	let err = read_apart(child.stderr.take());

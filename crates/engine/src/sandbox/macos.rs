@@ -11,6 +11,7 @@ use std::{
 	os::unix::{fs::PermissionsExt, process::CommandExt},
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
+	ptr::null_mut,
 	sync::{Arc, Mutex, PoisonError},
 	thread,
 	time::{Duration, Instant},
@@ -23,7 +24,7 @@ use super::{
 	proxy::OwnServer,
 	unique,
 };
-use crate::computer::leave_open_files;
+use crate::computer::{Apart, leave_open_files, prepare_to_fork};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 pub(super) const SHELL: &str = "/bin/zsh";
@@ -259,12 +260,20 @@ impl System {
 	/// what was for it, with its passwords.
 	fn profile(&self) -> Profile {
 		let mut profile = self.profile.clone();
-		let listening = (every_process().into_iter())
-			.filter(|process| !self.members.is_inside(*process))
-			.flat_map(sockets)
-			.filter(|socket| socket.listens)
-			.map(|socket| socket.port);
-		let mut others: BTreeSet<u16> = listening.collect();
+		let (_, others) = self.members.sockets();
+		let others = others.iter().filter(|socket| socket.listens);
+		let mut others: BTreeSet<u16> = others.map(|socket| socket.port).collect();
+		// Ours is there for sure: without it the system tells of them in some way that is not known here,
+		// and then nobody can say which ones are taken.
+		if !others.contains(&self.proxy) {
+			profile.add("(deny network-bind (with errno EADDRINUSE) (local ip \"*:*\"))");
+			for port in self.ports() {
+				profile.add(&format!(
+					"(allow network-bind (local ip \"localhost:{port}\"))"
+				));
+			}
+			return profile;
+		}
 		let kept = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
 		others.extend(kept.iter().filter(|port| !self.ports.0.contains(port)));
 		for port in others {
@@ -283,6 +292,7 @@ impl System {
 fn start(profile: &Profile, program: &Path) -> Command {
 	let mut command = profile.put_on();
 	command.arg(program);
+	prepare_to_fork();
 	// SAFETY: it runs between `fork` and `exec`, and only makes calls to the system.
 	unsafe { command.pre_exec(leave_the_app) };
 	command
@@ -383,6 +393,7 @@ impl System {
 				"sh",
 			])
 			.arg(&outside)
+			.apart()
 			.env_clear()
 			.current_dir("/")
 			.stdin(Stdio::null())
@@ -415,14 +426,9 @@ impl System {
 	}
 
 	pub(super) fn servers(&self) -> Vec<u16> {
-		let inside = |process: &libc::pid_t| self.members.is_inside(*process);
-		let ports: BTreeSet<u16> = every_process()
-			.into_iter()
-			.filter(inside)
-			.flat_map(sockets)
-			.filter(|socket| socket.listens)
-			.map(|socket| socket.port)
-			.collect();
+		let (own, _) = self.members.sockets();
+		let listening = own.iter().filter(|socket| socket.listens);
+		let ports: BTreeSet<u16> = listening.map(|socket| socket.port).collect();
 		ports.into_iter().collect()
 	}
 
@@ -453,7 +459,6 @@ impl System {
 	pub(super) fn reach(&self, port: u16) -> io::Result<SocketAddr> {
 		self.members
 			.listening(port)
-			.map(|(address, _)| address)
 			.ok_or_else(|| io::ErrorKind::ConnectionRefused.into())
 	}
 
@@ -732,6 +737,8 @@ struct Members {
 
 /// A socket of a process that waits for connections, or has one.
 struct TcpSocket {
+	/// The last that did something with it. One that nobody has taken yet is of who listens there.
+	process: libc::pid_t,
 	port: u16,
 	peer: u16,
 	listens: bool,
@@ -832,52 +839,60 @@ impl Members {
 		}
 	}
 
-	/// Where the task listens in that port, and which of its processes do.
-	fn listening(&self, port: u16) -> Option<(SocketAddr, Vec<libc::pid_t>)> {
-		let (mut version_4, mut processes) = (false, Vec::new());
-		for process in every_process()
-			.into_iter()
-			.filter(|process| self.is_inside(*process))
-		{
-			for socket in sockets(process)
-				.into_iter()
-				.filter(|socket| socket.listens && socket.port == port)
-			{
-				version_4 |= socket.version_4;
-				processes.push(process);
+	/// Every socket of the computer: those of what is inside, and the rest.
+	fn sockets(&self) -> (Vec<TcpSocket>, Vec<TcpSocket>) {
+		let (mut own, others): (Vec<_>, Vec<_>) =
+			(every_socket().into_iter()).partition(|socket| self.is_inside(socket.process));
+		// A server that goes to the background leaves its socket to another process, and the system still
+		// tells of the first one.
+		let (left, mut others): (Vec<_>, Vec<_>) =
+			(others.into_iter()).partition(|socket| socket.listens && is_dead(socket.process));
+		if !left.is_empty() {
+			let held: HashSet<_> = (every_process().into_iter())
+				.filter(|process| self.is_inside(*process))
+				.flat_map(ports_of)
+				.collect();
+			for socket in left {
+				if held.contains(&socket.port) {
+					own.push(socket);
+				} else {
+					others.push(socket);
+				}
 			}
 		}
-		let address: IpAddr = if version_4 {
+		(own, others)
+	}
+
+	/// Where the task listens in that port.
+	fn listening(&self, port: u16) -> Option<SocketAddr> {
+		let (own, _) = self.sockets();
+		let mut there = own
+			.iter()
+			.filter(|socket| socket.listens && socket.port == port)
+			.peekable();
+		there.peek()?;
+		let address: IpAddr = if there.any(|socket| socket.version_4) {
 			Ipv4Addr::LOCALHOST.into()
 		} else {
 			Ipv6Addr::LOCALHOST.into()
 		};
-		(!processes.is_empty()).then(|| ((address, port).into(), processes))
+		Some((address, port).into())
 	}
 
 	/// Connects to a server of the task, and says nothing until it is sure that it is: in the same port
 	/// there can also be one of the person, in another address.
 	fn connect(&self, port: u16) -> Option<TcpStream> {
-		let (address, processes) = self.listening(port)?;
+		let address = self.listening(port)?;
 		let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5)).ok()?;
 		let peer = stream.local_addr().ok()?.port();
-		let has_it = |process: &libc::pid_t| {
-			sockets(*process)
-				.iter()
-				.any(|socket| socket.port == port && socket.peer == peer)
-		};
 		let limit = Instant::now() + Duration::from_secs(20);
 		let mut pause = Duration::from_micros(200);
 		while Instant::now() < limit {
-			let others = || {
-				every_process()
-					.into_iter()
-					.filter(|process| self.is_inside(*process))
-			};
-			if processes.iter().any(has_it) || others().any(|process| has_it(&process)) {
+			let (own, _) = self.sockets();
+			let is_it = |socket: &TcpSocket| socket.port == port && socket.peer == peer;
+			if own.iter().any(is_it) {
 				return Some(stream);
 			}
-			// It takes the connection when it has time for it.
 			thread::sleep(pause);
 			pause = (pause * 2).min(Duration::from_millis(50));
 		}
@@ -943,25 +958,90 @@ struct SocketInfo {
 	reserved: u32,
 	peer_port: c_int,
 	port: c_int,
-	counters: [u8; 16],
-	version: u8,
-	between: [u8; 55],
-	state: c_int,
-	rest: [u8; 444],
+	rest: [u8; 520],
 }
 
-const _: () =
-	assert!(size_of::<SocketInfo>() == 792 && std::mem::offset_of!(SocketInfo, state) == 344);
+const _: () = assert!(size_of::<SocketInfo>() == 792);
 
-fn sockets(process: libc::pid_t) -> Vec<TcpSocket> {
+/// Every TCP socket of the computer, as the system keeps them. None when it says it in some other way.
+///
+/// The files of a process are not looked at for this. While one is being started it has those of who
+/// starts it, and to look at one of them in that moment breaks it for good for its owner too: whoever
+/// waits there is told that it is closed.
+fn every_socket() -> Vec<TcpSocket> {
+	// The parts of each one come one behind another, with their size and kind at the start and as they are
+	// in `bsd/netinet/in_pcb.h`, `bsd/sys/socketvar.h` and `bsd/netinet/tcp_var.h` of the system.
+	const ADDRESSES: u32 = 0x10;
+	const SOCKET: u32 = 0x1;
+	const CONNECTION: u32 = 0x20;
+	const LISTENS: u32 = 1;
+	const VERSION_4: u8 = 1;
+
+	let table = c"net.inet.tcp.pcblist_n".as_ptr();
+	let mut size = 0;
+	// SAFETY: without a place to write to, it only says how much there is.
+	let result = unsafe { libc::sysctlbyname(table, null_mut(), &raw mut size, null_mut(), 0) };
+	if result != 0 {
+		return Vec::new();
+	}
+	// More, for those that come between one call and the other.
+	let mut bytes = vec![0_u8; size + 64 * 1024];
+	size = bytes.len();
+	// SAFETY: it writes at most `size` bytes, and says there how many.
+	let result = unsafe {
+		let to = bytes.as_mut_ptr().cast();
+		libc::sysctlbyname(table, to, &raw mut size, null_mut(), 0)
+	};
+	bytes.truncate(if result == 0 { size } else { 0 });
+
+	let word = |part: &[u8], at: usize| {
+		let word = part.get(at..at + 4)?;
+		Some(u32::from_ne_bytes(word.try_into().ok()?))
+	};
+	let port = |part: &[u8], at: usize| {
+		let port = part.get(at..at + 2)?;
+		Some(u16::from_be_bytes(port.try_into().ok()?))
+	};
+	let mut found = Vec::new();
+	let (mut ends, mut process) = (None, None);
+	let mut left = &bytes[..];
+	while let Some(size) = word(left, 0) {
+		let size = size as usize;
+		let (Some(part), true) = (left.get(..size), size > 0) else {
+			break;
+		};
+		// The first and the last one are of the whole table, and smaller than any other.
+		match word(part, 4).filter(|_| size > 24) {
+			Some(ADDRESSES) => {
+				ends = port(part, 16).zip(port(part, 18)).zip(part.get(44));
+			}
+			Some(SOCKET) => process = word(part, 68),
+			Some(CONNECTION) => {
+				if let (Some(((peer, port), version)), Some(process), Some(state)) =
+					(ends.take(), process.take(), word(part, 36))
+				{
+					found.push(TcpSocket {
+						process: process.cast_signed(),
+						port,
+						peer,
+						listens: state == LISTENS,
+						version_4: version & VERSION_4 != 0,
+					});
+				}
+			}
+			_ => {}
+		}
+		left = left.get(size.next_multiple_of(8)..).unwrap_or_default();
+	}
+	found
+}
+
+/// The ports where a process waits for connections. Only for what is inside of a wall: see
+/// [`every_socket`].
+fn ports_of(process: libc::pid_t) -> Vec<u16> {
 	const SOCKET: u32 = 2;
 	const ABOUT_SOCKET: c_int = 3;
 	const TCP: c_int = 2;
-	const LISTENS: c_int = 1;
-	const VERSION_4: u8 = 1;
-	// The ports are kept as they travel.
-	let port = |number: c_int| u16::from_be(number as u16);
-
 	// SAFETY: each call writes at most the size that it is given, in a place of that size, and any bytes
 	// are a valid value for what is read.
 	unsafe {
@@ -993,12 +1073,7 @@ fn sockets(process: libc::pid_t) -> Vec<TcpSocket> {
 			if libc::proc_pidfdinfo(process, file.proc_fd, ABOUT_SOCKET, into, size) == size
 				&& about.kind == TCP
 			{
-				found.push(TcpSocket {
-					port: port(about.port),
-					peer: port(about.peer_port),
-					listens: about.state == LISTENS,
-					version_4: about.version & VERSION_4 != 0,
-				});
+				found.push(u16::from_be(about.port as u16));
 			}
 		}
 		found
@@ -1007,7 +1082,40 @@ fn sockets(process: libc::pid_t) -> Vec<TcpSocket> {
 
 #[cfg(test)]
 mod tests {
+	use std::{
+		io::{Read, Write},
+		os::unix::net::UnixStream,
+		sync::atomic::{AtomicBool, Ordering},
+	};
+
 	use super::*;
+
+	#[test]
+	fn to_ask_who_listens_breaks_no_socket_of_who_starts_programs() {
+		let (mut here, mut there) = UnixStream::pair().unwrap();
+		let hears = thread::spawn(move || {
+			let mut heard = [0];
+			there.read_exact(&mut heard).map(|()| heard)
+		});
+		let ended = AtomicBool::new(false);
+		thread::scope(|scope| {
+			scope.spawn(|| {
+				let nobody = Members::new();
+				while !ended.load(Ordering::Relaxed) {
+					nobody.sockets();
+				}
+			});
+			// Without `apart`, which is what other programs of the computer are kept from.
+			let starts = || (0..1000).for_each(|_| drop(Command::new("/usr/bin/true").status()));
+			let starting = [(); 8].map(|()| scope.spawn(starts));
+			for some in starting {
+				some.join().unwrap();
+			}
+			ended.store(true, Ordering::Relaxed);
+		});
+		here.write_all(b"a").unwrap();
+		assert_eq!(hears.join().unwrap().unwrap(), *b"a");
+	}
 
 	#[test]
 	fn a_program_that_is_putting_its_own_wall_on_is_not_taken_for_ours() {

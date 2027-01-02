@@ -468,7 +468,7 @@ fn no_other_place_starts_programs() {
 		("desk/shell.rs", 1),
 		("limits/shell.rs", 3),
 		("release/fetch.rs", 1),
-		("release/install.rs", 1),
+		("release/install.rs", 2),
 		// What a bot runs, in a clean copy and a box of its own, without any account or key.
 		("minds/run.rs", 1),
 		// What is of the project, all in `Walls::code`.

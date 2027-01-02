@@ -12,6 +12,7 @@ use std::{
 use super::stop::Stop;
 use crate::{
 	GitError,
+	computer::Apart,
 	forge::{Listing, Slug},
 	git::run::{Git, STRANGERS},
 };
@@ -168,7 +169,11 @@ fn weigh(git: &Git, commit: &str, files: usize, bytes: u64) -> Result<(), GitErr
 	let failed = |error: io::Error| GitError::Failed(error.to_string());
 	let mut command = git.command(["ls-tree", "-r", "-l", "-z", "--end-of-options", commit])?;
 	command.stdin(Stdio::null()).stderr(Stdio::null());
-	let mut child = command.stdout(Stdio::piped()).spawn().map_err(failed)?;
+	let mut child = command
+		.stdout(Stdio::piped())
+		.apart()
+		.spawn()
+		.map_err(failed)?;
 	let listed = child.stdout.take().into_iter();
 	let mut so_far = (0, 0_u64);
 	let mut fits = true;

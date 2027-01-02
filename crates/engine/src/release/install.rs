@@ -85,6 +85,7 @@ impl Installed {
 			.arg(&unpacked)
 			.stdin(Stdio::null())
 			.stderr(Stdio::null())
+			.apart()
 			.status()?;
 		if !tar.success() {
 			return Err(ReleaseError::Unexpected);

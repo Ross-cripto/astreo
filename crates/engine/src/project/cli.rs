@@ -11,7 +11,7 @@ use std::{
 };
 
 use super::Error;
-use crate::{GitError, git::run::Git};
+use crate::{GitError, computer::Apart, git::run::Git};
 
 /// More than this from a program is not read, so a runaway one cannot fill the memory.
 const MOST_OUTPUT: u64 = 256 * 1024 * 1024;
@@ -47,10 +47,13 @@ pub(crate) fn run(
 		})
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
-	let mut child = command.spawn().map_err(|error| match error.kind() {
-		std::io::ErrorKind::NotFound => RunError::NotFound,
-		_ => RunError::Io(error.to_string()),
-	})?;
+	let mut child = command
+		.apart()
+		.spawn()
+		.map_err(|error| match error.kind() {
+			std::io::ErrorKind::NotFound => RunError::NotFound,
+			_ => RunError::Io(error.to_string()),
+		})?;
 	if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
 		// A program that ends without reading it all says why in its status.
 		thread::spawn(move || pipe.write_all(&input).ok());

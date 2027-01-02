@@ -16,7 +16,7 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Account, ComputerFailure, Other, Program, ProgramTrouble, Service, Signing};
+use super::{Account, Apart, ComputerFailure, Other, Program, ProgramTrouble, Service, Signing};
 use crate::{
 	Agent, Update,
 	agent::{self, FindError, SignIn},
@@ -275,7 +275,7 @@ fn sign_in_to_github(
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
 		.process_group(0);
-	let Ok(mut child) = command.spawn() else {
+	let Ok(mut child) = command.apart().spawn() else {
 		return false;
 	};
 	if let Some(out) = child.stdout.take() {
