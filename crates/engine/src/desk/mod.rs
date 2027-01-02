@@ -13,6 +13,7 @@ mod duty;
 mod facts;
 mod finish;
 mod guard;
+mod project_terminals;
 mod remember;
 mod script;
 mod shell;
@@ -138,6 +139,7 @@ pub(crate) struct Places {
 	/// Without it nothing starts: what is said only goes to the conversation.
 	pub(crate) tools: Option<Tools>,
 	pub(crate) of: HashMap<TaskId, Place>,
+	projects: project_terminals::ProjectPlaces,
 	turns: u64,
 	sessions: u64,
 	/// What is still ending, which goes before the engine does.
@@ -231,7 +233,9 @@ enum Stage {
 	On(Session),
 }
 
+#[derive(Default)]
 enum Barrier {
+	#[default]
 	Down,
 	Rising,
 	/// Who starts something behind it has it only for that moment, so that the task can end it. The web
@@ -627,6 +631,7 @@ impl State {
 
 	/// Waits until nothing of any task runs.
 	pub(crate) fn leave_places(&mut self) {
+		self.leave_all_project_terminals();
 		for (_, mut place) in self.places.of.drain() {
 			self.places.ending.push(thread::spawn(place.leave()));
 		}

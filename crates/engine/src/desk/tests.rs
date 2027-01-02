@@ -1410,6 +1410,34 @@ fn is_running(what: &str) -> bool {
 }
 
 #[test]
+fn a_project_has_terminals_of_its_own_behind_a_wall_in_its_folder() {
+	let mut trial = Trial::new(raise_fake);
+	let project = trial.seen.world.projects[0].clone();
+	let id = TaskId::terminals_of(project.id);
+	let outside = trial.data().join("outside");
+	trial.send(Command::Terminal(id, TerminalCommand::Open));
+	trial.until("the terminal", |seen| {
+		let sessions = seen.terminals.get(&id);
+		sessions.is_some_and(|it| matches!(it[..], [ref one] if matches!(one.stage, Stage::Open(_))))
+	});
+	let Stage::Open(opened) = trial.seen.terminals[&id][0].stage.clone() else {
+		unreachable!("it is open");
+	};
+	opened.terminal.text(format!(
+		"echo x > '{}' || echo clo\"\"sed; echo mio > hecho.txt; echo do\"\"ne\n",
+		outside.display()
+	));
+	until_shown(&opened, |_, text| text.contains("done"));
+	assert!(!outside.exists());
+	assert!(project.path.join("hecho.txt").exists());
+	assert_eq!(trial.seen.desks.get(&id), None);
+
+	let session = trial.seen.terminals[&id][0].id;
+	trial.send(Command::Terminal(id, TerminalCommand::Close(session)));
+	trial.until("none", |seen| seen.terminals[&id].is_empty());
+}
+
+#[test]
 fn a_terminal_needs_no_agent_and_is_behind_the_wall() {
 	let mut trial = Trial::new(raise_fake);
 	trial.terminal(TerminalCommand::Open);
