@@ -11,6 +11,34 @@ use crate::{Update, engine::State};
 /// How Astreo starts without a window, which is how it starts with the computer too if it runs so.
 pub const WITHOUT_WINDOW: &str = "--serve";
 
+/// How the system starts it without a window, with nobody looking: it gives no code, waits while
+/// another Astreo has the data, and changes to a newer version by itself.
+pub const BY_ITSELF: &str = "--by-itself";
+
+/// Writes the service that keeps this Astreo serving and wants it from the start. Starting it is
+/// for who calls.
+pub fn set_up_service() -> io::Result<()> {
+	let (file, content) = program_and_home()
+		.and_then(|(program, home)| system::place(&program, &home, true))
+		.ok_or(io::ErrorKind::Unsupported)?;
+	set(&file, &content, true)?;
+	system::wanted(&file, true)
+}
+
+fn program_and_home() -> Option<(PathBuf, PathBuf)> {
+	let program = env::current_exe().ok()?;
+	// Linux says so of a program that an update took the place of.
+	let program = match program
+		.to_str()
+		.and_then(|it| it.strip_suffix(" (deleted)"))
+	{
+		Some(now) => PathBuf::from(now),
+		None => program,
+	};
+	let home = env::home_dir().filter(|home| home.is_absolute())?;
+	Some((program, home))
+}
+
 /// There is none when this Astreo is not one that is installed.
 pub(super) fn is_on() -> Option<bool> {
 	let (file, _) = place()?;
@@ -19,8 +47,7 @@ pub(super) fn is_on() -> Option<bool> {
 
 /// The file, and what it says.
 fn place() -> Option<(PathBuf, String)> {
-	let program = env::current_exe().ok()?;
-	let home = env::home_dir().filter(|home| home.is_absolute())?;
+	let (program, home) = program_and_home()?;
 	let without_window = env::args_os().any(|argument| argument == WITHOUT_WINDOW);
 	system::place(&program, &home, without_window)
 }
@@ -140,7 +167,7 @@ mod system {
 		path::{Path, PathBuf},
 	};
 
-	use super::WITHOUT_WINDOW;
+	use super::{BY_ITSELF, WITHOUT_WINDOW};
 
 	/// The services of the person that are wanted from the start have a link here, beside their files.
 	const WANTED: &str = "default.target.wants";
@@ -194,8 +221,20 @@ mod system {
 				.replace('"', r#"\""#)
 				.replace('%', "%%")
 				.replace('$', "$$");
+			// The data has to be the one that the person's terminal finds.
+			let data = std::env::var("XDG_DATA_HOME")
+				.ok()
+				.filter(|path| Path::new(path).is_absolute())
+				.map(|path| {
+					let path = path
+						.replace('\\', r"\\")
+						.replace('"', r#"\""#)
+						.replace('%', "%%");
+					format!("Environment=\"XDG_DATA_HOME={path}\"\n")
+				})
+				.unwrap_or_default();
 			let content = format!(
-				"[Unit]\nDescription=Astreo\n\n[Service]\nExecStart=\"{program}\" {WITHOUT_WINDOW}\nRestart=on-failure\n"
+				"[Unit]\nDescription=Astreo\n\n[Service]\n{data}ExecStart=\"{program}\" {WITHOUT_WINDOW} {BY_ITSELF}\nRestart=on-failure\nRestartSec=5\n"
 			);
 			return Some((config.join("systemd/user/astreo.service"), content));
 		}

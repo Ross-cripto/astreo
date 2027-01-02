@@ -51,6 +51,11 @@ pub use workspace::Workspace;
 pub type Started = (Engine, Receiver<Update>);
 
 pub fn run() {
+	// The install script asks it, where there may be no screen.
+	if std::env::args().nth(1).as_deref() == Some("--version") {
+		println!("{}", env!("CARGO_PKG_VERSION"));
+		return;
+	}
 	if let Some(listen) = serve::asked() {
 		std::process::exit(serve::serve(listen));
 	}

@@ -260,3 +260,7 @@ fn versions_are_three_numbers() {
 		assert_eq!(numbers(not), None, "{not}");
 	}
 }
+
+// Only where the script installs, and with its tools.
+#[cfg(target_os = "linux")]
+mod installer;
