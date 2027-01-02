@@ -971,7 +971,10 @@ impl Remote {
 			if let Command::Bot(BotCommand::Say { bot: it, text, .. }) = &**command
 				&& *it == bot
 			{
-				let what = What::Person { text: text.clone() };
+				let what = What::Person {
+					text: text.clone(),
+					chosen: false,
+				};
 				let at = SystemTime::now();
 				said.push(Arc::new(Said { at, what }));
 			}

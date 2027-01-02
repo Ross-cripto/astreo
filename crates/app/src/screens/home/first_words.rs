@@ -188,7 +188,7 @@ mod tests {
 		until(&state, cx, |state| {
 			state.screen == Screen::Bot(sample::AYUDANTE)
 				&& was_said(state, |what| {
-					matches!(what, What::Person { text }
+					matches!(what, What::Person { text, .. }
 						if text.as_text() == Some("A page for my plants"))
 				})
 		});

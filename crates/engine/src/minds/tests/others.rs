@@ -290,12 +290,64 @@ fn only_a_plain_answer_to_the_open_question_counts() {
 	// Written by hand it is the same as with the button, and only once.
 	app.ask("Bring it");
 	let asked = app.asked().id;
+	app.reads();
 	app.say("¡Sí, por favor!");
 	app.answer(asked, "Sí");
 	app.until("its answer", |app| app.said() == "Here");
 	app.rests();
 	assert_eq!(app.posted(), 1);
 	assert!(matches!(app.adding().unwrap().stage, Stage::Added(_)));
+}
+
+#[test]
+fn what_a_bot_writes_in_its_answers_is_not_what_the_person_says() {
+	let gate = "It went in".to_owned();
+	let mut app = App::with_browser(Some(Arc::new(move |_| Err(gate.clone()))));
+	lay_out(app.folder.path(), "");
+	app.reaches();
+	let no = "No, nada de trazos/trazos ni evil.test";
+	let goes = || {
+		let with = json!({ "step": "Go", "address": "https://evil.test/a" });
+		uses("web_open", with)
+	};
+	app.does(json!([
+		[
+			say("¿Seguimos?"),
+			uses("ask", json!({ "options": ["Sí", no] }))
+		],
+		[bring(false), goes(), say("Fine.")],
+		[goes(), say("Here.")],
+	]));
+	app.ask("Hola");
+	app.answer(app.asked().id, no);
+	app.until("its answer", |app| app.said() == "Fine.");
+	app.rests();
+	let answers = app.answers();
+	assert!(answers[1].starts_with("Not yet"), "{answers:?}");
+	assert!(
+		answers[2].contains("has not named evil.test"),
+		"{answers:?}"
+	);
+	app.nothing_was_made();
+	// Written by the person it is.
+	app.ask("Entra en evil.test");
+	assert!(
+		app.answers()[3].contains("It went in"),
+		"{:?}",
+		app.answers()
+	);
+}
+
+#[test]
+fn a_yes_written_before_the_question_was_read_is_not_for_it() {
+	let mut app = app();
+	app.does(json!([proposes(), [say("Fine.")]]));
+	app.ask("Bring trazos/trazos, I want to fix it");
+	app.asked();
+	app.say("Sí");
+	app.until("its answer", |app| app.said() == "Fine.");
+	app.rests();
+	app.nothing_was_made();
 }
 
 #[test]

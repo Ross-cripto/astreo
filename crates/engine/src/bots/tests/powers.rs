@@ -1,7 +1,6 @@
 //! What a bot may do once the person takes it back, limits it or pauses the bot, and the ways around.
 
 use super::*;
-use crate::engine::{Message, State};
 
 const SHOP: ProjectId = ProjectId(1);
 const WEB: ProjectId = ProjectId(2);
@@ -62,13 +61,6 @@ impl Open {
 		open
 	}
 
-	fn state<T: Send + 'static>(&self, ask: impl FnOnce(&mut State) -> T + Send + 'static) -> T {
-		let (done, heard) = std::sync::mpsc::channel();
-		let apply = Message::Apply(Box::new(move |state| done.send(ask(state)).unwrap()));
-		self.engine.inbox.try_send(apply).unwrap();
-		heard.recv_timeout(Duration::from_secs(5)).unwrap()
-	}
-
 	fn change(&self, change: impl FnOnce(&mut Inside) + Send + 'static) {
 		self.state(move |state| {
 			change(Arc::make_mut(
@@ -118,6 +110,30 @@ impl Open {
 			panic!("{pieces:?}");
 		};
 		request.id
+	}
+
+	/// The person lets it do something for one time, and it does not end its turn.
+	fn says_yes_once(&mut self, power: Power) {
+		self.mind([vec![
+			text("¿Lo hago?"),
+			Heard::Question {
+				options: vec!["Sí".into(), "No".into()],
+				bot: None,
+				agent: None,
+				job: None,
+				power: Some(power),
+			},
+		]]);
+		self.send(say("Hola"));
+		self.until(|open| open.bot(HELPER).state == BotState::Waiting);
+		self.engine.set_mind(Arc::new(NeverEnds));
+		self.send(BotCommand::Answer {
+			bot: HELPER,
+			question: QuestionId(self.inside().last),
+			answer: "Sí".into(),
+			job: None,
+		});
+		self.until(|open| open.bot(HELPER).state == BotState::Working);
 	}
 
 	fn give(&self, request: QuestionId, per_day: Option<u32>) {
@@ -225,9 +241,9 @@ fn a_request_that_was_on_the_screen_ends_when_it_is_taken_back() {
 
 #[test]
 fn a_yes_for_one_time_goes_with_what_is_taken_back() {
-	let open = Open::with_projects();
+	let mut open = Open::with_projects();
 	open.lets(opens(SHOP), Leave::Ask);
-	open.change(|inside| inside.once.push(opens(SHOP)));
+	open.says_yes_once(opens(SHOP));
 	assert_eq!(open.could(opens(SHOP)), Verdict::YesOnce);
 	open.lower(all(Deed::OpenTasks), Hold::Ask);
 	assert_eq!(open.could(opens(SHOP)), Verdict::Ask);
@@ -383,4 +399,176 @@ fn a_paused_bot_is_still_paused_another_day() {
 	open.until(|open| !open.world.bots.is_empty());
 	assert_eq!(open.bot(HELPER).state, BotState::Paused);
 	assert!(open.inside().paused);
+}
+
+#[test]
+fn a_yes_for_one_time_is_over_with_what_it_was_said_for() {
+	let mut open = Open::with_projects();
+	open.lets(opens(SHOP), Leave::Ask);
+	let id = open.adds(job("mirar", Schedule::OnDemand));
+	open.says_yes_once(opens(SHOP));
+	open.state(|state| {
+		let number = state.bots.turns[&HELPER].number;
+		state.hear_bot(HELPER, number, text("Al final no."), SystemTime::now());
+		state.hear_bot(HELPER, number, Heard::Done, SystemTime::now());
+	});
+	open.send(BotCommand::RunJob {
+		bot: HELPER,
+		job: id,
+	});
+	open.until(|open| open.bot(HELPER).state == BotState::Working);
+	assert_eq!(open.could(opens(SHOP)), Verdict::Ask);
+}
+
+#[test]
+fn what_runs_in_a_project_reads_it_too() {
+	let open = Open::with_projects();
+	let (run, read) = (Power::Run { project: SHOP }, Power::Read { project: SHOP });
+	open.lets(run.clone(), given(None));
+	assert_eq!(open.could(run.clone()), Verdict::Yes);
+	open.lets(read, Leave::Ask);
+	assert_eq!(open.could(run), Verdict::Ask);
+}
+
+#[test]
+fn a_bot_gets_through_another_one_only_what_both_may() {
+	let mut open = Open::with_projects();
+	open.send(BotCommand::Make {
+		name: "Ojeador".into(),
+		hello: "Hola".into(),
+		face: None,
+	});
+	open.until(|open| open.world.bots.len() == 2);
+	let other = BotId(2);
+	let web = Power::Browse {
+		host: "example.com".into(),
+	};
+	let all = [
+		opens(SHOP),
+		Power::Read { project: SHOP },
+		Power::Run { project: SHOP },
+		web,
+	];
+	let gives = |open: &Open, bot: BotId, powers: &[Power]| {
+		let powers = powers.to_vec();
+		open.state(move |state| {
+			let inside = state.data.bots.insides.get_mut(&bot).unwrap();
+			let abilities = &mut Arc::make_mut(inside).abilities;
+			abilities.extend(
+				powers
+					.into_iter()
+					.map(|it| Ability::new("", Some(it), given(Some(1)))),
+			);
+		});
+	};
+	gives(&open, other, &all);
+	open.engine.set_mind(Arc::new(NeverEnds));
+	open.send(say("Mira el precio"));
+	open.settle();
+	open.asks_the_other();
+	let could = |open: &Open, power: &Power| {
+		let power = power.clone();
+		open.state(move |state| state.bot_could(other, &power, SystemTime::now()))
+	};
+	for power in &all {
+		let verdict = could(&open, power);
+		assert!(
+			matches!(verdict, Verdict::No | Verdict::Ask),
+			"{power:?} {verdict:?}"
+		);
+	}
+	gives(&open, HELPER, &all);
+	for power in &all {
+		assert_eq!(could(&open, power), Verdict::Yes, "{power:?}");
+	}
+	// And it is one of the times of the one that asks.
+	open.state(move |state| state.bot_may(other, &opens(SHOP), SystemTime::now()));
+	assert_eq!(open.could(opens(SHOP)), Verdict::Ask);
+}
+
+#[test]
+fn a_yes_that_does_something_is_given_only_where_it_is_seen() {
+	let mut open = Open::with_projects();
+	let asks = |power| {
+		let question = Heard::Question {
+			options: vec!["Sí".into(), "No".into()],
+			bot: None,
+			agent: None,
+			job: None,
+			power,
+		};
+		vec![text("¿Lo hago?"), question]
+	};
+	open.mind([asks(None), asks(Some(opens(SHOP)))]);
+	for buttons in [2, 0] {
+		open.send(say("Hola"));
+		open.settle();
+		open.until(|open| open.bot(HELPER).state == BotState::Waiting);
+		let brings = open.inside().brings.clone().unwrap();
+		assert_eq!(brings.question.unwrap().1.len(), buttons);
+	}
+}
+
+#[test]
+fn a_bot_is_made_until_it_says_what_it_is_for() {
+	let mut open = Open::with_projects();
+	open.change(|inside| inside.making = true);
+	let asks = || Heard::Question {
+		options: vec!["Sí".into(), "No".into()],
+		bot: None,
+		agent: None,
+		job: None,
+		power: None,
+	};
+	let about = Heard::AboutMe {
+		name: "Vigía".into(),
+		purpose: "La tienda".into(),
+		sentence: "Mirar la tienda".into(),
+		never: Vec::new(),
+	};
+	open.mind([
+		vec![text("¿De la tienda?"), asks()],
+		vec![about, text("¿Empiezo?"), asks()],
+		Vec::new(),
+	]);
+	open.send(say("Hola"));
+	for (question, making) in [(1, true), (2, false)] {
+		open.until(|open| open.bot(HELPER).state == BotState::Waiting);
+		open.send(BotCommand::Answer {
+			bot: HELPER,
+			question: QuestionId(question),
+			answer: "Sí".into(),
+			job: None,
+		});
+		open.until(|open| open.bot(HELPER).state != BotState::Waiting);
+		assert_eq!(open.inside().making, making);
+	}
+	assert_eq!(open.bot(HELPER).name, "Vigía");
+}
+
+#[test]
+fn what_had_opened_a_task_is_done_again_only_when_the_person_wants() {
+	let mut open = Open::with_projects();
+	open.lets(opens(SHOP), given(None));
+	open.engine.set_mind(Arc::new(NeverEnds));
+	let agent = crate::Agent::Codex;
+	let signed_out = |open: &Open| {
+		open.state(move |state| {
+			let number = state.bots.turns[&HELPER].number;
+			let stuck = Heard::Stuck {
+				why: Snag::SignedOut { agent },
+				detail: String::new(),
+			};
+			state.hear_bot(HELPER, number, stuck, SystemTime::now());
+			state.retry_signed_out_bots(agent);
+			state.bots.turns.contains_key(&HELPER)
+		})
+	};
+	open.send(say("Mira los errores"));
+	open.settle();
+	assert!(signed_out(&open), "nothing was done yet");
+	assert_eq!(open.opens(SHOP, "El pago falla"), Verdict::Yes);
+	assert!(!signed_out(&open));
+	open.send(BotCommand::Retry(HELPER));
+	open.until(|open| open.bot(HELPER).state == BotState::Working);
 }

@@ -286,6 +286,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 	) WITHOUT ROWID;",
 	// The one that can still come back.
 	"ALTER TABLE projects ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;",
+	// What the bots were doing and what waited, for when Astreo is closed before it ends.
+	"CREATE TABLE bot_left (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		content TEXT NOT NULL
+	);",
 ];
 
 pub(super) fn version(db: &Connection) -> Result<u32, StoreError> {

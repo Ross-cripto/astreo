@@ -204,7 +204,8 @@ pub(super) struct PictureIn {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Ask {
-	/// From 2 to 4 answers of one to four words. The first one is the yes.
+	/// From 2 to 4 answers of one to four words. The first one is the yes, and begins with that word when
+	/// it lets you do something or makes a task.
 	pub options: Vec<String>,
 	/// What the first answer lets you do, one time, when it is something you ask for each time.
 	#[serde(default)]
@@ -555,7 +556,8 @@ pub(super) struct MakeBot {
 	pub never: Vec<NotMine>,
 	#[serde(default)]
 	pub job: Option<JobIn>,
-	/// The answer that makes it, and the one that does not, in one to four words each.
+	/// The answer that makes it, which begins with «yes», and the one that does not, in one to four words
+	/// each.
 	pub yes: String,
 	pub no: String,
 }

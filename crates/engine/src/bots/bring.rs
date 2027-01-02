@@ -2,7 +2,10 @@
 //! send to their account, with how it goes, which is seen in that conversation from then on, and an agent
 //! for one job.
 
-use std::{sync::Arc, time::SystemTime};
+use std::{
+	sync::Arc,
+	time::{Duration, SystemTime},
+};
 
 use super::{Choices, Piece, Power, Said, What, Why, state::change_pieces};
 use crate::{
@@ -11,6 +14,9 @@ use crate::{
 	forge::Slug,
 	others::{AddTrouble, Adding, Fork, Stage, Upload, UploadStage, UploadTrouble, is_yes},
 };
+
+/// The least that it takes to read a question and write an answer.
+const READS: Duration = Duration::from_secs(1);
 
 fn adding(piece: &Piece) -> Option<&Adding> {
 	match piece {
@@ -35,6 +41,29 @@ pub(super) fn needs_plain_yes(asked: &Choices) -> bool {
 		)
 }
 
+/// What only the conversation shows, since a yes lets the bot do or make something.
+pub(super) fn grants(asked: &Choices) -> bool {
+	asked.power.is_some() || asked.job.is_some() || asked.bot.is_some() || asked.agent.is_some()
+}
+
+/// Whether the first answer that a bot wrote is the one that says yes, and cannot be taken for another.
+pub(crate) fn begins_with_yes(options: &[String]) -> bool {
+	options.first().and_then(|yes| begins(yes)) == Some(true) && is_clear(options)
+}
+
+fn begins(option: &str) -> Option<bool> {
+	let words = option.split(|letter: char| !letter.is_alphanumeric());
+	is_yes(words.into_iter().find(|word| !word.is_empty())?)
+}
+
+fn is_clear(options: &[String]) -> bool {
+	let Some((yes, others)) = options.split_first() else {
+		return false;
+	};
+	let same = |other: &String| other.trim().to_lowercase() == yes.trim().to_lowercase();
+	begins(yes) != Some(false) && !others.iter().any(same)
+}
+
 fn pieces(said: &Said) -> &[Arc<Piece>] {
 	match &said.what {
 		What::Bot { pieces } => pieces,
@@ -48,8 +77,16 @@ pub(super) fn says_yes(asked: &Choices, answer: &str) -> bool {
 	if needs_plain_yes(asked) {
 		is_yes(answer) == Some(true)
 	} else {
-		asked.options.first().is_some_and(|yes| yes == answer)
+		asked.options.first().is_some_and(|yes| yes == answer) && is_clear(&asked.options)
 	}
+}
+
+/// What it was bringing when Astreo was closed has how to do it again where it is shown.
+pub(super) fn was_cut(said: &Said) -> bool {
+	pieces(said).iter().any(|piece| {
+		adding(piece).is_some_and(|it| it.stage == Stage::Failed(AddTrouble::Cut))
+			|| upload(piece).is_some_and(|it| it.stage == UploadStage::Failed(UploadTrouble::Cut))
+	})
 }
 
 /// Nobody goes on with what was on its way when Astreo was closed.
@@ -108,9 +145,19 @@ impl State {
 	}
 
 	/// The question that the person answers by writing, when it is the last thing that was said, it needs
-	/// a plain yes and what they write is that or a plain no.
-	pub(super) fn answered_in_words(&mut self, bot: BotId, text: &str) -> Option<QuestionId> {
+	/// a plain yes and what they write is that or a plain no. One that has just come was not read yet, and
+	/// what they write is for what was there before.
+	pub(super) fn answered_in_words(
+		&mut self,
+		bot: BotId,
+		text: &str,
+		now: SystemTime,
+	) -> Option<QuestionId> {
 		is_yes(text)?;
+		let came = self.data.world.bot(bot)?.changed_at;
+		if now.duration_since(came).is_ok_and(|ago| ago < READS) {
+			return None;
+		}
 		self.load_talk(bot);
 		let last = self.data.bots.talks.get(&bot)?.said.last()?;
 		pieces(last).iter().find_map(|piece| match &**piece {

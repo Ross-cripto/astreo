@@ -53,8 +53,12 @@ pub struct Turn {
 	pub name: String,
 	pub purpose: String,
 	pub why: Why,
+	/// The task of its own that it is doing, also while it goes on with what another bot answered.
+	pub job: Option<JobId>,
 	/// What the person, another bot or its own task says.
 	pub text: Written,
+	/// A bot wrote it, and the person only chose it.
+	pub chosen: bool,
 	/// Where what the person brought into it is.
 	pub source: Source,
 	/// It is asked in the conversation where the harness of this project is made.
@@ -67,7 +71,8 @@ pub struct Turn {
 	pub projects: Vec<Arc<Project>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Why {
 	/// The person wrote it, or chose one of the answers.
 	Person,
@@ -322,8 +327,11 @@ impl Voice {
 		ask: impl FnOnce(&mut State) -> T + Send + 'static,
 	) -> Option<T> {
 		let (answer, answered) = std::sync::mpsc::channel();
+		let aside = self.harness.is_some();
 		self.back.apply(move |state| {
+			state.bots.aside = aside;
 			answer.send(ask(state)).ok();
+			state.bots.aside = false;
 		});
 		answered.recv().ok()
 	}

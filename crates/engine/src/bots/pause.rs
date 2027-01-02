@@ -24,15 +24,7 @@ impl State {
 			}
 		});
 		// What the person wrote is still to be answered, and wakes it.
-		let later = self.bots.later(bot);
-		let (keep, left): (Vec<_>, Vec<_>) =
-			(later.drain(..)).partition(|later| later.why == Why::Person);
-		later.extend(keep);
-		for left in left {
-			if let Why::Bot(asker) = left.why {
-				self.give_turn(asker, Why::Answer(bot), "".into());
-			}
-		}
+		self.leave_later(bot, |why| *why == Why::Person);
 		self.change_queued(bot);
 		self.set_clock();
 		self.keep_paused();

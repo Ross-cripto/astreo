@@ -63,6 +63,7 @@ texts! {
 	too_busy(agent: &str) = "{agent} has too much work" / "{agent} está saturado";
 	too_long = "The conversation is too long" / "La conversación es demasiado larga";
 	cut = "The answer was cut" / "La respuesta se cortó";
+	closed = "Astreo closed before it ended" / "Astreo se cerró antes de acabar";
 	refused(agent: &str) = "{agent} won't go on with this" / "{agent} no quiere seguir con esto";
 	forgot(agent: &str) = "{agent} doesn't remember what was said before" / "{agent} no recuerda lo anterior";
 	not_available(agent: &str) = "{agent} doesn't have that" / "{agent} no tiene eso";
@@ -205,6 +206,7 @@ pub fn say_snag(snag: &Snag, alone: bool, now: SystemTime, cx: &App) -> Said {
 	let again = again(cx);
 	match snag {
 		Snag::Other => Said::new(bots::not_finished(cx), again),
+		Snag::Cut => Said::new(closed(cx), again),
 		Snag::SignedOut { agent } => Said::new(signed_out(agent_name(*agent), cx), sign_in(cx)),
 		Snag::Missing { agent } => Said::new(missing(agent_name(*agent), cx), again),
 		Snag::Offline { agent } => Said::new(offline(agent_name(*agent), cx), again),

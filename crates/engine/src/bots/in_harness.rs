@@ -6,7 +6,7 @@ use std::{collections::VecDeque, sync::Arc, time::SystemTime};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use super::{Heard, Snag, Voice, Why, keep};
+use super::{Heard, Snag, Voice, Why, keep, state::With};
 use crate::{Agent, BotId, Conversation, Entry, ProjectId, Update, Written, engine::State};
 
 /// What goes on in one of them, besides what was said.
@@ -34,6 +34,10 @@ pub(crate) struct InHarness {
 	now: Helping,
 	/// As it was last written in the database.
 	saved: Option<Arc<Conversation>>,
+	/// It could not be read, and nothing writes over it.
+	unreadable: bool,
+	/// The last time it could not be written, and the window was told.
+	failing: bool,
 }
 
 impl InHarness {
@@ -43,6 +47,24 @@ impl InHarness {
 
 	pub(super) fn turn(&self) -> Option<u64> {
 		self.turn
+	}
+
+	/// What tells apart one moment of [`Self::left`] from another.
+	pub(super) fn mark(&self) -> Option<(u64, usize)> {
+		let stuck = matches!(self.now, Helping::Stuck { .. });
+		let waits = self.later.len() * 2 + usize::from(stuck);
+		(self.is_busy() || waits > 0).then(|| (self.turn.unwrap_or_default(), waits))
+	}
+
+	/// What the person said that has no answer, and why when it could not have one.
+	pub(super) fn left(&self) -> impl Iterator<Item = (Written, Option<Snag>)> {
+		let why = match &self.now {
+			Helping::Stuck { why, .. } => Some(why.clone()),
+			_ => None,
+		};
+		let asked = (self.is_busy() || why.is_some()).then(|| (self.asked.clone(), why));
+		let later = self.later.iter().map(|text| (text.clone(), None));
+		asked.into_iter().chain(later)
 	}
 
 	pub(super) fn working_agent(&self) -> Option<Agent> {
@@ -62,27 +84,43 @@ impl State {
 			let mut rows = query.query([])?;
 			let mut talks = Vec::new();
 			while let Some(row) = rows.next()? {
-				let talk: Conversation = keep::from_json(&row.get::<_, String>(1)?)?;
-				talks.push((ProjectId(row.get(0)?), Arc::new(talk)));
+				let talk = keep::from_json::<Conversation>(&row.get::<_, String>(1)?);
+				talks.push((ProjectId(row.get(0)?), talk));
 			}
 			Ok::<_, crate::StoreError>(talks)
 		};
 		match read() {
 			Ok(talks) => {
 				for (project, talk) in talks {
-					if self.data.world.project(project).is_some() {
-						let harness = self.bots.in_harness.entry(project).or_default();
-						harness.saved = Some(talk.clone());
-						self.data.harness_talks.insert(project, talk);
+					if self.data.world.project(project).is_none() {
+						continue;
+					}
+					let harness = self.bots.in_harness.entry(project).or_default();
+					match talk {
+						Ok(talk) => {
+							let talk = Arc::new(talk);
+							harness.saved = Some(talk.clone());
+							self.data.harness_talks.insert(project, talk);
+						}
+						Err(error) => {
+							harness.unreadable = true;
+							self.tell(Update::Failed(error.into()));
+						}
 					}
 				}
 			}
-			Err(error) => self.tell(Update::Failed(error.into())),
+			Err(error) => {
+				for project in &self.data.world.projects {
+					let harness = self.bots.in_harness.entry(project.id).or_default();
+					harness.unreadable = true;
+				}
+				self.tell(Update::Failed(error.into()));
+			}
 		}
 		self.tell_harness_talks();
 	}
 
-	/// Writes the ones that changed, once nothing more is being said in them.
+	/// Writes the ones that changed, but for what is still being said.
 	pub(super) fn save_harness_talks(&mut self) {
 		let Some(store) = &self.store else {
 			return;
@@ -94,16 +132,21 @@ impl State {
 				.saved
 				.as_ref()
 				.is_some_and(|it| Arc::ptr_eq(it, talk));
-			if known || harness.is_busy() {
+			if known || harness.writing || harness.unreadable {
 				continue;
 			}
 			let written = store.db().execute(
 				"INSERT OR REPLACE INTO harness_talk (project, content) VALUES (?1, ?2)",
 				params![project.0, keep::to_json(&**talk)],
 			);
-			// One that can't be written is not tried again until it changes.
-			harness.saved = Some(talk.clone());
-			failed = failed.or(written.err());
+			// It is tried again after the next message, and told once.
+			match written {
+				Ok(_) => (harness.saved, harness.failing) = (Some(talk.clone()), false),
+				Err(error) if !std::mem::replace(&mut harness.failing, true) => {
+					failed = Some(error);
+				}
+				Err(_) => {}
+			}
 		}
 		if let Some(error) = failed {
 			self.tell(Update::Failed(crate::StoreError::from(error).into()));
@@ -169,7 +212,8 @@ impl State {
 		};
 		self.bots.count += 1;
 		let number = self.bots.count;
-		let Some(turn) = self.turn(helper, Why::Person, text.clone(), Some(project)) else {
+		let with = With::default();
+		let Some(turn) = self.turn(helper, Why::Person, text.clone(), &with, Some(project)) else {
 			return false;
 		};
 		let harness = self.bots.in_harness.entry(project).or_default();
@@ -287,9 +331,19 @@ impl State {
 	pub(super) fn end_in_harness(&mut self, project: ProjectId, now: Helping) {
 		if let Some(harness) = self.bots.in_harness.get_mut(&project) {
 			harness.turn = None;
+			harness.writing = false;
 		}
 		self.tell_helping(project, now);
 		self.start_queued();
+	}
+
+	/// What was said there before Astreo was closed and has no answer, for the person to try again.
+	pub(super) fn take_up_in_harness(&mut self, project: ProjectId, asked: Written, why: Snag) {
+		if self.data.world.project(project).is_some() {
+			self.bots.in_harness.entry(project).or_default().asked = asked;
+			let detail = String::new();
+			self.tell_helping(project, Helping::Stuck { why, detail });
+		}
 	}
 
 	pub(crate) fn stop_of_harness(&mut self, project: ProjectId) {

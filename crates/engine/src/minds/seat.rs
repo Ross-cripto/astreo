@@ -187,6 +187,8 @@ struct Task {
 	/// How much was told of each thing it said.
 	told: Vec<usize>,
 	webs: usize,
+	/// It has said something after the last tool it used.
+	said: bool,
 	doing: String,
 	/// It was given to a session. The one that it has may be for before.
 	given: bool,
@@ -305,7 +307,7 @@ impl Seat {
 	fn next_time(&self) -> Option<Instant> {
 		let call = self.task.as_ref().and_then(|task| {
 			let (at, call) = task.calls.front().filter(|_| task.running == 0)?;
-			Some(*at + held(call, &task.hands, &self.times))
+			Some(*at + task.holds(call, &self.times))
 		});
 		let longest = (self.task.as_ref()).map(|task| task.since + self.times.longest);
 		let over = match &self.stage {
@@ -419,7 +421,11 @@ impl Seat {
 			hands: Hands {
 				voice,
 				why: turn.why.clone(),
-				told: own_words(&turn.text).into(),
+				job: turn.job,
+				told: match turn.chosen {
+					true => "".into(),
+					false => own_words(&turn.text).into(),
+				},
 				kind: Kind::default(),
 				nest: self.nest.clone(),
 				spoke: Arc::new(AtomicBool::new(false)),
@@ -433,6 +439,7 @@ impl Seat {
 			since: Instant::now(),
 			told: Vec::new(),
 			webs: 0,
+			said: false,
 			doing: String::new(),
 			given: false,
 			left: VecDeque::new(),
@@ -602,7 +609,12 @@ impl Seat {
 			}
 			_ => None,
 		};
-		let header = scene::header(&task.turn.why, other.as_deref(), SystemTime::now());
+		let header = scene::header(
+			&task.turn.why,
+			task.turn.job,
+			other.as_deref(),
+			SystemTime::now(),
+		);
 		let handed = hand(&task.turn.text, |brought| {
 			found(&task.hands, &task.turn, brought)
 		});
@@ -701,7 +713,7 @@ impl Seat {
 		let Some(task) = &mut self.task else {
 			return;
 		};
-		let fresh = !task.hands.spoke.load(Ordering::Relaxed);
+		let fresh = task.hands.is_fresh();
 		// A session that is broken is not the bot's fault: another one knows all that was said.
 		let again = match trouble {
 			Trouble::Full | Trouble::Forgot | Trouble::Died { .. } | Trouble::NotStarted { .. } => {
@@ -741,13 +753,13 @@ impl Seat {
 			true => matches!(stop.why, Snag::SignedOut { .. } | Snag::Missing { .. }),
 			false => never_began(&stop.why),
 		};
-		let spoke = task.hands.spoke.load(Ordering::Relaxed);
-		let stop = match (task.stop.take().filter(|_| !spoke), own) {
+		let fresh = task.hands.is_fresh();
+		let stop = match (task.stop.take().filter(|_| fresh), own) {
 			(None, _) => stop,
 			(Some(other), true) => to_tell(stop, other),
 			(Some(chosen), false) => to_tell(chosen, stop),
 		};
-		if goes_on && !spoke && task.left.len() > 1 {
+		if goes_on && fresh && task.left.len() > 1 {
 			task.stop = Some(stop);
 			task.left.pop_front();
 			task.given = false;
@@ -795,7 +807,7 @@ impl Seat {
 			return;
 		};
 		while let Some((at, call)) = task.calls.front() {
-			if now < *at + held(call, &task.hands, &self.times) {
+			if now < *at + task.holds(call, &self.times) {
 				return;
 			}
 			let alone = act::is_alone(call.tool);
@@ -809,6 +821,7 @@ impl Seat {
 			if !call.answer.is_wanted() {
 				continue;
 			}
+			task.said = false;
 			if slow {
 				task.running += 1;
 				let (hands, own, generation) =
@@ -858,6 +871,16 @@ impl Seat {
 }
 
 impl Task {
+	/// How long a tool waits for what was said before it. What goes under those words is nothing without
+	/// them, so it waits more.
+	fn holds(&self, call: &Call, times: &Times) -> Duration {
+		if act::goes_under_words(call.tool) && !self.said {
+			times.holds * 10
+		} else {
+			times.holds
+		}
+	}
+
 	/// Tells what is new in what the session has said since it was given the turn.
 	fn hear(&mut self, live: &Live, agent: Agent, given: usize) {
 		let voice = &self.hands.voice;
@@ -883,6 +906,7 @@ impl Task {
 						let gap = if *told == 0 && said > 0 { "\n\n" } else { "" };
 						*told = text.len();
 						self.hands.spoke.store(true, Ordering::Relaxed);
+						self.said = true;
 						voice.tell(Heard::Text(format!("{gap}{new}")));
 					}
 					said += 1;
@@ -1036,16 +1060,6 @@ pub(super) fn own_words(written: &Written) -> String {
 		Part::Brought(_) => None,
 	});
 	texts.collect()
-}
-
-/// How long a tool waits for what was said before it. A question is nothing without its words, so it
-/// waits more for them.
-fn held(call: &Call, hands: &Hands, times: &Times) -> Duration {
-	if act::asks(call.tool) && !hands.spoke.load(Ordering::Relaxed) {
-		times.holds * 10
-	} else {
-		times.holds
-	}
 }
 
 /// The one who asked may be slow to hear it, and nobody here waits for that.

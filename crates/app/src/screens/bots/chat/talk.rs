@@ -343,7 +343,7 @@ impl TalkView {
 			Row::Said(said, entry) => {
 				pause = self.pause_before(*said, cx);
 				match &entry.what {
-					What::Person { text } => bubble(text, cx).into_any_element(),
+					What::Person { text, .. } => bubble(text, cx).into_any_element(),
 					What::Bot { pieces } => {
 						let last = index + 1 == self.rows.len()
 							|| matches!(self.rows.get(index + 1), Some(Row::Working | Row::Queued));

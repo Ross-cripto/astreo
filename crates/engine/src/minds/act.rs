@@ -37,7 +37,7 @@ use crate::{
 	bots::{
 		BotCommand, Chart, Day, Figure, Finding, Heard, Hour, JobChange, Learnt, Measure, Memory,
 		NewJob, NotKept, Owner, Picture, Piece, Point, Power, Row, Schedule, Source, Tells,
-		Verdict, View, Voice, Why,
+		Verdict, View, Voice, Why, begins_with_yes,
 	},
 	forge::Slug,
 	others::Fork,
@@ -49,7 +49,10 @@ use crate::{
 pub(super) struct Hands {
 	pub voice: Voice,
 	pub why: Why,
-	/// What the person, another bot or its own task told it.
+	/// The task of its own that it does, also with what another bot answered.
+	pub job: Option<JobId>,
+	/// What the person, another bot or its own task told it. One that the person only chose says nothing,
+	/// as a bot wrote it.
 	pub told: Arc<str>,
 	pub kind: Kind,
 	pub nest: Nest,
@@ -100,11 +103,12 @@ fn not_kept(why: NotKept) -> &'static str {
 }
 
 /// The ones that go under what it has just said.
-pub(super) fn asks(tool: &str) -> bool {
-	matches!(
+pub(super) fn goes_under_words(tool: &str) -> bool {
+	let asks = matches!(
 		tool,
 		"ask" | "ask_leave" | "make_bot" | "make_agent" | "upload_project" | "web_hand_over"
-	)
+	);
+	asks || tool.starts_with("show_")
 }
 
 /// The ones that take their time and do something that the next one needs.
@@ -147,6 +151,7 @@ const MOST_POWERS: usize = 6;
 
 /// An agent that answers nothing is asked again by its own program.
 const OVER: &str = "Done. Your turn is over: end it with \"ok\", which nobody sees.";
+pub(super) const NO_YES: &str = "The first answer is the one that says yes: begin it with a plain yes, «Yes» or «Sí», and make the others different. For example «Yes, do it» and «No».";
 pub(super) const TOO_LATE: &str = "Your turn is over: end it with \"ok\", which nobody sees.";
 pub(super) const NO_PERSON: &str = "Only when the person asks for it in this conversation, and now nobody did. Propose it with `ask`.";
 
@@ -520,6 +525,11 @@ impl Hands {
 		}
 	}
 
+	/// It has said and opened nothing, so its turn can begin again without doing anything twice.
+	pub fn is_fresh(&self) -> bool {
+		!self.spoke.load(Ordering::Relaxed) && self.opened.load(Ordering::Relaxed) == 0
+	}
+
 	/// What one bot asks another is between them, and the person would not see a question there.
 	pub fn is_heard(&self) -> Result<(), String> {
 		match self.why {
@@ -543,6 +553,13 @@ impl Hands {
 			.collect();
 		if !(2..=4).contains(&options.len()) {
 			return Err("It takes from 2 to 4 answers.".into());
+		}
+		let grants = asked.lets.is_some()
+			|| asked.add_project.is_some()
+			|| asked.bring.is_some()
+			|| asked.job.is_some();
+		if grants && !begins_with_yes(&options) {
+			return Err(NO_YES.into());
 		}
 		let power = match (&asked.lets, &asked.add_project, &asked.bring) {
 			(Some(lets), None, None) => Some(self.power(lets)?),
@@ -627,6 +644,11 @@ impl Hands {
 		let text = asked.text.trim().to_owned();
 		if text.is_empty() {
 			return Err("Say what you ask.".into());
+		}
+		if self.voice.look(|state, bot| state.bots.asks_others(bot)) != Some(true) {
+			return Err(
+				"You have asked other bots enough for this: end with what you already know.".into(),
+			);
 		}
 		let (me, wanted) = (self.voice.bot, asked.bot);
 		let found = self.voice.look(move |state, _| {
@@ -797,7 +819,7 @@ impl Hands {
 	}
 
 	fn result(&self, asked: Outcome) -> Result<String, String> {
-		if !matches!(self.why, Why::Job(_)) {
+		if self.job.is_none() {
 			return Err("You are not doing one of your own tasks now.".into());
 		}
 		if let Some(measured) = asked.measured {
