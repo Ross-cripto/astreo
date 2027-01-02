@@ -15,7 +15,7 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
 	App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Point,
-	Render, SharedString, Window, anchored, deferred, div, point, prelude::*, px,
+	Render, SharedString, Task, Window, anchored, deferred, div, point, prelude::*, px,
 };
 
 use self::{
@@ -63,6 +63,9 @@ pub struct CodeBlock {
 
 type Tokens = Arc<[(Range<usize>, Token)]>;
 
+/// Gives the colours of some code from its language and its text, in bytes of it.
+pub type Colors = fn(&str, &str) -> Vec<(Range<usize>, Token)>;
+
 /// What the pointer or the keys are on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Spot {
@@ -104,6 +107,8 @@ pub struct Markdown {
 	copied: Option<usize>,
 	/// The colours of each block of code, and the text they were made for.
 	tokens: HashMap<usize, (Arc<str>, Tokens)>,
+	colors: Option<Colors>,
+	coloring: Option<Task<()>>,
 }
 
 impl EventEmitter<MarkdownEvent> for Markdown {}
@@ -135,7 +140,15 @@ impl Markdown {
 			chosen: None,
 			copied: None,
 			tokens: HashMap::new(),
+			colors: None,
+			coloring: None,
 		}
+	}
+
+	/// Who colours the blocks of code. It is called away from the thread that paints.
+	pub fn colors(mut self, colors: Colors) -> Self {
+		self.colors = Some(colors);
+		self
 	}
 
 	/// Links are a bit heavier than the words around them.
@@ -169,7 +182,40 @@ impl Markdown {
 		for arrangement in &mut self.arrangements {
 			arrangement.changed(first);
 		}
+		self.color_next(cx);
 		cx.notify();
+	}
+
+	/// Colours the first block that has no colours for what it says now, and then the others. A
+	/// block that grows faster than it is coloured is coloured as it is when its turn comes.
+	fn color_next(&mut self, cx: &mut Context<Self>) {
+		let (Some(colors), None) = (self.colors, &self.coloring) else {
+			return;
+		};
+		let next = self
+			.document
+			.codes
+			.iter()
+			.enumerate()
+			.find(|(index, code)| {
+				let made_for = self.tokens.get(index).map(|(made_for, _)| made_for);
+				!code.language.is_empty() && made_for != Some(&code.text)
+			});
+		let Some((index, code)) = next else { return };
+		let (language, text) = (code.language.clone(), code.text.clone());
+		self.coloring = Some(cx.spawn(async move |view, cx| {
+			let work = cx.background_executor().spawn({
+				let text = text.clone();
+				async move { colors(&language, &text) }
+			});
+			let tokens = work.await;
+			view.update(cx, |view, cx| {
+				view.coloring = None;
+				view.highlight(index, text, tokens, cx);
+				view.color_next(cx);
+			})
+			.ok();
+		}));
 	}
 
 	pub fn code_blocks(&self) -> Vec<CodeBlock> {
@@ -220,7 +266,7 @@ impl Markdown {
 		};
 		let end = start + row.text.len();
 		let now = &self.document.codes.get(code).map(|code| &code.text);
-		if !now.is_some_and(|now| now.starts_with(&**made_for)) {
+		if !now.is_some_and(|now| Arc::ptr_eq(now, made_for) || now.starts_with(&**made_for)) {
 			return Vec::new();
 		}
 		let first = tokens.partition_point(|(range, _)| range.end <= start);

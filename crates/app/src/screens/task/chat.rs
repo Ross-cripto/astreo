@@ -454,7 +454,7 @@ impl Chat {
 	fn said(&mut self, place: (usize, usize), text: &str, cx: &mut Context<Self>) -> Div {
 		let view = self.said.entry(place).or_insert_with(|| {
 			cx.new(|cx| {
-				let mut view = Markdown::new(text::copy_code(cx), cx);
+				let mut view = Markdown::new(text::copy_code(cx), cx).colors(look::answer_colors);
 				view.set_text(text, cx);
 				view
 			})
