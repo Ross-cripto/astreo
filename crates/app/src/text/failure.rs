@@ -1,7 +1,7 @@
 //! What to say when something did not work, and what the person can do about it.
 
 use astreo_engine::{
-	ComputerFailure, Failure, GitError, PhotoFailure, ProjectFailure, StoreError,
+	ComputerFailure, Failure, GitError, PhotoFailure, ProjectFailure, StoreError, link::NotArrived,
 	reach::CopyFailure,
 };
 use gpui::{App, SharedString};
@@ -10,6 +10,15 @@ use super::{halt, harness, secrets, texts};
 
 texts! {
 	only_there = "That is done on the computer that has the projects" / "Eso se hace en el ordenador que tiene los proyectos";
+	key_not_arrived = "A key may not have been saved" / "Puede que una clave no se haya guardado";
+	key_not_arrived_do(name: &str) = "Look for {name} in its project, and write it again if it isn’t there." / "Busca {name} en su proyecto y, si no está, escríbela otra vez.";
+	any_key_not_arrived_do = "Write it again in its project." / "Escríbela otra vez en su proyecto.";
+	file_not_arrived = "A file may not have arrived" / "Puede que un archivo no haya llegado";
+	file_not_arrived_do = "Bring it again if it isn’t there." / "Tráelo otra vez si no está.";
+	last_not_arrived = "What you asked for last may not have arrived" / "Puede que lo último que pediste no haya llegado";
+	too_big_to_send = "That is too big to send to the other computer" / "Eso es demasiado grande para enviarlo al otro ordenador";
+	home_unreadable = "Astreo can’t read which computer you were using" / "Astreo no puede leer qué ordenador usabas";
+	home_unreadable_do = "These are the projects of this one. To go back to the other, add it again in Settings." / "Estos son los proyectos de este. Para volver al otro, conéctalo otra vez en Ajustes.";
 	close = "Close" / "Cerrar";
 	try_again = "Try again" / "Probar otra vez";
 	quit = "Quit" / "Salir";
@@ -41,8 +50,6 @@ texts! {
 	not_signed_out(name: &str) = "Could not sign out of {name}" / "No se ha podido salir de {name}";
 	copies_kept[count] = "1 copy has work that is not saved" | "{count} copies have work that is not saved" / "1 copia tiene trabajo sin guardar" | "{count} copias tienen trabajo sin guardar";
 	copies_kept_do = "They were not deleted." / "No se han borrado.";
-	no_other = "Astreo can't tell which computer you were using" / "Astreo no sabe qué ordenador estabas usando";
-	no_other_do = "These are the projects of this one. To go back, choose “Use another computer”." / "Estos son los proyectos de este. Para volver, elige «Usar otro ordenador».";
 	startup = "Could not change how Astreo starts" / "No se ha podido cambiar el arranque";
 
 	no_photo = "That photo is not there" / "Esa foto no está";
@@ -66,7 +73,6 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 				Some(copies_kept_do(cx).into()),
 			),
 			ComputerFailure::Startup { detail } => (startup(cx).into(), Some(detail.clone())),
-			ComputerFailure::NoOther => (no_other(cx).into(), Some(no_other_do(cx).into())),
 		},
 		Failure::Project(failure) => {
 			let (what, path) = match failure {
@@ -102,6 +108,25 @@ pub fn say(failure: &Failure, cx: &App) -> (SharedString, Option<String>) {
 			(halt::not_begun(cx).into(), Some(detail))
 		}
 		Failure::OnlyThere => (only_there(cx).into(), None),
+		Failure::HomeUnreadable { detail } => (
+			home_unreadable(cx).into(),
+			Some(format!("{} {detail}", home_unreadable_do(cx))),
+		),
+		Failure::NotArrived(what) => match what {
+			NotArrived::Key(name) => (
+				key_not_arrived(cx).into(),
+				Some(match &**name {
+					"" => any_key_not_arrived_do(cx).into(),
+					name => key_not_arrived_do(name, cx),
+				}),
+			),
+			NotArrived::File => (
+				file_not_arrived(cx).into(),
+				Some(file_not_arrived_do(cx).into()),
+			),
+			NotArrived::Last => (last_not_arrived(cx).into(), None),
+			NotArrived::TooBig => (too_big_to_send(cx).into(), None),
+		},
 		Failure::Photo(failure) => {
 			let (what, path) = match failure {
 				PhotoFailure::NotFound { path } => (no_photo(cx), path),

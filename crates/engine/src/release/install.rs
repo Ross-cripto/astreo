@@ -1,10 +1,11 @@
 use std::{
-	fs,
+	fs, io,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 };
 
 use super::ReleaseError;
+use crate::computer::Apart;
 
 /// A copy of Astreo that may replace itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +51,23 @@ impl Installed {
 		}
 	}
 
+	/// Of what is in its place now, which may not be what runs. Nothing when it can't say.
+	pub(super) fn version(&self) -> Option<String> {
+		let program = match self {
+			Self::App(bundle) => bundle.join("Contents/MacOS/astreo"),
+			Self::Program(program) => program.clone(),
+		};
+		let said = Command::new(program)
+			.arg("--version")
+			.stdin(Stdio::null())
+			.stderr(Stdio::null())
+			.apart()
+			.output()
+			.ok()?;
+		Some(String::from_utf8(said.stdout).ok()?.trim().to_owned())
+			.filter(|version| super::numbers(version).is_some())
+	}
+
 	/// Where the new one is put together: next to this one, as a rename does not cross disks.
 	pub(super) fn staging(&self) -> PathBuf {
 		self.path().with_file_name(".astreo-update")
@@ -71,6 +89,7 @@ impl Installed {
 		if !tar.success() {
 			return Err(ReleaseError::Unexpected);
 		}
+		settle(&unpacked)?;
 		match self {
 			Self::App(bundle) => {
 				let fresh = unpacked.join("Astreo.app");
@@ -80,20 +99,41 @@ impl Installed {
 				Ok(exchange(&fresh, bundle)?)
 			}
 			Self::Program(program) => {
-				let fresh = unpacked.join("astreo/astreo");
-				if !fresh.is_file() {
+				let fresh = unpacked.join("astreo");
+				if !fresh.join("astreo").is_file() {
 					return Err(ReleaseError::Unexpected);
 				}
-				Ok(fs::rename(fresh, program)?)
+				// What goes with it first, so that a cut leaves the old one, which brings them again.
+				for entry in fs::read_dir(&fresh)? {
+					let entry = entry?;
+					if entry.file_type()?.is_file() && entry.file_name() != "astreo" {
+						fs::rename(entry.path(), program.with_file_name(entry.file_name()))?;
+					}
+				}
+				Ok(fs::rename(fresh.join("astreo"), program)?)
 			}
 		}
 	}
 }
 
+/// Waits for all of it to be in the disk: the swap could get there first, and a power cut would
+/// then leave an empty program.
+fn settle(folder: &Path) -> io::Result<()> {
+	for entry in fs::read_dir(folder)? {
+		let entry = entry?;
+		if entry.file_type()?.is_dir() {
+			settle(&entry.path())?;
+		} else {
+			fs::File::open(entry.path())?.sync_all()?;
+		}
+	}
+	Ok(())
+}
+
 /// Two folders change places in one step. A folder with things in it can't be renamed over.
 #[cfg(target_os = "macos")]
-fn exchange(fresh: &Path, old: &Path) -> std::io::Result<()> {
-	use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
+fn exchange(fresh: &Path, old: &Path) -> io::Result<()> {
+	use std::{ffi::CString, os::unix::ffi::OsStrExt};
 	let c = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
 	let (fresh, old) = (c(fresh)?, c(old)?);
 	// SAFETY: both are strings that end in zero and live through the call.
@@ -107,6 +147,6 @@ fn exchange(fresh: &Path, old: &Path) -> std::io::Result<()> {
 
 /// Only macOS installs a folder.
 #[cfg(not(target_os = "macos"))]
-fn exchange(_: &Path, _: &Path) -> std::io::Result<()> {
-	Err(std::io::ErrorKind::Unsupported.into())
+fn exchange(_: &Path, _: &Path) -> io::Result<()> {
+	Err(io::ErrorKind::Unsupported.into())
 }

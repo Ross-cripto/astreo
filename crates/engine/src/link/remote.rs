@@ -6,8 +6,8 @@
 
 use std::{
 	cell::{Cell, RefCell},
-	collections::{HashMap, VecDeque},
-	fs, io,
+	collections::HashMap,
+	io,
 	path::{Path, PathBuf},
 	rc::Rc,
 	sync::{
@@ -30,6 +30,7 @@ use tokio::{
 
 use super::{
 	Connection, LinkCommand, There,
+	asked::{Asked, NotArrived},
 	call::{self, Home, Missing},
 	folders::Folders,
 	identity::Identity,
@@ -37,7 +38,7 @@ use super::{
 	screens::ScreenChange,
 	talk::{
 		Ask, Got, Hello, Live, News, PROTOCOL, PageThere, SessionThere, StageThere, Talking, Tell,
-		Want, WebThere, Whose, new_run, read, write, write_short,
+		Want, WebThere, Whose, read, write, write_short,
 	},
 	wire::{self, Lane, Out, Parcel},
 };
@@ -50,7 +51,7 @@ use crate::{
 	conversation::Entry,
 	engine::Message,
 	notices::NoticeCommand,
-	reach::{CopyFailure, Dropped, Reach, Reached},
+	reach::{BIGGEST, CopyFailure, Dropped, Reach, Reached, read_whole},
 	release::Order,
 	terminal::{
 		Act as TerminalAct, Far as FarTerminal, Opened, Screen, Session, Size, Stage, Terminal,
@@ -88,12 +89,14 @@ impl Engine {
 			here: false,
 		};
 		let me = Identity::open(folder)?;
+		let (asked, lost) = Asked::of(home.print, folder);
 		let folder = folder.to_owned();
-		Self::at(place, move || Way::Far {
+		let way = Way::Far {
 			me,
 			home: RefCell::new(home),
 			folder,
-		})
+		};
+		Self::at(place, way, asked, lost)
 	}
 
 	/// The one that runs without a window in this same computer and lets them in by `socket`, if
@@ -105,13 +108,15 @@ impl Engine {
 			connection: Connection::Away,
 			here: true,
 		};
-		let socket = socket.to_owned();
-		Self::at(place, move || Way::Here(socket))
+		let way = Way::Here(socket.to_owned());
+		Self::at(place, way, Asked::default(), Vec::new())
 	}
 
 	fn at(
 		there: There,
-		way: impl FnOnce() -> Way + Send + 'static,
+		way: Way,
+		asked: Asked,
+		lost: Vec<NotArrived>,
 	) -> io::Result<(Self, Receiver<Update>)> {
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_all()
@@ -119,7 +124,9 @@ impl Engine {
 		let (inbox, messages) = async_channel::unbounded();
 		let (updates, outbox) = async_channel::unbounded();
 		thread::Builder::new().name("link".into()).spawn(move || {
-			let remote = Rc::new(Remote::new(there, way(), updates));
+			let remote = Rc::new(Remote::new(there, way, asked, updates));
+			remote.tell_there();
+			remote.tell_what_waits(lost);
 			let inside = LocalSet::new();
 			runtime.block_on(inside.run_until(remote.run(&messages)));
 		})?;
@@ -280,6 +287,7 @@ impl TerminalThere {
 struct WayToPage {
 	id: u64,
 	line: Arc<Line>,
+	updates: Sender<Update>,
 	stays: Mutex<PageStays>,
 }
 
@@ -307,14 +315,12 @@ impl FarPage for Arc<WayToPage> {
 		// They are of this computer, and the page is in the other.
 		let there = self.clone();
 		thread::spawn(move || {
-			let file = |path: PathBuf| {
-				let name = path.file_name()?.to_string_lossy().into_owned();
-				Some((name, fs::read(&path).ok()?))
-			};
-			let files: Option<Vec<_>> = paths.into_iter().map(file).collect();
-			there.line.say(match files {
-				Some(files) => Ask::Files(there.id, files),
-				None => Ask::Page(there.id, PageAct::Answer(Answer::No)),
+			there.line.say(match read_all(paths) {
+				Ok(files) => Ask::Files(there.id, files),
+				Err(failure) => {
+					(there.updates.try_send(Update::Failed(failure.into()))).ok();
+					Ask::Page(there.id, PageAct::Answer(Answer::No))
+				}
 			});
 		});
 	}
@@ -326,8 +332,8 @@ impl FarPage for Arc<WayToPage> {
 		}
 	}
 
-	fn download(&self, id: &str) -> io::Result<Vec<u8>> {
-		match self.line.want(Want::Download(self.id, id.into()), FILE) {
+	fn download(&self, id: &str, from: u64) -> io::Result<Vec<u8>> {
+		match (self.line).want(Want::Download(self.id, id.into(), from), FILE) {
 			Some(Got::File(file)) => Ok(file),
 			_ => Err(io::ErrorKind::NotFound.into()),
 		}
@@ -359,7 +365,7 @@ enum Road {
 	Now,
 	/// It is a file of this computer, which has to be read here.
 	Bring,
-	/// It happens in the screen of the other computer.
+	/// It happens in the screen of the other computer, or is only for who is at it.
 	OnlyThere,
 	/// It is about the program of this computer.
 	Here,
@@ -420,7 +426,9 @@ fn road(command: &Command) -> Road {
 		},
 		Command::TakePhoto(_) => Road::Bring,
 		Command::MeasureComputer | Command::CheckFolders => Road::Now,
-		Command::Connect(_) | Command::SignIn(_) => Road::OnlyThere,
+		Command::Connect(_)
+		| Command::SignIn(_)
+		| Command::Link(LinkCommand::Add(_) | LinkCommand::LetIn | LinkCommand::Stop) => Road::OnlyThere,
 		Command::WatchReleases(_) | Command::UpdateNow => Road::Here,
 		// Their folders are of the other computer: they were chosen with `Engine::far_folders`.
 		Command::AddProject { .. }
@@ -503,7 +511,6 @@ struct Remote {
 	/// This computer's copy of Astreo follows what the person chose in the other one.
 	alone: Cell<Option<bool>>,
 	releases: RefCell<Option<mpsc::Sender<Order>>>,
-	run: u64,
 	updates: Sender<Update>,
 	line: Arc<Line>,
 	there: RefCell<There>,
@@ -513,10 +520,10 @@ struct Remote {
 	/// The run of the other one. In another, the numbers of what is alive are others.
 	theirs: Cell<Option<u64>>,
 	taken_out: Cell<bool>,
-	/// What has to arrive and it isn't known that it did.
-	asked: RefCell<VecDeque<(u64, Arc<Command>)>>,
+	asked: RefCell<Asked>,
+	/// The first number that was not asked before in this connection.
+	fresh: Cell<u64>,
 	arrived: Notify,
-	next: Cell<u64>,
 	looks: RefCell<Vec<(Looking, Arc<Command>)>>,
 	conversations: RefCell<HashMap<Talking, Arc<Conversation>>>,
 	talks: RefCell<HashMap<BotId, Vec<Arc<Said>>>>,
@@ -555,12 +562,11 @@ struct PageHere {
 }
 
 impl Remote {
-	fn new(there: There, way: Way, updates: Sender<Update>) -> Self {
+	fn new(there: There, way: Way, asked: Asked, updates: Sender<Update>) -> Self {
 		Self {
 			way,
 			alone: Cell::default(),
 			releases: RefCell::default(),
-			run: new_run(),
 			updates,
 			line: Arc::default(),
 			there: RefCell::new(there),
@@ -568,9 +574,9 @@ impl Remote {
 			greeted: Cell::default(),
 			theirs: Cell::default(),
 			taken_out: Cell::default(),
-			asked: RefCell::default(),
+			asked: RefCell::new(asked),
+			fresh: Cell::default(),
 			arrived: Notify::new(),
-			next: Cell::new(1),
 			looks: RefCell::default(),
 			conversations: RefCell::default(),
 			talks: RefCell::default(),
@@ -580,8 +586,24 @@ impl Remote {
 		}
 	}
 
+	/// Of what was asked before this window opened.
+	fn tell_what_waits(&self, lost: Vec<NotArrived>) {
+		let (mut drafts, mut of_tasks) = (Vec::new(), Vec::new());
+		for (_, command) in self.asked.borrow().all() {
+			match &**command {
+				Command::SetDraft { project, text } => drafts.push((*project, text.clone())),
+				Command::SetTaskDraft(task, draft) => of_tasks.push((*task, draft.clone())),
+				_ => {}
+			}
+		}
+		self.tell(Update::TaskDrafts(of_tasks));
+		self.tell(Update::Drafts(drafts));
+		for what in lost {
+			self.tell(Update::Failed(Failure::NotArrived(what)));
+		}
+	}
+
 	async fn run(self: Rc<Self>, messages: &Receiver<Message>) {
-		self.tell_there();
 		let connecting = spawn_local(self.clone().stay_connected());
 		*self.connecting.borrow_mut() = Some(connecting.abort_handle());
 		// It is let go at the end.
@@ -608,6 +630,7 @@ impl Remote {
 					break;
 				}
 				// They are for an engine that runs here.
+				Message::Failed(failure) => self.tell(Update::Failed(failure)),
 				Message::Apply(_)
 				| Message::ApplyFor(..)
 				| Message::Enter(..)
@@ -641,6 +664,8 @@ impl Remote {
 		if let Err(error) = Home::forget(folder) {
 			return self.tell(Update::Failed(StoreError::from(error).into()));
 		}
+		self.taken_out.set(true);
+		self.asked.borrow_mut().forget();
 		self.ask(Command::Link(LinkCommand::Leave));
 		spawn_local(async move {
 			self.all_arrives().await;
@@ -734,6 +759,7 @@ impl Remote {
 					// If it can't be deleted it is worth nothing anyway, and it is found out again.
 					if let Way::Far { folder, .. } = &self.way {
 						Home::forget(folder).ok();
+						self.asked.borrow_mut().forget();
 					}
 					return self.tell_how(Connection::TakenOut);
 				}
@@ -752,7 +778,8 @@ impl Remote {
 
 	async fn talk(self: &Rc<Self>, mut stream: impl AsyncRead + AsyncWrite + Unpin) -> End {
 		let meeting = async {
-			pair::tell(&mut stream, &Hello::of(self.run, Vec::new())).await?;
+			let hello = Hello::of(self.asked.borrow().run, Vec::new());
+			pair::tell(&mut stream, &hello).await?;
 			pair::hear::<Hello>(&mut stream).await
 		};
 		let Ok(Ok(hello)) = timeout(SOON, meeting).await else {
@@ -774,11 +801,15 @@ impl Remote {
 			here.greeted = false;
 		}
 		let out = Arc::new(Out::default());
-		for (_, look) in &*self.looks.borrow() {
-			out.put(self.doing(self.number(), look.clone()));
+		// First, so that what is told of what the window looks at has them.
+		let asked = self.asked.borrow();
+		for (number, command) in asked.all() {
+			out.put(doing(&asked, *number, command.clone()));
 		}
-		for (number, command) in &*self.asked.borrow() {
-			out.put(self.doing(*number, command.clone()));
+		self.fresh.set(asked.next());
+		drop(asked);
+		for (_, look) in &*self.looks.borrow() {
+			out.put(Ask::Look(look.clone()));
 		}
 		*lock(&self.line.out) = Some(out.clone());
 		self.tell_how(Connection::On);
@@ -801,6 +832,10 @@ impl Remote {
 		let Way::Far { home, folder, .. } = &self.way else {
 			return;
 		};
+		// The person is leaving it, and it would be there again.
+		if self.taken_out.get() {
+			return;
+		}
 		let mut home = home.borrow_mut();
 		let before = home.addresses.clone();
 		let first = before.first().copied();
@@ -821,24 +856,6 @@ impl Remote {
 		home.write(folder).ok();
 	}
 
-	fn number(&self) -> u64 {
-		let number = self.next.get();
-		self.next.set(number + 1);
-		number
-	}
-
-	fn doing(&self, number: u64, command: Arc<Command>) -> Ask {
-		let asked = self.asked.borrow();
-		let settled = asked
-			.front()
-			.map_or(number, |(first, _)| number.min(*first));
-		Ask::Do {
-			number,
-			settled,
-			command,
-		}
-	}
-
 	fn take(self: Rc<Self>, command: Command) {
 		if matches!(command, Command::Link(LinkCommand::Leave)) {
 			return self.leave();
@@ -849,8 +866,7 @@ impl Remote {
 			Road::Look(looking) => {
 				let command = Arc::new(command);
 				self.look(looking, command.clone());
-				let number = self.number();
-				self.line.say(self.doing(number, command));
+				self.line.say(Ask::Look(command));
 			}
 			Road::Leave(looking) => {
 				let of = match looking {
@@ -860,12 +876,10 @@ impl Remote {
 				let mut looks = self.looks.borrow_mut();
 				looks.retain(|(it, _)| *it != looking && Some(*it) != of);
 				drop(looks);
-				let number = self.number();
-				self.line.say(self.doing(number, Arc::new(command)));
+				self.line.say(Ask::Look(Arc::new(command)));
 			}
 			Road::Now => {
-				let number = self.number();
-				self.line.say(self.doing(number, Arc::new(command)));
+				self.line.say(Ask::Look(Arc::new(command)));
 			}
 			Road::Bring => {
 				spawn_local(async move {
@@ -911,20 +925,18 @@ impl Remote {
 	}
 
 	fn ask(&self, command: Command) {
-		// Each has all that is written.
-		let is_older = |asked: &Command| match (asked, &command) {
-			(Command::SetDraft { project, .. }, Command::SetDraft { project: now, .. }) => {
-				project == now
-			}
-			(Command::SetTaskDraft(task, draft), Command::SetTaskDraft(now, other)) => {
-				task == now && draft.is_like(other)
-			}
-			_ => false,
+		let command = Arc::new(command);
+		let mut asked = self.asked.borrow_mut();
+		let number = match asked.add(command.clone()) {
+			Ok(number) => number,
+			Err(why) => return self.tell(Update::Failed(Failure::NotArrived(why))),
 		};
-		(self.asked.borrow_mut()).retain(|(_, asked)| !is_older(asked));
-		let (number, command) = (self.number(), Arc::new(command));
-		self.asked.borrow_mut().push_back((number, command.clone()));
-		self.line.say(self.doing(number, command.clone()));
+		// Before it is sent: from then on, only the other one knows whether it was done.
+		if let Err(error) = asked.keep() {
+			self.tell(Update::Failed(StoreError::from(error).into()));
+		}
+		self.line.say(doing(&asked, number, command.clone()));
+		drop(asked);
 		self.show_said(&command);
 	}
 
@@ -944,7 +956,7 @@ impl Remote {
 		let Some(mut now) = self.conversations.borrow().get(&of).cloned() else {
 			return;
 		};
-		for (_, command) in &*self.asked.borrow() {
+		for (_, command) in self.asked.borrow().all() {
 			let text = match (&**command, of) {
 				(Command::Say { task, text }, Talking::Task(it)) if *task == it => text.clone(),
 				(Command::SayOfHarness { project, text }, Talking::Harness(it))
@@ -967,7 +979,7 @@ impl Remote {
 		let Some(mut said) = self.talks.borrow().get(&bot).cloned() else {
 			return;
 		};
-		for (_, command) in &*self.asked.borrow() {
+		for (_, command) in self.asked.borrow().all() {
 			if let Command::Bot(BotCommand::Say { bot: it, text, .. }) = &**command
 				&& *it == bot
 			{
@@ -994,8 +1006,14 @@ impl Remote {
 	fn hear(self: &Rc<Self>, tell: Tell) -> io::Result<()> {
 		match tell {
 			Tell::Done(number) => {
-				(self.asked.borrow_mut()).retain(|(asked, _)| *asked != number);
+				let arrived = self.asked.borrow_mut().arrived(number);
 				self.arrived.notify_one();
+				// What came of it the first time may be on screen already, and then it was there twice.
+				if let Some(command) = arrived
+					&& number < self.fresh.get()
+				{
+					self.show_said(&command);
+				}
 			}
 			Tell::News(news) => self.news(news)?,
 			Tell::Screen(id, change) => {
@@ -1110,7 +1128,7 @@ impl Remote {
 		let there = there?;
 		let here = pages
 			.entry(there.id)
-			.or_insert_with(|| PageHere::new(of, there, self.line.clone()));
+			.or_insert_with(|| PageHere::new(of, there, self.line.clone(), self.updates.clone()));
 		if !here.greeted {
 			here.way.say_again();
 			here.greeted = true;
@@ -1166,11 +1184,12 @@ impl TerminalHere {
 }
 
 impl PageHere {
-	fn new(of: Whose, there: PageThere, line: Arc<Line>) -> Self {
+	fn new(of: Whose, there: PageThere, line: Arc<Line>, updates: Sender<Update>) -> Self {
 		let id = there.id;
 		let way = Arc::new(WayToPage {
 			id,
 			line: line.clone(),
+			updates,
 			stays: Mutex::default(),
 		});
 		let page = Page::there(id, there.scale, Box::new(way.clone()));
@@ -1196,6 +1215,27 @@ impl PageHere {
 	}
 }
 
+fn doing(asked: &Asked, number: u64, command: Arc<Command>) -> Ask {
+	Ask::Do {
+		number,
+		settled: asked.settled(),
+		command,
+	}
+}
+
+/// What a page asked for, with their names. All of them go in one piece.
+fn read_all(paths: Vec<PathBuf>) -> Result<Vec<(String, Vec<u8>)>, CopyFailure> {
+	let mut room = BIGGEST;
+	let files = paths.into_iter().map(|path| {
+		let Dropped::Picture { name, bytes } = read_whole(&path, room)? else {
+			return Err(CopyFailure::NotAFile { path });
+		};
+		room -= bytes.len() as u64;
+		Ok((name, bytes.to_vec()))
+	});
+	files.collect()
+}
+
 /// Reads in this computer what the person brings from it. What goes wrong is told as the engine does.
 fn bring(command: Command) -> Result<Command, Vec<Update>> {
 	match command {
@@ -1210,7 +1250,7 @@ fn bring(command: Command) -> Result<Command, Vec<Update>> {
 			beside,
 			ticket,
 			what: Dropped::File(path),
-		}) => match crate::reach::read_whole(&path) {
+		}) => match read_whole(&path, BIGGEST) {
 			Ok(what) => Ok(Command::Reach(Reach::Copy {
 				beside,
 				ticket,
@@ -1240,5 +1280,23 @@ async fn slept() {
 		if gone > steady.elapsed() + Duration::from_secs(5) {
 			return;
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn what_a_page_asks_for_goes_only_if_all_of_it_fits() {
+		let folder = tempfile::tempdir().unwrap();
+		let [small, big] = ["small", "big"].map(|name| folder.path().join(name));
+		std::fs::write(&small, "a").unwrap();
+		let file = std::fs::File::create(&big).unwrap();
+		file.set_len(BIGGEST).unwrap();
+		let read = read_all(vec![small.clone()]).unwrap();
+		assert_eq!(read, [("small".into(), b"a".to_vec())]);
+		let failure = read_all(vec![small, big.clone()]).unwrap_err();
+		assert_eq!(failure, CopyFailure::TooBig { path: big });
 	}
 }

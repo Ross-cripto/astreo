@@ -3,8 +3,9 @@
 
 use std::{
 	cell::{Cell, RefCell},
-	collections::{HashMap, HashSet, VecDeque},
-	io,
+	collections::HashMap,
+	fs::File,
+	io::{self, Read, Seek, SeekFrom},
 	mem::{self, Discriminant},
 	net::SocketAddr,
 	path::{Path, PathBuf},
@@ -23,6 +24,8 @@ use tokio::{
 };
 
 use super::{
+	LinkCommand,
+	asked::Once,
 	folders::Folders,
 	identity::Print,
 	pair,
@@ -34,13 +37,13 @@ use super::{
 	wire::{self, Lane, Out, Parcel},
 };
 use crate::{
-	BotId, Conversation, TaskId, Update,
+	BotId, Command, Conversation, Failure, TaskId, Update,
 	background::is_photo,
 	bots::Said,
-	browser::{Act as PageAct, Hands, Page, Sight},
+	browser::{Act as PageAct, Answer, Hands, Page, Sight},
 	clients::Viewer,
 	engine::Message,
-	reach::Reached,
+	reach::{CopyFailure, Dropped, Reach, Reached},
 	terminal::{Screen, Session, Stage, Terminal},
 	web::WebStage,
 };
@@ -48,9 +51,10 @@ use crate::{
 const SOON: Duration = Duration::from_secs(8);
 /// What a device that is taken out has to hear why.
 const GOODBYE: Duration = Duration::from_secs(1);
+/// How much of a file goes in each answer.
+const PART: u64 = 8 * 1024 * 1024;
 /// How many pictures of something go ahead of who looks at it.
 const AHEAD: usize = 3;
-const RUNS_KEPT: usize = 32;
 
 /// What the visits have in common.
 pub(super) struct Hosting {
@@ -61,7 +65,6 @@ pub(super) struct Hosting {
 	pictures: Vec<PathBuf>,
 	run: u64,
 	at: Mutex<Vec<SocketAddr>>,
-	heard: Mutex<VecDeque<(u64, HashSet<u64>)>>,
 }
 
 impl Hosting {
@@ -76,7 +79,6 @@ impl Hosting {
 			pictures,
 			run: new_run(),
 			at: Mutex::default(),
-			heard: Mutex::default(),
 		}
 	}
 
@@ -88,21 +90,6 @@ impl Hosting {
 	fn at(&self) -> Vec<SocketAddr> {
 		let at = self.at.lock().unwrap_or_else(PoisonError::into_inner);
 		at.clone()
-	}
-
-	/// Whether it is the first time that a device asks for something, and not once more because it
-	/// lost the connection before knowing that it was heard.
-	fn is_new(&self, run: u64, number: u64, settled: u64) -> bool {
-		let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-		let at = heard.iter().position(|(known, _)| *known == run);
-		let (_, mut numbers) = at.and_then(|at| heard.remove(at)).unwrap_or_default();
-		numbers.retain(|number| *number >= settled);
-		let new = numbers.insert(number);
-		heard.push_back((run, numbers));
-		if heard.len() > RUNS_KEPT {
-			heard.pop_front();
-		}
-		new
 	}
 
 	fn picture(&self, path: &Path) -> Option<Vec<u8>> {
@@ -149,6 +136,7 @@ impl Parcel for Saying {
 				| Update::Code(..)
 				| Update::Reached(Reached::Files(..) | Reached::Lately(_) | Reached::Closed(_)),
 			) => Lane::Long,
+			Self::Tell(Tell::Done(_)) => Lane::Heard,
 			Self::Tell(Tell::Got(_, Some(Got::File(_)))) => Lane::Files,
 			Self::Tell(_) | Self::News(_) => Lane::Talk,
 			Self::Screen(..) | Self::Sight(..) => Lane::Live,
@@ -224,6 +212,7 @@ fn key(update: &Update) -> Option<Key> {
 		| Update::Added(_)
 		| Update::Started(_)
 		| Update::Adding(_)
+		| Update::Heard(_)
 		| Update::Drafts(_)
 		| Update::TaskDrafts(_) => return None,
 	};
@@ -274,6 +263,7 @@ pub(super) async fn attend(
 	let (updates, told) = async_channel::unbounded();
 	let visit = Rc::new(Visit {
 		viewer: Viewer::new(),
+		is_device: device.is_some(),
 		hosting,
 		run: hello.run,
 		out: Out::default(),
@@ -307,6 +297,8 @@ pub(super) async fn attend(
 
 struct Visit {
 	viewer: Viewer,
+	/// And not a window of this computer.
+	is_device: bool,
 	hosting: Arc<Hosting>,
 	/// Of the device.
 	run: u64,
@@ -396,11 +388,25 @@ impl Visit {
 				settled,
 				command,
 			} => {
-				if self.hosting.is_new(self.run, number, settled) {
-					let command = Arc::unwrap_or_clone(command);
-					self.to_engine(Message::Ask(self.viewer, command))?;
+				if self.is_device && is_for_this_computer(&command) {
+					let no = Update::Failed(Failure::OnlyThere);
+					self.out.put(Saying::News(no));
+					self.out.put(Saying::Tell(Tell::Done(number)));
+					return Ok(());
 				}
-				self.out.put(Saying::Tell(Tell::Done(number)));
+				let once = Once {
+					run: self.run,
+					number,
+					settled,
+				};
+				let command = Arc::unwrap_or_clone(command);
+				self.to_engine(Message::Ask(self.viewer, command, Some(once)))?;
+			}
+			Ask::Look(command) => {
+				if !(self.is_device && is_for_this_computer(&command)) {
+					let command = Arc::unwrap_or_clone(command);
+					self.to_engine(Message::Ask(self.viewer, command, None))?;
+				}
 			}
 			Ask::Terminal(id, act) => {
 				if let Some(terminal) = alive(&self.terminals, id) {
@@ -420,8 +426,15 @@ impl Visit {
 			}
 			Ask::Files(id, files) => {
 				if let Some(page) = alive(&self.pages, id) {
-					// If they can't be written the page goes on waiting for them.
-					spawn_blocking(move || page.given(files));
+					let giving = page.clone();
+					let giving = spawn_blocking(move || giving.given(files));
+					spawn_local(async move {
+						if let Ok(Err(error)) = giving.await {
+							let failure = CopyFailure::from(error).into();
+							self.out.put(Saying::News(Update::Failed(failure)));
+							page.act_as(self.viewer, PageAct::Answer(Answer::No));
+						}
+					});
 				}
 			}
 			Ask::Want(number, want) => {
@@ -461,11 +474,14 @@ impl Visit {
 					Some(Got::Pointed(Box::new(pointed)))
 				})
 			}
-			Want::Download(id, download) => {
+			Want::Download(id, download, from) => {
 				let page = alive(&self.pages, id);
 				Box::new(move || {
-					let file = page?.downloaded_file(&download).ok()?;
-					std::fs::read(file).ok().map(Got::File)
+					let mut file = File::open(page?.downloaded_file(&download).ok()?).ok()?;
+					file.seek(SeekFrom::Start(from)).ok()?;
+					let mut part = Vec::new();
+					file.take(PART).read_to_end(&mut part).ok()?;
+					Some(Got::File(part))
 				})
 			}
 			Want::Picture(path) => {
@@ -496,7 +512,10 @@ impl Visit {
 				}
 				_ => {}
 			}
-			self.out.put(Saying::News(update));
+			self.out.put(match update {
+				Update::Heard(number) => Saying::Tell(Tell::Done(number)),
+				news => Saying::News(news),
+			});
 		}
 	}
 
@@ -601,6 +620,22 @@ impl Visit {
 	}
 }
 
+/// What only who is at this computer does: its window in a device doesn't ask for it, and somebody who
+/// has the key of one could.
+fn is_for_this_computer(command: &Command) -> bool {
+	matches!(
+		command,
+		Command::Connect(_)
+			| Command::SignIn(_)
+			| Command::TakePhoto(Dropped::File(_))
+			| Command::Reach(Reach::Copy {
+				what: Dropped::File(_),
+				..
+			})
+			| Command::Link(LinkCommand::Add(_) | LinkCommand::LetIn | LinkCommand::Stop)
+	)
+}
+
 fn alive<T>(all: &RefCell<HashMap<u64, Shown<T>>>, id: u64) -> Option<Arc<T>> {
 	all.borrow().get(&id)?.what.upgrade()
 }
@@ -608,21 +643,92 @@ fn alive<T>(all: &RefCell<HashMap<u64, Shown<T>>>, id: u64) -> Option<Arc<T>> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::{link::Words, reach::Beside};
+	use tokio::task::LocalSet;
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn that_it_was_heard_goes_before_what_came_of_it() {
+		let (here, there) = tokio::io::duplex(1024);
+		let out = Out::default();
+		let said = || Saying::News(Update::Conversation(TaskId(1), Arc::default()));
+		out.put(said());
+		out.put(Saying::Tell(Tell::Done(1)));
+		out.put(said());
+		let mut is_done = Vec::new();
+		let heard = wire::hear(there, |bytes| {
+			is_done.push(matches!(read(&bytes)?, Tell::Done(1)));
+			match is_done.len() {
+				2 => Err(io::ErrorKind::Other.into()),
+				_ => Ok(()),
+			}
+		});
+		tokio::select! {
+			sent = out.send(here) => panic!("{sent:?}"),
+			_ = heard => {}
+		}
+		assert_eq!(is_done, [true, false]);
+	}
 
 	#[test]
-	fn what_is_asked_again_is_done_once() {
-		let (engine, _messages) = async_channel::unbounded();
+	fn a_device_does_not_do_what_is_for_who_is_at_the_computer() {
+		let (engine, messages) = async_channel::unbounded();
 		let hosting = Hosting::new(engine.downgrade(), PathBuf::new(), Vec::new());
+		let key = || Dropped::File("link.key".into());
 		let asked = [
-			(1, 4, 0),
-			(1, 5, 0),
-			(2, 4, 0),
-			(1, 4, 0),
-			(1, 5, 5),
-			(1, 6, 5),
+			Command::UndoClose,
+			Command::Reach(Reach::Copy {
+				beside: Beside::Task(TaskId(1)),
+				ticket: 1,
+				what: key(),
+			}),
+			Command::TakePhoto(key()),
+			Command::Link(LinkCommand::Add(Words::default())),
+			Command::Link(LinkCommand::Stop),
 		];
-		let new = asked.map(|(run, number, settled)| hosting.is_new(run, number, settled));
-		assert_eq!(new, [true, true, true, false, false, true]);
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.unwrap();
+		let mut told = 0;
+		runtime.block_on(LocalSet::new().run_until(async {
+			let (mut device, stream) = tokio::io::duplex(1024 * 1024);
+			let (_out, is_out) = watch::channel(false);
+			let print = Some(Print::from_bytes(&[1; 32]).unwrap());
+			spawn_local(attend(stream, Arc::new(hosting), print, is_out));
+			pair::hear::<Hello>(&mut device).await.unwrap();
+			let hello = Hello::of(1, Vec::new());
+			pair::tell(&mut device, &hello).await.unwrap();
+			let out = Out::default();
+			for (number, command) in (1..).zip(asked) {
+				out.put(Ask::Do {
+					number,
+					settled: 1,
+					command: command.into(),
+				});
+			}
+			let (from, to) = tokio::io::split(device);
+			let heard = wire::hear(from, |bytes| match read(&bytes)? {
+				Tell::News(News::Plain(Update::Failed(Failure::OnlyThere))) => {
+					told += 1;
+					if told == 4 {
+						return Err(io::ErrorKind::Other.into());
+					}
+					Ok(())
+				}
+				_ => Ok(()),
+			});
+			tokio::select! {
+				_ = out.send(to) => {}
+				_ = heard => {}
+			}
+		}));
+		assert_eq!(told, 4);
+		let asked = std::iter::from_fn(|| messages.try_recv().ok());
+		let asked = asked.filter_map(|message| match message {
+			Message::Ask(_, command, _) => Some(command),
+			_ => None,
+		});
+		assert_eq!(asked.collect::<Vec<_>>(), [Command::UndoClose]);
 	}
 
 	#[test]

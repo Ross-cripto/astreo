@@ -44,10 +44,10 @@ pub enum CopyFailure {
 }
 
 /// More than this is for a disk and not for a message.
-const BIGGEST: u64 = 100 * 1024 * 1024;
+pub(crate) const BIGGEST: u64 = 100 * 1024 * 1024;
 
-/// A file as it travels to the computer that has the projects.
-pub(crate) fn read_whole(path: &Path) -> Result<Dropped, CopyFailure> {
+/// A file as it travels to the computer that has the projects, where there is that room for it.
+pub(crate) fn read_whole(path: &Path, room: u64) -> Result<Dropped, CopyFailure> {
 	let path = path.to_path_buf();
 	let Ok(about) = fs::metadata(&path) else {
 		return Err(CopyFailure::NotFound { path });
@@ -55,7 +55,7 @@ pub(crate) fn read_whole(path: &Path) -> Result<Dropped, CopyFailure> {
 	if !about.is_file() {
 		return Err(CopyFailure::NotAFile { path });
 	}
-	if about.len() > BIGGEST {
+	if about.len() > room {
 		return Err(CopyFailure::TooBig { path });
 	}
 	let name = path.file_name().unwrap_or_default().to_string_lossy();

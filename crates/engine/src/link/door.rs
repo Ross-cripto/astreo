@@ -2,7 +2,8 @@
 //!
 //! Who calls says first who it is, with something that only a paired device can make; anyone else is
 //! hung up on without a word. Only while the person is adding a device there is somebody else to
-//! answer: the command and the page that bring it, and who proves that it has the code.
+//! answer: the command and the page that bring it, and who proves that it has the code, which comes in
+//! when the person says so.
 
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
@@ -18,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use tokio::{
 	io::{AsyncReadExt, AsyncWriteExt},
 	net::{TcpListener, TcpStream},
-	sync::{Semaphore, mpsc, watch},
-	task::{AbortHandle, LocalSet},
+	sync::{mpsc, oneshot, watch},
+	task::{AbortHandle, LocalSet, spawn_local},
 	time::{sleep, timeout},
 };
 use tokio_rustls::{LazyConfigAcceptor, TlsAcceptor, rustls::server::Acceptor, server::TlsStream};
@@ -28,16 +29,18 @@ use super::{
 	addresses::Listen,
 	identity::{Identity, Print},
 	page::{self, Way, Words},
-	pair::{self, Between, Code, Guest, Host, PairError},
+	pair::{self, Between, Code, Guest, Host, Invitation, PairError, Pass},
 	tls,
 };
 
 /// The first port that is tried. They are none of those that the walls keep for the tasks.
 const PORTS: std::ops::Range<u16> = 46916..46936;
-/// How long someone has to say who it is.
+/// How long someone has to say who it is, and to begin to. A device says it at once.
 const SOON: Duration = Duration::from_secs(10);
-/// How many can be saying it at once.
+const AT_ONCE: Duration = Duration::from_secs(3);
+/// How many can be saying it at the same time, and how many of them from one place.
 const MOST_UNKNOWN: usize = 32;
+const MOST_FROM_ONE: usize = 8;
 /// How often the addresses of the computer are looked at, which change when it goes to another network.
 const LOOK: Duration = Duration::from_secs(5);
 const GOODBYE: Duration = Duration::from_millis(1500);
@@ -69,8 +72,8 @@ impl fmt::Debug for Paired {
 pub(crate) enum Event {
 	/// Where it can be found now, the best first. None while there is nowhere to listen.
 	At(Vec<SocketAddr>),
-	/// A new device, which can already come in.
-	New { paired: Paired, name: String },
+	/// Somebody who has the code, and that is nobody until [`Door::add`].
+	Comes(Newcomer),
 	/// The code is of no use any more, and why.
 	CodeEnded(CodeEnd),
 	/// A device came in. What is given says when it is taken out, and ends when the door closes.
@@ -78,15 +81,29 @@ pub(crate) enum Event {
 	In(Print, Box<TlsStream<TcpStream>>, watch::Receiver<bool>),
 }
 
+/// Without an answer, it is hung up on.
+#[derive(Debug)]
+pub(crate) struct Newcomer {
+	pub paired: Paired,
+	/// How it says that it is called.
+	pub name: String,
+	/// It brings what was copied here, so the person has already said that it is theirs.
+	pub is_sure: bool,
+	yes: oneshot::Sender<()>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CodeEnd {
 	Late,
 	/// It was tried too many times.
 	Tried,
+	/// Who came with it went away before coming in.
+	Left,
 }
 
 struct Waiting {
 	code: Code,
+	pass: Pass,
 	until: Instant,
 	tries: u8,
 	words: Arc<Words>,
@@ -99,6 +116,8 @@ struct Shared {
 	listen: Listen,
 	devices: Mutex<HashMap<Print, Known>>,
 	waiting: Mutex<Option<Waiting>>,
+	/// Who has called and is still nobody, the oldest first.
+	unknown: Mutex<VecDeque<(IpAddr, AbortHandle)>>,
 	at: Mutex<Vec<SocketAddr>>,
 	tell: Box<dyn Fn(Event) + Send + Sync>,
 }
@@ -169,6 +188,7 @@ impl Door {
 			listen,
 			devices: Mutex::new(devices),
 			waiting: Mutex::default(),
+			unknown: Mutex::default(),
 			at: Mutex::default(),
 			tell: Box::new(tell),
 		});
@@ -195,16 +215,41 @@ impl Door {
 		})
 	}
 
-	/// From now on, and for a while, a device can come with the code that is given.
-	pub(crate) fn wait_for_device(&self, words: Arc<Words>) -> Code {
-		let (code, until) = (Code::new(), Instant::now() + pair::LASTS);
+	/// From now on, and for a while, a device can come with a new code.
+	pub(crate) fn wait_for_device(&self, words: Arc<Words>) {
 		*lock(&self.shared.waiting) = Some(Waiting {
-			code,
-			until,
+			code: Code::new(),
+			pass: Pass::new(),
+			until: Instant::now() + pair::LASTS,
 			tries: pair::TRIES,
 			words,
 		});
-		code
+	}
+
+	/// What a device needs to come by that address of this computer, if one is waited for.
+	pub(crate) fn invitation(&self, address: SocketAddr) -> Option<Invitation> {
+		let waiting = lock(&self.shared.waiting);
+		let waiting = waiting.as_ref()?;
+		Some(Invitation {
+			address,
+			code: waiting.code,
+			copied: Some((self.shared.me.print(), waiting.pass)),
+		})
+	}
+
+	/// The person says that it is theirs. False when it isn't there any more, and then nobody is added.
+	pub(crate) fn add(&self, newcomer: Newcomer) -> bool {
+		if newcomer.yes.is_closed() {
+			return false;
+		}
+		let print = newcomer.paired.print;
+		// What it had open from before, if it is not new, is cut with what was known of it.
+		lock(&self.shared.devices).insert(print, Known::new(newcomer.paired));
+		let is_there = newcomer.yes.send(()).is_ok();
+		if !is_there {
+			self.forget(print);
+		}
+		is_there
 	}
 
 	pub(crate) fn stop_waiting(&self) {
@@ -212,9 +257,13 @@ impl Door {
 	}
 
 	/// What has to be copied in the other computer, which knows this one by its key.
-	pub(crate) fn to_paste(&self, system: &str, address: SocketAddr, code: Code) -> String {
-		let pin = self.shared.me.print().pin();
-		format!("curl -fsSk --pinnedpubkey {pin} https://{address}/{system} | sh -s {code}")
+	pub(crate) fn to_paste(system: &str, invitation: &Invitation) -> Option<String> {
+		let Invitation { address, code, .. } = invitation;
+		let (print, pass) = invitation.copied?;
+		let pin = print.pin();
+		Some(format!(
+			"curl -fsSk --pinnedpubkey {pin} https://{address}/{system} | sh -s {code} {pass}"
+		))
 	}
 
 	/// The key of that device is worth nothing from now on, and it is out if it was in.
@@ -233,7 +282,6 @@ async fn listen_all(shared: Arc<Shared>, mut port: Option<u16>) {
 			self.0.abort();
 		}
 	}
-	let unknown = Arc::new(Semaphore::new(MOST_UNKNOWN));
 	let mut open: HashMap<IpAddr, (u16, Listening)> = HashMap::new();
 	let mut told = None;
 	loop {
@@ -255,8 +303,8 @@ async fn listen_all(shared: Arc<Shared>, mut port: Option<u16>) {
 					continue;
 				};
 				port = Some(at.port());
-				let taking = take_all(shared.clone(), listener, at, unknown.clone());
-				let listening = Listening(tokio::task::spawn_local(taking).abort_handle());
+				let taking = take_all(shared.clone(), listener, at);
+				let listening = Listening(spawn_local(taking).abort_handle());
 				open.insert(*address, (at.port(), listening));
 				break;
 			}
@@ -280,16 +328,8 @@ async fn listen_all(shared: Arc<Shared>, mut port: Option<u16>) {
 	}
 }
 
-async fn take_all(
-	shared: Arc<Shared>,
-	listener: TcpListener,
-	at: SocketAddr,
-	unknown: Arc<Semaphore>,
-) {
+async fn take_all(shared: Arc<Shared>, listener: TcpListener, at: SocketAddr) {
 	loop {
-		let Ok(permit) = unknown.clone().acquire_owned().await else {
-			return;
-		};
 		let (stream, from) = match listener.accept().await {
 			Ok(accepted) => accepted,
 			// There may be no files left, or the network is gone; the address is looked at again.
@@ -301,16 +341,39 @@ async fn take_all(
 		if !shared.listen.takes(from.ip()) {
 			continue;
 		}
-		let shared = shared.clone();
-		tokio::task::spawn_local(async move {
-			// Whatever goes wrong here, who called hears nothing of it.
-			timeout(SOON, shared.greet(stream, at)).await.ok();
-			drop(permit);
-		});
+		// Whatever goes wrong here, who called hears nothing of it.
+		let greeting = spawn_local(timeout(SOON, shared.clone().greet(stream, at)));
+		shared.make_room(from.ip(), greeting.abort_handle());
+	}
+}
+
+/// One try of the code. However it ends, even cut, it may have been the last.
+struct Try<'a>(&'a Shared);
+
+impl Drop for Try<'_> {
+	fn drop(&mut self) {
+		self.0.end_if_tried();
 	}
 }
 
 impl Shared {
+	/// Who calls and says nothing takes the place of another that does the same, and not of a device,
+	/// which is known in a moment.
+	fn make_room(&self, from: IpAddr, greeting: AbortHandle) {
+		let mut unknown = lock(&self.unknown);
+		unknown.retain(|(_, greeting)| !greeting.is_finished());
+		let same = unknown.iter().filter(|(other, _)| *other == from).count();
+		let out = if same >= MOST_FROM_ONE {
+			unknown.iter().position(|(other, _)| *other == from)
+		} else {
+			(unknown.len() >= MOST_UNKNOWN).then_some(0)
+		};
+		if let Some((_, oldest)) = out.and_then(|at| unknown.remove(at)) {
+			oldest.abort();
+		}
+		unknown.push_back((from, greeting));
+	}
+
 	/// Ends the code when its time is over, for who looks at it.
 	fn check_the_time(&self) {
 		let mut waiting = lock(&self.waiting);
@@ -330,11 +393,11 @@ impl Shared {
 	}
 
 	/// The code, for one try of it, which counts even if nothing comes of it.
-	fn one_try(&self) -> Option<Code> {
+	fn one_try(&self) -> Option<(Code, Pass, Try<'_>)> {
 		let mut waiting = lock(&self.waiting);
 		let it = waiting.as_mut().filter(|it| it.until > Instant::now())?;
 		it.tries = it.tries.checked_sub(1)?;
-		Some(it.code)
+		Some((it.code, it.pass, Try(self)))
 	}
 
 	/// The last try was not it either.
@@ -353,18 +416,16 @@ impl Shared {
 			.is_some()
 	}
 
-	async fn greet(&self, mut stream: TcpStream, at: SocketAddr) -> io::Result<()> {
+	async fn greet(self: Arc<Self>, mut stream: TcpStream, at: SocketAddr) -> io::Result<()> {
 		stream.set_nodelay(true)?;
 		let mut first = [0];
-		stream.peek(&mut first).await?;
+		timeout(AT_ONCE, stream.peek(&mut first)).await??;
 		match first[0] {
 			KNOCK => self.let_in(stream).await,
-			TLS => {
-				if let Some(words) = self.words() {
-					self.meet(stream, at, &words).await?;
-				}
-				Ok(())
-			}
+			TLS => match self.words() {
+				Some(words) => self.meet(stream, at, &words).await,
+				None => Ok(()),
+			},
 			GET => match self.words() {
 				Some(words) => {
 					let print = self.me.print();
@@ -377,9 +438,9 @@ impl Shared {
 	}
 
 	/// A device that is paired, if it is one.
-	async fn let_in(&self, mut stream: TcpStream) -> io::Result<()> {
+	async fn let_in(self: Arc<Self>, mut stream: TcpStream) -> io::Result<()> {
 		let mut said = [0; 1 + KNOCK_LENGTH];
-		stream.read_exact(&mut said).await?;
+		timeout(AT_ONCE, stream.read_exact(&mut said)).await??;
 		let (number, proof) = said[1..].split_at(16);
 		let number = number.try_into().expect("they are 16");
 		let found = lock(&self.devices)
@@ -388,20 +449,31 @@ impl Shared {
 		let Some(device) = found else {
 			return Ok(());
 		};
-		let config = tls::to_computer(&self.me, Some(device));
-		let stream = TlsAcceptor::from(config).accept(stream).await?;
-		// It can have been taken out in the meantime.
-		let out = lock(&self.devices)
-			.get(&device)
-			.map(|known| known.out.subscribe());
-		if let Some(out) = out {
-			(self.tell)(Event::In(device, Box::new(stream), out));
-		}
+		// It is somebody now, and no stranger takes its place.
+		spawn_local(async move {
+			let config = tls::to_computer(&self.me, Some(device));
+			let accepting = TlsAcceptor::from(config).accept(stream);
+			let Ok(Ok(stream)) = timeout(SOON, accepting).await else {
+				return;
+			};
+			// It can have been taken out in the meantime.
+			let out = lock(&self.devices)
+				.get(&device)
+				.map(|known| known.out.subscribe());
+			if let Some(out) = out {
+				(self.tell)(Event::In(device, Box::new(stream), out));
+			}
+		});
 		Ok(())
 	}
 
 	/// Somebody new, while the person adds a device.
-	async fn meet(&self, stream: TcpStream, at: SocketAddr, words: &Words) -> io::Result<()> {
+	async fn meet(
+		self: Arc<Self>,
+		stream: TcpStream,
+		at: SocketAddr,
+		words: &Words,
+	) -> io::Result<()> {
 		let hello = LazyConfigAcceptor::new(Acceptor::default(), stream).await?;
 		let pairs = hello
 			.client_hello()
@@ -415,15 +487,11 @@ impl Shared {
 		let Some(between) = between(&stream, self.me.print()) else {
 			return Ok(());
 		};
-		let Some(code) = self.one_try() else {
+		let Some((code, pass, _try)) = self.one_try() else {
 			return Ok(());
 		};
 		let take = || self.use_up(code);
-		let met = pair::answer(&mut stream, &between, code, take).await;
-		if met.is_err() {
-			self.end_if_tried();
-		}
-		let knock = match met {
+		let knock = match pair::answer(&mut stream, &between, code, take).await {
 			Ok(shared) => shared.knock,
 			Err(PairError::NotTheCode | PairError::Lost) => return Ok(()),
 		};
@@ -431,20 +499,45 @@ impl Shared {
 			print: between.device,
 			knock,
 		};
-		// If it is lost here, the code is spent and nobody came in: the person asks for another.
-		let guest: Guest = pair::hear(&mut stream).await?;
-		// What it had open from before, if it is not new, is cut with what was known of it.
-		lock(&self.devices).insert(paired.print, Known::new(paired.clone()));
-		(self.tell)(Event::New {
+		spawn_local(self.clone().present(stream, paired, pass));
+		Ok(())
+	}
+
+	/// Who proved to have the code waits here for the person to say whether it comes in.
+	async fn present(
+		self: Arc<Self>,
+		mut stream: TlsStream<TcpStream>,
+		paired: Paired,
+		pass: Pass,
+	) {
+		let end = |end| (self.tell)(Event::CodeEnded(end));
+		let Ok(Ok(guest)) = timeout(SOON, pair::hear::<Guest>(&mut stream)).await else {
+			return end(CodeEnd::Left);
+		};
+		let (yes, answer) = oneshot::channel();
+		(self.tell)(Event::Comes(Newcomer {
 			paired,
 			name: guest.name,
-		});
+			is_sure: guest.pass == Some(pass),
+			yes,
+		}));
+		tokio::select! {
+			biased;
+			answer = answer => if answer.is_err() {
+				return;
+			},
+			// It has nothing else to say until it is in.
+			_ = stream.read_u8() => return end(CodeEnd::Left),
+			() = sleep(pair::LASTS) => return end(CodeEnd::Late),
+		}
 		let host = Host {
 			name: self.name.clone(),
 			addresses: lock(&self.at).clone(),
 		};
-		pair::tell(&mut stream, &host).await?;
-		stream.shutdown().await
+		// It is added even if it doesn't hear this, and then the person adds it again.
+		if pair::tell(&mut stream, &host).await.is_ok() {
+			stream.shutdown().await.ok();
+		}
 	}
 }
 

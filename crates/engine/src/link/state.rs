@@ -2,6 +2,7 @@
 //! is open only while there is some or one is being added.
 
 use std::{
+	collections::{HashMap, HashSet},
 	io,
 	net::SocketAddr,
 	path::{Path, PathBuf},
@@ -14,7 +15,7 @@ use tokio::{sync::watch, task::spawn_local};
 
 use super::{
 	addresses::Listen,
-	door::{CodeEnd, Door, Event, Paired},
+	door::{CodeEnd, Door, Event, Newcomer, Paired},
 	identity::{Identity, Print},
 	page::Words,
 	pair::{self, Code, Invitation},
@@ -35,8 +36,10 @@ const PORT: &str = "link_port";
 pub enum LinkCommand {
 	/// Wait for a device, with a new code. The words are for what the person reads in it.
 	Add(Words),
-	/// None is coming.
+	/// None is coming, or the one that came is not the person's.
 	Stop,
+	/// The one of [`Linking::Asks`] is the person's.
+	LetIn,
 	/// The agents the person has in this device, which said that they can be brought.
 	Bring(Vec<Arc<Found>>),
 	/// The person takes out the device from itself.
@@ -49,6 +52,10 @@ pub enum Linking {
 	/// Finding out where the others can find this computer.
 	Opening,
 	Waiting(Waiting),
+	/// Who is called so has the code, and waits for the person to let it in.
+	Asks {
+		name: String,
+	},
 	Joined(DeviceId),
 	/// The code is of no use any more.
 	Ended(CodeEnd),
@@ -74,9 +81,9 @@ pub struct Way {
 	/// What is pasted in the terminal of a Mac, and in that of a Linux computer.
 	pub mac: String,
 	pub linux: String,
-	/// What is opened in any other, with the code in it.
+	/// What is opened in any other. The code doesn't go in it: everybody in the network hears it.
 	pub page: String,
-	/// What opens Astreo in it.
+	/// What opens Astreo in it. It is copied, and not shown: it has more than the code.
 	pub invitation: String,
 }
 
@@ -100,7 +107,12 @@ pub(crate) struct Links {
 	turn: u64,
 	at: Option<Vec<SocketAddr>>,
 	devices: Vec<Known>,
+	/// The numbers of what each window of another computer asked, by its run.
+	pub(super) asked: HashMap<u64, HashSet<u64>>,
 	adding: Option<Linking>,
+	/// The window where the person adds it, and the only one that is told the code.
+	adder: Viewer,
+	newcomer: Option<Newcomer>,
 	/// The person adds a device and waits for the door to say where it is.
 	words: Option<Arc<Words>>,
 	/// Open while the windows of this computer can come in.
@@ -137,11 +149,16 @@ impl Links {
 	pub(super) fn is_open(&self) -> bool {
 		self.door.is_some()
 	}
+
+	pub(super) fn waits(&self) -> bool {
+		self.words.is_some()
+	}
 }
 
 impl State {
 	/// The devices that there are can come in from now on.
 	pub(crate) fn load_devices(&mut self) {
+		self.load_asked();
 		let Some(store) = &self.store else {
 			return;
 		};
@@ -195,6 +212,11 @@ impl State {
 	pub(crate) fn link_command(&mut self, command: LinkCommand) {
 		match command {
 			LinkCommand::Add(words) => {
+				let asker = self.clients.asker();
+				if self.links.adder != asker {
+					self.stop_adding_device();
+					self.links.adder = asker;
+				}
 				self.links.words = Some(Arc::new(words));
 				self.links.adding = Some(Linking::Opening);
 				if let Err(error) = self.open_door() {
@@ -205,13 +227,8 @@ impl State {
 				}
 				self.wait_for_device();
 			}
-			LinkCommand::Stop => {
-				if let Some(door) = &self.links.door {
-					door.stop_waiting();
-				}
-				(self.links.words, self.links.adding) = (None, None);
-				self.close_door_if_unused();
-			}
+			LinkCommand::Stop => return self.stop_adding_device_for(self.clients.asker()),
+			LinkCommand::LetIn => return self.let_device_in(self.clients.asker()),
 			LinkCommand::Bring(agents) => return self.bring_agents(agents),
 			LinkCommand::Leave => {
 				if let Some(device) = self.asking_device(self.clients.asker()) {
@@ -221,6 +238,24 @@ impl State {
 			}
 		}
 		self.tell_linking();
+	}
+
+	fn stop_adding_device(&mut self) {
+		if let Some(door) = &self.links.door {
+			door.stop_waiting();
+		}
+		(self.links.words, self.links.newcomer) = (None, None);
+		if self.links.adding.take().is_some() {
+			self.tell_linking();
+		}
+		self.close_door_if_unused();
+	}
+
+	/// Who leaves doesn't add a device any more: nobody would see who comes with the code.
+	pub(crate) fn stop_adding_device_for(&mut self, viewer: Viewer) {
+		if self.links.adder == viewer {
+			self.stop_adding_device();
+		}
 	}
 
 	/// Keeps those of the device that sends them, in place of the ones there were of it.
@@ -252,8 +287,9 @@ impl State {
 		self.agents_asked(AgentRequest::Look);
 	}
 
-	pub(crate) fn tell_linking(&self) {
-		self.tell(Update::Linking(self.links.adding.clone().map(Arc::new)));
+	fn tell_linking(&self) {
+		let linking = self.links.adding.clone().map(Arc::new);
+		(self.clients).tell_only(self.links.adder, Update::Linking(linking));
 	}
 
 	fn hosting(&mut self) -> io::Result<Arc<Hosting>> {
@@ -301,8 +337,8 @@ impl State {
 				hosting.is_at(at.clone());
 				back.apply(move |state| state.door_is_at(turn, at));
 			}
-			Event::New { paired, name } => {
-				back.apply(move |state| state.add_device(paired, name));
+			Event::Comes(newcomer) => {
+				back.apply(move |state| state.device_asks(newcomer));
 			}
 			Event::CodeEnded(end) => {
 				back.apply(move |state| state.code_ended(end));
@@ -382,35 +418,76 @@ impl State {
 			self.links.adding = Some(Linking::NoNetwork);
 			return;
 		}
-		let (code, until) = match &self.links.adding {
-			Some(Linking::Waiting(waiting)) => (waiting.code, waiting.until),
+		let until = match &self.links.adding {
+			Some(Linking::Waiting(waiting)) => waiting.until,
+			// It is at the door already, whatever the address is now.
+			Some(Linking::Asks { .. }) => return,
 			_ => {
-				let code = door.wait_for_device(words.clone());
-				(code, SystemTime::now() + pair::LASTS)
+				door.wait_for_device(words.clone());
+				SystemTime::now() + pair::LASTS
 			}
 		};
-		let print = self.links.me.as_ref().map(|me| me.print());
-		let way = |address: &SocketAddr| Way {
-			address: *address,
-			mac: door.to_paste("mac", *address, code),
-			linux: door.to_paste("linux", *address, code),
-			page: format!("http://{address}/#{code}"),
-			invitation: Invitation {
-				address: *address,
-				code,
-				computer: print,
-			}
-			.to_string(),
+		let invitations: Vec<Invitation> =
+			at.iter().filter_map(|it| door.invitation(*it)).collect();
+		// Somebody has just used the code, and it is about to be said who.
+		let Some(Invitation { code, .. }) = invitations.first().copied() else {
+			return;
+		};
+		let way = |invitation: &Invitation| {
+			Some(Way {
+				address: invitation.address,
+				mac: Door::to_paste("mac", invitation)?,
+				linux: Door::to_paste("linux", invitation)?,
+				page: format!("http://{}", invitation.address),
+				invitation: invitation.to_string(),
+			})
 		};
 		self.links.adding = Some(Linking::Waiting(Waiting {
 			code,
 			until,
-			ways: at.iter().map(way).collect(),
+			ways: invitations.iter().filter_map(way).collect(),
 		}));
+	}
+
+	/// Somebody has the code. If all it has is that, the person says whether it is theirs.
+	fn device_asks(&mut self, mut newcomer: Newcomer) {
+		// The person didn't wait.
+		if self.links.words.is_none() {
+			return;
+		}
+		// It is a name to read, whatever it brings.
+		newcomer.name = (newcomer.name.chars())
+			.filter(|letter| !letter.is_control())
+			.take(80)
+			.collect();
+		let (name, is_sure) = (newcomer.name.clone(), newcomer.is_sure);
+		self.links.adding = Some(Linking::Asks { name });
+		self.links.newcomer = Some(newcomer);
+		if is_sure {
+			self.let_device_in(self.links.adder);
+		} else {
+			self.tell_linking();
+		}
+	}
+
+	fn let_device_in(&mut self, viewer: Viewer) {
+		if self.links.adder != viewer {
+			return;
+		}
+		let (Some(door), Some(newcomer)) = (&self.links.door, self.links.newcomer.take()) else {
+			return;
+		};
+		let (paired, name) = (newcomer.paired.clone(), newcomer.name.clone());
+		if door.add(newcomer) {
+			self.add_device(paired, name);
+		} else {
+			self.code_ended(CodeEnd::Left);
+		}
 	}
 
 	fn code_ended(&mut self, end: CodeEnd) {
 		if self.links.words.take().is_some() {
+			self.links.newcomer = None;
 			self.links.adding = Some(Linking::Ended(end));
 			self.tell_linking();
 			self.close_door_if_unused();
@@ -422,10 +499,7 @@ impl State {
 			return;
 		};
 		let now = SystemTime::now();
-		// It is a name to read, whatever it brings.
-		let name: String = (name.chars().filter(|letter| !letter.is_control()))
-			.take(80)
-			.collect();
+		self.links.words = None;
 		let kept = store.db().query_row(
 			"INSERT INTO devices (name, print, knock, since, seen, agents)
 				VALUES (?1, ?2, ?3, ?4, ?4, '[]')
@@ -441,7 +515,11 @@ impl State {
 				if let Some(door) = &self.links.door {
 					door.forget(paired.print);
 				}
-				return self.tell(Update::Failed(StoreError::from(error).into()));
+				self.links.adding = Some(Linking::Failed {
+					detail: error.to_string(),
+				});
+				self.tell_linking();
+				return self.close_door_if_unused();
 			}
 		};
 		let before = (self.links.devices.iter_mut()).find(|known| known.device.id == id);
@@ -465,7 +543,6 @@ impl State {
 				inside: 0,
 			}),
 		}
-		self.links.words = None;
 		self.links.adding = Some(Linking::Joined(id));
 		self.tell_devices();
 		self.tell_linking();
@@ -515,16 +592,18 @@ impl State {
 			return self
 				.change_computer(|computer| computer.devices.retain(|known| known.id != device));
 		};
-		if let Some(store) = &self.store {
-			let gone = store
-				.db()
-				.execute("DELETE FROM devices WHERE id = ?1", [device.0]);
-			// It would come in again the next time that Astreo starts: the person has to know.
-			if let Err(error) = gone {
-				self.tell(Update::Failed(StoreError::from(error).into()));
-			}
+		let print = self.links.devices[at].paired.print;
+		let gone = self.store.as_ref().map(|store| {
+			let db = store.db();
+			db.execute("DELETE FROM devices WHERE id = ?1", [device.0])
+		});
+		if let Some(Err(error)) = gone {
+			// It would come in again the next time that Astreo starts: it stays in the list, for the
+			// person to take it out again.
+			self.tell(Update::Failed(StoreError::from(error).into()));
+		} else {
+			self.links.devices.remove(at);
 		}
-		let print = self.links.devices.remove(at).paired.print;
 		if let Some(door) = &self.links.door {
 			door.forget(print);
 		}

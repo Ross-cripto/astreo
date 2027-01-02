@@ -37,7 +37,7 @@ mod workspace;
 use std::path::Path;
 
 use astreo_engine::{
-	Command, ComputerFailure, Engine, StoreError, Update, Welcome,
+	Command, Engine, Failure, StoreError, Update, Welcome,
 	link::{Home, Invitation},
 };
 use astreo_ui::Assets;
@@ -208,19 +208,16 @@ fn open_engine() -> Result<Started, StoreError> {
 	let path = astreo_engine::default_database().ok_or(StoreError::Other {
 		detail: "HOME".into(),
 	})?;
-	let mut knows_other = true;
+	let mut unreadable = None;
 	if let Some(folder) = path.parent() {
 		match Home::read(folder) {
 			Ok(Some(home)) => return Ok(Engine::of(home, folder)?),
 			Ok(None) => {}
 			// Its own projects are there, and the other can be added again.
-			Err(error) => {
-				eprintln!("astreo: the other computer is not known: {error}");
-				knows_other = false;
-			}
+			Err(error) => unreadable = Some(error.to_string()),
 		}
 	}
-	match Engine::open(&path) {
+	let opened = match Engine::open(&path) {
 		// It may be one without a window, which lets them in.
 		Err(StoreError::InUse) => {
 			Engine::beside(&single::windows(&path)).map_err(|_| StoreError::InUse)
@@ -228,13 +225,14 @@ fn open_engine() -> Result<Started, StoreError> {
 		opened => {
 			if let Ok((engine, _)) = &opened {
 				think(engine, &path);
-				if !knows_other {
-					engine.tell_failure(ComputerFailure::NoOther.into());
-				}
 			}
 			opened
 		}
+	};
+	if let (Ok((engine, _)), Some(detail)) = (&opened, unreadable) {
+		engine.tell_failure(Failure::HomeUnreadable { detail });
 	}
+	opened
 }
 
 /// Gives the bots of the engine that has the projects who thinks for them.

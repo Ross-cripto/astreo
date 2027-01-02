@@ -16,7 +16,7 @@ use tokio::{
 use super::{
 	addresses::Listen,
 	call::{self, Home, Missing, PairFailure},
-	door::{CodeEnd, Door, Event, Paired},
+	door::{CodeEnd, Door, Event, Newcomer, Paired},
 	identity::Identity,
 	page::Words,
 	pair::{Code, Invitation},
@@ -53,11 +53,18 @@ impl Computer {
 	}
 
 	fn invite(&self) -> Invitation {
-		let code = self.door.wait_for_device(Arc::new(Words::default()));
-		Invitation {
-			address: self.at,
-			code,
-			computer: Some(self.me.print()),
+		self.door.wait_for_device(Arc::new(Words::default()));
+		self.door.invitation(self.at).unwrap()
+	}
+
+	/// Who came with the code, while something else goes on.
+	async fn newcomer(&self) -> Newcomer {
+		loop {
+			match self.events.try_recv() {
+				Ok(Event::Comes(newcomer)) => return newcomer,
+				Ok(other) => panic!("{other:?}"),
+				Err(_) => tokio::time::sleep(Duration::from_millis(2)).await,
+			}
 		}
 	}
 
@@ -101,12 +108,23 @@ async fn say(at: SocketAddr, what: &[u8]) -> Vec<u8> {
 }
 
 fn paired(computer: &Computer, device: &Identity) -> Home {
-	let home = run(call::pair(device, "laptop", &computer.invite())).unwrap();
-	let Event::New { paired, name } = computer.event() else {
-		panic!("there is a new device");
+	let invitation = computer.invite();
+	let add = async {
+		let newcomer = computer.newcomer().await;
+		assert_eq!(newcomer.paired.print, device.print());
+		assert_eq!((&*newcomer.name, newcomer.is_sure), ("laptop", true));
+		assert!(computer.door.add(newcomer));
 	};
-	assert_eq!((paired.print, name.as_str()), (device.print(), "laptop"));
-	home
+	let pairing = call::pair(device, "laptop", &invitation);
+	run(async { tokio::join!(pairing, add).0 }).unwrap()
+}
+
+/// What a person has after reading it.
+fn typed(invitation: Invitation) -> Invitation {
+	Invitation {
+		copied: None,
+		..invitation
+	}
 }
 
 #[test]
@@ -135,10 +153,75 @@ fn a_device_comes_with_the_code_and_then_by_itself() {
 }
 
 #[test]
+fn who_has_the_code_is_nobody_until_the_person_says_so() {
+	let computer = Computer::new(Vec::new());
+	let device = Identity::new();
+	let invitation = typed(computer.invite());
+	let pairing = || call::pair(&device, "laptop", &invitation);
+	// The connection is made when it is theirs, and a no is heard by who waits.
+	let met = run(async {
+		let no = async {
+			let newcomer = computer.newcomer().await;
+			assert!(!newcomer.is_sure);
+			let known = [(newcomer.paired.print, newcomer.paired.knock)];
+			assert_eq!(known[0].0, device.print());
+			assert_eq!(
+				say(computer.at, &super::door::knock(&known[0].1)).await,
+				b""
+			);
+		};
+		tokio::join!(pairing(), no).0
+	});
+	assert_eq!(met, Err(PairFailure::NotLetIn));
+
+	// What was copied here and is of another code doesn't make it sure.
+	let old = computer.invite();
+	let now = Invitation {
+		copied: old.copied,
+		..computer.invite()
+	};
+	let wait = async { computer.newcomer().await.is_sure };
+	let pairing = call::pair(&device, "laptop", &now);
+	assert!(!run(async { tokio::join!(pairing, wait).1 }));
+
+	// It goes away before the yes.
+	let now = typed(computer.invite());
+	run(async {
+		let newcomer = tokio::select! {
+			newcomer = computer.newcomer() => newcomer,
+			_ = call::pair(&device, "laptop", &now) => panic!("nobody said yes"),
+		};
+		while computer.events.try_recv().is_err() {
+			tokio::time::sleep(Duration::from_millis(2)).await;
+		}
+		assert!(!computer.door.add(newcomer));
+	});
+}
+
+#[test]
+fn who_says_nothing_does_not_keep_a_device_out() {
+	let computer = Computer::new(Vec::new());
+	let device = Identity::new();
+	let home = paired(&computer, &device);
+	run(async {
+		let mut silent = Vec::new();
+		for _ in 0..80 {
+			silent.push(TcpStream::connect(computer.at).await.unwrap());
+		}
+		call::reach(&device, &home).await.unwrap();
+	});
+}
+
+#[test]
 fn a_code_works_once() {
 	let computer = Computer::new(Vec::new());
 	let invitation = computer.invite();
-	run(call::pair(&Identity::new(), "one", &invitation)).unwrap();
+	run(async {
+		let add = async { computer.door.add(computer.newcomer().await) };
+		let one = Identity::new();
+		tokio::join!(call::pair(&one, "one", &invitation), add).0
+	})
+	.unwrap();
 	let again = run(call::pair(&Identity::new(), "two", &invitation));
 	assert_eq!(again, Err(PairFailure::NotWaiting));
 }
@@ -188,9 +271,11 @@ fn many_at_once_have_no_more_tries_than_one() {
 fn the_command_only_goes_to_the_computer_it_was_copied_from() {
 	let (computer, impostor) = (Computer::new(Vec::new()), Computer::new(Vec::new()));
 	// It even has the code, and it is where the other should be.
+	let theirs = impostor.invite();
+	let (_, pass) = theirs.copied.unwrap();
 	let copied = Invitation {
-		computer: Some(computer.me.print()),
-		..impostor.invite()
+		copied: Some((computer.me.print(), pass)),
+		..theirs
 	};
 	let met = run(call::pair(&Identity::new(), "laptop", &copied));
 	assert_eq!(met, Err(PairFailure::NotWaiting));
@@ -223,8 +308,7 @@ fn who_is_in_the_middle_does_not_get_in_by_passing_on_what_is_said() {
 		};
 		let typed = Invitation {
 			address: at,
-			computer: None,
-			..invitation
+			..typed(invitation)
 		};
 		let device = Identity::new();
 		let pairing = call::pair(&device, "laptop", &typed);
@@ -261,7 +345,7 @@ fn a_stranger_hears_nothing() {
 	let invitation = Invitation {
 		address: computer.at,
 		code: Code::new(),
-		computer: None,
+		copied: None,
 	};
 	let met = run(call::pair(&device, "laptop", &invitation));
 	assert_eq!(met, Err(PairFailure::NotWaiting));
@@ -308,10 +392,11 @@ fn what_is_served_is_there_only_while_a_device_is_added() {
 	let computer = Computer::new(Vec::new());
 	let page = || run(say(computer.at, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
 	assert_eq!(page(), b"");
-	let code = computer.door.wait_for_device(Arc::new(Words::default()));
+	let code = computer.invite().code.to_string();
 	let said = String::from_utf8(page()).unwrap();
 	assert!(said.starts_with("HTTP/1.1 200"), "{said}");
-	assert!(!said.contains(&code.to_string()));
+	// It is in clear: who listens doesn't learn the code, nor does a page ask for it.
+	assert!(!said.contains(&code) && !said.contains("location"));
 	// The script is only for who checks the key, and this is not the way.
 	let script = run(say(computer.at, b"GET /mac HTTP/1.1\r\nHost: x\r\n\r\n"));
 	assert!(script.starts_with(b"HTTP/1.1 404"));
@@ -327,10 +412,11 @@ fn the_command_runs_only_what_comes_from_the_right_computer() {
 		missing: "not here".into(),
 		..Words::default()
 	});
-	let code = computer.door.wait_for_device(words.clone());
+	computer.door.wait_for_device(words.clone());
 	impostor.door.wait_for_device(words);
 	let paste = |at| {
-		let command = computer.door.to_paste("mac", at, code);
+		let invitation = computer.door.invitation(at).unwrap();
+		let command = Door::to_paste("mac", &invitation).unwrap();
 		// Nothing is opened: who runs the tests may have Astreo.
 		let command = command.replace("| sh", "| PATH=/nowhere /bin/sh");
 		let done = std::process::Command::new("/bin/sh")

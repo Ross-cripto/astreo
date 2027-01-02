@@ -14,7 +14,9 @@ use std::{
 
 use astreo_engine::{
 	BY_ITSELF, Command, Computer, Engine, StoreError, Update, WITHOUT_WINDOW, default_database,
-	link::{Connection, LinkCommand, Linking, Listen, Waiting, wait_to_be_stopped},
+	link::{
+		Connection, LinkCommand, Linking, Listen, Waiting, ask_in_terminal, wait_to_be_stopped,
+	},
 	sandbox::holds,
 	set_up_service,
 };
@@ -191,10 +193,11 @@ fn run(listen: Listen, by_itself: bool, said: &'static Terminal) -> Result<(), S
 	}
 	let (over, is_over) = async_channel::bounded(1);
 	let ended = over.clone();
+	let asking = engine.clone();
 	let telling = thread::spawn(move || {
 		while let Ok(update) = updates.recv_blocking() {
 			if !by_itself {
-				tell(update, &mut computer, said);
+				tell(&asking, update, &mut computer, said);
 			}
 		}
 		// If nobody had asked for it, it has failed, and there is nothing to wait for.
@@ -234,7 +237,7 @@ fn stamp(program: &Path) -> Option<(u64, u64, i64, u64)> {
 }
 
 /// Says to `due` when another program took the place of this one, by its own update or by the
-/// install script, and no agent is at work. What it returns then has which program to start.
+/// install script, and nothing is at work. What it returns then has which program to start.
 fn watch_program(engine: Engine, program: PathBuf, due: Sender<()>) -> Receiver<PathBuf> {
 	let (which, is_which) = async_channel::bounded(1);
 	let was = stamp(&program);
@@ -280,7 +283,7 @@ fn add_with(
 				break;
 			}
 		}
-		if tell(update, &mut computer, said) {
+		if tell(engine, update, &mut computer, said) {
 			return Ok(());
 		}
 	}
@@ -288,12 +291,23 @@ fn add_with(
 }
 
 /// Says what there is to say of it. True when nobody else is coming with that code.
-fn tell(update: Update, computer: &mut Arc<Computer>, said: &Terminal) -> bool {
+fn tell(
+	engine: &Engine,
+	update: Update,
+	computer: &mut Arc<Computer>,
+	said: &'static Terminal,
+) -> bool {
 	match update {
 		Update::Computer(told) => *computer = told,
+		// The person said no, or another window adds a device now.
+		Update::Linking(None) => {
+			println!("  {}", said.late);
+			return true;
+		}
 		Update::Linking(Some(linking)) => match &*linking {
 			Linking::Opening => {}
 			Linking::Waiting(waiting) => tell_ways(waiting, said),
+			Linking::Asks { name } => ask(engine.clone(), name, said),
 			Linking::Joined(id) => {
 				let joined = computer.devices.iter().find(|device| device.id == *id);
 				if let Some(device) = joined {
@@ -320,6 +334,22 @@ fn tell(update: Update, computer: &mut Arc<Computer>, said: &Terminal) -> bool {
 	false
 }
 
+/// Whether who came with the code is the person's. It waits apart: who came may go away.
+fn ask(engine: Engine, name: &str, said: &'static Terminal) {
+	let question = format!("  {name} {} {} ", said.wants_in, said.yes_or_no);
+	thread::spawn(move || {
+		let answer = ask_in_terminal(&question);
+		if answer.is_err() {
+			println!("{question}\n  ! {}", said.nobody);
+		}
+		let is_yes = answer.is_ok_and(|it| said.yes.contains(&&*it.trim().to_lowercase()));
+		engine.send(Command::Link(match is_yes {
+			true => LinkCommand::LetIn,
+			false => LinkCommand::Stop,
+		}));
+	});
+}
+
 fn tell_ways(waiting: &Waiting, said: &Terminal) {
 	let Some(first) = waiting.ways.first() else {
 		return;
@@ -329,7 +359,8 @@ fn tell_ways(waiting: &Waiting, said: &Terminal) {
 	for way in &waiting.ways {
 		println!("    {}", way.page);
 	}
-	println!("\n  {}", said.once);
+	// Apart: in the address, a browser would send it where everybody in the network hears it.
+	println!("\n  {} {}\n\n  {}", said.code, waiting.code, said.once);
 	println!("\n  {}\n\n    {}\n", said.or_paste, first.mac);
 }
 

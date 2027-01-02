@@ -15,6 +15,8 @@ Two things decide every doubt: it looks and works **exactly** as designed, and i
 - Each part is a folder or a file of its own (`store`, `git`, `sandbox`, `agent`…) with its own types and tests. What it does with the state is an `impl State` in that file; `engine.rs` only gets the lines that call it.
 - The engine's thread never waits for a disk, a process or the network: `State::work` for one thing, `State::back` for something that keeps telling.
 - A task at work is in `desk/`: what is said to it makes its copy (`git`), raises its wall (`sandbox`) and starts its agent (`agent`) inside. Everything a task runs goes inside that wall, and nothing runs on after the task or the app is closed (`Engine::close`).
+- A new `Command` goes in `engine.rs` (the enum and `handle`), in `road` of `link/remote.rs`, which says how it gets there from a device, and in `is_for_this_computer` of `link/visit.rs` if only who is at the computer may ask for it. If it carries a secret, `kept` of `link/asked.rs` must not write it.
+- A new `Update` goes in `engine.rs`, in `Audience::of` of `clients.rs`, in `key` of `link/visit.rs` and in `AppState`. A change in either, or in what they carry, makes the test of `link/travels.rs` fail: write there what it says, and raise `PROTOCOL` of `link/talk.rs` if a release has that number.
 - The database grows by adding to the end of `MIGRATIONS` in `store/schema.rs`; one that is out is never changed.
 - Errors are values the window can explain: an enum per part, never a text for the person. What a person reads is written in `crates/app`.
 

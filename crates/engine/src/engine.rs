@@ -26,7 +26,7 @@ use crate::{
 	harnesses::Harnesses,
 	keys::{KeyCommand, KeyState, Keys},
 	limits::{Area, GuardrailId, Proposal, Scope},
-	link::{Folders, LinkCommand, Linking, Links, Listen, Print, There},
+	link::{Folders, LinkCommand, Linking, Links, Listen, Once, Print, There},
 	notices::{Inbox, NoticeCommand, Ringer},
 	others::{Adding, Others, OthersCommand, Uploads},
 	permissions::Permissions,
@@ -299,6 +299,9 @@ pub enum Update {
 	Linking(Option<Arc<Linking>>),
 	/// How it is with the computer that has the projects. Only a device is told, and the first of all.
 	There(Arc<There>),
+	/// What a window of another computer asked with that number will be done, and only once. It is for
+	/// the connection with it, and doesn't get to the window.
+	Heard(u64),
 }
 
 /// The way in to the engine's thread, which ends when the last copy of this is gone.
@@ -316,8 +319,11 @@ pub(crate) enum Message {
 	/// A window opens in another computer. It hears what the engine tells, asks for things and, one
 	/// day, leaves.
 	Enter(Viewer, Option<Print>, Sender<Update>),
-	Ask(Viewer, Command),
+	/// What is done only the first time that it comes says which one it is.
+	Ask(Viewer, Command, Option<Once>),
 	Leave(Viewer),
+	/// See [`Engine::tell_failure`].
+	Failed(Failure),
 	/// See [`Engine::far_picture`].
 	Picture(PathBuf, Sender<Vec<u8>>),
 	/// See [`Engine::far_folders`].
@@ -429,6 +435,11 @@ impl Engine {
 			state.start_bots();
 		}));
 		self.inbox.try_send(show).ok();
+	}
+
+	/// Tells the window of something that didn't work before there was an engine.
+	pub fn tell_failure(&self, failure: Failure) {
+		self.inbox.try_send(Message::Failed(failure)).ok();
 	}
 
 	/// Gives the bots who thinks for them. Until then they hear the person and say nothing, and
@@ -612,10 +623,17 @@ impl State {
 					self.work_for(Some(Viewer::HERE));
 					self.handle(command);
 				}
-				Message::Ask(viewer, command) => {
+				Message::Ask(viewer, command, once) => {
 					if self.clients.has(viewer) {
 						self.work_for(Some(viewer));
-						self.handle(command);
+						let is_first = once.is_none_or(|once| self.is_first(once));
+						if let Some(once) = once {
+							// Before what comes of it, which has it too.
+							(self.clients).tell_only(viewer, Update::Heard(once.number));
+						}
+						if is_first {
+							self.handle(command);
+						}
 					}
 				}
 				Message::Apply(change) => change(self),
@@ -625,6 +643,7 @@ impl State {
 				}
 				Message::Enter(viewer, device, updates) => self.enter(viewer, device, updates),
 				Message::Leave(viewer) => self.leave(viewer),
+				Message::Failed(failure) => self.tell(Update::Failed(failure)),
 				// They are in this computer, and the window reads them by itself.
 				Message::Picture(..) | Message::Folders(..) => {}
 				Message::Close(closing) => return Some(closing),

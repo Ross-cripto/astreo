@@ -554,6 +554,8 @@ impl AppState {
 				cx.emit(Changed::Linking);
 			}
 			Update::There(there) => self.hear_there(there, cx),
+			// It stays in the connection.
+			Update::Heard(_) => {}
 		}
 	}
 
@@ -566,6 +568,10 @@ impl AppState {
 			}
 		} else if self.silent_since.is_none() {
 			self.silent_since = Some(SystemTime::now());
+			// The code was good only while this window was there.
+			if self.linking.take().is_some() {
+				cx.emit(Changed::Linking);
+			}
 			cx.spawn(async move |state, cx| {
 				cx.background_executor().timer(SILENCE).await;
 				let told = state.update(cx, |state, cx| {

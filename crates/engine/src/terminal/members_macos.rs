@@ -15,3 +15,8 @@ pub(super) fn of_session(leader: libc::pid_t) -> Vec<libc::pid_t> {
 	all.retain(|&pid| pid > 1 && unsafe { libc::getsid(pid) } == leader);
 	all
 }
+
+/// The one of macOS becomes what it starts.
+pub(super) fn is_wall(_: libc::pid_t) -> bool {
+	false
+}

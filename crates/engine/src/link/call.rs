@@ -20,7 +20,7 @@ const FILE: &str = "home.json";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Home {
 	pub name: String,
-	print: Print,
+	pub(super) print: Print,
 	/// Where it has been found, the last one first.
 	pub(crate) addresses: Vec<SocketAddr>,
 	knock: Knock,
@@ -73,6 +73,8 @@ pub enum PairFailure {
 	/// It isn't waiting for a device, or it isn't the computer of the command.
 	NotWaiting,
 	NotTheCode,
+	/// It was said there that this one doesn't come in, or nobody said that it does.
+	NotLetIn,
 	/// This computer can't keep what it needs to come back.
 	Disk,
 }
@@ -86,8 +88,13 @@ pub(super) enum Missing {
 }
 
 /// Makes this computer a device of the one of the invitation, and remembers it in `folder`, which is
-/// the one of Astreo. It waits for the other.
-pub fn join(folder: &Path, invitation: &Invitation) -> Result<Home, PairFailure> {
+/// the one of Astreo. It waits for the other, and for its person, until nobody holds the other end of
+/// `wanted`.
+pub fn join(
+	folder: &Path,
+	invitation: &Invitation,
+	wanted: &async_channel::Receiver<()>,
+) -> Result<Home, PairFailure> {
 	let opened = fs::create_dir_all(folder).and_then(|()| Identity::open(folder));
 	let me = opened.map_err(|_| PairFailure::Disk)?;
 	let runtime = tokio::runtime::Builder::new_current_thread()
@@ -95,7 +102,13 @@ pub fn join(folder: &Path, invitation: &Invitation) -> Result<Home, PairFailure>
 		.build()
 		.map_err(|_| PairFailure::Disk)?;
 	let name = crate::computer::name();
-	let home = runtime.block_on(pair(&me, &name, invitation))?;
+	let home = runtime.block_on(async {
+		tokio::select! {
+			home = pair(&me, &name, invitation) => home,
+			// Nobody hears this.
+			_ = wanted.recv() => Err(PairFailure::NotLetIn),
+		}
+	})?;
 	home.write(folder).map_err(|_| PairFailure::Disk)?;
 	Ok(home)
 }
@@ -112,7 +125,8 @@ pub(super) async fn pair(
 	};
 	stream.set_nodelay(true).ok();
 	let meeting = async {
-		let mut stream = secure(me, invitation.computer, tls::PAIR, stream)
+		let computer = invitation.copied.map(|(computer, _)| computer);
+		let mut stream = secure(me, computer, tls::PAIR, stream)
 			.await
 			.map_err(|_| PairFailure::NotWaiting)?;
 		let between = between(&stream, me.print()).ok_or(PairFailure::NotWaiting)?;
@@ -122,27 +136,29 @@ pub(super) async fn pair(
 				PairError::NotTheCode => PairFailure::NotTheCode,
 				PairError::Lost => PairFailure::NotWaiting,
 			})?;
-		let met = async {
-			pair::tell(&mut stream, &Guest { name: name.into() }).await?;
-			pair::hear::<Host>(&mut stream).await
+		let guest = Guest {
+			name: name.into(),
+			pass: invitation.copied.map(|(_, pass)| pass),
 		};
-		let host = met.await.map_err(|_| PairFailure::Away)?;
-		let mut addresses = vec![invitation.address];
-		addresses.extend(
-			host.addresses
-				.iter()
-				.filter(|at| **at != invitation.address),
-		);
-		Ok(Home {
-			name: host.name,
-			print: between.computer,
-			addresses,
-			knock: Knock(shared.knock),
-		})
+		let told = pair::tell(&mut stream, &guest).await;
+		told.map_err(|_| PairFailure::Away)?;
+		Ok((stream, between.computer, shared.knock))
 	};
-	timeout(SOON, meeting)
-		.await
-		.unwrap_or(Err(PairFailure::Away))
+	let met = timeout(SOON, meeting).await;
+	let (mut stream, print, knock) = met.unwrap_or(Err(PairFailure::Away))?;
+	// The person may have to go there to say yes.
+	let host = timeout(pair::LASTS + SOON, pair::hear::<Host>(&mut stream)).await;
+	let Ok(Ok(host)) = host else {
+		return Err(PairFailure::NotLetIn);
+	};
+	let others = host.addresses.into_iter();
+	let others = others.filter(|at| *at != invitation.address);
+	Ok(Home {
+		name: host.name,
+		print,
+		addresses: [invitation.address].into_iter().chain(others).collect(),
+		knock: Knock(knock),
+	})
 }
 
 /// Gets to the computer by whichever of its addresses answers first, and says which.

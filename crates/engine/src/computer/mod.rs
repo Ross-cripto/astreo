@@ -178,8 +178,6 @@ pub enum ComputerFailure {
 	Startup {
 		detail: String,
 	},
-	/// It was a device of another one, and can't know of which.
-	NoOther,
 }
 
 /// Coming back to the window many times in a row does not start programs each time.

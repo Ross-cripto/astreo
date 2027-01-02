@@ -72,7 +72,7 @@ impl Joining {
 		let field = cx.new(|cx| {
 			Field::new(window, cx)
 				.label(text::address_and_code(cx))
-				.placeholder("192.168.1.20:46916/482-916")
+				.placeholder("192.168.1.20:46916 482-916")
 				.enter_sends()
 		});
 		let subscriptions = [
@@ -142,13 +142,16 @@ impl Joining {
 		let invitation = *invitation;
 		self.step = Step::Joins(invitation);
 		self.failure = None;
+		// It ends with the box, and then nobody waits here any more.
+		let (wanted, is_wanted) = async_channel::bounded(1);
 		let joined = cx.background_spawn(async move {
 			let database = default_database().ok_or(PairFailure::Disk)?;
 			let folder = database.parent().ok_or(PairFailure::Disk)?;
-			join(folder, &invitation).map(drop)
+			join(folder, &invitation, &is_wanted).map(drop)
 		});
 		self.joins = cx.spawn_in(window, async move |this, cx| {
 			let joined = joined.await;
+			drop(wanted);
 			this.update_in(cx, |this, window, cx| match joined {
 				Ok(()) => change_engine(&this.state, Some(Layer::TakeAgents), window, cx),
 				Err(failure) => {
@@ -190,6 +193,10 @@ impl Joining {
 	fn asks(&self, invitation: &Invitation, joins: bool, cx: &mut Context<Self>) -> Div {
 		let theme = cx.theme();
 		let working = self.state.read(cx).works_here();
+		let what = match joins && invitation.is_asked_there() {
+			true => text::say_yes_there(cx),
+			false => text::same_code(cx),
+		};
 		let use_it = if joins {
 			button("use-it", text::connecting(cx)).disabled(true)
 		} else {
@@ -219,12 +226,7 @@ impl Joining {
 							.child(invitation.code.to_string()),
 					),
 			)
-			.child(
-				div()
-					.mt(px(10.))
-					.text_color(theme.text_2)
-					.child(text::same_code(cx)),
-			)
+			.child(div().mt(px(10.)).text_color(theme.text_2).child(what))
 			.children(working.then(|| problem(text::stops_here(cx), cx)))
 			.children((self.failure).map(|failure| problem(text::why_not(failure, cx), cx)))
 			.child(

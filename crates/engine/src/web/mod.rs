@@ -153,6 +153,12 @@ impl Webs {
 			..Self::default()
 		}
 	}
+
+	pub(crate) fn are_on(&self) -> bool {
+		let on =
+			|place: &Place| matches!(place.web.stage, WebStage::Starting { .. } | WebStage::On(_));
+		self.of.values().any(on)
+	}
 }
 
 impl State {
