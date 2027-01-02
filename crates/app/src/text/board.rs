@@ -65,30 +65,3 @@ texts! {
 	ask_change = "Ask for a change" / "Pedir un cambio";
 	not_now = "Not now" / "Ahora no";
 }
-
-/// The days of the week, Monday first: whole and short.
-pub fn weekday(day: usize, short: bool, cx: &gpui::App) -> &'static str {
-	const ENGLISH: [[&str; 2]; 7] = [
-		["Monday", "Mon"],
-		["Tuesday", "Tue"],
-		["Wednesday", "Wed"],
-		["Thursday", "Thu"],
-		["Friday", "Fri"],
-		["Saturday", "Sat"],
-		["Sunday", "Sun"],
-	];
-	const SPANISH: [[&str; 2]; 7] = [
-		["lunes", "lun"],
-		["martes", "mar"],
-		["miércoles", "mié"],
-		["jueves", "jue"],
-		["viernes", "vie"],
-		["sábado", "sáb"],
-		["domingo", "dom"],
-	];
-	let names = match super::language(cx) {
-		super::Language::English => &ENGLISH,
-		super::Language::Spanish => &SPANISH,
-	};
-	names[day % 7][usize::from(short)]
-}

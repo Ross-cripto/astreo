@@ -180,7 +180,7 @@ pub fn card(alert: &Alert, state: &AppState, cx: &App) -> Card {
 	Card {
 		title: name(alert.about, state),
 		project,
-		age: text::common::ago(alert.since, state.now, cx),
+		age: text::time::ago(alert.since, state.now, cx),
 		late: waited >= LATE,
 		said,
 		whole,

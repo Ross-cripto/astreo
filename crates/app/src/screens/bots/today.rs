@@ -21,7 +21,7 @@ use crate::{
 	AppState, Changed, Screen,
 	chrome::{panes, top_bar},
 	look,
-	text::bots as text,
+	text::{bots as text, time},
 };
 
 pub struct TodayScreen {
@@ -247,7 +247,7 @@ impl TodayScreen {
 	fn next(&self, coming: Vec<Coming>, window: &mut Window, cx: &mut Context<Self>) -> Div {
 		let now = self.state.read(cx).now;
 		let theme = cx.theme();
-		let days = coming.chunk_by(|(.., one), (.., other)| text::days_between(*one, *other) == 0);
+		let days = coming.chunk_by(|(.., one), (.., other)| time::days_between(*one, *other) == 0);
 		let days: Vec<_> = days
 			.map(|day| {
 				let rows: Vec<_> = day
@@ -342,7 +342,7 @@ impl TodayScreen {
 							.text_px(14.)
 							.tabular()
 							.text_color(theme.text_2)
-							.child(text::clock(*next)),
+							.child(time::clock(*next)),
 					)
 					.child(div().ml(px(6.)).child(look::bot(bot, 24., true)))
 					.child(

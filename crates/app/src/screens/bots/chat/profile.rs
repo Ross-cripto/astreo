@@ -18,7 +18,11 @@ use super::{
 	inner_line,
 	jobs::writing,
 };
-use crate::{AppState, Changed, Screen, look, screens::bots::acts, text::bots as text};
+use crate::{
+	AppState, Changed, Screen, look,
+	screens::bots::acts,
+	text::{bots as text, time},
+};
 
 /// A line of what it remembers, while the person corrects it.
 struct Correction {
@@ -469,7 +473,7 @@ impl Profile {
 		};
 		let note = match ability.leave {
 			Leave::Given { since, per_day } => {
-				let since = text::short_date(since, cx);
+				let since = time::on(since, cx);
 				Some(match per_day {
 					Some(times) => format!("{}, {since}", text::times_a_day(times as usize, cx)),
 					None => since,

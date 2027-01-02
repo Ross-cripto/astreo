@@ -18,7 +18,6 @@ astreo-engine = { path = "crates/engine" }
 astreo-syntax = { path = "crates/syntax" }
 astreo-ui = { path = "crates/ui" }
 async-channel = "2"
-jiff = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive", "rc"] }

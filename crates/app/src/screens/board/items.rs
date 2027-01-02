@@ -3,12 +3,12 @@
 use std::{sync::Arc, time::SystemTime};
 
 use astreo_engine::{BotTask, Card, ProjectId, Task, TaskId, TaskState, agent::Now, places};
+use chrono::Datelike;
 use gpui::{App, ListState};
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 use crate::{
 	AppState,
-	text::{board as words, common},
+	text::{board as words, time},
 };
 
 /// What can be in hand.
@@ -196,41 +196,23 @@ pub fn name(section: Section, cx: &App) -> &'static str {
 	}
 }
 
-fn local(time: SystemTime) -> Option<ZonedDateTime> {
-	let time = Timestamp::try_from(time).ok()?;
-	Some(time.to_zoned_datetime(TimeZone::system()))
-}
-
-/// Days from the date of `now` to that of `at`.
-fn days_ahead(at: &ZonedDateTime, now: &ZonedDateTime) -> i32 {
-	at.date()
-		.since(now.date())
-		.map_or(0, |span| span.get_days())
-}
-
 /// When a task was closed: as any other time, but a day of this week by its name.
 pub fn when_closed(at: SystemTime, now: SystemTime, cx: &App) -> String {
-	match (local(at), local(now)) {
-		(Some(then), Some(today)) if (-6..=-2).contains(&days_ahead(&then, &today)) => {
-			let day = then.weekday().to_monday_zero_offset() as usize;
-			words::weekday(day, false, cx).to_owned()
-		}
-		_ => common::ago(at, now, cx),
-	}
+	time::ago_by_weekday(at, now, 6, cx)
 }
 
 /// When something is going to be done: «hoy 20:00», «lun 9:00».
 pub fn when_next(at: SystemTime, now: SystemTime, cx: &App) -> String {
-	let (Some(then), Some(today)) = (local(at), local(now)) else {
+	let (Some(then), Some(_)) = (time::local(at), time::local(now)) else {
 		return String::new();
 	};
-	let time = format!("{}:{:02}", then.hour(), then.minute());
-	match days_ahead(&then, &today) {
+	let time = time::hour_and_minute(&then);
+	match time::days_between(now, at) {
 		..=0 => words::today_at(&time, cx),
 		1 => words::tomorrow_at(&time, cx),
 		_ => {
-			let day = then.weekday().to_monday_zero_offset() as usize;
-			format!("{} {time}", words::weekday(day, true, cx))
+			let day = then.weekday().num_days_from_monday() as usize;
+			format!("{} {time}", time::short_weekday_name(day, cx))
 		}
 	}
 }

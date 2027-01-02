@@ -62,7 +62,7 @@ pub use icon::{
 	tile,
 };
 pub use live_bot::{BotMotion, BotPlace, FULL, HALF, LITTLE, LiveBot, launch, swell};
-pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys};
+pub use markdown::{CodeBlock, MARKDOWN, Markdown, MarkdownEvent, markdown_keys, web_link};
 pub use marked::{Marked, marked};
 pub use menu::{Menu, MenuHandle, MenuItem, menu, menu_item};
 pub use motion::curve;

@@ -6,7 +6,10 @@ use astreo_engine::{
 };
 use gpui::App;
 
-use super::{Language, common, language, texts};
+use super::{
+	Language, language, texts,
+	time::{self, weekday},
+};
 
 texts! {
 	summary = "Overview" / "Resumen";
@@ -111,108 +114,23 @@ texts! {
 	gh_failed = "GitHub could not be read" / "No se ha podido leer GitHub";
 }
 
-const ENGLISH_DAYS: [&str; 7] = [
-	"Monday",
-	"Tuesday",
-	"Wednesday",
-	"Thursday",
-	"Friday",
-	"Saturday",
-	"Sunday",
-];
-const SPANISH_DAYS: [&str; 7] = [
-	"lunes",
-	"martes",
-	"miércoles",
-	"jueves",
-	"viernes",
-	"sábado",
-	"domingo",
-];
-const ENGLISH_MONTHS: [&str; 12] = [
-	"January",
-	"February",
-	"March",
-	"April",
-	"May",
-	"June",
-	"July",
-	"August",
-	"September",
-	"October",
-	"November",
-	"December",
-];
-const SPANISH_MONTHS: [&str; 12] = [
-	"enero",
-	"febrero",
-	"marzo",
-	"abril",
-	"mayo",
-	"junio",
-	"julio",
-	"agosto",
-	"septiembre",
-	"octubre",
-	"noviembre",
-	"diciembre",
-];
-
-pub(super) fn weekday(day: Day, cx: &App) -> &'static str {
-	let index = day.weekday().num_days_from_monday() as usize;
-	match language(cx) {
-		Language::English => ENGLISH_DAYS[index],
-		Language::Spanish => SPANISH_DAYS[index],
-	}
-}
-
-fn month_name(day: Day, cx: &App) -> &'static str {
-	let index = day.month0() as usize;
-	match language(cx) {
-		Language::English => ENGLISH_MONTHS[index],
-		Language::Spanish => SPANISH_MONTHS[index],
-	}
-}
-
-/// «2 dic».
-pub fn short_day(day: Day, cx: &App) -> String {
-	let month: String = month_name(day, cx).chars().take(3).collect();
-	match language(cx) {
-		Language::English => format!("{month} {}", day.day()),
-		Language::Spanish => format!("{} {month}", day.day()),
-	}
-}
-
 /// «miércoles 2».
 pub fn day_title(day: Day, cx: &App) -> String {
-	format!("{} {}", weekday(day, cx), day.day())
+	format!("{} {}", weekday(&day, cx), day.day())
 }
 
 /// «miércoles 2 de diciembre».
 pub fn full_day(day: Day, cx: &App) -> String {
+	let (weekday, date) = (weekday(&day, cx), time::day_and_month(&day, cx));
 	match language(cx) {
-		Language::English => {
-			format!(
-				"{}, {} {}",
-				weekday(day, cx),
-				month_name(day, cx),
-				day.day()
-			)
-		}
-		Language::Spanish => {
-			format!(
-				"{} {} de {}",
-				weekday(day, cx),
-				day.day(),
-				month_name(day, cx)
-			)
-		}
+		Language::English => format!("{weekday}, {date}"),
+		Language::Spanish => format!("{weekday} {date}"),
 	}
 }
 
 /// «dic», or «ene 2027» where a year starts.
 pub fn short_month(day: Day, cx: &App) -> String {
-	let month: String = month_name(day, cx).chars().take(3).collect();
+	let month = time::short_month_name(&day, cx);
 	if day.month0() == 0 {
 		format!("{month} {}", day.year())
 	} else {
@@ -223,14 +141,14 @@ pub fn short_month(day: Day, cx: &App) -> String {
 /// «diciembre de 2026».
 pub fn full_month(day: Day, cx: &App) -> String {
 	match language(cx) {
-		Language::English => format!("{} {}", month_name(day, cx), day.year()),
-		Language::Spanish => format!("{} de {}", month_name(day, cx), day.year()),
+		Language::English => format!("{} {}", time::month_name(&day, cx), day.year()),
+		Language::Spanish => format!("{} de {}", time::month_name(&day, cx), day.year()),
 	}
 }
 
 /// «Del 2 al 31 de diciembre».
 pub fn range(from: Day, to: Day, cx: &App) -> String {
-	let (first, last) = (month_name(from, cx), month_name(to, cx));
+	let (first, last) = (time::month_name(&from, cx), time::month_name(&to, cx));
 	let years = from.year() != to.year();
 	match language(cx) {
 		Language::English if from == to => format!("{last} {}", to.day()),
@@ -365,11 +283,7 @@ pub fn compared(now: u64, before: u64, days: i64, cx: &App) -> String {
 
 /// When a task was closed: the day of the last ones has its name.
 pub fn closed_at(at: SystemTime, now: SystemTime, cx: &App) -> String {
-	let day = day_of(at);
-	match (day_of(now) - day).num_days() {
-		2..=7 => weekday(day, cx).to_owned(),
-		_ => common::ago(at, now, cx),
-	}
+	time::ago_by_weekday(at, now, 7, cx)
 }
 
 /// The days that are left have a name while they are few: «hoy», «mañana», «el sábado», «el 2 dic».
@@ -378,10 +292,10 @@ pub fn closes_on(at: SystemTime, now: SystemTime, cx: &App) -> String {
 	match ((day - day_of(now)).num_days(), language(cx)) {
 		(..=0, _) => today(cx).to_owned(),
 		(1, _) => tomorrow(cx).to_owned(),
-		(2..=6, Language::English) => format!("on {}", weekday(day, cx)),
-		(2..=6, Language::Spanish) => format!("el {}", weekday(day, cx)),
-		(_, Language::English) => format!("on {}", short_day(day, cx)),
-		(_, Language::Spanish) => format!("el {}", short_day(day, cx)),
+		(2..=6, Language::English) => format!("on {}", weekday(&day, cx)),
+		(2..=6, Language::Spanish) => format!("el {}", weekday(&day, cx)),
+		(_, Language::English) => format!("on {}", time::short_day(&day, cx)),
+		(_, Language::Spanish) => format!("el {}", time::short_day(&day, cx)),
 	}
 }
 

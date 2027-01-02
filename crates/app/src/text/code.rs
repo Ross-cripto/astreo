@@ -1,13 +1,12 @@
 use std::time::SystemTime;
 
 use astreo_engine::{browse::FileContent, project::Error};
+use chrono::{DateTime, Datelike, Days, Local};
 use gpui::App;
-use jiff::{ToSpan, ZonedDateTime, civil::Weekday};
 
 use super::{
-	Language,
-	common::{ago, day, local, yesterday},
-	language, texts,
+	Language, language, texts,
+	time::{ago, hour_and_minute as hour, local, short_day, weekday, yesterday},
 };
 
 texts! {
@@ -60,13 +59,6 @@ texts! {
 	since(time: &str) = "{time} ago" / "hace {time}";
 	at_hour(day: &str, hour: &str) = "{day} at {hour}" / "{day} a las {hour}";
 
-	monday = "Monday" / "lunes";
-	tuesday = "Tuesday" / "martes";
-	wednesday = "Wednesday" / "miércoles";
-	thursday = "Thursday" / "jueves";
-	friday = "Friday" / "viernes";
-	saturday = "Saturday" / "sábado";
-	sunday = "Sunday" / "domingo";
 }
 
 pub fn say(error: &Error, cx: &App) -> &'static str {
@@ -125,11 +117,11 @@ impl Age {
 		let (Some(at), Some(now)) = (local(at), local(now)) else {
 			return Self::Before;
 		};
-		let (at, now) = (at.date(), now.date());
-		let monday = now - i64::from(now.weekday().to_monday_zero_offset()).days();
+		let (at, now) = (at.date_naive(), now.date_naive());
+		let monday = now - Days::new(now.weekday().num_days_from_monday().into());
 		if at >= now {
 			Self::Today
-		} else if at == now - 1.day() {
+		} else if at == now - Days::new(1) {
 			Self::Yesterday
 		} else if at >= monday {
 			Self::ThisWeek
@@ -178,28 +170,12 @@ pub fn since_when(at: SystemTime, now: SystemTime, cx: &App) -> String {
 	at_hour(&named, &hour(&day), cx)
 }
 
-fn hour(at: &ZonedDateTime) -> String {
-	format!("{}:{:02}", at.hour(), at.minute())
-}
-
 /// With its year when it is not this one.
-fn date(at: &ZonedDateTime, now: SystemTime, cx: &App) -> String {
+fn date(at: &DateTime<Local>, now: SystemTime, cx: &App) -> String {
 	let this_year = local(now).is_some_and(|now| now.year() == at.year());
 	if this_year {
-		day(at, cx)
+		short_day(at, cx)
 	} else {
-		format!("{} {}", day(at, cx), at.year())
-	}
-}
-
-fn weekday(at: &ZonedDateTime, cx: &App) -> &'static str {
-	match at.weekday() {
-		Weekday::Monday => monday(cx),
-		Weekday::Tuesday => tuesday(cx),
-		Weekday::Wednesday => wednesday(cx),
-		Weekday::Thursday => thursday(cx),
-		Weekday::Friday => friday(cx),
-		Weekday::Saturday => saturday(cx),
-		Weekday::Sunday => sunday(cx),
+		format!("{} {}", short_day(at, cx), at.year())
 	}
 }

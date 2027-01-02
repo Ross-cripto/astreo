@@ -4,8 +4,8 @@ use std::{ops::Range, path::PathBuf};
 
 use astreo_engine::{Command, ProjectId, link::Folders};
 use astreo_ui::{
-	ActiveTheme, ButtonKind, HintAlign, HintSide, IconName, TextExt, button, edge, float, icon,
-	icon_button,
+	ActiveTheme, ButtonKind, Cursor, HintAlign, HintSide, IconName, TextExt, button, edge, float,
+	icon, icon_button,
 };
 use gpui::{
 	Context, Entity, FocusHandle, Focusable, KeyDownEvent, Render, Role, ScrollStrategy, Stateful,
@@ -34,7 +34,7 @@ pub struct ChooseFolder {
 	project: Option<ProjectId>,
 	inside: Inside,
 	/// Where the keyboard is.
-	at: usize,
+	at: Cursor,
 	scroll: UniformListScrollHandle,
 	reads: Task<()>,
 }
@@ -50,7 +50,7 @@ impl ChooseFolder {
 			focus: cx.focus_handle(),
 			project,
 			inside: Inside::Reading,
-			at: 0,
+			at: Cursor::default(),
 			scroll: UniformListScrollHandle::new(),
 			reads: Task::ready(()),
 		};
@@ -68,7 +68,7 @@ impl ChooseFolder {
 					return;
 				}
 				this.inside = inside;
-				this.at = 0;
+				this.at.go(0);
 				this.scroll.scroll_to_item(0, ScrollStrategy::Top);
 				cx.notify();
 			})
@@ -121,17 +121,23 @@ impl ChooseFolder {
 		if !self.focus.is_focused(window) {
 			return;
 		}
-		let last = (self.read()).map_or(0, |it| it.inside.len().saturating_sub(1));
+		let rows = 0..self.read().map_or(0, |it| it.inside.len());
 		match event.keystroke.key.as_str() {
-			"up" => self.at = self.at.saturating_sub(1),
-			"down" => self.at = (self.at + 1).min(last),
-			"home" => self.at = 0,
-			"end" => self.at = last,
-			"right" | "enter" => self.enter_row(self.at, cx),
+			"up" => self.at.previous(rows),
+			"down" => self.at.next(rows),
+			"home" => self.at.first(rows),
+			"end" => self.at.last(rows),
+			"right" | "enter" => {
+				if let Some(row) = self.at.at() {
+					self.enter_row(row, cx);
+				}
+			}
 			"left" | "backspace" => self.leave(cx),
 			_ => return,
 		}
-		self.scroll.scroll_to_item(self.at, ScrollStrategy::Nearest);
+		if let Some(row) = self.at.at() {
+			self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+		}
 		cx.stop_propagation();
 		cx.notify();
 	}
@@ -162,7 +168,7 @@ impl ChooseFolder {
 				.flex()
 				.items_center()
 				.gap(px(9.))
-				.when(focused && row == self.at, |row| {
+				.when(focused && Some(row) == self.at.at(), |row| {
 					row.bg(over).shadow(edge(accent))
 				})
 				.hover(move |style| style.bg(over))

@@ -3,9 +3,8 @@
 use std::time::SystemTime;
 
 use gpui::App;
-use jiff::{Timestamp, tz::TimeZone};
 
-use super::{Language, common, language, texts};
+use super::{Language, language, texts, time};
 use crate::SettingsPage;
 
 texts! {
@@ -104,38 +103,7 @@ pub fn setting_words(page: SettingsPage, cx: &App) -> &'static str {
 
 /// How long ago, with the name of the day for those of this week: «2 min», «ayer», «jueves».
 pub fn when(at: SystemTime, now: SystemTime, cx: &App) -> String {
-	const ENGLISH: [&str; 7] = [
-		"Monday",
-		"Tuesday",
-		"Wednesday",
-		"Thursday",
-		"Friday",
-		"Saturday",
-		"Sunday",
-	];
-	const SPANISH: [&str; 7] = [
-		"lunes",
-		"martes",
-		"miércoles",
-		"jueves",
-		"viernes",
-		"sábado",
-		"domingo",
-	];
-	let day = |time: SystemTime| {
-		let time = Timestamp::try_from(time).ok()?;
-		Some(time.to_zoned_datetime(TimeZone::system()).date())
-	};
-	if let (Some(then), Some(today)) = (day(at), day(now))
-		&& let Ok(2..=6) = today.since(then).map(|passed| passed.get_days())
-	{
-		let names = match language(cx) {
-			Language::English => ENGLISH,
-			Language::Spanish => SPANISH,
-		};
-		return names[then.weekday().to_monday_zero_offset() as usize].to_owned();
-	}
-	common::ago(at, now, cx)
+	time::ago_by_weekday(at, now, 6, cx)
 }
 
 /// How much a file takes: «6 MB».

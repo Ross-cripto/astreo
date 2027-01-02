@@ -4,7 +4,9 @@
 use std::time::{Duration, Instant};
 
 use astreo_engine::browser::{Answer, Asks, Choice, List};
-use astreo_ui::{ActiveTheme, ButtonKind, Field, FieldEvent, TextExt, button, field_area, float};
+use astreo_ui::{
+	ActiveTheme, ButtonKind, Cursor, Field, FieldEvent, TextExt, button, field_area, float,
+};
 use gpui::{
 	AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
 	KeyDownEvent, Pixels, Render, Role, ScrollStrategy, SharedString, Subscription,
@@ -39,7 +41,7 @@ pub(super) struct AskView {
 	/// The rows of a list: its options and the names of their groups.
 	rows: Vec<Row>,
 	/// The row where the keyboard is.
-	at: Option<usize>,
+	at: Cursor,
 	scroll: UniformListScrollHandle,
 	sought: (String, Option<Instant>),
 }
@@ -90,6 +92,8 @@ impl AskView {
 			_ => (Vec::new(), None),
 		};
 		let scroll = UniformListScrollHandle::new();
+		let mut cursor = Cursor::default();
+		cursor.go(at);
 		if let Some(at) = at {
 			scroll.scroll_to_item(at, ScrollStrategy::Center);
 		}
@@ -100,7 +104,7 @@ impl AskView {
 			focus,
 			field,
 			rows,
-			at,
+			at: cursor,
 			scroll,
 			sought: Default::default(),
 		}
@@ -175,14 +179,24 @@ impl AskView {
 			)
 		};
 		let count = self.rows.len();
-		let at = self.at.unwrap_or(0);
-		let to = match keystroke.key.as_str() {
-			"down" => (at + 1..count).find(free),
-			"up" => (0..at).rev().find(free),
-			"home" => (0..count).find(free),
-			"end" => (0..count).rev().find(free),
-			"pagedown" => ((at + MOST_ROWS).min(count - 1)..count).find(free),
-			"pageup" => (0..=at.saturating_sub(MOST_ROWS)).rev().find(free),
+		let rows = (0..count).filter(free);
+		let mut cursor = self.at;
+		let at = cursor.at().unwrap_or(0);
+		match keystroke.key.as_str() {
+			"down" => cursor.next(rows),
+			"up" => cursor.previous(rows),
+			"home" => cursor.first(rows),
+			"end" => cursor.last(rows),
+			"pagedown" => {
+				if let Some(to) = ((at + MOST_ROWS).min(count - 1)..count).find(free) {
+					cursor.go(to);
+				}
+			}
+			"pageup" => {
+				if let Some(to) = (0..=at.saturating_sub(MOST_ROWS)).rev().find(free) {
+					cursor.go(to);
+				}
+			}
 			"enter" | "space" if self.sought.0.is_empty() || keystroke.key == "enter" => {
 				cx.stop_propagation();
 				return self.choose(at, cx);
@@ -192,13 +206,17 @@ impl AskView {
 				return self.choose(at, cx);
 			}
 			_ => match keystroke.key_char.clone() {
-				Some(letters) => self.seek(&letters),
+				Some(letters) => {
+					if let Some(to) = self.seek(&letters) {
+						cursor.go(to);
+					}
+				}
 				None => return,
 			},
-		};
+		}
 		cx.stop_propagation();
-		if let Some(to) = to {
-			self.at = Some(to);
+		self.at = cursor;
+		if let Some(to) = cursor.at() {
 			self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
 			cx.notify();
 		}
@@ -213,7 +231,7 @@ impl AskView {
 		}
 		*when = Some(now);
 		sought.push_str(&letters.to_lowercase());
-		let from = self.at.unwrap_or(0) + usize::from(sought.chars().count() == 1);
+		let from = self.at.at().unwrap_or(0) + usize::from(sought.chars().count() == 1);
 		let count = self.rows.len();
 		(from..count)
 			.chain(0..from.min(count))
@@ -230,7 +248,7 @@ impl AskView {
 	fn list(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		let place = self.place?;
 		let theme = cx.theme();
-		let at = self.at;
+		let at = self.at.at();
 		let rows = self.rows.clone();
 		let view = cx.entity();
 		let shown = self.rows.len().clamp(1, MOST_ROWS);
@@ -267,8 +285,8 @@ impl AskView {
 								.when(!*disabled, |row| {
 									row.on_mouse_move(move |_, _, cx| {
 										over.update(cx, |view, cx| {
-											if view.at != Some(ix) {
-												view.at = Some(ix);
+											if view.at.at() != Some(ix) {
+												view.at.go(ix);
 												cx.notify();
 											}
 										});

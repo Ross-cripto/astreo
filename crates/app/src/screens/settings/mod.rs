@@ -24,7 +24,7 @@ use std::{cell::Cell, rc::Rc};
 
 use astreo_engine::{Agent, Command, Settings};
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, IconName, TextExt, field_area, icon, icon_button, seek,
+	ActiveTheme, Cursor, Field, FieldEvent, IconName, TextExt, field_area, icon, icon_button, seek,
 	take_sought,
 };
 use gpui::{
@@ -55,7 +55,7 @@ pub struct SettingsView {
 	scroll: ScrollHandle,
 	find: Entity<Field>,
 	/// Which of what was found opens with enter.
-	found: usize,
+	found: Cursor,
 	focus: FocusHandle,
 	/// The keyboard moved to something that may be out of sight.
 	moved: Rc<Cell<bool>>,
@@ -97,20 +97,22 @@ impl SettingsView {
 			}),
 			cx.subscribe_in(&find, window, |this, _, event, window, cx| match event {
 				FieldEvent::Changed => {
-					this.found = 0;
+					this.found.go(0);
 					cx.notify();
 				}
 				FieldEvent::Sent => this.open_found(window, cx),
 				_ => {}
 			}),
 		];
+		let mut found = Cursor::around();
+		found.go(0);
 		Self {
 			view: open(page, &state, window, cx),
 			page,
 			state,
 			scroll: ScrollHandle::new(),
 			find,
-			found: 0,
+			found,
 			focus: cx.focus_handle(),
 			moved: Rc::default(),
 			_subscriptions: subscriptions,
@@ -140,7 +142,8 @@ impl SettingsView {
 
 	fn open_found(&mut self, _: &mut Window, cx: &mut Context<Self>) {
 		let query = self.find.read(cx).text().to_string();
-		if let Some(entry) = self.entries(&query, cx).get(self.found) {
+		let found = self.found.at().unwrap_or_default();
+		if let Some(entry) = self.entries(&query, cx).get(found) {
 			self.go(entry, cx);
 		}
 	}
@@ -151,11 +154,11 @@ impl SettingsView {
 		if query.trim().is_empty() || count == 0 {
 			return;
 		}
-		self.found = match event.keystroke.key.as_str() {
-			"down" => (self.found + 1) % count,
-			"up" => (self.found + count - 1) % count,
+		match event.keystroke.key.as_str() {
+			"down" => self.found.next(0..count),
+			"up" => self.found.previous(0..count),
 			_ => return,
-		};
+		}
 		cx.stop_propagation();
 		cx.notify();
 	}
@@ -240,7 +243,7 @@ impl SettingsView {
 				vec![none.into_any_element()]
 			} else {
 				let rows = found.into_iter().enumerate();
-				rows.map(|(ix, entry)| self.entry(ix, entry, ix == self.found, cx))
+				rows.map(|(ix, entry)| self.entry(ix, entry, Some(ix) == self.found.at(), cx))
 					.collect()
 			}
 		} else {

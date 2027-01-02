@@ -13,7 +13,7 @@ use gpui::{App, Context, Div, Entity, Role, Stateful, Window, div, prelude::*, p
 use super::Sidebar;
 use crate::{
 	AppState, change_engine,
-	text::{agents, common, devices, failure, sidebar as text},
+	text::{agents, devices, failure, sidebar as text, time},
 	updates,
 };
 
@@ -128,7 +128,7 @@ impl Sidebar {
 		let now = state.read(cx).now;
 		let lasts = now.duration_since(since).unwrap_or_default().as_secs();
 		// The first minute there is nothing to count.
-		let lasts = (lasts >= 60).then(|| text::for_a_while(&common::lasted(lasts, cx), cx));
+		let lasts = (lasts >= 60).then(|| text::for_a_while(&time::lasted(lasts, cx), cx));
 		let act = match act {
 			Act::Try => Some((text::try_computer(cx), act)),
 			Act::UseOwn => Some((devices::use_own(cx), act)),

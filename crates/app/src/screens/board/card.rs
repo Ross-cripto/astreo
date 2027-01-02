@@ -191,7 +191,7 @@ impl BoardScreen {
 				let mark = agent_mark(look::mark(task.agent), 15., done, cx).into_any_element();
 				let when = match closed {
 					Some(at) => items::when_closed(*at, now, cx),
-					None => crate::text::common::ago(task.changed_at, now, cx),
+					None => crate::text::time::ago(task.changed_at, now, cx),
 				};
 				let note = match closed {
 					Some(_) => card.merged.then(|| words::merged(cx).to_owned()),
@@ -377,7 +377,7 @@ impl BoardScreen {
 				},
 				match closed {
 					Some(at) => items::when_closed(*at, now, cx),
-					None => crate::text::common::ago(task.changed_at, now, cx),
+					None => crate::text::time::ago(task.changed_at, now, cx),
 				},
 				matches!(task.state, TaskState::Waiting(_)),
 			),

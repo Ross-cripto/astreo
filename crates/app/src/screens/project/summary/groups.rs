@@ -4,7 +4,7 @@ use astreo_engine::project::{AgentTokens, Datelike, Day, DayTotals};
 use astreo_ui::chart_step;
 use gpui::{App, SharedString};
 
-use crate::text::project as text;
+use crate::text::{project as text, time};
 
 const MOST_DAYS: usize = 62;
 const MOST_DAYS_BY_WEEK: usize = 371;
@@ -74,7 +74,7 @@ impl Group {
 			Unit::Week | Unit::Month => count.div_ceil(6),
 		};
 		ix.is_multiple_of(every).then(|| match unit {
-			Unit::Day | Unit::Week => text::short_day(self.from, cx).into(),
+			Unit::Day | Unit::Week => time::short_day(&self.from, cx).into(),
 			Unit::Month => text::short_month(self.from, cx).into(),
 		})
 	}
@@ -82,7 +82,7 @@ impl Group {
 	pub fn title(&self, unit: Unit, cx: &App) -> String {
 		match unit {
 			Unit::Day => text::day_title(self.from, cx),
-			Unit::Week => text::week_of(&text::short_day(self.from, cx), cx),
+			Unit::Week => text::week_of(&time::short_day(&self.from, cx), cx),
 			Unit::Month => text::full_month(self.from, cx),
 		}
 	}
