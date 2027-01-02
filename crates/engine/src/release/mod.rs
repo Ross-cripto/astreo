@@ -121,14 +121,30 @@ const MANIFEST_LIMIT: u64 = 64 * 1024;
 /// Brings the newest release if it is newer than what runs, and puts it in its place. Says which
 /// version it is; `None` when there is nothing newer.
 pub fn update(releases: &Releases) -> Result<Option<String>, ReleaseError> {
-	let folder = releases.installed.staging();
-	// What an earlier try left, if it was cut short.
-	discard(&folder)?;
 	let Some(found) = newest(releases)? else {
 		return Ok(None);
 	};
 	install_found(releases, &found)?;
 	Ok(Some(found.version))
+}
+
+/// Held while this process is the one that unpacks: a window beside one without a window updates
+/// the same copy, and they must not do it in the same place.
+struct Alone(fs::File);
+
+impl Drop for Alone {
+	fn drop(&mut self) {
+		// Closing is not enough: a process that is starting has a copy of the file for a moment.
+		self.0.unlock().ok();
+	}
+}
+
+/// Waits for another that is at it.
+fn alone(releases: &Releases) -> io::Result<Alone> {
+	let beside = releases.installed.staging();
+	let folder = fs::File::open(beside.parent().unwrap_or(Path::new("/")))?;
+	folder.lock()?;
+	Ok(Alone(folder))
 }
 
 fn discard(folder: &Path) -> io::Result<()> {
@@ -172,6 +188,7 @@ fn newest(releases: &Releases) -> Result<Option<Found>, ReleaseError> {
 }
 
 fn install_found(releases: &Releases, found: &Found) -> Result<(), ReleaseError> {
+	let _alone = alone(releases)?;
 	let folder = releases.installed.staging();
 	discard(&folder)?;
 	let brought = bring(releases, found, &folder);

@@ -1,6 +1,6 @@
 //! Astreo keeping itself up to date: the engine does it, and this says from where and restarts.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use astreo_engine::{
 	Command,
@@ -29,11 +29,16 @@ fn key(file: &str) -> Option<&str> {
 pub fn releases(cx: &mut App) -> Option<Releases> {
 	let program = std::env::current_exe().ok()?;
 	cx.set_global(Program(program.clone()));
+	releases_of(&program)
+}
+
+/// The same, for the one that runs without a window.
+pub fn releases_of(program: &Path) -> Option<Releases> {
 	Some(Releases {
 		from: concat!(env!("CARGO_PKG_REPOSITORY"), "/releases").into(),
 		key: key(KEY)?.into(),
 		current: env!("CARGO_PKG_VERSION").into(),
-		installed: installed_at(&program)?,
+		installed: installed_at(program)?,
 	})
 }
 

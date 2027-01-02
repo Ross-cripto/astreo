@@ -156,6 +156,9 @@ jobs:
           rm "$key"
           # With the key that is inside the program: the wrong secret stops here.
           minisign -V -P "$public" -m dist/latest.json
+          # The one-line install, with the key that it checks the download with.
+          sed "s|^\([[:space:]]*\)KEY='@KEY@'\$|\1KEY='$public'|" packaging/install.sh >dist/install.sh
+          grep -qF "KEY='$public'" dist/install.sh
       - name: Leave a draft
         env:
           GH_TOKEN: ${{ github.token }}

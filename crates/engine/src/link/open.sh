@@ -18,7 +18,12 @@ main() {
 		(astreo "$to" </dev/null &)
 		return 0
 	fi
-	printf '%s\n%s\n' @MISSING@ @GET@ >&2
+	# A Mac downloads the app; a Linux has the line that installs it.
+	case $(uname -s 2>/dev/null) in
+		Linux) get=@LINE@ ;;
+		*) get=@GET@ ;;
+	esac
+	printf '%s\n%s\n' @MISSING@ "$get" >&2
 	return 1
 }
 # At the end, so that half of it does nothing.

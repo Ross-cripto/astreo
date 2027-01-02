@@ -9,6 +9,7 @@
 
 mod environment;
 mod git;
+mod holds;
 mod hosts;
 mod keys;
 mod limits;
@@ -52,6 +53,7 @@ use limits::Watch;
 use proxy::{Proxy, Ways};
 use toolchains::{Toolchains, outermost};
 
+pub use holds::{Held, holds};
 pub(crate) use hosts::host_name;
 pub use hosts::{HostRule, NotAHost};
 pub use keys::{KeyId, Keyring, StandIn, WallKey};

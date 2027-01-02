@@ -25,7 +25,7 @@ pub(crate) use accounts::SigningIn;
 pub(crate) use apart::{Apart, leave_open_files};
 pub(crate) use awake::Awake;
 pub(crate) use load::Meter;
-pub use startup::WITHOUT_WINDOW;
+pub use startup::{BY_ITSELF, WITHOUT_WINDOW, set_up_service};
 
 /// What is known of this computer. What is not known yet is not there.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

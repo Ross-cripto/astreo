@@ -24,6 +24,7 @@ mod failure;
 pub mod forge;
 mod git;
 mod harnesses;
+mod idle;
 mod ids;
 mod keys;
 pub mod limits;
@@ -69,6 +70,7 @@ pub use computer::{
 	Account, Computer, ComputerFailure, Copies, Device, DeviceId, DeviceKind, Load, ModelChoice,
 	Other, Program, ProgramTrouble, Service, Share, Signing, WITHOUT_WINDOW,
 };
+pub use computer::{BY_ITSELF, set_up_service};
 pub use conversation::{
 	Called, CodeLine, Context, Conversation, Entry, Outcome, PlanStep, Preview, Question, Ready,
 	Said, Step, Work,

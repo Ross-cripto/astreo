@@ -304,3 +304,7 @@ fn turning_updating_alone_on_brings_what_waited() {
 	assert!(matches!(next(), Some(Update::Release(_))));
 	assert_eq!(release.now(), "new");
 }
+
+// Only where the script installs, and with its tools.
+#[cfg(target_os = "linux")]
+mod installer;
