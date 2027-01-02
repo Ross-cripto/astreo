@@ -491,7 +491,7 @@ fn one_that_writes_does_it_in_the_task_with_its_face() {
 	let mut trial = prepared(Trial::new(raise_fake), WELL);
 	trial.add_agent("tests");
 	trial.say(Written::new([called(1), text(" prueba la suma")]));
-	trial.until_told(&["> Somebody prueba la suma", "Tests: written"]);
+	trial.until_told(&["> Somebody prueba la suma", "Taster: written"]);
 	trial.until("what it did", |seen| {
 		let mine = &seen.agents.mine;
 		mine[0].uses == Some(1) && mine[0].doing.is_none()
@@ -499,7 +499,7 @@ fn one_that_writes_does_it_in_the_task_with_its_face() {
 	trial.say("gracias");
 	trial.until_told(&[
 		"> Somebody prueba la suma",
-		"Tests: written",
+		"Taster: written",
 		"> gracias",
 		"written",
 	]);
