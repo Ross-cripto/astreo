@@ -431,6 +431,7 @@ impl Tour {
 			.id("tour")
 			.role(Role::Dialog)
 			.aria_label(text::tour(cx))
+			.aria_modal(true)
 			.w(px(CARD))
 			.pt(px(18.))
 			.pr(px(16.))

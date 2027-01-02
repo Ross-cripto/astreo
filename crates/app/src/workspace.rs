@@ -6,9 +6,9 @@ use astreo_engine::{Command, Settings, TaskId};
 use astreo_ui::{ActiveTheme, TextExt};
 use gpui::{
 	AnyView, App, Bounds, Context, Entity, ExternalPaths, FocusHandle, Focusable, KeyDownEvent,
-	Keystroke, Modifiers, MouseButton, Render, StyleRefinement, Subscription, TitlebarOptions,
-	Window, WindowBounds, WindowDecorations, WindowOptions, black, div, point, prelude::*, px,
-	size,
+	Keystroke, Modifiers, MouseButton, Render, Role, StyleRefinement, Subscription,
+	TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, black, div, point,
+	prelude::*, px, size,
 };
 
 use crate::{
@@ -401,6 +401,8 @@ impl Render for Workspace {
 					// A click inside is for what is there, and not to leave.
 					div()
 						.id("layer-content")
+						.role(Role::Group)
+						.aria_modal(true)
 						.on_click(|_, _, cx| cx.stop_propagation())
 						.child(layer.view.clone()),
 				)
@@ -642,6 +644,21 @@ mod tests {
 			"Ready, with a question",
 		] {
 			assert!(tree.contains(told), "{told} isn't in {tree}");
+		}
+	}
+
+	#[gpui::test]
+	fn a_screen_reader_stays_in_what_is_over_the_page(cx: &mut TestAppContext) {
+		let (state, _, cx) = window_over_the_sample(cx);
+		cx.simulate_accessibility_activation();
+		assert!(!told_to_a_reader(cx).to_string().contains(r#""modal":true"#));
+		for layer in [
+			Layer::Search,
+			Layer::Notices,
+			Layer::Settings(SettingsPage::default()),
+		] {
+			state.update(cx, |state, cx| state.show_layer(Some(layer), cx));
+			assert!(told_to_a_reader(cx).to_string().contains(r#""modal":true"#));
 		}
 	}
 

@@ -13,7 +13,7 @@ use gpui::{
 	App, BorderStyle, Bounds, Context, CursorStyle, ElementInputHandler, EntityInputHandler,
 	EventEmitter, FocusHandle, Focusable, Font, FontFeatures, FontStyle, FontWeight,
 	HitboxBehavior, Hsla, KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton,
-	MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString,
+	MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollEvent, SharedString,
 	Subscription, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div,
 	fill, outline, point, prelude::*, px, rgb, size,
 };
@@ -641,13 +641,37 @@ impl<P: TerminalPicture> EntityInputHandler for TerminalView<P> {
 	}
 }
 
+/// What a screen reader is told of it: the lines in sight, without the empty ones at the end.
+fn written(picture: &impl TerminalPicture) -> String {
+	let mut text = String::new();
+	for row in 0..picture.rows() {
+		let mut column = 0;
+		for run in picture.runs(row) {
+			let gap = run.column.saturating_sub(column);
+			text.extend(std::iter::repeat_n(' ', gap.into()));
+			text.push_str(run.text);
+			column = run.column + run.cells;
+		}
+		text.truncate(text.trim_end_matches(' ').len());
+		text.push('\n');
+	}
+	text.truncate(text.trim_end().len());
+	text
+}
+
 impl<P: TerminalPicture> Render for TerminalView<P> {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let view = cx.entity();
 		let painted = view.clone();
 		let link = self.hovered.as_ref().zip(self.pointer);
 		let hint = link.map(|(link, at)| Target::Web(link.url.clone().into()).hint(at, cx));
+		let read = self.picture.as_ref().filter(|_| window.is_a11y_active());
+		let read = read.map(|picture| written(&**picture));
 		div()
+			.id("terminal")
+			.role(Role::Terminal)
+			.aria_label("Terminal")
+			.when_some(read, |terminal, read| terminal.aria_value(read))
 			.size_full()
 			.overflow_hidden()
 			.track_focus(&self.focus)
