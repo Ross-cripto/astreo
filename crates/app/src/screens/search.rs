@@ -8,7 +8,7 @@ use astreo_engine::{Command, Project, ProjectId, Reach, Task, TaskState, World, 
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, IconName, TextExt, agent_mark,
 	field_actions::{Motion, Move},
-	float, icon, marked, tile,
+	float, icon, marked, seek, tile,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Render, Role, ScrollHandle,
@@ -408,6 +408,11 @@ impl Search {
 				Thing::Setting(setting) => Some(Layer::Settings(setting.page)),
 				_ => None,
 			};
+			if let Thing::Setting(setting) = thing
+				&& setting.inside.is_some()
+			{
+				seek(setting.name.clone(), cx);
+			}
 			state.show_layer(layer, cx);
 			match thing {
 				Thing::Closed(task) => state.reopen(task.id),

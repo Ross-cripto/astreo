@@ -337,6 +337,9 @@ impl System {
 			.ok_or_else(|| io::ErrorKind::ConnectionRefused.into())
 	}
 
+	/// A server of the task listens in this computer itself, and its port goes with it.
+	pub(super) fn close_unused(&self) {}
+
 	pub(super) fn can_commit(&self, repository: &Repository) -> bool {
 		match repository {
 			Repository::None => false,

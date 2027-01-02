@@ -144,7 +144,7 @@ fn what_is_not_found_can_be_a_task(cx: &mut TestAppContext) {
 	desk.cx.simulate_keystrokes("enter");
 	desk.state.read_with(desk.cx, |state, _| {
 		assert_eq!((state.screen, state.layer), (Screen::Home, None));
-		assert_eq!(state.draft(ProjectId(2)), "invoices");
+		assert_eq!(state.draft(ProjectId(2)), "invoices".into());
 	});
 }
 

@@ -1,20 +1,23 @@
 //! The box where the person says what to do, with what the task starts with: its project, its
 //! agent and the branch it is copied from.
 
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use astreo_engine::{Agent, Available, Bases, Command, GitError, ProjectId, Start, World};
+use astreo_engine::{
+	Agent, Available, Bases, Command, GitError, ProjectId, Start, Written, reach::Beside,
+};
 use astreo_ui::{
 	ActiveTheme, Composer, Field, FieldEvent, HintAlign, HintSide, IconName, MenuItem, TextExt,
 	agent_mark, composer, icon, icon_button, menu, menu_item, pill, tile,
 };
 use gpui::{
-	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Hsla, Render, Role,
-	SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Hsla, Pixels, Render, Role,
+	SharedString, Stateful, Subscription, Window, canvas, deferred, div, prelude::*, px,
 };
 
 use crate::{
 	AppState, Changed, Screen,
+	bring::{self, Bring, mention},
 	chrome::is_drawing,
 	look,
 	projects::told_apart,
@@ -34,8 +37,16 @@ pub struct Starter {
 	model: Option<Arc<str>>,
 	base: Start,
 	field: Entity<Field>,
-	_subscriptions: [Subscription; 3],
+	bring: Entity<Bring>,
+	/// It goes as soon as what was pasted is there.
+	is_going: bool,
+	/// Where the composer ends, which says the room there is under it.
+	bottom: Rc<Cell<Pixels>>,
+	_subscriptions: [Subscription; 4],
 }
+
+/// The room what can be brought always has, though part of it is out of the window.
+const LEAST_ROOM: f32 = 160.;
 
 impl Focusable for Starter {
 	fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -57,7 +68,10 @@ impl Starter {
 				.type_size(14., 20.)
 				.rows(1, 10)
 				.enter_sends()
+				.triggers("@/")
 		});
+		let beside = only.map_or(Beside::Nothing, Beside::Project);
+		let bring = cx.new(|cx| Bring::new(state.clone(), field.clone(), beside, window, cx));
 		let subscriptions = [
 			cx.subscribe_in(&state, window, |this, _, event, window, cx| match event {
 				Changed::World | Changed::Start => this.follow(window, cx),
@@ -78,6 +92,12 @@ impl Starter {
 				FieldEvent::Changed => this.keep_draft(cx),
 				_ => {}
 			}),
+			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
+				if std::mem::take(&mut this.is_going) {
+					this.send(window, cx);
+				}
+				cx.notify();
+			}),
 			// The branch may be another and there may be an agent more when the person comes back.
 			cx.observe_window_activation(window, |this, window, cx| {
 				if window.is_window_active() && this.is_in_sight(cx) {
@@ -93,6 +113,9 @@ impl Starter {
 			model: None,
 			base: Start::DefaultBranch,
 			field,
+			bring,
+			is_going: false,
+			bottom: Rc::default(),
 			_subscriptions: subscriptions,
 		};
 		this.follow(window, cx);
@@ -126,14 +149,18 @@ impl Starter {
 		if self.shown != project {
 			self.shown = project;
 			self.base = Start::DefaultBranch;
+			let beside = project.map_or(Beside::Nothing, Beside::Project);
+			self.bring
+				.update(cx, |bring, cx| bring.set_beside(beside, cx));
 			self.look(cx);
 		}
-		let draft = project.map_or(String::new(), |project| {
-			self.state.read(cx).draft(project).to_owned()
+		let draft = project.map_or(Written::default(), |project| {
+			self.state.read(cx).draft(project)
 		});
-		if self.field.read(cx).text() != draft {
+		if mention::written(self.field.read(cx).pieces()) != draft {
+			let pieces = mention::pieces(&draft, cx);
 			self.field
-				.update(cx, |field, cx| field.set_text(&draft, window, cx));
+				.update(cx, |field, cx| field.set_pieces(pieces, window, cx));
 		}
 		cx.notify();
 	}
@@ -155,22 +182,22 @@ impl Starter {
 
 	fn keep_draft(&mut self, cx: &mut Context<Self>) {
 		let Some(project) = self.shown else { return };
-		let text = self.field.read(cx).text();
+		let text = mention::written(self.field.read(cx).pieces());
 		self.state
 			.update(cx, |state, _| state.set_draft(project, text));
 	}
 
 	/// Another project for what is already written, unless something was waiting there.
-	fn choose_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+	pub fn choose_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
 		let before = self.shown;
 		self.state.update(cx, |state, cx| {
 			if let Some(before) = before
 				&& before != project
 				&& state.draft(project).is_empty()
 			{
-				let text = state.draft(before).to_owned();
+				let text = state.draft(before).for_another_project();
 				state.set_draft(project, text);
-				state.set_draft(before, String::new());
+				state.set_draft(before, Written::default());
 			}
 			state.start_in(project, cx);
 		});
@@ -185,7 +212,8 @@ impl Starter {
 	/// The agent and the model the task would start with, or `None` when there is no agent.
 	fn agent(&self, cx: &App) -> Option<(Agent, Option<astreo_engine::agent::Model>)> {
 		let state = self.state.read(cx);
-		let wanted = self.agent.unwrap_or_else(|| last_agent(&state.world));
+		let writes = &state.settings.roles.writes;
+		let wanted = self.agent.unwrap_or(writes.agent);
 		// Until the engine has looked, nobody knows that it is not there.
 		let Some(agents) = &state.available else {
 			return Some((wanted, None));
@@ -194,29 +222,34 @@ impl Starter {
 			.iter()
 			.find(|available| available.agent == wanted)
 			.or(agents.first())?;
-		let model = agent
-			.models
-			.iter()
-			.find(|model| Some(&model.id) == self.model.as_ref())
+		let of_role = (writes.model.as_deref()).filter(|_| writes.agent == agent.agent);
+		let find = |id: &str| agent.models.iter().find(|model| *model.id == *id);
+		let model = (self.model.as_deref().and_then(find))
+			.or_else(|| of_role.and_then(find))
 			.or(agent.models.first());
 		Some((agent.agent, model.cloned()))
 	}
 
 	fn base(&self, bases: Option<&Bases>) -> Start {
-		match bases {
-			Some(Bases {
-				default: None,
-				checked_out: Some(_),
-			}) => Start::CheckedOut,
-			Some(Bases {
-				checked_out: None, ..
-			}) => Start::DefaultBranch,
-			_ => self.base,
+		let Some(bases) = bases else {
+			return self.base.clone();
+		};
+		let has_default = bases.default.is_some() || bases.checked_out.is_none();
+		match &self.base {
+			Start::Branch(name) if bases.others.contains(name) => self.base.clone(),
+			Start::CheckedOut if bases.checked_out.is_some() => Start::CheckedOut,
+			_ if has_default => Start::DefaultBranch,
+			_ => Start::CheckedOut,
 		}
 	}
 
 	fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let text = self.field.read(cx).text().trim().to_owned();
+		let bring = self.bring.read(cx);
+		if bring.is_waiting() {
+			self.is_going = true;
+			return;
+		}
+		let text = bring.written(cx);
 		let (Some(project), Some((agent, model))) = (self.shown, self.agent(cx)) else {
 			return;
 		};
@@ -233,7 +266,7 @@ impl Starter {
 				model: model.map(|model| model.id),
 				base,
 			});
-			state.set_draft(project, String::new());
+			state.set_draft(project, Written::default());
 		});
 		self.field.update(cx, |field, cx| field.clear(window, cx));
 	}
@@ -354,6 +387,32 @@ impl Starter {
 			.into_any_element()
 	}
 
+	/// What is in the way of a copy, and what puts it right.
+	fn mend(
+		&self,
+		id: &'static str,
+		said: &'static str,
+		does: &'static str,
+		cx: &App,
+		act: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
+	) -> AnyElement {
+		let (theme, state) = (cx.theme(), self.state.clone());
+		warning(said, theme.warn_ink)
+			.id(id)
+			.role(Role::Button)
+			.aria_label(does)
+			.tab_index(0)
+			.h(px(28.))
+			.px(px(7.))
+			.mx(px(-7.))
+			.rounded(px(8.))
+			.cursor_pointer()
+			.hover(|style| style.bg(theme.fill_1))
+			.focus_visible(|style| style.bg(theme.fill_2))
+			.on_click(move |_, _, cx| state.update(cx, |state, cx| act(state, cx)))
+			.into_any_element()
+	}
+
 	/// The branch the task is copied from, or why there can't be a copy. In the home it only shows
 	/// when there is something to choose.
 	fn base_choice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -363,28 +422,29 @@ impl Starter {
 		let bases = match state.bases(id)? {
 			Ok(bases) => bases.clone(),
 			Err(GitError::Gone) => {
-				let state = self.state.clone();
-				return Some(
-					warning(halt::no_folder(cx), theme.warn_ink)
-						.id("find-folder")
-						.role(Role::Button)
-						.aria_label(text::find_folder(cx))
-						.tab_index(0)
-						.cursor_pointer()
-						.on_click(move |_, _, cx| {
-							state.update(cx, |state, cx| state.find_project(id, cx));
-						})
-						.into_any_element(),
-				);
+				let (said, does) = (halt::no_folder(cx), text::find_folder(cx));
+				return Some(self.mend("find-folder", said, does, cx, move |state, cx| {
+					state.find_project(id, cx);
+				}));
+			}
+			Err(missing @ (GitError::NotARepository | GitError::NoCommits)) => {
+				let does = match missing {
+					GitError::NoCommits => halt::first_commit(cx),
+					_ => halt::begin_git(cx),
+				};
+				return Some(self.mend("begin-git", does, does, cx, move |state, _| {
+					state.send(Command::BeginGit(id));
+				}));
 			}
 			Err(failure) => {
 				return Some(warning(why(failure, cx), theme.warn_ink).into_any_element());
 			}
 		};
 		let base = self.base(Some(&bases));
-		let branch = match base {
+		let branch = match &base {
 			Start::CheckedOut => bases.checked_out.as_ref(),
-			_ => bases.default.as_ref(),
+			Start::DefaultBranch => bases.default.as_ref(),
+			Start::Branch(name) => Some(name),
 		}?;
 		let label = || {
 			branch_name(text::new_copy_of(branch, cx), cx)
@@ -393,9 +453,10 @@ impl Starter {
 				.max_w(px(230.))
 				.overflow_hidden()
 		};
-		let (Some(default), Some(checked_out)) = (&bases.default, &bases.checked_out) else {
+		let first = [&bases.default, &bases.checked_out].into_iter().flatten();
+		if first.count() + bases.others.len() < 2 {
 			return self.only.map(|_| label().into_any_element());
-		};
+		}
 		let trigger = div()
 			.id("base")
 			.role(Role::Button)
@@ -414,21 +475,28 @@ impl Starter {
 			.child(icon(IconName::ChevronDown).size(11.).color(theme.text_3));
 		let this = cx.weak_entity();
 		let item = |name: &str, start: Start| {
-			let this = this.clone();
+			let (this, is_chosen) = (this.clone(), start == base);
 			menu_item(name.to_owned(), move |window, cx| {
 				this.update(cx, |this, cx| {
-					this.base = start;
+					this.base = start.clone();
 					this.write_on(window, cx);
 				})
 				.ok();
 			})
 			.start(icon(IconName::Branch).size(13.).color(theme.text_3))
-			.chosen(start == base)
+			.chosen(is_chosen)
 		};
+		let default = bases.default.as_ref();
+		let checked_out = bases.checked_out.as_ref();
+		let others = bases.others.iter();
 		Some(
 			menu("home-base", text::base(cx), trigger)
-				.item(item(default, Start::DefaultBranch))
-				.item(item(checked_out, Start::CheckedOut).note(text::checked_out(cx)))
+				.items(default.map(|name| item(name, Start::DefaultBranch)))
+				.items(
+					checked_out
+						.map(|name| item(name, Start::CheckedOut).note(text::checked_out(cx))),
+				)
+				.items(others.map(|name| item(name, Start::Branch(name.clone()))))
 				.width(220.)
 				.into_any_element(),
 		)
@@ -436,7 +504,7 @@ impl Starter {
 }
 
 impl Render for Starter {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let writer = composer(text::placeholder(cx))
 			.field(&self.field)
 			.child(self.model_choice(cx))
@@ -448,13 +516,34 @@ impl Render for Starter {
 			)
 			.children(self.base_choice(cx))
 			.children(self.stopped(cx));
-		with_actions(writer, cx).action(
+		let writer = bring::actions(writer, &self.bring, cx).action(
 			send_button(cx).on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-		)
+		);
+		let room = window.viewport_size().height - self.bottom.get() - px(24.);
+		let bottom = self.bottom.clone();
+		let measure = canvas(
+			move |bounds, _, _| bottom.set(bounds.bottom()),
+			|_, (), _, _| {},
+		);
+		let menu = div()
+			.absolute()
+			.top_full()
+			.left_0()
+			.right_0()
+			.pt(px(8.))
+			.max_h(room.max(px(LEAST_ROOM)))
+			.flex()
+			.flex_col()
+			.child(self.bring.clone());
+		bring::takes_files(div(), &self.bring)
+			.relative()
+			.child(measure.absolute().inset_0())
+			.child(bring::lit_by_files(div(), cx).child(writer))
+			.child(deferred(menu).with_priority(1))
 	}
 }
 
-/// What brings things to the message. Nothing can be brought yet, so it is only in the drawings.
+/// What brings things to the message, where there is nothing to write in: only in the drawings.
 pub fn with_actions(writer: Composer, cx: &App) -> Composer {
 	if !is_drawing(cx) {
 		return writer;
@@ -524,15 +613,6 @@ fn choices(available: &Available) -> Vec<(Agent, Option<Arc<str>>, String)> {
 		.iter()
 		.map(|model| (agent, Some(model.id.clone()), model.name.clone()))
 		.collect()
-}
-
-/// The agent of the last task where something happened: people rarely change.
-fn last_agent(world: &World) -> Agent {
-	world
-		.tasks()
-		.max_by_key(|task| task.changed_at)
-		.map(|task| task.agent)
-		.unwrap_or_default()
 }
 
 /// A row of a list of things to start with.

@@ -27,6 +27,9 @@ texts! {
 	no_git = "Git is not installed" / "Falta instalar Git";
 	no_repository = "This project doesn't use Git yet" / "Este proyecto aún no usa Git";
 	no_commits = "This project has no commits yet" / "Este proyecto aún no tiene ningún commit";
+	begin_git = "Start using Git" / "Empezar a usar Git";
+	first_commit = "Make the first commit" / "Hacer el primer commit";
+	not_begun = "Git could not be set up" / "No se ha podido preparar Git";
 	not_owned = "The project belongs to another user" / "El proyecto es de otro usuario";
 	no_folder = "The project's folder is not there" / "La carpeta del proyecto no está";
 	git_busy = "Git is busy in this project" / "Git está ocupado en este proyecto";
@@ -107,8 +110,8 @@ pub fn say_halt(halt: &Halt, agent: &str, now: SystemTime, cx: &App) -> Said {
 	match halt {
 		Halt::Copy(error) => match error {
 			GitError::NoGit => said(no_git(cx)),
-			GitError::NotARepository => said(no_repository(cx)),
-			GitError::NoCommits => said(no_commits(cx)),
+			GitError::NotARepository => Said::new(no_repository(cx), begin_git(cx)),
+			GitError::NoCommits => Said::new(no_commits(cx), first_commit(cx)),
 			GitError::NotOwned => said(not_owned(cx)),
 			GitError::Gone => said(no_folder(cx)),
 			GitError::Busy => said(git_busy(cx)),

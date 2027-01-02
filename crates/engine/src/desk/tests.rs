@@ -11,7 +11,7 @@ use std::{
 	sync::Arc,
 	task::{Context, Waker},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use async_channel::Receiver;
@@ -22,17 +22,18 @@ use super::{
 	bring::{Brought, Folders, Job, wall},
 };
 use crate::{
-	Agent, Changes, Command, Conversation, Engine, Entry, Harnesses, KeyCommand, Keys, Mark, Need,
-	Note, ProjectId, Question, QuestionId, Review, ReviewCommand, Row, Say, Secret, Sent, Settings,
-	Start, TaskId, TaskState, TasksAtOnce, Update, World, Written,
-	agent::{Mode, Now, Trouble},
+	Agent, AgentRequest, BotShape, Changes, Command, Conversation, Engine, Entry, Harnesses,
+	KeyCommand, Keys, Mark, Need, Note, ProjectId, Question, QuestionId, Review, ReviewCommand,
+	Row, Say, Secret, Sent, Settings, SpecialistId, Start, TaskId, TaskState, TasksAtOnce, Update,
+	World, Written,
+	agent::{Live, Mode, Now, Spent, Trouble},
 	audit::{Audit, Checked, Doubt},
 	board::BoardCommand,
 	bots::{BotCommand, Memory, Owner, Source},
 	engine::{Message, State},
 	limits::{Proposal, Scope},
 	project::{Period, Summary},
-	reach::{Brought as Thing, Found, Part, Reach, Reached, hand},
+	reach::{Brought as Thing, Found, Part, Reach, Reached, Who, hand},
 	sandbox::{Enclosure, WallError},
 	terminal::{Exit, Opened, Screen, Session, SessionId, Stage, TerminalCommand},
 };
@@ -47,17 +48,30 @@ const AGENT: &str = r#"
 id() { printf '%s' "$1" | sed 's/.*"id":\([0-9]*\).*/\1/'; }
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$(id "$1")" "$2"; }
 update() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":%s}}\n' "$1"; }
-session='{"sessionId":"s1","configOptions":[{"id":"mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"default"}]}]}'
+model=sonnet
+effort=medium
+value() { printf '{"value":"%s","name":"%s"}' "$1" "$1"; }
+option() { printf '{"id":"%s","category":"%s","type":"select","currentValue":"%s","options":[%s]}' "$1" "$2" "$3" "$4"; }
+options() {
+	printf '"configOptions":[%s,%s,%s]' "$(option mode mode default "$(value default)")" \
+		"$(option model model $model "$(value sonnet),$(value opus)")" \
+		"$(option effort thought_level $effort "$(value medium),$(value high),$(value xhigh)")"
+}
 while IFS= read -r line; do
 	printf '%s\n' "$line" >> "$ACCOUNT/asked"
+	case "$line" in *'"method":"session/prompt"'*) printf '%s %s\n' "$model" "$effort" >> "$ACCOUNT/who" ;; esac
 	case "$line" in
 		*'"method":"initialize"'*) reply "$line" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}' ;;
 		*'"method":"session/new"'*) if [ -e "$ACCOUNT/out" ]; then
 			printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$(id "$line")"
 		else
-			reply "$line" "$session"
+			reply "$line" '{"sessionId":"s1",'"$(options)"'}'
 		fi ;;
-		*'"method":"session/resume"'*) reply "$line" "$session" ;;
+		*'"method":"session/resume"'*) reply "$line" '{"sessionId":"s1",'"$(options)"'}' ;;
+		*'"method":"session/set_config_option"'*)
+			to=$(printf '%s' "$line" | sed 's/.*"value":"\([^"]*\)".*/\1/')
+			case "$line" in *'"configId":"model"'*) model=$to ;; *'"configId":"effort"'*) effort=$to ;; esac
+			reply "$line" "{$(options)}" ;;
 		*'"method":"session/prompt"'*'RUN '*)
 			run=$(printf '%s' "$line" | sed 's/.*RUN \([^"]*\)".*/\1/')
 			printf '{"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"run","kind":"execute","rawInput":{"command":"%s"}},"options":[{"optionId":"yes","name":"yes","kind":"allow_once"},{"optionId":"no","name":"no","kind":"reject_once"}]}}\n' "$run"
@@ -80,6 +94,9 @@ while IFS= read -r line; do
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'LEARN'*)
 			cp "$ACCOUNT/lessons" "$PRIVATE/memory.json"
+			reply "$line" '{"stopReason":"end_turn"}' ;;
+		*'"method":"session/prompt"'*'is only a draft'*)
+			sed 's/Print/Draw/' "$ACCOUNT/plan" > "$PRIVATE/plan.json"
 			reply "$line" '{"stopReason":"end_turn"}' ;;
 		*'"method":"session/prompt"'*'PLAN'*)
 			cp "$ACCOUNT/plan" "$PRIVATE/plan.json"
@@ -537,6 +554,64 @@ fn a_plan_waits_for_a_yes_and_holds_until_then() {
 }
 
 #[test]
+fn who_plans_and_who_reviews_is_not_who_writes() {
+	let mut trial = Trial::new(raise_fake);
+	let account = trial.data().join("account");
+	fs::create_dir_all(&account).unwrap();
+	let files: Vec<_> = (1..=12).map(|number| format!("src/{number}.ts")).collect();
+	let plan = serde_json::json!({ "parts": [{ "what": "Print the recipes" }], "files": files });
+	fs::write(account.join("plan"), plan.to_string()).unwrap();
+	let who = || fs::read_to_string(account.join("who")).unwrap_or_default();
+
+	trial.say("PLAN");
+	trial.until_state(&TaskState::Waiting(Need::Plan));
+	let task = trial.task();
+	let plan = |seen: &Seen| seen.reviews.get(&task)?.plan.clone();
+	trial.until("the plan", |seen| plan(seen).is_some());
+	let shown = plan(&trial.seen).unwrap();
+	assert_eq!(
+		(&*shown.parts[0].what, shown.version),
+		("Draw the recipes", 1)
+	);
+	assert_eq!(who(), "sonnet high\nopus xhigh\n");
+
+	let version = shown.version;
+	trial.send(Command::Review(
+		task,
+		ReviewCommand::ApprovePlan { version },
+	));
+	trial.until("who writes it", |_| {
+		who().ends_with("opus xhigh\nsonnet high\n")
+	});
+	trial.until_state(&REVIEW);
+
+	trial.send(Command::Agents(AgentRequest::Add("reviewer".into())));
+	trial.say(Written::new([
+		Part::Brought(Thing::Bot {
+			who: Who::Agent(SpecialistId(1)),
+			name: "Reviewer".into(),
+			purpose: String::new(),
+			shape: BotShape::Ball,
+			color: 0,
+		}),
+		Part::Text(" look at it".into()),
+	]));
+	trial.until("the review", |_| who().ends_with("opus xhigh\n"));
+	trial.until_state(&REVIEW);
+	trial.say("thanks");
+	trial.until("who writes", |_| {
+		who().ends_with("opus xhigh\nsonnet high\n")
+	});
+
+	// Another day they can be chosen before anybody works.
+	wait_for(trial.engine.take().unwrap().close());
+	let (store, ..) = crate::store::Store::open(&trial.data().join("astreo.db")).unwrap();
+	let known = store.agent_models().unwrap();
+	let names = known[0].1.iter().map(|model| &*model.name);
+	assert_eq!(names.collect::<Vec<_>>(), ["sonnet", "opus"]);
+}
+
+#[test]
 fn the_audit_has_what_was_stopped_and_what_the_agent_tells() {
 	let mut trial = Trial::new(raise_fake);
 	trial.say("RUN git push --force");
@@ -702,6 +777,48 @@ fn a_library_that_nobody_approved_is_told_once() {
 	}
 	trial.until_it_rests();
 	assert_eq!(trial.asked("does not take your work"), 1);
+}
+
+#[test]
+fn a_turn_too_short_to_be_seen_owes_its_audit_too() {
+	let mut trial = Trial::new(raise_fake);
+	trial.say("RUN git push --force");
+	let task = trial.task();
+	trial.until("its first rest", |seen| {
+		let rests = |desk: &Arc<Desk>| matches!(desk.now, Now::Idle { .. }) && desk.unsent == 0;
+		seen.desks.get(&task).is_some_and(rests) && says(seen, task, "refused")
+	});
+	change(trial.engine.as_ref().unwrap(), move |state| {
+		let made = state.copy_folder(task).unwrap().join("made.txt");
+		let (turn, kept) = (state.places.of[&task].turn, &state.places.of[&task].kept);
+		let live = Live {
+			conversation: state.data.conversations[&task].clone(),
+			now: Now::Idle { trouble: None },
+			rested: None,
+			ask: None,
+			session: kept.session.clone(),
+			mode: kept.mode,
+			duty: crate::Duty::Writes,
+			model: None,
+			models: Arc::default(),
+			unsent: 0,
+			spent: Spent::default(),
+			quota: None,
+			failing: None,
+			ran: Vec::new(),
+			unfinished: false,
+		};
+		state.expect_hand_ins(task);
+		// Something else moves in its copy before it starts to work.
+		state.read_hand_ins(task);
+		fs::write(made, "done\n").unwrap();
+		let rested = Some(SystemTime::now());
+		state.heard(task, turn, Live { rested, ..live });
+	});
+	trial.until("what it changed", |seen| {
+		let notes = audit(seen, task).map(|audit| &audit.changed.notes);
+		notes.is_some_and(|notes| notes.iter().any(|changed| changed.note.what == "Print"))
+	});
 }
 
 #[test]
@@ -1057,7 +1174,7 @@ fn without_a_wall_nothing_runs() {
 }
 
 #[test]
-fn a_project_without_git_says_so() {
+fn a_project_without_git_says_so_and_goes_on_when_it_has_it() {
 	let mut trial = Trial::new(raise_fake);
 	fs::remove_dir_all(trial.folder.path().join("recetario/.git")).unwrap();
 	trial.say("uno");
@@ -1071,6 +1188,9 @@ fn a_project_without_git_says_so() {
 		trial.seen.desks[&task].halt,
 		Some(Halt::Copy(crate::GitError::NotARepository))
 	);
+	trial.send(Command::BeginGit(trial.project()));
+	trial.until_state(&REVIEW);
+	assert_eq!(trial.said(), ["> uno", "closed"]);
 }
 
 #[test]

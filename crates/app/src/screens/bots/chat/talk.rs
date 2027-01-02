@@ -12,7 +12,7 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, BotMood, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt,
-	can_dictate, composer, icon_button, pane, sheen,
+	composer, icon_button, pane, sheen,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, ImageSource,
@@ -217,7 +217,8 @@ impl TalkView {
 		let inside = state.inside(self.bot);
 		let (making, queued) = (inside.making, inside.queued);
 		let beside = inside.beside(&state.world);
-		self.bring.update(cx, |bring, _| bring.set_beside(beside));
+		self.bring
+			.update(cx, |bring, cx| bring.set_beside(beside, cx));
 		let said = self.talk.said.iter().enumerate();
 		let said = said
 			.filter(|(_, said)| self.shows(said, cx))
@@ -508,17 +509,7 @@ impl TalkView {
 		let writer = composer(text::write_to(name.as_deref().unwrap_or_default(), cx))
 			.field(&self.field)
 			.children(model(self.bot, now, &self.state, cx))
-			.action(bring::button(&self.bring, cx))
-			.when(can_dictate(), |composer| {
-				composer.action(
-					icon_button("dictate", IconName::Microphone, text::dictate(cx))
-						.size(30., 14.)
-						.hint(HintSide::Above, HintAlign::Right)
-						.on_click(cx.listener(|this, _, window, cx| {
-							this.field.update(cx, |field, cx| field.dictate(window, cx));
-						})),
-				)
-			})
+			.map(|composer| bring::actions(composer, &self.bring, cx))
 			.action(go);
 		let above = if self.bring.read(cx).is_open() {
 			8.

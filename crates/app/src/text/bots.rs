@@ -68,7 +68,6 @@ texts! {
 	remove_sure = "Remove it with all it knows" / "Quitarlo con todo lo que sabe";
 	keep_it = "Keep it" / "Dejarlo como está";
 	change_face = "Change its name or face" / "Cambiar nombre o cara";
-	dictate = "Dictate" / "Dictar";
 	send = "Send" / "Enviar";
 	stop = "Stop" / "Parar";
 	thinking = "Thinking" / "Pensando";

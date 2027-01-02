@@ -7,6 +7,7 @@
 
 mod bring;
 mod caps;
+mod duty;
 mod facts;
 mod finish;
 mod guard;
@@ -29,15 +30,16 @@ use std::{
 
 pub(crate) use bring::{Brought, libraries, own_hosts, private_folder};
 use bring::{Folders, Job, bring, raise};
-use facts::HandedIn;
+use facts::{HandedIn, Planner};
 use finish::Finish;
 use guard::{Guard, Scene};
 use serde::{Deserialize, Serialize};
 use terminals::Held;
 
 use crate::{
-	Agent, Cap, Changes, Conversation, Entry, GitError, Need, Permissions, ProjectId, QuestionId,
-	Ready, Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy, Written,
+	Agent, Cap, Changes, Conversation, Duty, Entry, GitError, Need, Permissions, ProjectId,
+	QuestionId, Ready, Repository, StoreError, Task, TaskId, TaskState, Update, Watching, WorkCopy,
+	Written,
 	agent::{
 		Account, AdapterError, Ask, AskKind, Attachment, Doing, FindError, Live, Mode, Model, Now,
 		Quota, Session, Spent, Start, Told, Trouble,
@@ -195,6 +197,8 @@ pub(crate) struct Place {
 	waiting: Vec<Waiting>,
 	watch: Watch,
 	guard: Guard,
+	/// What the session was last told that it does.
+	duty: Duty,
 	handed: HandedIn,
 	finish: Finish,
 	/// What its wall gives it while it is up.
@@ -300,6 +304,7 @@ impl State {
 				waiting: Vec::new(),
 				watch: Watch::Off,
 				guard: Guard::default(),
+				duty: Duty::default(),
 				handed: HandedIn::default(),
 				finish: Finish::default(),
 				keys: None,
@@ -372,6 +377,8 @@ impl State {
 		{
 			return false;
 		}
+		let duty = self.duty_for(task, &[text]);
+		self.serve(task, duty);
 		let source = self.source_of(task, text);
 		let Some(Stage::On(session)) = self.places.of.get(&task).map(|place| &place.stage) else {
 			return false;
@@ -518,6 +525,25 @@ impl State {
 			}
 		}
 		self.retry_signed_out_bots(agent);
+	}
+
+	/// Goes on with the tasks of a project that had nothing to make a copy of.
+	pub(crate) fn start_without_git(&mut self, project: ProjectId) {
+		let waiting = |place: &Place| {
+			matches!(
+				place.desk.halt,
+				Some(Halt::Copy(GitError::NotARepository | GitError::NoCommits))
+			)
+		};
+		let tasks: Vec<_> = (self.places.of.iter())
+			.filter(|(_, place)| waiting(place))
+			.map(|(task, _)| *task)
+			.collect();
+		for task in tasks {
+			if (self.data.world.task(task)).is_some_and(|known| known.project == project) {
+				self.retry_agent(task);
+			}
+		}
 	}
 
 	pub(crate) fn set_agent_mode(&mut self, task: TaskId, mode: Mode) {
@@ -705,7 +731,7 @@ impl State {
 		place.wall = Barrier::Rising;
 		place.rise = rise;
 		let known = place.kept.copy.clone();
-		let base = place.kept.base.unwrap_or(crate::Start::CheckedOut);
+		let base = (place.kept.base.clone()).unwrap_or(crate::Start::CheckedOut);
 		self.places.turns = rise;
 		let folders = Folders::new(data, task);
 		let copies = folders.copies.clone();
@@ -866,12 +892,13 @@ impl State {
 			.get(&task)
 			.map_or(0, |place| place.kept.unsent);
 		let (conversation, said) = take_unsent(&conversation, unsent);
+		let words: Vec<_> = said.iter().map(|(written, _)| written).collect();
+		let duty = self.duty_for(task, &words);
+		let doer = self.who(task, duty);
 		let said: Vec<_> = said
 			.into_iter()
 			.map(|(written, files)| (self.source_of(task, &written), written, files))
 			.collect();
-		let writes = &self.settings.roles.writes;
-		let writes = (writes.agent == agent).then(|| writes.clone());
 		let Some(place) = self.at_turn(task, turn) else {
 			return;
 		};
@@ -941,9 +968,9 @@ impl State {
 				tools: None,
 				bare: false,
 				mode: place.kept.mode,
-				model: (place.kept.model.clone())
-					.or_else(|| writes.as_ref()?.model.as_deref().map(Into::into)),
-				effort: writes.map(|writes| writes.effort),
+				duty,
+				model: doer.model,
+				effort: doer.effort,
 				session: place.kept.session.clone(),
 				conversation,
 				answered: place.kept.answers.clone(),
@@ -955,6 +982,7 @@ impl State {
 		place.noted = Spent::default();
 		(place.quota, place.cap) = (None, None);
 		place.stage = Stage::On(session);
+		place.duty = duty;
 	}
 
 	/// The person changed what holds in the projects: for the agents at work, from now on.
@@ -1023,13 +1051,21 @@ impl State {
 		// A short turn can begin and end without being heard.
 		if matches!(live.now, Now::Working { .. }) || live.spent.worked > place.noted.worked {
 			place.finish.begin();
-			place.handed.rested = None;
+			if place.handed.planner == Planner::Asked {
+				place.handed.planner = Planner::Plans;
+			}
 		}
 		place.kept.session = live.session;
 		let ran = live.ran;
+		place.handed.rested = live.rested;
+		let has_models = !live.models.is_empty() && place.desk.models != live.models;
 		place.kept.unfinished = live.unfinished;
+		let has_planned = place.kept.mode == Mode::Plan && live.mode != Mode::Plan;
 		place.kept.mode = live.mode;
-		place.kept.model.clone_from(&live.model);
+		// The others have theirs only for what they do.
+		if live.duty == Duty::Writes {
+			place.kept.model.clone_from(&live.model);
+		}
 		// What was answered goes first.
 		place.kept.unsent = live.unsent.saturating_sub(place.kept.answers.len());
 		if live.unsent == 0 {
@@ -1044,6 +1080,9 @@ impl State {
 			}
 			self.data.conversations.insert(task, conversation);
 		}
+		if has_models && let Some(known) = self.data.world.task(task) {
+			self.keep_models(known.agent, &live.models);
+		}
 		self.show_desk(task, |desk| {
 			desk.now = live.now;
 			desk.ask = live.ask;
@@ -1053,6 +1092,11 @@ impl State {
 			desk.unsent = live.unsent;
 		});
 		self.note_runs(task, ran);
+		// It goes on with what it planned in the same turn.
+		if has_planned {
+			let duty = self.duty_for(task, &[]);
+			self.serve(task, duty);
+		}
 		let goes_on = self.read_hand_ins(task) || self.finish(task);
 		self.show_cap(task);
 		if self.set_ready(task) || is_new {

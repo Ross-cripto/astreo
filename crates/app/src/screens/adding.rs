@@ -107,7 +107,11 @@ impl AddingScreen {
 				let known = before.iter().position(|(known, _)| *known == place);
 				let words = match known {
 					Some(known) => before.swap_remove(known).1,
-					None => cx.new(|cx| Markdown::new(task::copy_code(cx), cx).strong_links()),
+					None => cx.new(|cx| {
+						Markdown::new(task::copy_code(cx), cx)
+							.strong_links()
+							.colors(look::answer_colors)
+					}),
 				};
 				words.update(cx, |words, cx| words.set_text(text, cx));
 				self.words.push((place, words));

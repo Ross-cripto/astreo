@@ -6,8 +6,8 @@ use astreo_engine::{
 	Command, Conversation, Entry, ProjectId, bots::Helping, limits::Area, reach::Beside,
 };
 use astreo_ui::{
-	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt, can_dictate,
-	composer, icon, icon_button, pane, sheen,
+	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, Markdown, TextExt, composer,
+	icon, icon_button, pane, sheen,
 };
 use gpui::{
 	AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, ListAlignment, ListState,
@@ -321,17 +321,7 @@ impl Talk {
 		let writer = composer(self.placeholder(cx))
 			.field(&self.field)
 			.children(model)
-			.action(bring::button(&self.bring, cx))
-			.when(can_dictate(), |composer| {
-				composer.action(
-					icon_button("dictate", IconName::Microphone, task::dictate(cx))
-						.size(30., 14.)
-						.hint(HintSide::Above, HintAlign::Right)
-						.on_click(cx.listener(|this, _, window, cx| {
-							this.field.update(cx, |field, cx| field.dictate(window, cx));
-						})),
-				)
-			})
+			.map(|composer| bring::actions(composer, &self.bring, cx))
 			.action(
 				go.size(30., 14.)
 					.radius(15.)

@@ -26,7 +26,7 @@ use super::{
 	words,
 };
 use crate::{
-	Agent, BotId, Entry, Language, ProjectId, Role, Step,
+	Agent, BotId, Duty, Entry, Language, ProjectId, Role, Step,
 	agent::{Attachment, Doing, Live, Mode, Now, Quota, Session, Start, Told, Trouble},
 	bots::{Heard, Power, Snag, Turn, Verdict, Voice, Why},
 	reach::{Brought, Found, MOST_OF_ONE, Part, Written, hand},
@@ -502,6 +502,7 @@ impl Seat {
 			bare: true,
 			model: role.model.as_deref().map(Into::into),
 			effort: Some(role.effort),
+			duty: Duty::default(),
 			session: None,
 			conversation: Arc::default(),
 			answered: Vec::new(),

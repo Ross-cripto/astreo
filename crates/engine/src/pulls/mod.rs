@@ -1,5 +1,5 @@
 //! The way from a task to its pull request: commit, push and open it with one press, and then
-//! follow it until it is merged or closed.
+//! follow it until it is merged.
 //!
 //! Merging is always the person's. Nothing here does it.
 
@@ -206,7 +206,7 @@ impl State {
 		}
 	}
 
-	/// Brings the pull requests there were, and follows again those that are still open.
+	/// Brings the pull requests there were, and follows again those that were not merged.
 	pub(crate) fn load_pulls(&mut self) {
 		let Some(store) = &self.store else {
 			return;
@@ -253,6 +253,12 @@ impl State {
 	pub(crate) fn show_pull(&mut self, task: TaskId) {
 		if let Some(held) = self.pulls.of.get(&task) {
 			self.tell(Update::Pull(task, held.view.clone()));
+			let is_closed = (held.record.as_ref()).is_some_and(|record| record.closed);
+			let looks = || (held.watch.as_ref()).is_some_and(|watch| watch.send(()).is_ok());
+			if is_closed && !looks() {
+				// Nobody looks at a closed one again and again, and it may be open now.
+				self.follow_pull(task);
+			}
 			self.look_for_unsent(task);
 		}
 	}

@@ -1,7 +1,7 @@
 //! What is in the way of the agent of a task, in a line over the writer.
 
 use astreo_engine::{
-	Agent, Cap, Command, Desk, Halt, TaskId, WriterState,
+	Agent, Cap, Command, Desk, GitError, Halt, TaskId, WriterState,
 	agent::{Now, Trouble},
 };
 use astreo_ui::{ActiveTheme, IconName, TextExt, button, card, icon};
@@ -84,6 +84,14 @@ pub fn row(
 			Command::SignIn(agent),
 		),
 		_ if is_signed_out => (detail, again, Command::SignIn(agent)),
+		_ if matches!(
+			desk.halt,
+			Some(Halt::Copy(GitError::NotARepository | GitError::NoCommits))
+		) =>
+		{
+			let project = state.read(cx).world.task(task)?.project;
+			(detail, again, Command::BeginGit(project))
+		}
 		_ => (detail, again, Command::Retry(task)),
 	};
 	// Until it renews only the limit can be changed.

@@ -14,6 +14,9 @@ use crate::{
 	window,
 };
 
+/// The system shows them over the window or at the top of the screen.
+pub const HAS_BAR: bool = cfg!(target_os = "macos");
+
 pub fn init(cx: &mut App) {
 	cx.on_action(|_: &HideApp, cx| cx.hide());
 	cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());

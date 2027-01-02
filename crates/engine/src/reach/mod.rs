@@ -359,6 +359,7 @@ impl State {
 					who: Who::Agent(id),
 					..
 				}) => {
+					self.know_agents();
 					let known = self.data.agents.mine.iter().find(|agent| agent.id == *id);
 					if let Some(agent) = known {
 						agents.insert(*id, hand::of_agent(&agent.manual));

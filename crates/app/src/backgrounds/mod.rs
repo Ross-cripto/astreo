@@ -197,7 +197,8 @@ pub fn walk(gallery: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx
 		_ => return,
 	};
 	cx.stop_propagation();
-	// It goes round the whole window, so it always comes back to a tile.
+	// It goes round the whole window, so it always comes back to a tile, if there is any.
+	let mut first = None;
 	loop {
 		if back {
 			window.focus_prev(cx);
@@ -207,6 +208,11 @@ pub fn walk(gallery: &FocusHandle, event: &KeyDownEvent, window: &mut Window, cx
 		if gallery.contains_focused(window, cx) {
 			return;
 		}
+		let now = window.focused(cx);
+		if now.is_none() || now == first {
+			return gallery.focus(window, cx);
+		}
+		first = first.or(now);
 	}
 }
 

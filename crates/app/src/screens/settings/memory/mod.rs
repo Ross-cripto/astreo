@@ -17,7 +17,7 @@ use astreo_engine::{
 };
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, HintAlign, HintSide, IconName, TextExt, choice, dot, edge,
-	field_area, focus, hint, icon, icon_button, person_face, tile,
+	field_area, focus, hint, icon, icon_button, person_face, spot, tile,
 };
 use gpui::{
 	Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle,
@@ -708,7 +708,12 @@ impl Render for MemoryPage {
 			.on_action(cx.listener(Self::undo_last))
 			.child(
 				page(words::memory(cx))
-					.action(when)
+					.action(
+						div()
+							.relative()
+							.child(spot(words::when_it_keeps(cx)).inset(-4.))
+							.child(when),
+					)
 					.fills()
 					.gap(20.)
 					.child(self.whose(cx))

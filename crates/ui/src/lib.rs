@@ -26,6 +26,7 @@ mod search_field;
 mod shape;
 mod share_bar;
 mod sheen;
+mod spot;
 mod terminal;
 mod text;
 mod theme;
@@ -67,6 +68,7 @@ pub use search_field::{SearchField, Searched};
 pub use shape::{card, dashes, edge, float, pane, ring};
 pub use share_bar::{legend, share_bar};
 pub use sheen::{Sheen, sheen};
+pub use spot::{Spot, seek, sought, spot, take_sought};
 pub use terminal::{
 	TermColor, TermCursor, TermCursorShape, TermLink, TermMouseAction, TermRun, TermSelectBy,
 	TermSelection, TerminalInput, TerminalPicture, TerminalView,
