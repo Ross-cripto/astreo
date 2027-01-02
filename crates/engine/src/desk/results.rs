@@ -126,7 +126,11 @@ impl State {
 					1 => file.to_owned(),
 					count => format!("{file} +{}", count - 1),
 				};
-				let previews = found.into_iter().flat_map(|(_, previews)| previews);
+				// A file alone shows its two pages, and several show the first of each.
+				let pages = if found.len() == 1 { 2 } else { 1 };
+				let previews = found
+					.into_iter()
+					.flat_map(|(_, previews)| previews.into_iter().take(pages));
 				if let Some(place) = state.places.of.get(&task)
 					&& let Stage::On(session) = &place.stage
 				{

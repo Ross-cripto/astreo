@@ -331,6 +331,10 @@ impl Engine {
 	/// The same, saying where the devices come in.
 	pub fn open_at(path: &Path, listen: Listen) -> Result<(Self, Receiver<Update>), StoreError> {
 		let (store, data, settings, ids) = Store::open(path)?;
+		// Before anything can draw one. If it can't be known which are named, all stay.
+		if let (Some(folder), Ok(named)) = (path.parent(), store.naming_previews()) {
+			crate::previews::sweep(&folder.join(crate::previews::FOLDER), &named);
+		}
 		let places = path.parent().map(Places::new).unwrap_or_default();
 		let webs = path.parent().map(Webs::new).unwrap_or_default();
 		let store = Some(store);

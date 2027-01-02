@@ -77,7 +77,7 @@ const ETC: &[&str] = &[
 	"zsh",
 ];
 
-fn tool(name: &'static str) -> Result<PathBuf, WallError> {
+pub(super) fn tool(name: &'static str) -> Result<PathBuf, WallError> {
 	// Not in the `PATH`: who puts up the wall can't be something that the person's tools left there.
 	[
 		"/usr/bin",

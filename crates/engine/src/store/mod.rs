@@ -134,6 +134,11 @@ impl Store {
 	}
 
 	/// Whether the tables have a task. One made by this very message is not there yet.
+	/// All that is kept that can name a preview.
+	pub(crate) fn naming_previews(&self) -> Result<String, StoreError> {
+		records::naming_previews(&self.db)
+	}
+
 	pub(crate) fn has_task(&self, task: TaskId) -> bool {
 		records::task_exists(&self.db, task).unwrap_or(false)
 	}

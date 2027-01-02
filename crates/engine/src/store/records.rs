@@ -276,6 +276,16 @@ pub(super) fn conversation(db: &Connection, task: TaskId) -> Result<Conversation
 	Ok(conversation)
 }
 
+/// All that is kept of the conversations and the facts of the tasks that names a preview.
+pub(super) fn naming_previews(db: &Connection) -> Result<String, StoreError> {
+	let mut statement = db.prepare(
+		"SELECT content FROM entries WHERE instr(content, 'previews') > 0
+		UNION ALL SELECT content FROM facts WHERE instr(content, 'previews') > 0",
+	)?;
+	let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+	Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Nothing is being written in what was left another day.
 fn as_left(mut entry: Entry) -> Entry {
 	if let Entry::Work(work) = &mut entry {

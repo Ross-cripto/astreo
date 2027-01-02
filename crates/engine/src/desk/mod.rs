@@ -625,6 +625,13 @@ impl State {
 	pub(crate) fn forget_place(&mut self, task: TaskId) {
 		self.leave_place(task);
 		self.places.of.remove(&task);
+		if let Some(tools) = &self.places.tools {
+			let previews = tools
+				.data
+				.join(crate::previews::FOLDER)
+				.join(task.0.to_string());
+			self.places.end(move || _ = fs::remove_dir_all(previews));
+		}
 		self.forget_pull(task);
 	}
 
