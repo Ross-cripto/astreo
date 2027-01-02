@@ -116,7 +116,7 @@ impl State {
 		};
 		let uses = store.uses(project)?;
 		let folder = known.path.clone();
-		self.work(
+		self.work_or(
 			"summary of a project",
 			move || {
 				let today = day_of(SystemTime::now());
@@ -140,6 +140,9 @@ impl State {
 						.insert((project, period), summary.clone());
 					state.tell(Update::Summary(project, summary));
 				}
+			},
+			move |state| {
+				state.pages.reading.remove(&Page::Summary(project, period));
 			},
 		);
 		Ok(true)
@@ -176,7 +179,7 @@ impl State {
 				copies.push((task.id, copy));
 			}
 		}
-		self.work(
+		self.work_or(
 			"tasks of a project",
 			move || {
 				changed.extend(copies.into_iter().filter_map(|(task, copy)| {
@@ -200,6 +203,9 @@ impl State {
 					page.first_steps = first_steps;
 				});
 				state.look_at_pull_requests(project);
+			},
+			move |state| {
+				state.pages.reading.remove(&Page::Tasks(project));
 			},
 		);
 		Ok(true)
@@ -227,7 +233,7 @@ impl State {
 			return;
 		};
 		let github = self.pages.github.clone();
-		self.work(
+		self.work_or(
 			"pull requests of a project",
 			move || {
 				let github = github.unwrap_or_default();
@@ -242,6 +248,9 @@ impl State {
 				state.pages.reading.remove(&Page::Tasks(project));
 				state.learn(project, looks);
 				state.close_due(project);
+			},
+			move |state| {
+				state.pages.reading.remove(&Page::Tasks(project));
 			},
 		);
 	}

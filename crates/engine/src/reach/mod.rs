@@ -228,7 +228,7 @@ impl State {
 			.collect();
 		folders.sort_by_key(|(id, _)| Some(*id) != first);
 		let back = self.back();
-		self.work(
+		self.work_or(
 			"list files",
 			move || {
 				for (project, folder) in folders {
@@ -242,6 +242,7 @@ impl State {
 				}
 			},
 			|state, ()| state.reach.reading = false,
+			|state| state.reach.reading = false,
 		);
 	}
 

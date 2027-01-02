@@ -140,7 +140,7 @@ impl State {
 			return;
 		};
 		place.watch = Watch::Starting;
-		self.work(
+		self.work_or(
 			"watch",
 			move || {
 				let tell = move |told| back.apply(move |state| state.changed(task, told));
@@ -159,6 +159,15 @@ impl State {
 					if let Some(error) = failed.filter(|error| *error != GitError::Gone) {
 						state.tell(Update::Failed(Failure::Changes(error)));
 					}
+					state.tell_review(task);
+					state.carry_on(task);
+				}
+			},
+			move |state| {
+				if let Some(place) = state.places.of.get_mut(&task)
+					&& matches!(place.watch, Watch::Starting)
+				{
+					place.watch = Watch::Off;
 					state.tell_review(task);
 					state.carry_on(task);
 				}

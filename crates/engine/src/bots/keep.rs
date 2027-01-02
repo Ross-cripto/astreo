@@ -7,7 +7,7 @@ use std::{
 	sync::Arc,
 };
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::{
@@ -36,6 +36,9 @@ pub(super) struct Saved {
 	memory: Option<Arc<Memory>>,
 	/// What could not be read, which nothing may write over.
 	unreadable: HashSet<BotId>,
+	/// The rows of each conversation that could not be read, in their order. The others stay where
+	/// they are, around them.
+	lost: HashMap<BotId, Vec<usize>>,
 	memory_unreadable: bool,
 	/// What was being done and what waited.
 	left: Option<Marks>,
@@ -46,6 +49,12 @@ pub(super) struct Saved {
 impl Saved {
 	pub fn is_all_read(&self) -> bool {
 		self.unreadable.is_empty()
+	}
+
+	/// The row of what is at `place` of a conversation.
+	fn row(&self, bot: BotId, place: usize) -> usize {
+		let lost = self.lost.get(&bot).into_iter().flatten();
+		lost.fold(place, |row, lost| row + usize::from(*lost <= row))
 	}
 }
 
@@ -60,11 +69,38 @@ pub(super) fn to_json(value: &impl Serialize) -> String {
 		.expect("what the engine holds has no map with other than text keys")
 }
 
-fn read_talk(db: &Connection, bot: BotId) -> Result<Vec<Arc<Said>>, StoreError> {
-	db.prepare_cached("SELECT content FROM bot_talk WHERE bot = ?1 ORDER BY position")?
-		.query_map([bot.0], |row| row.get::<_, String>(0))?
-		.map(|text| from_json(&text?).map(Arc::new))
-		.collect()
+/// A conversation without the rows that can't be read, which are given apart with the first reason.
+struct ReadTalk {
+	said: Vec<Arc<Said>>,
+	lost: Vec<usize>,
+	unread: Option<StoreError>,
+}
+
+fn read_talk(db: &Connection, bot: BotId) -> Result<ReadTalk, StoreError> {
+	let mut query = db.prepare_cached(
+		"SELECT position, content FROM bot_talk WHERE bot = ?1 ORDER BY position",
+	)?;
+	let mut rows = query.query([bot.0])?;
+	let mut talk = ReadTalk {
+		said: Vec::new(),
+		lost: Vec::new(),
+		unread: None,
+	};
+	while let Some(row) = rows.next()? {
+		match content(row).and_then(|text| from_json(&text)) {
+			Ok(said) => talk.said.push(Arc::new(said)),
+			Err(error) => {
+				talk.lost.push(row.get::<_, i64>(0)? as usize);
+				talk.unread.get_or_insert(error);
+			}
+		}
+	}
+	Ok(talk)
+}
+
+/// The text in the second column. One that is not text is a row that can't be read, like any other.
+pub(super) fn content(row: &Row) -> Result<String, StoreError> {
+	Ok(row.get(1)?)
 }
 
 impl State {
@@ -91,7 +127,7 @@ impl State {
 			let mut rows = query.query([])?;
 			while let Some(row) = rows.next()? {
 				let bot = BotId(row.get(0)?);
-				match from_json::<Inside>(&row.get::<_, String>(1)?) {
+				match content(row).and_then(|text| from_json::<Inside>(&text)) {
 					Ok(inside) => {
 						let inside = Arc::new(inside);
 						saved.insides.insert(bot, inside.clone());
@@ -148,12 +184,16 @@ impl State {
 			return true;
 		};
 		match read_talk(store.db(), bot) {
-			Ok(said) => {
+			Ok(ReadTalk { said, lost, unread }) => {
 				let talk = Arc::new(Talk { said });
 				self.bots.saved.talks.insert(bot, talk.clone());
+				self.bots.saved.lost.insert(bot, lost);
 				let mut talk = Talk::clone(&talk);
 				cut_short(&mut talk.said);
 				self.data.bots.talks.insert(bot, Arc::new(talk));
+				if let Some(error) = unread {
+					self.tell(Update::Failed(error.into()));
+				}
 				true
 			}
 			Err(error) => {
@@ -238,7 +278,7 @@ impl State {
 					)?
 					.execute(params![
 						bot.0,
-						place as i64,
+						saved.row(*bot, place) as i64,
 						to_json(&**said)
 					])?;
 				}
