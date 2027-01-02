@@ -43,8 +43,6 @@ pub struct Talk {
 	now: Helping,
 	field: Entity<Field>,
 	bring: Entity<Bring>,
-	/// It goes as soon as what was pasted in it is there.
-	is_going: bool,
 	_subscriptions: [Subscription; 3],
 }
 
@@ -75,8 +73,8 @@ impl Talk {
 		let bring = cx
 			.new(|cx| Bring::new(state.clone(), field.clone(), beside, window, cx).read_by(helper));
 		let subscriptions = [
-			cx.observe_in(&bring, window, |this: &mut Self, _, window, cx| {
-				if std::mem::take(&mut this.is_going) {
+			cx.observe_in(&bring, window, |this: &mut Self, bring, window, cx| {
+				if bring.update(cx, |bring, cx| bring.goes_now(cx)) {
 					this.say(window, cx);
 				}
 				cx.notify();
@@ -111,7 +109,6 @@ impl Talk {
 			now: Helping::Idle,
 			field,
 			bring,
-			is_going: false,
 			_subscriptions: subscriptions,
 		};
 		this.load(cx);
@@ -189,12 +186,10 @@ impl Talk {
 	}
 
 	fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let bring = self.bring.read(cx);
-		if bring.is_waiting() {
-			self.is_going = true;
+		if !self.bring.update(cx, |bring, cx| bring.may_go(cx)) {
 			return;
 		}
-		let text = bring.written(cx);
+		let text = self.bring.read(cx).written(cx);
 		if text.is_empty() {
 			return;
 		}
