@@ -2,8 +2,8 @@
 
 use astreo_engine::{Command, ProjectId};
 use astreo_ui::{
-	ActiveTheme, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, TextExt, button,
-	field_area, float, icon_button, menu, menu_item,
+	ActiveTheme, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconButton, IconName, TextExt,
+	button, field_area, float, icon_button, menu, menu_item,
 };
 use gpui::{
 	AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
@@ -20,12 +20,22 @@ use crate::{
 pub struct ProjectSettings {
 	state: Entity<AppState>,
 	project: ProjectId,
+	button: Option<IconButton>,
 }
 
 pub fn project_settings(state: &Entity<AppState>, project: ProjectId) -> ProjectSettings {
 	ProjectSettings {
 		state: state.clone(),
 		project,
+		button: None,
+	}
+}
+
+impl ProjectSettings {
+	/// What opens it, where it is not in the bar of the project.
+	pub fn button(mut self, button: IconButton) -> Self {
+		self.button = Some(button);
+		self
 	}
 }
 
@@ -116,7 +126,11 @@ impl Asking {
 
 impl RenderOnce for ProjectSettings {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let Self { state, project } = self;
+		let Self {
+			state,
+			project,
+			button,
+		} = self;
 		let asking = window.use_keyed_state(("project-settings-ask", project.0 as u64), cx, {
 			let state = state.clone();
 			move |window, cx| Asking::new(state, project, window, cx)
@@ -140,20 +154,19 @@ impl RenderOnce for ProjectSettings {
 			text::show_folder(cx)
 		};
 		let label = text::settings_of(&name, cx);
-		let choices = menu(
-			"project-menu",
-			label.clone(),
-			icon_button("project-settings", IconName::Settings, label)
-				.hint(HintSide::Below, HintAlign::Right),
-		)
-		.place(HintSide::Below, HintAlign::Right)
-		.item(menu_item(text::rename(cx), ask(Ask::Name)))
-		.item(menu_item(words::permissions(cx), {
-			let state = state.clone();
-			move |_, cx| state.update(cx, |state, cx| state.open_permissions(project, cx))
-		}))
-		.items(folder.map(|folder| menu_item(show, move |_, cx| cx.reveal_path(&folder))))
-		.item(menu_item(text::remove(cx), ask(Ask::Removal)).danger());
+		let button = button.unwrap_or_else(|| {
+			icon_button("project-settings", IconName::Settings, label.clone())
+				.hint(HintSide::Below, HintAlign::Right)
+		});
+		let choices = menu("project-menu", label, button)
+			.place(HintSide::Below, HintAlign::Right)
+			.item(menu_item(text::rename(cx), ask(Ask::Name)))
+			.item(menu_item(words::permissions(cx), {
+				let state = state.clone();
+				move |_, cx| state.update(cx, |state, cx| state.open_permissions(project, cx))
+			}))
+			.items(folder.map(|folder| menu_item(show, move |_, cx| cx.reveal_path(&folder))))
+			.item(menu_item(text::remove(cx), ask(Ask::Removal)).danger());
 
 		let open = asking.read(cx).ask;
 		let question = open.map(|what| match what {
