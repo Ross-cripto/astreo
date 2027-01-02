@@ -128,6 +128,7 @@ impl SettingsView {
 			seek(entry.name.clone(), cx);
 		}
 		self.state.update(cx, |state, cx| {
+			state.leave_project_permissions(cx);
 			state.show_layer(Some(crate::Layer::Settings(page)), cx);
 		});
 	}

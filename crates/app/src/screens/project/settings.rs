@@ -10,7 +10,11 @@ use gpui::{
 	RenderOnce, Role, Subscription, Window, anchored, deferred, div, prelude::*, px,
 };
 
-use crate::{AppState, backgrounds::walk, text::project as text};
+use crate::{
+	AppState,
+	backgrounds::walk,
+	text::{project as text, settings as words},
+};
 
 #[derive(IntoElement)]
 pub struct ProjectSettings {
@@ -144,6 +148,10 @@ impl RenderOnce for ProjectSettings {
 		)
 		.place(HintSide::Below, HintAlign::Right)
 		.item(menu_item(text::rename(cx), ask(Ask::Name)))
+		.item(menu_item(words::permissions(cx), {
+			let state = state.clone();
+			move |_, cx| state.update(cx, |state, cx| state.open_permissions(project, cx))
+		}))
 		.items(folder.map(|folder| menu_item(show, move |_, cx| cx.reveal_path(&folder))))
 		.item(menu_item(text::remove(cx), ask(Ask::Removal)).danger());
 

@@ -195,11 +195,12 @@ pub enum Command {
 		project: ProjectId,
 		area: Area,
 	},
-	/// What the agents have to ask in a project, besides what the settings say for all. The stricter of
-	/// the two holds. Nothing leaves only the one of all.
-	SetPermissions {
+	/// Change what the agents have to ask in one project. `was` is what held there when the person
+	/// changed it into `to`, and only what is not the same in the two is taken.
+	ChangePermissions {
 		project: ProjectId,
-		own: Option<Permissions>,
+		was: Permissions,
+		to: Permissions,
 	},
 	/// Say something in the conversation where the harness of a project is made.
 	SayOfHarness {
@@ -635,7 +636,9 @@ impl State {
 			Command::AnswerSofter { number, yes } => self.answer_softer(number, yes),
 			Command::RepairHarness(scope) => self.repair_harness(scope),
 			Command::SeeGuardrails { project, area } => self.see_guardrails(project, area),
-			Command::SetPermissions { project, own } => self.set_permissions(project, own),
+			Command::ChangePermissions { project, was, to } => {
+				self.change_permissions(project, &was, &to);
+			}
 			Command::SayOfHarness { project, text } => self.say_of_harness(project, text),
 			Command::WatchReleases(releases) => self.watch_releases(releases),
 			Command::Terminal(task, command) => self.terminal_command(task, command),
