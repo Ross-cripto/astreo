@@ -208,6 +208,17 @@ impl BotScreen {
 				})
 				.ok();
 		}));
+		let (state, paused) = (self.state.clone(), self.state.read(cx).inside(id).paused);
+		let rests = match paused {
+			true => text::wake_bot(cx),
+			false => text::pause_bot(cx),
+		};
+		let more = more.item(menu_item(rests, move |_, cx| {
+			state.read(cx).send_bots(BotCommand::Pause {
+				bot: id,
+				paused: !paused,
+			});
+		}));
 		let more = if helper {
 			more
 		} else {

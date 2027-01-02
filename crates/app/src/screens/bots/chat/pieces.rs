@@ -5,8 +5,8 @@ use std::{iter, sync::Arc};
 use astreo_engine::{
 	BotId, Need, TaskId, TaskState,
 	bots::{
-		Asked, BotCommand, Browser, Chart, Choices, Did, Figure, Finding, Leave, NewBot, NewJob,
-		Picture, Piece, Power, Request, Row, Said, Steps, What,
+		Asked, BotCommand, Browser, Chart, Choices, Deed, Did, Figure, Finding, Leave, NewBot,
+		NewJob, Picture, Piece, Power, Request, Row, Said, Steps, What,
 	},
 };
 use astreo_ui::{
@@ -77,6 +77,9 @@ impl TalkView {
 			Piece::Asked(asked) => self.asked(place, asked, cx).into_any_element(),
 			Piece::Finding(finding) => found(finding, cx).into_any_element(),
 			Piece::Task(task) => opened_task(*task, &self.state, cx)?.into_any_element(),
+			Piece::Because(why) => {
+				note(text::because(cx), IconName::SearchCheck, why, cx).into_any_element()
+			}
 			Piece::NewProject => return None,
 			Piece::Adding(adding) => self.adding(place, adding, last, cx).into_any_element(),
 			Piece::Project { project, empty } => {
@@ -678,7 +681,22 @@ impl TalkView {
 					.text_color(theme.text_3)
 					.child(text::asks_first(cx))
 			});
-			Some(row(sign_of(power), self.says(power, cx), cx).children(asks))
+			(ability.leave != Leave::Never)
+				.then(|| row(sign_of(power), self.says(power, cx), cx).children(asks))
+		});
+		let never = bot.abilities.iter().filter(|it| it.leave == Leave::Never);
+		let never = never.map(|ability| {
+			let what = match &ability.power {
+				Some(power) if ability.text.is_empty() => self.says(power, cx),
+				_ => ability.text.clone(),
+			};
+			row(IconName::Close, what, cx).child(
+				div()
+					.flex_none()
+					.type_size(12., 16.)
+					.text_color(theme.text_3)
+					.child(text::not_its_thing(cx)),
+			)
 		});
 		let job = bot.job.as_ref().map(|job| {
 			row(IconName::Clock, job.name.clone(), cx).child(
@@ -709,6 +727,7 @@ impl TalkView {
 					),
 			)
 			.children(abilities)
+			.children(never)
 			.children(job)
 	}
 
@@ -796,7 +815,18 @@ impl TalkView {
 					}),
 			)
 			.when(!request.only.is_empty(), |all| {
-				all.child(row(IconName::SearchCheck, request.only.clone()))
+				let only = row(IconName::SearchCheck, request.only.clone());
+				let says_why = iter::once(&request.power)
+					.chain(&request.also)
+					.any(|power| !matches!(power, Power::Read { .. }));
+				all.child(match says_why {
+					true => hint(("only", id.0 as u64), text::says_why(cx))
+						.side(HintSide::Above)
+						.align(HintAlign::Left)
+						.child(only)
+						.into_any_element(),
+					false => only.into_any_element(),
+				})
 			})
 			.children(lets)
 			.children(counts);
@@ -874,6 +904,12 @@ fn sign_of(power: &Power) -> IconName {
 		Power::Tool { .. } => IconName::Box,
 		Power::AddProject { .. } => IconName::Folder,
 		Power::BringProject { .. } => IconName::PullRequest,
+		Power::Everywhere { deed } => match deed {
+			Deed::Read => IconName::File,
+			Deed::Run => IconName::Terminal,
+			Deed::OpenTasks => IconName::Tasks,
+			Deed::Browse => IconName::Globe,
+		},
 	}
 }
 
