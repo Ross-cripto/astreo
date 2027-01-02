@@ -223,7 +223,12 @@ impl State {
 	}
 }
 
-pub(super) fn start(wall: &Enclosure, line: &[OsString], shells: &Path, branch: &str) -> Result<Opened, Halt> {
+pub(super) fn start(
+	wall: &Enclosure,
+	line: &[OsString],
+	shells: &Path,
+	branch: &str,
+) -> Result<Opened, Halt> {
 	let command = match line {
 		[program, arguments @ ..] => wall.command(program, arguments),
 		[] => shell::command(wall, shells, branch),

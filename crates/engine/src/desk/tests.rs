@@ -1418,7 +1418,8 @@ fn a_project_has_terminals_of_its_own_behind_a_wall_in_its_folder() {
 	trial.send(Command::Terminal(id, TerminalCommand::Open));
 	trial.until("the terminal", |seen| {
 		let sessions = seen.terminals.get(&id);
-		sessions.is_some_and(|it| matches!(it[..], [ref one] if matches!(one.stage, Stage::Open(_))))
+		sessions
+			.is_some_and(|it| matches!(it[..], [ref one] if matches!(one.stage, Stage::Open(_))))
 	});
 	let Stage::Open(opened) = trial.seen.terminals[&id][0].stage.clone() else {
 		unreachable!("it is open");

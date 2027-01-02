@@ -7,12 +7,7 @@
 //! Only in projects of the person. The folder of a project of others is where the copies of its tasks
 //! come from, and nothing of its code runs there.
 
-use std::{
-	collections::HashMap,
-	ffi::OsString,
-	path::PathBuf,
-	sync::Arc,
-};
+use std::{collections::HashMap, ffi::OsString, path::PathBuf, sync::Arc};
 
 use super::{
 	Barrier, Halt,
@@ -22,8 +17,7 @@ use super::{
 	terminals::{self, Held},
 };
 use crate::{
-	Origin, ProjectId, TaskId, Update,
-	agent,
+	Origin, ProjectId, TaskId, Update, agent,
 	engine::State,
 	sandbox::{Enclosure, Wall},
 	terminal::{Session, SessionId, Stage, TerminalCommand},
@@ -99,10 +93,12 @@ impl State {
 	) {
 		match command {
 			TerminalCommand::Open => self.open_project_terminal(project),
-			TerminalCommand::Rename(id, name) => self.change_project_terminal(project, id, |held| {
-				let name = name.trim();
-				held.shown.name = (!name.is_empty()).then(|| name.into());
-			}),
+			TerminalCommand::Rename(id, name) => {
+				self.change_project_terminal(project, id, |held| {
+					let name = name.trim();
+					held.shown.name = (!name.is_empty()).then(|| name.into());
+				})
+			}
 			TerminalCommand::Close(id) => self.close_project_terminal(project, id),
 			TerminalCommand::Again(id) => {
 				let mut old = None;
@@ -178,12 +174,7 @@ impl State {
 		);
 	}
 
-	fn project_wall_raised(
-		&mut self,
-		project: ProjectId,
-		rise: u64,
-		raised: Result<Walls, Halt>,
-	) {
+	fn project_wall_raised(&mut self, project: ProjectId, rise: u64, raised: Result<Walls, Halt>) {
 		let place = self.places.projects.get_mut(&project);
 		let Some(place) = place.filter(|place| place.rise == rise) else {
 			self.places.end(move || drop(raised));
@@ -227,7 +218,11 @@ impl State {
 		let wall = Arc::downgrade(&walls.code);
 		let line = held.line.clone();
 		let shells = tools.data.join("shells");
-		let name = self.data.world.project(project).map(|known| known.name.clone());
+		let name = self
+			.data
+			.world
+			.project(project)
+			.map(|known| known.name.clone());
 		let name = name.unwrap_or_default();
 		self.work(
 			"terminal",
@@ -268,7 +263,8 @@ impl State {
 			let place = self.places.projects.remove(&project).unwrap_or_default();
 			self.places.end(place.end());
 		}
-		self.places.end(move || terminals::end(vec![held.shown.stage]));
+		self.places
+			.end(move || terminals::end(vec![held.shown.stage]));
 		self.tell_project_terminals(project);
 	}
 
