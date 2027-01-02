@@ -1,8 +1,4 @@
-use std::{
-	path::Path,
-	sync::Arc,
-	time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{path::Path, sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +6,7 @@ use super::{
 	CommitLines, Day, Error,
 	cli::{checked_revision, git},
 	content::checked_path,
-	day_of,
+	date, day_of,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,7 +192,7 @@ pub(super) fn last_commit(folder: &Path) -> Result<Option<SystemTime>, Error> {
 		&["log", "-n1", "--format=%ct", "--end-of-options", &tip],
 	)?;
 	let seconds = String::from_utf8_lossy(&said).trim().parse().ok();
-	Ok(seconds.map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)))
+	Ok(seconds.map(date))
 }
 
 /// The commit a revision stands for, or none in a repository without commits.
@@ -273,7 +269,7 @@ fn parse(output: &[u8]) -> Vec<Commit> {
 			parents,
 			author,
 			email,
-			when: UNIX_EPOCH + Duration::from_secs(time),
+			when: date(time),
 			summary,
 			body,
 			files,
@@ -292,6 +288,13 @@ mod tests {
 			.iter()
 			.map(|commit| commit.summary.as_str())
 			.collect()
+	}
+
+	#[test]
+	fn a_date_that_no_calendar_has_is_the_first_day() {
+		for seconds in [u64::MAX, 1 << 62, 9_000_000_000_000] {
+			assert_eq!(day_of(date(seconds)), day_of(date(0)));
+		}
 	}
 
 	fn project() -> Folder {

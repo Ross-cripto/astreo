@@ -17,6 +17,8 @@ mod tree;
 #[cfg(test)]
 pub(crate) mod testing;
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 pub use blame::{Blame, BlameCommit, blame};
 pub use chrono::{Datelike, NaiveDate as Day};
 pub use content::{Content, Encoding, MOST_BYTES, read_file};
@@ -30,6 +32,13 @@ pub use summary::{
 	Period, Summary, TaskTokens, TaskUse, TasksPage, Use, day_of, summarize,
 };
 pub use tree::{Tree, TreeEntry};
+
+/// A commit says itself when it was made. What no calendar has is the first day, as for git.
+fn date(seconds: u64) -> SystemTime {
+	const LAST: u64 = 253_402_300_799;
+	let seconds = if seconds > LAST { 0 } else { seconds };
+	UNIX_EPOCH + Duration::from_secs(seconds)
+}
 
 /// Why something of a project could not be read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
