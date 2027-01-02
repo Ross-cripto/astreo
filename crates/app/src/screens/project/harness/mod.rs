@@ -17,9 +17,9 @@ use std::collections::HashSet;
 
 use astreo_engine::{
 	Command, ProjectId, Softer, StoreError,
-	limits::{Area, GuardrailId, Harness, Scope},
+	limits::{Area, GuardrailId, Harness, Name, Scope},
 };
-use astreo_ui::{ActiveTheme, IconName, TextExt, icon, pane};
+use astreo_ui::{ActiveTheme, ButtonKind, IconName, TextExt, button, icon, pane};
 use gpui::{
 	App, Context, Div, Entity, FocusHandle, Focusable, Render, Role, ScrollHandle, StyleRefinement,
 	Subscription, Window, div, prelude::*, px,
@@ -34,7 +34,7 @@ use crate::{
 	state::ProjectPage,
 	text::{failure::say_store, harness as text},
 };
-use pieces::edge;
+use pieces::{edge, note, rows as rows_of};
 use talk::Talk;
 
 /// How wide the harness is beside its conversation, and how wide its content gets without it.
@@ -214,10 +214,9 @@ impl HarnessScreen {
 	/// The oldest change that waits for a yes and would be felt in this project.
 	fn softer(&self, cx: &App) -> Option<Softer> {
 		let waiting = &self.state.read(cx).harnesses.softer;
-		let here = |scope: Scope| scope.holds_in(self.project);
+		let mut waiting = waiting.iter();
 		waiting
-			.iter()
-			.find(|softer| here(softer.old.scope))
+			.find(|softer| softer.is_felt_in(self.project))
 			.cloned()
 	}
 
@@ -229,7 +228,10 @@ impl HarnessScreen {
 	) -> Div {
 		let harness = match harness {
 			Ok(harness) => harness,
-			Err(error) => return unreadable(&error, cx),
+			Err(error) => {
+				let here = Scope::Project(self.project);
+				return unreadable(&error, here, &self.state, cx).size_full();
+			}
 		};
 		let softer = self.softer(cx);
 		let page = match self.page {
@@ -265,12 +267,57 @@ impl HarnessScreen {
 	}
 }
 
-/// A harness that can't be read is never shown as one without rules.
-fn unreadable(error: &StoreError, cx: &App) -> Div {
+/// A harness that can't be read is never shown as one without rules. It can be repaired when it is
+/// one of its guardrails that is not understood, and then it says what happens with each.
+pub fn unreadable(error: &StoreError, scope: Scope, state: &Entity<AppState>, cx: &App) -> Div {
+	const SHOWN: usize = 6;
 	let theme = cx.theme();
 	let (what, detail) = say_store(error, cx);
+	let damaged = state.read(cx).harnesses.damaged.iter();
+	let damaged: Vec<_> = damaged.filter(|it| it.is_felt_in(scope)).collect();
+	let rest = damaged.len().saturating_sub(SHOWN);
+	let rows = damaged.iter().take(SHOWN).map(|damaged| {
+		let name = match &damaged.name {
+			Some(name) => text::name_of(name, cx),
+			None => text::nameless(cx).to_owned(),
+		};
+		let then = match &damaged.name {
+			Some(Name::Starting(_)) => text::as_it_came(cx),
+			_ => text::goes_away(cx),
+		};
+		div()
+			.flex()
+			.items_baseline()
+			.gap(px(12.))
+			.px(px(14.))
+			.py(px(8.))
+			.text_left()
+			.type_size(13., 18.)
+			.child(div().flex_1().min_w_0().truncate().child(name))
+			.child(note(then, cx))
+	});
+	let list = (!damaged.is_empty()).then(|| {
+		let more = (rest > 0).then(|| {
+			let more = note(format!("+{rest}"), cx);
+			div().px(px(14.)).py(px(8.)).text_left().child(more)
+		});
+		rows_of(rows.chain(more), cx)
+			.w_full()
+			.max_w(px(420.))
+			.mt(px(12.))
+	});
+	let repair = list.is_some().then(|| {
+		let state = state.clone();
+		div().mt(px(8.)).child(
+			button("repair-harness", text::repair(cx))
+				.kind(ButtonKind::Main)
+				.height(28.)
+				.on_click(move |_, _, cx| {
+					state.read(cx).send(Command::RepairHarness(scope));
+				}),
+		)
+	});
 	div()
-		.size_full()
 		.flex()
 		.flex_col()
 		.items_center()
@@ -286,13 +333,18 @@ fn unreadable(error: &StoreError, cx: &App) -> Div {
 				.weight(600.)
 				.child(text::unreadable(cx)),
 		)
-		.child(
-			div()
-				.max_w(px(420.))
-				.type_size(13., 19.)
-				.text_color(theme.text_2)
-				.child(detail.unwrap_or_else(|| what.into())),
-		)
+		// What can't be read says more than the error of the program that read it.
+		.when(list.is_none(), |why| {
+			why.child(
+				div()
+					.max_w(px(420.))
+					.type_size(13., 19.)
+					.text_color(theme.text_2)
+					.child(detail.unwrap_or_else(|| what.into())),
+			)
+		})
+		.children(list)
+		.children(repair)
 }
 
 impl Render for HarnessScreen {

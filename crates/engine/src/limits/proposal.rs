@@ -2,11 +2,14 @@ use serde::{Deserialize, Serialize};
 
 use super::{
 	Act, Area, Attempt, BranchUse, Branches, Check, Guardrail, GuardrailId, Limit, Measure, Name,
-	PathUse, Place, Scope, Watch, judge, path,
+	PathUse, Place, Scope, Script, Watch, judge, path,
 };
+use crate::syntax;
 
 const LONGEST: usize = 32 * 1024;
 const LONGEST_NAME: usize = 80;
+/// The person reads all of a program before it runs.
+const LONGEST_LINE: usize = 160;
 
 /// Things that every task has to do. A rule that stops one of these says more than it meant.
 const ORDINARY: &[&str] = &[
@@ -25,8 +28,22 @@ pub struct Proposal {
 	/// What holds, in one sentence and in the person's language.
 	pub name: String,
 	pub area: Area,
+	#[serde(default)]
 	pub limits: Vec<Limit>,
+	#[serde(default)]
 	pub examples: Vec<Example>,
+	/// In the place of the limits, for what is known only by looking at the result.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub script: Option<NewScript>,
+}
+
+/// A small program that looks at what a task did, before it is kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewScript {
+	/// Its name, without a folder. What it ends in says what runs it.
+	pub file: String,
+	pub code: String,
 }
 
 /// Something to try the limits with, and what has to come out. Nothing when it has to go on.
@@ -59,6 +76,13 @@ pub enum Problem {
 	},
 	/// It also acts on something that every task has to do.
 	TooWide(String),
+	/// It has limits and a program, and it can only have one of them.
+	Both,
+	/// The name of its program can't be used.
+	File(String),
+	NoCode,
+	/// A line of its program that the person could not read as it is, from 1.
+	Hidden(usize),
 }
 
 impl Proposal {
@@ -78,7 +102,17 @@ impl Proposal {
   {"outside": {"does": ["write"]}} or "secret".
 - examples: at least one that the limits act on and one close to it that goes on (leave gives out). attempt is {"run": "a command line"}, {"read": "path"}, {"write": "path"}, {"delete": "path"}, {"reach": {"url": "...", "sends": true}}, {"say": "text"} or {"spend": {"of": "task_tokens", "amount": 5}}.
 
-They are tried before it is kept. If something does not come out as you said, you are told what, and you correct it."#;
+They are tried before it is kept. If something does not come out as you said, you are told what, and you correct it.
+
+When it can only be known by looking at the result (a test, a linter, the sizes of the letters), write a small program in the place of the limits and the examples:
+{"name": "...", "area": "...", "script": {"file": "font-sizes.py", "code": "..."}}
+
+- file: a name without folders that ends in .sh, .py, .js, .mjs, .cjs, .rb or .php. The one that runs it has to be in the person's computer.
+- code: what it has inside. It runs each time that the agent of a task ends, in the folder of the project and closed in as the agent is. It ends with 0 when what the person asked holds, and with another number when it does not.
+- It only looks: it changes no file of the project, and asks for nothing. It has ten minutes, and everything it starts ends with it.
+- Its own file is not in the project, so it imports only what comes with its language, and uses the tools of the project by running them (`npx eslint src`).
+- When it does not hold, it prints where and what was expected, because that is what the agent that has to mend it is told. Its last line always says how it went in a few words, in the person's language: «the biggest, 31».
+- The person reads it whole before it runs for the first time: short, plain and with lines of at most 160 letters."#;
 
 	pub fn read(json: &str) -> Result<Self, Problem> {
 		if json.len() > LONGEST {
@@ -103,7 +137,13 @@ They are tried before it is kept. If something does not come out as you said, yo
 			area: self.area,
 			name: Name::Own(self.name.trim().into()),
 			scope,
-			check: Check::Limits(self.limits),
+			check: match self.script {
+				Some(NewScript { file, code }) => Check::Script(Script {
+					code: syntax::color(&file, &code),
+					file,
+				}),
+				None => Check::Limits(self.limits),
+			},
 			now: None,
 			show: None,
 			new: true,
@@ -118,6 +158,13 @@ They are tried before it is kept. If something does not come out as you said, yo
 			|| name.chars().any(char::is_control)
 		{
 			problems.push(Problem::Name);
+		}
+		if let Some(script) = &self.script {
+			if !self.limits.is_empty() || !self.examples.is_empty() {
+				problems.push(Problem::Both);
+			}
+			problems.extend(script.problems());
+			return problems;
 		}
 		if self.limits.is_empty() {
 			problems.push(Problem::NoLimits);
@@ -157,6 +204,40 @@ They are tried before it is kept. If something does not come out as you said, yo
 	}
 }
 
+impl NewScript {
+	fn problems(&self) -> Vec<Problem> {
+		let mut problems = Vec::new();
+		let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+		let is_name = self.file.starts_with(|c: char| c.is_ascii_alphanumeric())
+			&& self.file.len() <= LONGEST_NAME
+			&& self.file.chars().all(is_plain);
+		if !is_name || Script::runs_with(&self.file).is_none() {
+			problems.push(Problem::File(self.file.clone()));
+		}
+		if self.code.trim().is_empty() {
+			problems.push(Problem::NoCode);
+		}
+		let hidden = |line: &str| line.chars().count() > LONGEST_LINE || line.contains(is_hidden);
+		let hidden = self.code.lines().position(hidden);
+		problems.extend(hidden.map(|at| Problem::Hidden(at + 1)));
+		problems
+	}
+}
+
+/// What is not seen in a text, or makes it look like another one.
+fn is_hidden(c: char) -> bool {
+	c.is_control() && c != '\t'
+		|| matches!(
+			c,
+			'\u{ad}'
+				| '\u{61c}' | '\u{180e}'
+				| '\u{200b}'..='\u{200f}'
+				| '\u{2028}'..='\u{202e}'
+				| '\u{2060}'..='\u{206f}'
+				| '\u{feff}'
+		)
+}
+
 impl Problem {
 	/// For the agent that wrote it, in English.
 	pub fn for_agent(&self) -> String {
@@ -176,6 +257,12 @@ impl Problem {
 			Self::NothingAllowed => "Add an example close to it that goes on.".into(),
 			Self::Example { at, gives: act } => format!("Example {} {}.", at + 1, gives(act)),
 			Self::TooWide(line) => format!("It also acts on `{line}`, which every task needs."),
+			Self::Both => "It has a script and limits or examples: leave only one of them.".into(),
+			Self::File(file) => format!("The script can't be called `{file}`."),
+			Self::NoCode => "The script has nothing inside.".into(),
+			Self::Hidden(line) => format!(
+				"Line {line} of the script has more than {LONGEST_LINE} letters, or some that can't be seen."
+			),
 		}
 	}
 }

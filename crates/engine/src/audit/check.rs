@@ -15,7 +15,7 @@ use crate::limits::{
 };
 
 /// How much of the end of an output is kept.
-const TAIL: usize = 32 * 1024;
+pub(crate) const TAIL: usize = 32 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,19 +90,35 @@ impl Run {
 		if checks.is_empty() {
 			return None;
 		}
-		let mut start = output.len().saturating_sub(TAIL);
-		while !output.is_char_boundary(start) {
-			start += 1;
-		}
 		Some(Self {
 			line: line.trim().into(),
 			folder: place.folder.clone(),
 			started,
 			ended,
 			exit,
-			output: output[start..].into(),
+			output: end_of(&output).into(),
 			checks,
 		})
+	}
+
+	/// The program of a guardrail, by the name of its file.
+	pub(crate) fn of_guardrail(
+		file: &str,
+		folder: &Path,
+		(started, ended): (SystemTime, SystemTime),
+		exit: Option<i32>,
+		output: &str,
+	) -> Self {
+		let output = output::without_colors(output);
+		Self {
+			line: file.into(),
+			folder: folder.into(),
+			started,
+			ended,
+			exit,
+			output: end_of(&output).trim_end().into(),
+			checks: Vec::new(),
+		}
 	}
 
 	pub(super) fn when(&self) -> (SystemTime, SystemTime) {
@@ -112,6 +128,14 @@ impl Run {
 	pub fn check(&self, kind: CheckKind) -> Option<&Check> {
 		self.checks.iter().find(|check| check.kind == kind)
 	}
+}
+
+fn end_of(output: &str) -> &str {
+	let mut start = output.len().saturating_sub(TAIL);
+	while !output.is_char_boundary(start) {
+		start += 1;
+	}
+	&output[start..]
 }
 
 /// The commands of a line as they are compared with the ones that an agent says it ran.

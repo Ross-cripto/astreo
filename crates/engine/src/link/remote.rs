@@ -443,6 +443,8 @@ fn road(command: &Command) -> Road {
 		| Command::SetDraft { .. }
 		| Command::Review(..)
 		| Command::SetSettings(_)
+		| Command::ChangeSettings { .. }
+		| Command::SetPermissions { .. }
 		| Command::Bot(_)
 		| Command::DeleteClosedCopies
 		| Command::StopConnecting
@@ -458,6 +460,7 @@ fn road(command: &Command) -> Road {
 		| Command::RemoveGuardrail(_)
 		| Command::AnswerSofter { .. }
 		| Command::SeeGuardrails { .. }
+		| Command::RepairHarness(_)
 		| Command::SayOfHarness { .. }
 		| Command::Terminal(..)
 		| Command::Notice(_)

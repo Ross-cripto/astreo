@@ -13,9 +13,9 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-	Conversation, Entry, Failure, ProjectId, StoreError, Update,
+	Conversation, Entry, Failure, Permissions, ProjectId, StoreError, Update,
 	engine::State,
-	limits::{Area, Guardrail, GuardrailId, Harness, Place, Problem, Proposal, Scope},
+	limits::{Area, Check, Guardrail, GuardrailId, Harness, Name, Place, Problem, Proposal, Scope},
 };
 
 /// What holds in each project.
@@ -25,22 +25,57 @@ pub struct Harnesses {
 	pub everywhere: Result<Harness, StoreError>,
 	/// What each project has besides. One with nothing of its own is not here.
 	pub own: HashMap<ProjectId, Result<Vec<Guardrail>, StoreError>>,
+	/// The same for what its agents have to ask, besides [`Settings::permissions`](crate::Settings).
+	pub permissions: HashMap<ProjectId, Result<Permissions, StoreError>>,
 	/// Changes that are not made until the person says yes in the window.
 	pub softer: Vec<Softer>,
+	/// What is kept and can't be read, which is why one of the above is an error.
+	pub damaged: Vec<Damaged>,
 	/// The highest number ever given to a guardrail. What an audit says of one that was taken out
 	/// must not be read as said of another.
 	given: u64,
 	asked: u64,
 }
 
-/// A change that lets through something that is not let through now.
+/// A change that only the person can say yes to: it lets through something that is not let through
+/// now, or it brings a program that runs in their tasks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Softer {
 	/// For the answer to be about what the person read, and not about what came after.
 	pub number: u64,
-	pub old: Guardrail,
+	/// Of which guardrail.
+	pub id: GuardrailId,
+	/// Nothing when it is a new one.
+	pub old: Option<Guardrail>,
 	/// Nothing when it is taken out.
 	pub new: Option<Guardrail>,
+}
+
+impl Softer {
+	/// True when it would be felt in that project.
+	pub fn is_felt_in(&self, project: ProjectId) -> bool {
+		let mut sides = self.old.iter().chain(&self.new);
+		sides.any(|side| side.scope.holds_in(project))
+	}
+}
+
+/// A guardrail that is kept and can't be read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Damaged {
+	pub id: GuardrailId,
+	pub scope: Scope,
+	/// What it was called, when at least that can be read.
+	pub name: Option<Name>,
+}
+
+impl Damaged {
+	/// True when it is what keeps the harness of that place from being read.
+	pub fn is_felt_in(&self, scope: Scope) -> bool {
+		match scope {
+			Scope::Everywhere => self.scope == Scope::Everywhere,
+			Scope::Project(project) => self.scope.holds_in(project),
+		}
+	}
 }
 
 /// Why a guardrail was not kept.
@@ -74,7 +109,9 @@ impl Harnesses {
 		Self {
 			everywhere,
 			own,
+			permissions: HashMap::new(),
 			softer: Vec::new(),
+			damaged: Vec::new(),
 			given: 0,
 			asked: 0,
 		}
@@ -94,6 +131,12 @@ impl Harnesses {
 	fn all(&self) -> impl Iterator<Item = &Guardrail> {
 		let everywhere = self.everywhere.iter().flat_map(|all| &all.guardrails);
 		everywhere.chain(self.own.values().flatten().flatten())
+	}
+
+	/// True also when nobody can know it.
+	pub(crate) fn has(&self, id: &GuardrailId) -> bool {
+		let unread = self.everywhere.is_err() || self.own.values().any(Result::is_err);
+		unread || self.all().any(|known| known.id == *id)
 	}
 
 	fn readable(&self, scope: Scope) -> Result<(), StoreError> {
@@ -148,7 +191,11 @@ impl State {
 	/// What holds in a project, ready to judge. With an error nobody knows what holds there, so
 	/// nothing may be done in it.
 	pub(crate) fn harness(&self, project: ProjectId) -> Result<Harness, StoreError> {
-		self.data.harnesses.of(project)
+		let harness = self.data.harnesses.of(project)?;
+		Ok(Harness {
+			plan: self.permissions(project).plan_rule(),
+			..harness
+		})
 	}
 
 	/// Tries a guardrail and keeps it, in place of `replaces` if there is one. `answer` runs in the
@@ -209,17 +256,20 @@ impl State {
 		{
 			return Err(HarnessFailure::Gone.into());
 		}
-		let Some(id) = replaces else {
-			new.id = GuardrailId(format!("g{}", harnesses.given + 1));
-			self.write_guardrail(&new.id.clone(), Some(new))?;
-			self.data.harnesses.given += 1;
-			self.tell_harnesses();
-			return Ok(Change::Made);
+		let old = replaces.map(|id| self.guardrail(&id)).transpose()?;
+		new.id = match &old {
+			Some(old) => old.id.clone(),
+			None => {
+				let harnesses = &mut self.data.harnesses;
+				harnesses.given += 1;
+				GuardrailId(format!("g{}", harnesses.given))
+			}
 		};
-		let old = self.guardrail(&id)?;
-		new.id = id;
-		if old.is_softer(&new) {
-			self.ask_softer(old, Some(new));
+		// A program runs in the person's tasks, so they read it first, whoever wrote it.
+		if matches!(new.check, Check::Script(_))
+			|| old.as_ref().is_some_and(|old| old.is_softer(&new))
+		{
+			self.ask_softer(new.id.clone(), old, Some(new));
 			return Ok(Change::Waits);
 		}
 		self.write_guardrail(&new.id.clone(), Some(new))?;
@@ -230,7 +280,7 @@ impl State {
 	/// Asks the person to take a guardrail out.
 	pub(crate) fn remove_guardrail(&mut self, id: &GuardrailId) -> Result<Change, Failure> {
 		let old = self.guardrail(id)?;
-		self.ask_softer(old, None);
+		self.ask_softer(id.clone(), Some(old), None);
 		Ok(Change::Waits)
 	}
 
@@ -239,12 +289,13 @@ impl State {
 		Ok(found.cloned().ok_or(HarnessFailure::Gone)?)
 	}
 
-	fn ask_softer(&mut self, old: Guardrail, new: Option<Guardrail>) {
+	fn ask_softer(&mut self, id: GuardrailId, old: Option<Guardrail>, new: Option<Guardrail>) {
 		let harnesses = &mut self.data.harnesses;
-		harnesses.softer.retain(|softer| softer.old.id != old.id);
+		harnesses.softer.retain(|softer| softer.id != id);
 		harnesses.asked += 1;
 		harnesses.softer.push(Softer {
 			number: harnesses.asked,
+			id,
 			old,
 			new,
 		});
@@ -258,15 +309,44 @@ impl State {
 			return;
 		};
 		if yes {
-			let Softer { old, new, .. } = waiting[at].clone();
+			let Softer { id, new, .. } = waiting[at].clone();
 			// It goes on waiting, so the person can say it again.
-			if let Err(failure) = self.write_guardrail(&old.id, new) {
+			if let Err(failure) = self.write_guardrail(&id, new) {
 				self.tell(Update::Failed(failure));
 				return;
 			}
 		} else {
 			self.data.harnesses.softer.remove(at);
 		}
+		self.tell_harnesses();
+	}
+
+	/// Takes out what can't be read of what holds in a place. The person asked for it: until
+	/// then nothing can be done there, and after it those guardrails do not hold.
+	pub(crate) fn repair_harness(&mut self, scope: Scope) {
+		let Some(store) = &self.store else {
+			return;
+		};
+		let damaged = self.data.harnesses.damaged.iter();
+		let mut done = damaged
+			.filter(|damaged| damaged.is_felt_in(scope))
+			.try_for_each(|damaged| records::forget(store.db(), &damaged.id));
+		if let Scope::Project(project) = scope
+			&& done.is_ok()
+			&& matches!(self.data.harnesses.permissions.get(&project), Some(Err(_)))
+		{
+			done = self.save_permissions(project, None);
+		}
+		if let Err(error) = done {
+			return self.tell(Update::Failed(error.into()));
+		}
+		let before = std::mem::take(&mut self.data.harnesses);
+		self.read_harnesses();
+		self.read_permissions();
+		let harnesses = &mut self.data.harnesses;
+		harnesses.softer = before.softer;
+		harnesses.given = harnesses.given.max(before.given);
+		harnesses.asked = before.asked;
 		self.tell_harnesses();
 	}
 
@@ -295,15 +375,27 @@ impl State {
 		self.tell_harnesses();
 	}
 
+	/// Keeps what the program of a guardrail said the last time.
+	pub(crate) fn set_now(&mut self, id: &GuardrailId, now: String) -> Result<(), StoreError> {
+		let found = self.data.harnesses.all().find(|known| known.id == *id);
+		let Some(mut guardrail) = found.cloned() else {
+			return Ok(());
+		};
+		if guardrail.now.as_ref() != Some(&now) {
+			guardrail.now = Some(now);
+			self.save_guardrail(id, Some(&guardrail))?;
+			self.data.harnesses.change(id, Some(guardrail));
+			self.tell_harnesses();
+		}
+		Ok(())
+	}
+
 	/// On the disk first: what could not be saved does not hold, and what held before does.
 	fn write_guardrail(&mut self, id: &GuardrailId, new: Option<Guardrail>) -> Result<(), Failure> {
 		self.save_guardrail(id, new.as_ref())?;
 		self.data.harnesses.change(id, new);
 		// What was asked about the one that was there says nothing of this one.
-		self.data
-			.harnesses
-			.softer
-			.retain(|softer| softer.old.id != *id);
+		self.data.harnesses.softer.retain(|softer| softer.id != *id);
 		Ok(())
 	}
 
@@ -322,8 +414,9 @@ impl State {
 		let about = |guardrail: &Guardrail| guardrail.scope == Scope::Project(project);
 		harnesses
 			.softer
-			.retain(|softer| !about(&softer.old) && !softer.new.as_ref().is_some_and(about));
+			.retain(|softer| !softer.old.iter().chain(&softer.new).any(about));
 		harnesses.own.remove(&project);
+		harnesses.permissions.remove(&project);
 		self.data.harness_talks.remove(&project);
 		self.tell_harnesses();
 	}

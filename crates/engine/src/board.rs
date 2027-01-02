@@ -299,7 +299,7 @@ impl State {
 			.filter_map(|(task, review)| {
 				let plan = review.plan.as_ref()?;
 				let waits = matches!(plan.state, PlanState::Waiting | PlanState::Later);
-				waits.then(|| (*task, plan.reasons(&self.plan_rule(*task))))
+				waits.then(|| (*task, self.why_plan(*task, plan)))
 			})
 			.collect();
 		let read = &mut self.board.read;

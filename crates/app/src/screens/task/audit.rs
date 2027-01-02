@@ -8,7 +8,7 @@ use std::{
 
 use astreo_engine::{
 	Command, Review, ReviewCommand, TaskId,
-	audit::{Audit, Check, CheckKind, Checked, Count, Doubt, Opened, Proof, Run},
+	audit::{Audit, Check, CheckKind, Checked, Count, Doubt, Looked, Opened, Proof, Run},
 	limits::Act,
 };
 use astreo_ui::{
@@ -24,7 +24,7 @@ use super::{chat::preview, empty};
 use crate::{
 	AppState, Changed, look,
 	marks::{self, Mark},
-	text::{common, review as text},
+	text::{common, harness::name_of, review as text},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -266,6 +266,11 @@ impl AuditView {
 						Doubt::NothingRan => {
 							(text::nothing_ran(cx).to_owned(), String::new(), None)
 						}
+						Doubt::Guardrail(looked) => (
+							name_of(&looked.name, cx),
+							why_not(looked, cx),
+							Some(&looked.run),
+						),
 					};
 					let ask = if doubt.asked {
 						div().child(text::asked_for(cx)).into_any_element()
@@ -428,6 +433,13 @@ impl AuditView {
 								text::opened_well(cx).to_owned(),
 								&[],
 								opened,
+							),
+							Checked::Guardrail(looked) => (
+								format!("guardrail {}", looked.guardrail.0),
+								name_of(&looked.name, cx),
+								looked.said().unwrap_or_default().to_owned(),
+								std::slice::from_ref(&looked.run),
+								&[],
 							),
 						};
 					let open = open_button(index, opened, copy, cx);
@@ -709,6 +721,16 @@ fn proofs(checked: &[Checked], cx: &App) -> Div {
 		.gap(px(6.))
 		.children(names.into_iter().map(|name| badge(name, Tone::Good, cx)))
 		.children(rest)
+}
+
+/// Why a guardrail does not count as held.
+fn why_not(looked: &Looked, cx: &App) -> String {
+	match (looked.said(), looked.run.exit) {
+		_ if looked.is_good() => text::changed_since(cx).to_owned(),
+		(Some(said), _) => said.to_owned(),
+		(None, None) => text::never_ended(cx).to_owned(),
+		(None, Some(_)) => text::ended_badly(cx).to_owned(),
+	}
 }
 
 fn kind_name(kind: CheckKind, cx: &App) -> &'static str {

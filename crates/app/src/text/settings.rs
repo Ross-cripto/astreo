@@ -190,6 +190,37 @@ texts! {
 	add = "Add" / "Añadir";
 }
 
+texts! {
+	for_all = "It holds in all your projects." / "Vale para todos tus proyectos.";
+	each_can_change = "Each one can change it in its own." / "Cada uno puede cambiarlo en los suyos.";
+	asks_for_the_plan = "You approve the plan if it touches" / "Te pide aprobar el plan si toca";
+	the_rest_starts = "The rest starts by itself" / "Lo demás lo empieza solo";
+	stored_data = "Stored data" / "Datos guardados";
+	stored_data_is = "Delete it, move it or change its shape" / "Borrar, mover o cambiar su forma";
+	payments = "Payments" / "Pagos";
+	access = "Sign-in and keys" / "Accesos y claves";
+	new_library = "A new library" / "Una librería nueva";
+	many_files = "Many files, from" / "Muchos archivos, a partir de";
+	how_many_files = "Number of files" / "Número de archivos";
+	stop_at_many = "Stop if it changes many files" / "Parar si cambia muchos archivos";
+	without_asking = "It can do without asking you" / "Puede hacer sin preguntarte";
+	open_pull = "Open the PR" / "Abrir el PR";
+	merging_is_yours = "Merging it is always up to you" / "Mezclarlo es siempre cosa tuya";
+	start_web_of_project = "Start the web of the project" / "Poner en marcha la web del proyecto";
+	start_web = "Start the web" / "Poner en marcha la web";
+	search_web = "Search the internet" / "Buscar en internet";
+}
+
+texts! {
+	in_all = "In all of them" / "En todos";
+	each_project = "Each project" / "Cada proyecto";
+	more_rules(count: usize) = "{count} more" / "{count} más";
+	cannot_read = "It can't be read" / "No se puede leer";
+	nowhere = "Write what you don't want to happen in any" / "Escribe qué no quieres que pase en ninguno";
+	write_to(name: &str) = "Write to {name}" / "Escribe a {name}";
+	about_all(what: &str) = "For the harness of all my projects: {what}" / "Para el harness de todos mis proyectos: {what}";
+}
+
 /// A number with at most one decimal: «12,5».
 pub fn number(value: f32, cx: &App) -> String {
 	let text = format!("{value:.1}");

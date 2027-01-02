@@ -14,6 +14,8 @@ mod memory;
 mod notices;
 mod permissions;
 mod secrets;
+#[cfg(test)]
+mod tests;
 mod usage;
 
 use std::{cell::Cell, rc::Rc};
@@ -410,6 +412,7 @@ fn settings_of(page: SettingsPage, state: &Entity<AppState>, cx: &App) -> Vec<Sh
 		SettingsPage::Secrets => secrets::settings(state, cx),
 		SettingsPage::Memory => memory::settings(cx),
 		SettingsPage::Computer => computer::settings(state, cx),
+		SettingsPage::Permissions => permissions::settings(cx),
 		SettingsPage::Limits => limits::settings(state, cx),
 		_ => Vec::new(),
 	}
@@ -430,9 +433,11 @@ fn open(
 			.into(),
 		SettingsPage::Keys => cx.new(|cx| keys::KeysPage::new(state, cx)).into(),
 		SettingsPage::Usage => cx.new(|cx| usage::UsagePage::new(state, cx)).into(),
-		SettingsPage::Harness => cx.new(|cx| harness::HarnessPage::new(state, cx)).into(),
+		SettingsPage::Harness => cx
+			.new(|cx| harness::HarnessPage::new(state, window, cx))
+			.into(),
 		SettingsPage::Permissions => cx
-			.new(|cx| permissions::PermissionsPage::new(state, cx))
+			.new(|cx| permissions::PermissionsPage::new(state, window, cx))
 			.into(),
 		SettingsPage::Limits => cx.new(|cx| limits::LimitsPage::new(state, cx)).into(),
 		SettingsPage::Memory => cx
@@ -523,25 +528,41 @@ impl Render for SettingsView {
 #[derive(IntoElement)]
 struct Page {
 	title: SharedString,
+	about: Option<SharedString>,
 	mark: Option<AnyElement>,
 	actions: SmallVec<[AnyElement; 2]>,
 	gap: f32,
 	fills: bool,
 	children: SmallVec<[AnyElement; 4]>,
+	end: Option<AnyElement>,
 }
 
 fn page(title: impl Into<SharedString>) -> Page {
 	Page {
 		title: title.into(),
+		about: None,
 		mark: None,
 		actions: SmallVec::new(),
 		gap: 24.,
 		fills: false,
 		children: SmallVec::new(),
+		end: None,
 	}
 }
 
 impl Page {
+	/// A line under the name.
+	fn about(mut self, about: impl Into<SharedString>) -> Self {
+		self.about = Some(about.into());
+		self
+	}
+
+	/// What stays at the bottom of the dialog, or after all the rest when it does not fit.
+	fn end(mut self, end: impl IntoElement) -> Self {
+		self.end = Some(end.into_any_element());
+		self
+	}
+
 	/// Something small after the name.
 	fn mark(mut self, mark: impl IntoElement) -> Self {
 		self.mark = Some(mark.into_any_element());
@@ -573,10 +594,18 @@ impl ParentElement for Page {
 }
 
 impl RenderOnce for Page {
-	fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+		let about = self.about.map(|about| {
+			div()
+				.mt(px(4.))
+				.type_size(13., 19.)
+				.text_color(cx.theme().text_2)
+				.child(about)
+		});
 		div()
 			.flex()
 			.flex_col()
+			.when(self.end.is_some(), |page| page.min_h_full())
 			.when(self.fills, |page| page.h_full())
 			.child(
 				div()
@@ -586,7 +615,11 @@ impl RenderOnce for Page {
 					.gap(px(10.))
 					.min_h(px(28.))
 					.mb(px(18.))
-					.child(div().type_size(20., 26.).weight(600.).child(self.title))
+					.child(
+						div()
+							.child(div().type_size(20., 26.).weight(600.).child(self.title))
+							.children(about),
+					)
 					.children(self.mark)
 					.child(
 						div()
@@ -599,6 +632,7 @@ impl RenderOnce for Page {
 			)
 			.child(
 				div()
+					.flex_none()
 					.flex()
 					.flex_col()
 					.gap(px(self.gap))
@@ -606,6 +640,10 @@ impl RenderOnce for Page {
 					// So the last group does not end against the edge when the page scrolls.
 					.pb(px(28.))
 					.children(self.children),
+			)
+			.children(
+				self.end
+					.map(|end| div().flex_none().mt_auto().pb(px(28.)).child(end)),
 			)
 	}
 }

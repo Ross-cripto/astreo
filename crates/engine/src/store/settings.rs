@@ -1,8 +1,9 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::{Background, Caps, Notices, Quiet, Roles, Welcome};
+use crate::{Background, Caps, Notices, Permissions, Quiet, Roles, Welcome};
 
 /// What the person chose for the whole app.
 ///
@@ -30,11 +31,43 @@ pub struct Settings {
 	/// The keys the person changed: the name of an action and its keys.
 	pub keys: BTreeMap<String, String>,
 	pub tasks_at_once: crate::TasksAtOnce,
+	/// What holds in all the projects. Each one can ask for more.
+	pub permissions: Permissions,
 	pub caps: Caps,
 	pub welcome: Welcome,
 	pub background: Background,
 	/// The copy of the last photo put behind the window. Only the engine changes it.
 	pub photo: Option<PathBuf>,
+}
+
+impl Settings {
+	/// These, with what is different between `was` and `to`.
+	pub(crate) fn changed(&self, was: &Self, to: Self) -> Self {
+		let values = || {
+			let [now, was, to] = [self, was, &to].map(serde_json::to_value);
+			serde_json::from_value(change(now.ok()?, &was.ok()?, to.ok()?)).ok()
+		};
+		values().unwrap_or(to)
+	}
+}
+
+fn change(now: Value, was: &Value, to: Value) -> Value {
+	match (now, was, to) {
+		(now, was, to) if *was == to => now,
+		(Value::Object(mut now), Value::Object(was), Value::Object(to)) => {
+			now.retain(|name, _| to.contains_key(name) || !was.contains_key(name));
+			for (name, to) in to {
+				let value = match (now.remove(&name), was.get(&name)) {
+					(Some(now), Some(was)) => change(now, was, to),
+					(None, Some(was)) if *was == to => continue,
+					_ => to,
+				};
+				now.insert(name, value);
+			}
+			Value::Object(now)
+		}
+		(_, _, to) => to,
+	}
 }
 
 impl Default for Settings {
@@ -55,6 +88,7 @@ impl Default for Settings {
 			keep_awake: true,
 			keys: BTreeMap::new(),
 			tasks_at_once: Default::default(),
+			permissions: Permissions::default(),
 			caps: Caps::default(),
 			welcome: Welcome::default(),
 			background: Background::default(),
@@ -101,4 +135,30 @@ pub enum Opens {
 	#[default]
 	LastPlace,
 	Home,
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn two_changes_from_the_same_settings_are_both_kept() {
+		let mut was = Settings::default();
+		was.keys.insert("close".into(), "ctrl-w".into());
+		was.keys.insert("open".into(), "ctrl-o".into());
+		let (mut one, mut other) = (was.clone(), was.clone());
+		one.caps.bots_at_once += 1;
+		one.code_font = Some("Menlo".into());
+		one.keys.remove("close");
+		other.caps.task_tokens = None;
+		other.language = Language::En;
+		other.keys.insert("find".into(), "ctrl-f".into());
+
+		let both = was.changed(&was, one.clone()).changed(&was, other.clone());
+		assert_eq!(both.caps.bots_at_once, one.caps.bots_at_once);
+		assert_eq!(both.caps.task_tokens, None);
+		assert_eq!(both.code_font, one.code_font);
+		assert_eq!(both.language, Language::En);
+		assert!(both.keys.keys().eq(["find", "open"]));
+	}
 }

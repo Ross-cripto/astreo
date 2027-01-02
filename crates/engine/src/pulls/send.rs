@@ -36,6 +36,25 @@ struct Job {
 
 impl State {
 	pub(crate) fn send_pull(&mut self, task: TaskId) {
+		self.start_sending(task, false);
+	}
+
+	/// The same without the person, who let it be done. False while it is not known whether there is
+	/// something to send, which is found out. One that they merged or closed is over.
+	pub(crate) fn send_alone(&mut self, task: TaskId) -> bool {
+		let held = self.pulls.of.get(&task);
+		let known = held.and_then(|held| Some((held.record.as_ref()?.is_open(), held.view.unsent)));
+		match known {
+			Some((false, _)) => true,
+			Some((true, false)) => !self.look_for_unsent(task),
+			Some((true, true)) | None => {
+				self.start_sending(task, true);
+				true
+			}
+		}
+	}
+
+	fn start_sending(&mut self, task: TaskId, alone: bool) {
 		let held = self.pulls.of.get(&task);
 		if held.is_some_and(|held| held.view.step.is_some()) {
 			return;
@@ -79,8 +98,15 @@ impl State {
 		self.work(
 			"send",
 			move || send(&job),
-			move |state, done| {
-				state.sent(task, done);
+			move |state, done| match done {
+				// Not every project has where to open one, and nobody asked for this one.
+				Err(Trouble::Forge(
+					forge::Error::NoRemote
+					| forge::Error::NoGit
+					| forge::Error::NotGitHub { .. }
+					| forge::Error::NothingToOpen,
+				)) if alone => state.change_pull(task, |pull| pull.step = None),
+				done => state.sent(task, done),
 			},
 		);
 	}
@@ -202,6 +228,9 @@ impl State {
 				let unsent = unsent.unwrap_or(false);
 				state.change_pull(task, |pull| pull.unsent = unsent);
 				state.follow_pull_state(task);
+				if again != Some(true) {
+					state.found_unsent(task, unsent);
+				}
 				// A task whose copy was not looked at yet must not close by itself.
 				let unwatched = state
 					.pulls

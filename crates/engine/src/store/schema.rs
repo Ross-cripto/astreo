@@ -183,6 +183,11 @@ pub(super) const MIGRATIONS: &[&str] = &[
 		used INTEGER,
 		removed INTEGER NOT NULL
 	);",
+	// What each project asks for besides what holds in all.
+	"CREATE TABLE permissions (
+		project INTEGER PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
+		content TEXT NOT NULL
+	);",
 	// The devices that can come in, by their key. What each proves to have before it is answered is a
 	// secret of it and of this computer.
 	"CREATE TABLE devices (
