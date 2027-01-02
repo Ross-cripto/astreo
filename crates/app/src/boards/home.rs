@@ -74,7 +74,7 @@ fn empty_project(workspace: &Entity<Workspace>, window: &mut Window, cx: &mut Ap
 		state.open(screen, cx);
 		let bases = Bases {
 			default: Some("main".into()),
-			checked_out: None,
+			..Bases::default()
 		};
 		state.apply(Update::Bases(sample::ADDED, Ok(bases)), cx);
 	});

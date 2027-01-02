@@ -1,3 +1,8 @@
+use std::{
+	sync::atomic::{AtomicBool, Ordering},
+	thread,
+};
+
 use super::*;
 
 #[test]
@@ -49,6 +54,26 @@ fn a_copy_is_apart_from_the_folder_of_the_person() {
 }
 
 #[test]
+fn a_copy_is_not_gone_while_something_about_it_is_written() {
+	let project = Project::new();
+	let repository = project.open();
+	let copy = repository.create("Menú", Start::CheckedOut).unwrap();
+	let tree = repository.tree(&copy).unwrap();
+	let is_done = AtomicBool::new(false);
+	thread::scope(|scope| {
+		scope.spawn(|| {
+			for _ in 0..1000 {
+				tree.origin.write(&tree.own).unwrap();
+			}
+			is_done.store(true, Ordering::Relaxed);
+		});
+		while !is_done.load(Ordering::Relaxed) {
+			assert_eq!(repository.tree(&copy).err(), None);
+		}
+	});
+}
+
+#[test]
 fn names_do_not_collide() {
 	let project = Project::new();
 	git(&project.folder, &["branch", "Menu"]);
@@ -76,6 +101,18 @@ fn a_copy_starts_at_the_newest_main_branch() {
 	assert_eq!((copy.base, copy.onto.as_deref()), (newest, Some("main")));
 	let copy = repository.create("two", Start::CheckedOut).unwrap();
 	assert_eq!((copy.base, copy.onto.as_deref()), (other, Some("other")));
+
+	git(&server.folder, &["switch", "-q", "-c", "theirs"]);
+	write(&server.folder, "theirs", "");
+	let theirs = commit(&server.folder, "theirs");
+	git(&project.folder, &["fetch", "-q"]);
+	let mut branches = repository.branches().unwrap();
+	branches.sort();
+	assert_eq!(branches, ["main", "other", "theirs"]);
+	let of = |branch: &str| Start::Branch(branch.into());
+	let copy = repository.create("three", of("theirs")).unwrap();
+	assert_eq!((copy.base, copy.onto.as_deref()), (theirs, Some("theirs")));
+	assert!(repository.create("four", of("gone")).is_err());
 }
 
 #[test]

@@ -31,9 +31,6 @@ impl State {
 		if record.merged.is_some() {
 			return self.close_when_due(task);
 		}
-		if record.closed {
-			return;
-		}
 		let (poke, poked) = mpsc::channel();
 		let github = self.pulls.github.clone();
 		let back = self.back();

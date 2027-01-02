@@ -12,7 +12,7 @@ use astreo_engine::{
 use astreo_ui::{
 	ActiveTheme, ButtonKind, Field, FieldEvent, HintAlign, HintSide, IconName, TextExt, agent_mark,
 	arrow, button, dot, edge, field_actions, field_area, form_box, icon, icon_button, menu_item,
-	select, tile,
+	select, sought, spot, tile,
 };
 use gpui::{
 	App, Context, Div, Entity, FocusHandle, Focusable, Render, Role, SharedString, Stateful,
@@ -78,6 +78,11 @@ impl SecretsPage {
 		window: &mut Window,
 		cx: &mut Context<Self>,
 	) -> Self {
+		// The key that is looked for may be in a project that is folded.
+		let sought = sought(cx);
+		let keys = state.read(cx).keys.keys.iter();
+		let found = keys.filter(|key| sought.as_ref().is_some_and(|name| **name == *key.name));
+		let open = found.map(|key| (key.project, true)).collect();
 		Self {
 			_subscription: cx.subscribe_in(&state, window, |this, _, event, _, cx| {
 				if matches!(event, Changed::Keys | Changed::World) {
@@ -91,7 +96,7 @@ impl SecretsPage {
 				}
 			}),
 			state,
-			open: HashMap::new(),
+			open,
 			waited: HashSet::new(),
 			form: None,
 			focus: cx.focus_handle(),
@@ -477,6 +482,7 @@ impl SecretsPage {
 			.py(px(10.))
 			.pl(px(INSIDE))
 			.pr(px(14.))
+			.child(spot(key.name.clone()))
 			.child(key_name_cell(&key.name))
 			.child(
 				div()

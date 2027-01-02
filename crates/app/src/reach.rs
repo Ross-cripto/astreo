@@ -223,11 +223,12 @@ impl AppState {
 
 	/// Goes where a task starts with that written, after what was waiting there.
 	pub fn write_task(&mut self, project: ProjectId, text: String, cx: &mut Context<Self>) {
-		let text = match self.draft(project) {
-			"" => text,
-			draft => format!("{draft}\n{text}"),
-		};
-		self.set_draft(project, text);
+		let mut draft = self.draft(project);
+		if !draft.is_empty() {
+			draft.push_str("\n");
+		}
+		draft.push_str(&text);
+		self.set_draft(project, draft);
 		self.start_in(project, cx);
 	}
 

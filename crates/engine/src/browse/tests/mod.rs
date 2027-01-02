@@ -230,6 +230,31 @@ fn history_comes_in_pages() {
 }
 
 #[test]
+fn looking_again_does_not_lose_the_next_page() {
+	let project = Folder::repository();
+	for number in 0..70 {
+		let message = number.to_string();
+		project.git(&["commit", "-q", "--allow-empty", "-m", &message]);
+	}
+	let (engine, updates) = engine(&project);
+	open(&engine, PROJECT);
+	ask(&engine, PROJECT, CodeCommand::History);
+	assert!(next_history(&updates).more);
+	ask(&engine, PROJECT, CodeCommand::MoreHistory);
+	ask(&engine, PROJECT, CodeCommand::History);
+	assert_eq!(next_history(&updates).commits.len(), 70);
+
+	let (engine, updates) = self::engine(&project);
+	open(&engine, PROJECT);
+	ask(&engine, PROJECT, CodeCommand::History);
+	assert!(next_history(&updates).more);
+	ask(&engine, PROJECT, CodeCommand::MoreHistory);
+	open(&engine, PROJECT);
+	ask(&engine, PROJECT, CodeCommand::History);
+	assert_eq!(next_history(&updates).commits.len(), 70);
+}
+
+#[test]
 fn a_folder_without_git_has_files_only() {
 	let project = Folder::new();
 	project.write("a/b", "x\n");

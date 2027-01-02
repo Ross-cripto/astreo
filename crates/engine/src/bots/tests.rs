@@ -639,14 +639,30 @@ fn all_of_it_is_there_the_next_day() {
 	open.close();
 }
 
+/// Says a word, and another one when it is told to.
+struct Halting {
+	go_on: async_channel::Receiver<()>,
+	went_on: async_channel::Sender<()>,
+}
+
+impl Mind for Halting {
+	fn think(&self, _turn: Turn, voice: Voice) {
+		let (go_on, went_on) = (self.go_on.clone(), self.went_on.clone());
+		std::thread::spawn(move || {
+			voice.tell(text("uno "));
+			go_on.recv_blocking().unwrap();
+			voice.tell(text("dos"));
+			went_on.try_send(()).unwrap();
+		});
+	}
+}
+
 #[test]
 fn a_turn_that_was_stopped_says_nothing_more() {
 	let mut open = Open::with_helper();
-	let (mind, _turns) = Scripted::new(
-		[vec![text("uno "), text("dos "), text("tres")]],
-		Duration::from_millis(40),
-	);
-	open.engine.set_mind(Arc::new(mind));
+	let (let_go_on, go_on) = async_channel::bounded(1);
+	let (went_on, did_go_on) = async_channel::bounded(1);
+	open.engine.set_mind(Arc::new(Halting { go_on, went_on }));
 	open.send(BotCommand::Open(HELPER));
 	open.send(say("Cuenta"));
 	let said = |open: &Open| open.pieces(HELPER).first().map(|piece| (**piece).clone());
@@ -654,7 +670,8 @@ fn a_turn_that_was_stopped_says_nothing_more() {
 	open.until(|open| said(open) == first);
 	open.send(BotCommand::Stop(HELPER));
 	open.until(|open| open.bot(HELPER).state == BotState::Calm);
-	std::thread::sleep(Duration::from_millis(120));
+	let_go_on.try_send(()).unwrap();
+	did_go_on.recv_blocking().unwrap();
 	open.settle();
 	assert_eq!(said(&open), first);
 }

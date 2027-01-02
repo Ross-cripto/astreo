@@ -922,5 +922,8 @@ pub fn open_sample_task(workspace: &Entity<Workspace>, cx: &mut App) {
 		if state.exists(task) {
 			state.open(task, cx);
 		}
+		// Every composer is drawn with it, while General has the roles of the first day. The engine is
+		// not told, because with its settings come another language and another appearance.
+		Arc::make_mut(&mut state.settings).roles.writes.model = Some("opus".into());
 	});
 }

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Attachment, Judge, Quota, Trouble};
 use crate::{
-	Agent, Conversation, Effort, QuestionId, Written, limits::Hit, reach::Source, tools::Door,
+	Agent, Conversation, Duty, Effort, QuestionId, Written, limits::Hit, reach::Source, tools::Door,
 };
 
 /// A session as it is now. It is told whole each time something changes.
@@ -16,12 +16,17 @@ use crate::{
 pub struct Live {
 	pub conversation: Arc<Conversation>,
 	pub now: Now,
+	/// When it last came to rest. A short turn can begin and end between two pictures, and this is
+	/// what tells it.
+	pub rested: Option<SystemTime>,
 	/// How to draw the open question of the conversation, while the agent waits for its answer. A
 	/// question can also be left open from another day: then there is none, and it can be answered.
 	pub ask: Option<Ask>,
 	/// What to keep to come back to this session another day. There is none until something is said.
 	pub session: Option<Arc<str>>,
 	pub mode: Mode,
+	/// What it is doing it all for, as it was last told.
+	pub duty: Duty,
 	/// The id of the one in use. Its name is in the conversation.
 	pub model: Option<Arc<str>>,
 	pub models: Arc<[Model]>,
@@ -167,7 +172,7 @@ pub enum Mode {
 	Plan,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Model {
 	pub id: Arc<str>,
 	pub name: String,
@@ -194,6 +199,7 @@ pub struct Start {
 	/// It works on code of people that nobody knows: it has no shell, and what the project says to the
 	/// agents that open it does nothing by itself.
 	pub strange: bool,
+	pub duty: Duty,
 	/// The id of a model, or the one the person uses outside Astreo.
 	pub model: Option<Arc<str>>,
 	/// How much it thinks, if it is not for the agent to say.

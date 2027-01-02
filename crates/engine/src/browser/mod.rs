@@ -157,7 +157,7 @@ impl Browser {
 		let attach = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true});
 		call("Target.setAutoAttach", attach, ANSWER)?;
 		call("Target.createTarget", json!({"url": page::BLANK}), ANSWER)?;
-		let until = Instant::now() + ANSWER;
+		let until = Instant::now() + wait;
 		while !self.page.is_there() {
 			if Instant::now() > until {
 				return Err(OpenError::Broken);

@@ -3,7 +3,7 @@
 use astreo_engine::{Channel, DeviceKind, Notice, Settings, TimeOfDay};
 use astreo_ui::{
 	ActiveTheme, Field, FieldEvent, IconName, TextExt, checkbox, edge, form_box, form_row, icon,
-	section, switch,
+	section, spot, switch,
 };
 use gpui::{
 	App, Context, Div, Entity, Focusable, Render, SharedString, Subscription, Window, div,
@@ -164,10 +164,12 @@ impl NoticesPage {
 			}));
 		let rows = notices(!state.world.bots.is_empty(), cx).map(|(notice, name)| {
 			div()
+				.relative()
 				.flex()
 				.items_center()
 				.h(px(41.))
 				.px(px(14.))
+				.child(spot(name))
 				.child(div().flex_1().min_w_0().truncate().child(name))
 				.children(places.iter().map(|(channel, place, _)| {
 					let channel = *channel;

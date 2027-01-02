@@ -8,8 +8,12 @@ use astreo_engine::{
 	Update, World, plan::Delicate,
 };
 use async_channel::Receiver;
-use gpui::{AppContext as _, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use gpui::{
+	App, AppContext as _, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, px,
+	size,
+};
 
+use super::SettingsView;
 use crate::{
 	AppState, Screen, Workspace,
 	state::{Layer, ProjectPage, SettingsPage},
@@ -216,4 +220,24 @@ fn a_project_opens_its_own_harness(cx: &mut TestAppContext) {
 		let harness = Screen::Project(ProjectId(1), ProjectPage::Harness);
 		assert_eq!((state.screen, state.layer), (harness, None));
 	});
+}
+
+#[gpui::test]
+fn a_setting_that_is_found_comes_into_sight(cx: &mut TestAppContext) {
+	cx.update(crate::prepare);
+	let (engine, _) = Engine::start(Data::default());
+	let state = cx.new(|cx| AppState::new(engine, cx));
+	let (view, cx) = cx
+		.add_window_view(|window, cx| SettingsView::new(SettingsPage::General, state, window, cx));
+	cx.simulate_resize(size(px(1200.), px(240.)));
+	cx.run_until_parked();
+	let scrolled = |view: &SettingsView, _: &App| -view.scroll.offset().y;
+	assert_eq!(view.read_with(cx, scrolled), px(0.));
+	view.update_in(cx, |view, window, cx| {
+		view.find
+			.update(cx, |find, cx| find.set_text("language", window, cx));
+		view.open_found(window, cx);
+	});
+	cx.run_until_parked();
+	assert!(view.read_with(cx, scrolled) > px(0.));
 }

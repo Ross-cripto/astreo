@@ -4,6 +4,7 @@
 //! asked to the `git` program (`run.rs`); the lines are compared here, because both texts are needed
 //! whole for their colours.
 
+mod begin;
 mod commit;
 pub(crate) mod compare;
 mod copies;
@@ -18,6 +19,7 @@ mod words;
 
 use std::path::Path;
 
+pub(crate) use begin::begin;
 pub use commit::BranchState;
 pub use copies::{Repository, Start, WorkCopy};
 pub(crate) use leaving::Leaving;

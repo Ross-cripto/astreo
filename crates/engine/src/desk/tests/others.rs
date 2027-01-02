@@ -432,6 +432,7 @@ fn no_other_place_starts_programs() {
 		// Git and `gh` from outside, that run nothing of the project: see `git::run`.
 		("forge/github.rs", 1),
 		("forge/push.rs", 2),
+		("git/begin.rs", 1),
 		("git/commit.rs", 2),
 		("git/copies.rs", 4),
 		("git/files.rs", 2),

@@ -431,6 +431,11 @@ impl Enclosure {
 		self.system.reach(port)
 	}
 
+	/// Gives back the ports of this computer that led to servers that are no longer there.
+	pub fn close_unused(&self) {
+		self.system.close_unused();
+	}
+
 	/// The ports where something of the task listens now, in order.
 	pub fn servers(&self) -> Vec<u16> {
 		self.system.servers()

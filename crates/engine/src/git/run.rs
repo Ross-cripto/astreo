@@ -524,6 +524,24 @@ fn harmless(section: &str, middle: &str, name: &str) -> Option<&'static str> {
 			"x509" => "gpgsm",
 			_ => "gpg",
 		},
+		// Those of Git LFS, which is one of the filters that stay. Without its command, an extension
+		// fails instead of passing the file as it is.
+		("lfs", "clean" | "smudge" | "path" | "args" | "standalonetransferagent") => "",
+		// They run where the server is, with the account of the person.
+		("remote", "uploadpack") => "git-upload-pack",
+		("remote", "receivepack") => "git-receive-pack",
+		// Nothing here asks for these, but git may one day on the way to something else.
+		("pager", _) => "false",
+		("submodule", "update") => "checkout",
+		("alias", _)
+		| ("trailer", "command" | "cmd")
+		| ("interactive", "difffilter")
+		| ("tar", "command")
+		| ("imap", "tunnel")
+		| ("browser" | "difftool" | "mergetool" | "man" | "guitool", "cmd" | "path")
+		| ("instaweb", "httpd" | "browser" | "modulepath")
+		| ("web" | "help", "browser")
+		| ("sendemail", "smtpserver" | "sendmailcmd" | "tocmd" | "cccmd" | "headercmd") => "",
 		_ => return None,
 	})
 }
@@ -597,6 +615,79 @@ mod tests {
 			("local", "filter.lfs.smudge\ngit-lfs smudge -- %f"),
 		]);
 		assert_eq!(all, pairs(&[("filter.lfs.process", "")]));
+	}
+
+	/// As git lists them: the section and the name in small letters.
+	#[test]
+	fn each_setting_that_runs_a_command_runs_none() {
+		for (key, harmless) in [
+			("lfs.extension.evil.clean", ""),
+			("lfs.extension.evil.smudge", ""),
+			("lfs.customtransfer.evil.path", ""),
+			("lfs.customtransfer.evil.args", ""),
+			("lfs.standalonetransferagent", ""),
+			("lfs.https://example.com/a.git.standalonetransferagent", ""),
+			("filter.evil.clean", ""),
+			("filter.evil.smudge", ""),
+			("filter.evil.process", ""),
+			("diff.external", ""),
+			("diff.evil.command", ""),
+			("diff.evil.textconv", ""),
+			("merge.evil.driver", "false"),
+			("hook.evil.command", "true"),
+			("core.sshcommand", ""),
+			("core.gitproxy", ""),
+			("core.editor", ""),
+			("core.pager", ""),
+			("core.askpass", ""),
+			("core.alternaterefscommand", ""),
+			("sequence.editor", ""),
+			("gpg.program", "gpg"),
+			("gpg.openpgp.program", "gpg"),
+			("gpg.x509.program", "gpgsm"),
+			("gpg.ssh.program", "ssh-keygen"),
+			("gpg.ssh.defaultkeycommand", ""),
+			("remote.origin.uploadpack", "git-upload-pack"),
+			("remote.origin.receivepack", "git-receive-pack"),
+			("pager.log", "false"),
+			("alias.co", ""),
+			("trailer.sign.command", ""),
+			("trailer.sign.cmd", ""),
+			("interactive.difffilter", ""),
+			("tar.tar.xz.command", ""),
+			("imap.tunnel", ""),
+			("submodule.lib.update", "checkout"),
+			("browser.evil.cmd", ""),
+			("browser.evil.path", ""),
+			("difftool.evil.cmd", ""),
+			("difftool.evil.path", ""),
+			("mergetool.evil.cmd", ""),
+			("mergetool.evil.path", ""),
+			("man.evil.cmd", ""),
+			("man.evil.path", ""),
+			("guitool.evil.cmd", ""),
+			("instaweb.httpd", ""),
+			("instaweb.browser", ""),
+			("instaweb.modulepath", ""),
+			("web.browser", ""),
+			("help.browser", ""),
+			("sendemail.smtpserver", ""),
+			("sendemail.work.smtpserver", ""),
+			("sendemail.sendmailcmd", ""),
+			("sendemail.tocmd", ""),
+			("sendemail.cccmd", ""),
+			("sendemail.headercmd", ""),
+		] {
+			let entry = format!("{key}\n!evil");
+			for scope in ["local", "worktree"] {
+				assert_eq!(undone(&[(scope, &entry)]), pairs(&[(key, harmless)]));
+			}
+			if !key.starts_with("hook.") {
+				// The one of the person comes back in its place.
+				let all = undone(&[("global", &format!("{key}\nmine")), ("local", &entry)]);
+				assert_eq!(all, pairs(&[(key, "mine")]));
+			}
+		}
 	}
 
 	#[test]

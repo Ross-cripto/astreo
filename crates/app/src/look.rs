@@ -71,6 +71,21 @@ pub fn code(code: &CodeText) -> (SharedString, Vec<(Range<usize>, Token)>) {
 	(SharedString::from(code.text.clone()), tokens.collect())
 }
 
+/// The colours of some code of an answer, in its bytes. Long code takes its time.
+pub fn answer_colors(language: &str, text: &str) -> Vec<(Range<usize>, Token)> {
+	// What comes after the name is for who shows it, as in "rust,ignore" or "ts title=…".
+	let language = language.split([' ', ',', '{']).next().unwrap_or_default();
+	let lines = astreo_engine::color(language, text);
+	let mut start = 0;
+	let mut tokens = Vec::new();
+	for (line, as_it_is) in lines.iter().zip(text.split_inclusive('\n')) {
+		let own = code(line).1.into_iter();
+		tokens.extend(own.map(|(at, token)| (start + at.start..start + at.end, token)));
+		start += as_it_is.len();
+	}
+	tokens
+}
+
 pub fn bot_shape(shape: astreo_engine::BotShape) -> BotShape {
 	match shape {
 		astreo_engine::BotShape::Ball => BotShape::Ball,
@@ -91,4 +106,22 @@ pub fn face(
 	size: f32,
 ) -> astreo_ui::Bot {
 	astreo_ui::bot(id, bot_shape(face.shape), BotColor(face.color), size)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_colours_of_an_answer_are_in_the_bytes_of_all_its_code() {
+		let text = "// él\r\nfn a() {}";
+		let colors = answer_colors("rust,ignore", text);
+		let of = |token| {
+			let first = colors.iter().find(|(_, one)| *one == token);
+			first.map(|(at, _)| &text[at.clone()])
+		};
+		assert_eq!(of(Token::Comment), Some("// él"));
+		assert_eq!(of(Token::Keyword), Some("fn"));
+		assert!(answer_colors("", "fn a() {}").is_empty());
+	}
 }

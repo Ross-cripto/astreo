@@ -13,7 +13,9 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use rustix::process::{
+	Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process_group, waitid,
+};
 
 use super::{Run, Served, WebStage, WebTrouble, ground::Ground, run};
 use crate::{
@@ -95,6 +97,7 @@ pub(super) fn serve(job: Job, show: impl Fn(WebStage, Option<&Browser>) -> bool)
 		show(WebStage::Failed(trouble), None);
 	}
 	drop(web);
+	ground.wall.close_unused();
 	let _ = opens.join();
 	// The browser can have opened when nobody waited for it.
 	drop(notes);
@@ -571,6 +574,11 @@ impl Drop for Program {
 		}
 		let _ = kill_process_group(self.group, Signal::KILL);
 		let _ = self.child.wait();
+		// The others of its group end a moment later, and until then they have the port.
+		let until = Instant::now() + Duration::from_secs(1);
+		while Instant::now() < until && test_kill_process_group(self.group).is_ok() {
+			thread::sleep(Duration::from_millis(5));
+		}
 		// Not waited for: what it left behind in another group ends with the wall, and not before.
 		self.reads.take();
 	}
