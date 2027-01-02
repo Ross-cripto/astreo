@@ -7,7 +7,7 @@ use astreo_engine::{
 use astreo_ui::{
 	ActiveTheme, AgentMark, HintAlign, HintSide, IconName, ServiceMark, TextExt, agent_mark,
 	choice, dashes, dot, edge, form_box, form_row, icon, icon_button, level_bars, menu, menu_item,
-	section, service_mark, stepper,
+	section, service_mark, spot, stepper,
 };
 use gpui::{
 	AnyElement, App, ClipboardItem, Context, Div, Entity, Render, Role, SharedString, Subscription,
@@ -349,6 +349,8 @@ impl GeneralPage {
 			.gap(px(18.))
 			.px(px(14.))
 			.py(px(9.))
+			.relative()
+			.child(spot(name))
 			.child(icon(icon_name).size(15.).color(theme.text_3))
 			.child(div().flex_1().min_w_0().ml(px(-6.)).truncate().child(name))
 			.child(bars)

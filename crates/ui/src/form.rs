@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 
 use crate::{
 	ActiveTheme, HintSide, IconName, Menu, TextExt, assets::ShapeName, button::focus,
-	controls::choices_in_sight, hint, icon, menu, shape::edge,
+	controls::choices_in_sight, hint, icon, menu, shape::edge, spot,
 };
 
 /// A group of a page, under its name.
@@ -52,10 +52,12 @@ impl RenderOnce for Section {
 			.flex_col()
 			.child(
 				div()
+					.relative()
 					.flex()
 					.items_baseline()
 					.mb(px(7.))
 					.ml(px(2.))
+					.child(spot(self.title.clone()).inset(-4.))
 					.child(
 						div()
 							.flex_1()
@@ -130,7 +132,8 @@ impl RenderOnce for FormBox {
 
 /// A row of a [`form_box`]: what it is, and after it the control to change it.
 pub fn form_row(label: impl Into<SharedString>) -> Div {
-	form_row_of(div().child(label.into()))
+	let label = label.into();
+	form_row_of(label.clone(), div().child(label))
 }
 
 /// The same with a second line under the name.
@@ -139,8 +142,10 @@ pub fn form_row_with(
 	note: impl Into<SharedString>,
 	cx: &App,
 ) -> Div {
+	let label = label.into();
 	form_row_of(
-		div().child(label.into()).child(
+		label.clone(),
+		div().child(label).child(
 			div()
 				.mt(px(1.))
 				.small()
@@ -150,8 +155,9 @@ pub fn form_row_with(
 	)
 }
 
-fn form_row_of(label: Div) -> Div {
+fn form_row_of(name: SharedString, label: Div) -> Div {
 	div()
+		.relative()
 		.flex_none()
 		.flex()
 		.items_center()
@@ -159,6 +165,7 @@ fn form_row_of(label: Div) -> Div {
 		.min_h(px(40.))
 		.px(px(14.))
 		.py(px(8.))
+		.child(spot(name))
 		.child(label.flex_1().min_w_0())
 }
 
