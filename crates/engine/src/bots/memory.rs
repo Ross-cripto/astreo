@@ -109,6 +109,9 @@ pub struct MemoryChange {
 	pub line: LineId,
 	pub before: Option<Arc<Line>>,
 	pub after: Option<Arc<Line>>,
+	/// The one that was under it, to leave it again where it was. Without one, it was the last.
+	#[serde(default)]
+	pub over: Option<LineId>,
 	pub at: SystemTime,
 	/// Nobody asked the person, and they have not seen it yet.
 	#[serde(default)]
@@ -365,10 +368,11 @@ impl Memory {
 	pub fn forget(&mut self, id: LineId, at: SystemTime) {
 		if let Some(place) = self.lines.iter().position(|line| line.id == id) {
 			let line = self.lines.remove(place);
+			let over = self.first_from(place, line.owner);
 			self.refuse(line.owner, &line.text);
 			// Nothing is left to change.
 			self.proposed.retain(|it| it.line != Some(id));
-			self.changed(Some(line), None, at, false);
+			self.changed(Some(line), None, over, at, false);
 		}
 	}
 
@@ -434,8 +438,19 @@ impl Memory {
 			self.refuse(after.owner, &after.text);
 		}
 		if let Some(before) = &change.before {
-			let newer = self.lines.iter().take_while(|line| line.at > before.at);
-			self.lines.insert(newer.count(), before.clone());
+			let mut lines = self.lines.iter();
+			let place = match change.over {
+				None => None,
+				Some(under) if self.line(under).is_some() => {
+					lines.position(|line| line.id == under)
+				}
+				// That one is not there any more.
+				Some(_) => {
+					lines.position(|line| line.owner == before.owner && line.at <= before.at)
+				}
+			};
+			let place = place.unwrap_or(self.lines.len());
+			self.lines.insert(place, before.clone());
 			self.allow(before.owner, &before.text);
 		}
 		self.changes.remove(place);
@@ -510,6 +525,7 @@ impl Memory {
 		let at = line.at;
 		let place = self.lines.iter().position(|known| known.id == line.id);
 		let before = place.map(|place| self.lines.remove(place));
+		let over = place.and_then(|place| self.first_from(place, line.owner));
 		let mut to = 0;
 		if let (Some(place), Some(before)) = (place, &before) {
 			if line.source == Source::Person {
@@ -520,13 +536,20 @@ impl Memory {
 		}
 		let after = Arc::new(line);
 		self.lines.insert(to, after.clone());
-		self.changed(before, Some(after), at, is_news);
+		self.changed(before, Some(after), over, at, is_news);
+	}
+
+	/// The first line of the owner from that place on.
+	fn first_from(&self, place: usize, owner: Owner) -> Option<LineId> {
+		let mut under = self.lines[place..].iter();
+		under.find(|line| line.owner == owner).map(|line| line.id)
 	}
 
 	fn changed(
 		&mut self,
 		before: Option<Arc<Line>>,
 		after: Option<Arc<Line>>,
+		over: Option<LineId>,
 		at: SystemTime,
 		is_news: bool,
 	) {
@@ -534,12 +557,13 @@ impl Memory {
 			return;
 		};
 		let (owner, line) = (line.owner, line.id);
-		let mut before = before;
+		let (mut before, mut over) = (before, over);
 		if is_news {
 			// The person is told once, from what they last saw.
 			let unseen = self.changes.iter().position(|change| change.line == line);
 			if let Some(place) = unseen.filter(|place| self.changes[*place].is_news) {
-				before = self.changes.remove(place).before.clone();
+				let first = self.changes.remove(place);
+				(before, over) = (first.before.clone(), first.over);
 			}
 		} else {
 			// Who changes a line has seen it.
@@ -558,6 +582,7 @@ impl Memory {
 				line,
 				before,
 				after,
+				over,
 				at,
 				is_news,
 			}),
@@ -711,6 +736,29 @@ mod tests {
 		assert_eq!(texts(&memory, BOT), ["two", "one"]);
 		memory.undo(written);
 		assert_eq!(texts(&memory, BOT), ["two"]);
+	}
+
+	#[test]
+	fn what_is_undone_goes_back_to_its_place() {
+		let mut memory = Memory::default();
+		let person = Source::Person;
+		// The dates do not say the order: what was written last may be of an older day.
+		for (text, when) in [("one", 9), ("two", 1), ("three", 5)] {
+			memory.write(BOT, None, text, person, at(when)).unwrap();
+		}
+		let before = ["three", "two", "one"];
+		assert_eq!(texts(&memory, BOT), before);
+		for place in 0..3 {
+			let id = memory.of(BOT).nth(place).unwrap().id;
+			memory.forget(id, at(20));
+			memory.undo(memory.changes[0].id);
+			assert_eq!(texts(&memory, BOT), before, "forgotten at {place}");
+			memory
+				.write(BOT, Some(id), "other", person, at(21))
+				.unwrap();
+			memory.undo(memory.changes[0].id);
+			assert_eq!(texts(&memory, BOT), before, "changed at {place}");
+		}
 	}
 
 	#[test]
