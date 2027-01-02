@@ -19,7 +19,7 @@ use gpui::{
 };
 
 use super::{
-	browser::{address, control, image, live_dot},
+	browser::{self, address, control, image, live_dot},
 	inner_line,
 	jobs::schedule_menu,
 	ring,
@@ -30,6 +30,9 @@ use crate::{
 	screens::bots::snag::trouble,
 	text::{bots as text, sidebar},
 };
+
+/// The shape of the page in the conversation.
+const PAGE: f32 = 1360. / 784.;
 
 impl TalkView {
 	/// Whether something said has anything to show. An answer already given doesn't.
@@ -484,7 +487,7 @@ impl TalkView {
 				.shadow(inner_line(theme.line_1, 1.))
 				.text_color(theme.text_2)
 				.child(globe())
-				.child(div().min_w_0().truncate().child(browser.host.clone()))
+				.child(div().min_w_0().truncate().child(browser::host(browser)))
 				.child(live_dot(cx))
 				.child(
 					div().ml_auto().child(
@@ -497,7 +500,9 @@ impl TalkView {
 				)
 				.into_any_element();
 		}
-		let (width, height) = (browser.size.0.max(1) as f32, browser.size.1.max(1) as f32);
+		let corner = if steps.did.is_empty() { 12. } else { 0. };
+		self.page
+			.update(cx, |page, cx| page.set_corners(px(corner), cx));
 		let head = div()
 			.flex()
 			.items_center()
@@ -527,9 +532,9 @@ impl TalkView {
 		let page = div()
 			.w_full()
 			.max_h(px(392.))
-			.aspect_ratio(width / height)
+			.aspect_ratio(PAGE)
 			.overflow_hidden()
-			.when(steps.did.is_empty(), |page| page.rounded_b(px(12.)))
+			.rounded_b(px(corner))
 			.child(self.page.clone());
 		let all = card(cx)
 			.id(("browser", place.1))

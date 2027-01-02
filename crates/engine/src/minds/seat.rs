@@ -23,6 +23,7 @@ use super::{
 	look::Ground,
 	place::{Nest, Stop, judge},
 	scene::{self, Scene, scene},
+	web::Web,
 	words,
 };
 use crate::{
@@ -76,6 +77,9 @@ pub(super) struct Times {
 	pub gives_up: Duration,
 	/// The longest turn.
 	pub longest: Duration,
+	/// How long its browser stays open once nobody looks at it, and when the person has the control.
+	pub closes: Duration,
+	pub lends: Duration,
 }
 
 impl Default for Times {
@@ -87,6 +91,8 @@ impl Default for Times {
 			stops: Duration::from_secs(4),
 			gives_up: Duration::from_secs(12),
 			longest: Duration::from_secs(40 * 60),
+			closes: Duration::from_secs(10 * 60),
+			lends: Duration::from_secs(60 * 60),
 		}
 	}
 }
@@ -200,6 +206,7 @@ pub(super) struct Seat {
 	pub key: Key,
 	pub nest: Nest,
 	pub bring: Bring,
+	pub web: Option<Arc<Web>>,
 	pub times: Times,
 	pub idle: Arc<Idle>,
 	pub own: Sender<Note>,
@@ -214,6 +221,8 @@ pub(super) struct Seat {
 	wakes: Option<Instant>,
 	/// Since when nobody needs it.
 	rests: Option<Instant>,
+	/// The same for its browser, which stays open for longer.
+	unseen: Option<Instant>,
 	ending: Vec<JoinHandle<()>>,
 }
 
@@ -222,6 +231,7 @@ impl Seat {
 		key: Key,
 		nest: Nest,
 		bring: Bring,
+		web: Option<Arc<Web>>,
 		times: Times,
 		idle: Arc<Idle>,
 		own: Sender<Note>,
@@ -230,6 +240,7 @@ impl Seat {
 			key,
 			nest,
 			bring,
+			web,
 			times,
 			idle,
 			own,
@@ -240,6 +251,7 @@ impl Seat {
 			watched: false,
 			wakes: None,
 			rests: None,
+			unseen: None,
 			ending: Vec::new(),
 		}
 	}
@@ -260,9 +272,33 @@ impl Seat {
 		self.leave_task();
 		self.idle.remove(self.key);
 		self.sleep();
+		self.close_web();
 		for ending in self.ending.drain(..) {
 			ending.join().ok();
 		}
+		// What was still running could have opened it.
+		if let Some(web) = &self.web {
+			web.close(None);
+			web.end();
+		}
+	}
+
+	fn close_web(&mut self) {
+		if let Some(web) = self.web.clone().filter(|web| web.page().is_some()) {
+			web.close(self.voice.as_ref());
+			self.ending.retain(|ending| !ending.is_finished());
+			self.ending.push(thread::spawn(move || web.end()));
+		}
+	}
+
+	/// When its browser closes by itself.
+	fn closes(&self) -> Option<Instant> {
+		let page = self.web.as_ref()?.page()?;
+		let open_for = match page.hands() {
+			crate::browser::Hands::Bot => self.times.closes,
+			crate::browser::Hands::Person => self.times.lends,
+		};
+		Some(self.unseen? + open_for)
 	}
 
 	/// When there is something to do even if nobody says anything.
@@ -284,7 +320,7 @@ impl Seat {
 			_ => None,
 		};
 		let sleeps = self.rests.map(|since| since + self.times.sleeps);
-		[call, longest, over, self.wakes, sleeps]
+		[call, longest, over, self.wakes, sleeps, self.closes()]
 			.into_iter()
 			.flatten()
 			.min()
@@ -299,6 +335,7 @@ impl Seat {
 				self.watched = true;
 				self.wakes = Some(Instant::now() + self.times.wakes);
 				self.rests = None;
+				self.unseen = None;
 				self.idle.remove(self.key);
 			}
 			Note::Leave => {
@@ -367,11 +404,15 @@ impl Seat {
 			self.idle.remove(self.key);
 			self.sleep();
 		}
+		if self.closes().is_some_and(|at| now >= at) {
+			self.close_web();
+		}
 	}
 
 	fn begin(&mut self, turn: Turn, voice: Voice) {
 		self.end_task(None);
 		self.rests = None;
+		self.unseen = None;
 		self.idle.remove(self.key);
 		self.voice = Some(voice.clone());
 		self.task = Some(Task {
@@ -385,6 +426,7 @@ impl Seat {
 				over: Arc::new(AtomicBool::new(false)),
 				read: Arc::default(),
 				opened: Arc::new(AtomicU32::new(0)),
+				web: self.web.clone(),
 			},
 			turn,
 			since: Instant::now(),
@@ -436,7 +478,10 @@ impl Seat {
 		}
 		let shape = Shape {
 			role,
-			kind: scene.kind,
+			kind: Kind {
+				browses: self.web.is_some() && !crate::browser::installed().is_empty(),
+				..scene.kind
+			},
 			language: scene.language,
 		};
 		let known = match &self.stage {
@@ -742,8 +787,8 @@ impl Seat {
 		}
 	}
 
-	/// Uses the tools it asked for. The ones that only look go at once, and the others one after
-	/// another, when what was asked before them has ended.
+	/// Uses the tools it asked for. The ones that only look at projects go at once, and the others one
+	/// after another, when what was asked before them has ended.
 	fn use_tools(&mut self, now: Instant) {
 		let Some(task) = &mut self.task else {
 			return;
@@ -752,8 +797,9 @@ impl Seat {
 			if now < *at + held(call, &task.hands, &self.times) {
 				return;
 			}
-			let slow = act::is_slow(call.tool);
-			if !slow && task.running > 0 {
+			let alone = act::is_alone(call.tool);
+			let slow = alone || act::is_slow(call.tool);
+			if (alone || !slow) && task.running > 0 {
 				return;
 			}
 			let Some((_, call)) = task.calls.pop_front() else {
@@ -786,6 +832,9 @@ impl Seat {
 	}
 
 	fn rest(&mut self) {
+		if self.task.is_none() && !self.watched {
+			self.unseen.get_or_insert_with(Instant::now);
+		}
 		if self.task.is_none() && !self.watched && !matches!(self.stage, Stage::Asleep) {
 			self.rests = Some(Instant::now());
 			self.idle.add(self.key, self.own.clone());
@@ -979,7 +1028,7 @@ fn start_of(path: &Path) -> Option<String> {
 }
 
 /// What the person wrote, without what is in the things they brought.
-fn own_words(written: &Written) -> String {
+pub(super) fn own_words(written: &Written) -> String {
 	let texts = written.parts().iter().filter_map(|part| match part {
 		Part::Text(text) => Some(text.as_str()),
 		Part::Brought(_) => None,

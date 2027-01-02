@@ -22,6 +22,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use ability::is_never;
 pub use ability::{Ability, Leave, Power, Verdict, may};
 pub use in_harness::Helping;
 pub use job::{Job, Measure, Run, Tells, View};
@@ -40,7 +41,11 @@ pub use talk::{
 	Steps, Talk, What,
 };
 
-use crate::{Agent, BotId, BotShape, ProjectId, QuestionId, Role, TaskId, World, reach::Beside};
+use crate::{
+	Agent, BotId, BotShape, ProjectId, QuestionId, Role, TaskId, World,
+	browser::{Hands, Page},
+	reach::Beside,
+};
 
 /// What a bot is, besides its row in the sidebar, which is a [`Bot`](crate::Bot), and what it has
 /// said, which is a [`Talk`].
@@ -159,21 +164,37 @@ pub struct Ran {
 	pub at: SystemTime,
 }
 
-/// The browser of a bot, as it is now.
-#[derive(Clone, Debug, PartialEq)]
+/// The browser of a bot, while it is open.
+#[derive(Clone, Debug)]
 pub struct Browser {
-	pub host: String,
-	/// What goes after the host in the address.
-	pub path: String,
-	/// The page as it looks.
-	pub picture: Picture,
-	/// The size of the picture, in its own pixels.
-	pub size: (u32, u32),
-	/// What the page is, for who can't see it.
-	pub title: String,
-	/// Where the bot points, in the pixels of the picture.
-	pub pointer: Option<(f32, f32)>,
+	pub page: Arc<Page>,
 	pub control: Control,
+	/// The bot needs it, and goes on when the person gives it back.
+	pub(crate) awaited: bool,
+	/// Where it was when the person gave it back.
+	pub(crate) left_in: Option<String>,
+}
+
+impl Browser {
+	pub fn new(page: Arc<Page>) -> Self {
+		Self {
+			control: match page.hands() {
+				Hands::Bot => Control::Bot,
+				Hands::Person => Control::Person,
+			},
+			page,
+			awaited: false,
+			left_in: None,
+		}
+	}
+}
+
+/// What the page shows is told by the page itself.
+impl PartialEq for Browser {
+	fn eq(&self, other: &Self) -> bool {
+		let all = |it: &Self| (it.control, it.awaited, it.left_in.clone());
+		Arc::ptr_eq(&self.page, &other.page) && all(self) == all(other)
+	}
 }
 
 /// Who moves the browser.

@@ -16,7 +16,7 @@ mod page;
 mod pipe;
 mod point;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{
 	hash::{BuildHasher, RandomState},
@@ -31,7 +31,7 @@ use std::{
 
 use serde_json::json;
 
-pub use control::{Look, Refusal, Reins, Touch};
+pub use control::{Look, Refusal, Reins, Shot, Touch};
 pub use find::{Installed, installed};
 pub use frame::Frame;
 pub use input::{Input, Key, Modifiers, MouseButton, Spot};

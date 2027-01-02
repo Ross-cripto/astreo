@@ -28,6 +28,7 @@ use super::{
 	look::{Ground, bot, named, short},
 	place::Nest,
 	run,
+	web::{self, Web},
 };
 use crate::{
 	JobId, ProjectId,
@@ -55,6 +56,7 @@ pub(super) struct Hands {
 	/// The projects that it was let read in this turn.
 	pub read: Arc<Mutex<HashSet<ProjectId>>>,
 	pub opened: Arc<AtomicU32>,
+	pub web: Option<Arc<Web>>,
 }
 
 /// What came of a tool.
@@ -93,7 +95,12 @@ fn not_kept(why: NotKept) -> &'static str {
 
 /// The ones that go under what it has just said.
 pub(super) fn asks(tool: &str) -> bool {
-	matches!(tool, "ask" | "ask_leave" | "make_bot")
+	matches!(tool, "ask" | "ask_leave" | "make_bot" | "web_hand_over")
+}
+
+/// The ones that take their time and do something that the next one needs.
+pub(super) fn is_alone(tool: &str) -> bool {
+	tool.starts_with("web_") && tool != "web_hand_over"
 }
 
 /// The ones that can take their time, and change nothing that the next one could need.
@@ -186,6 +193,13 @@ pub(super) fn act(hands: &Hands, tool: &str, input: Value) -> Done {
 		"change_job" => read(input).and_then(|asked| hands.change_job(asked)).into(),
 		"result" => read(input).and_then(|asked| hands.result(asked)).into(),
 		"about_me" => read(input).and_then(|asked| hands.about_me(asked)).into(),
+		"web_hand_over" => {
+			hands.ending(read(input).and_then(|asked| web::hand_over(hands, &asked)))
+		}
+		_ if is_alone(tool) => Done {
+			reply: web::act(hands, tool, input).unwrap_or_else(Reply::failed),
+			ends: false,
+		},
 		"make_bot" => hands.ending(read(input).and_then(|asked| helper::make_bot(hands, asked))),
 		"overview" | "find_folder" | "add_project" | "guardrails" | "set_guardrail"
 		| "remove_guardrail" => helper::act(hands, tool, input).into(),
@@ -205,11 +219,11 @@ impl Hands {
 	}
 
 	/// Tells the person what it is at, and then what it did.
-	pub fn step(
+	pub fn step<T>(
 		&self,
 		step: &str,
-		work: impl FnOnce() -> Result<String, String>,
-	) -> Result<String, String> {
+		work: impl FnOnce() -> Result<T, String>,
+	) -> Result<T, String> {
 		let text = short(step, 60);
 		self.voice.tell(Heard::Doing(text.clone()));
 		let from = Instant::now();
@@ -428,11 +442,17 @@ impl Hands {
 
 	/// What it asks for, as what the engine knows how to let it do.
 	pub fn power(&self, lets: &Lets) -> Result<Power, String> {
-		let (project, _) = self.project(&lets.project)?;
+		if lets.what == What::Browse {
+			let site = lets.site.as_deref().ok_or("Say which `site`.")?;
+			let host = web::site(site)?;
+			return Ok(Power::Browse { host });
+		}
+		let project = lets.project.as_deref().ok_or("Say which `project`.")?;
+		let (project, _) = self.project(project)?;
 		Ok(match lets.what {
 			What::Read => Power::Read { project },
 			What::Run => Power::Run { project },
-			What::OpenTasks => Power::OpenTasks { project },
+			What::OpenTasks | What::Browse => Power::OpenTasks { project },
 		})
 	}
 

@@ -74,6 +74,30 @@ pub(super) fn to_png(frame: &Frame) -> Option<Vec<u8>> {
 	Some(file.into_inner())
 }
 
+/// The same picture with each square of so many pixels as one.
+pub(super) fn reduced(frame: &Frame, by: usize) -> Frame {
+	let (from, by) = (frame.width as usize, by.max(1));
+	let (width, height) = (from / by, frame.height as usize / by);
+	let mut pixels = Vec::with_capacity(width * height * 4);
+	for row in 0..height {
+		for column in 0..width {
+			let mut sum = [0; 4];
+			for line in 0..by {
+				let start = ((row * by + line) * from + column * by) * 4;
+				for (place, value) in frame.pixels[start..start + by * 4].iter().enumerate() {
+					sum[place % 4] += usize::from(*value);
+				}
+			}
+			pixels.extend(sum.map(|sum| (sum / (by * by)) as u8));
+		}
+	}
+	Frame {
+		width: width as u32,
+		height: height as u32,
+		pixels,
+	}
+}
+
 fn whole(width: u32, height: u32, pixels: Vec<u8>) -> Option<Frame> {
 	(pixels.len() == width as usize * height as usize * 4).then_some(Frame {
 		width,
@@ -85,6 +109,23 @@ fn whole(width: u32, height: u32, pixels: Vec<u8>) -> Option<Frame> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_picture_gets_smaller_without_losing_what_it_had() {
+		let row = [
+			[0, 0, 0, 255],
+			[100, 0, 0, 255],
+			[8, 8, 8, 255],
+			[8, 8, 8, 255],
+		];
+		let pixels: Vec<u8> = [row, row].into_iter().flatten().flatten().collect();
+		let frame = whole(4, 2, pixels).unwrap();
+		let small = reduced(&frame, 2);
+		assert_eq!((small.width, small.height), (2, 1));
+		assert_eq!(small.pixels, [50, 0, 0, 255, 8, 8, 8, 255]);
+		assert_eq!(reduced(&frame, 1), frame);
+		assert_eq!(reduced(&frame, 3).pixels.len(), 0);
+	}
 
 	#[test]
 	fn the_colours_of_a_picture_are_in_the_order_of_the_screen() {

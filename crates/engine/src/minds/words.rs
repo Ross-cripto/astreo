@@ -25,6 +25,9 @@ pub(super) fn instructions(kind: Kind, language: Language) -> String {
 		return parts.join("\n\n");
 	}
 	parts.push(pick(DOING, DOING_ES));
+	if kind.browses {
+		parts.push(pick(BROWSING, BROWSING_ES));
+	}
 	if kind.making {
 		parts.push(pick(MAKING, MAKING_ES));
 	}
@@ -100,6 +103,27 @@ haciendo, con su motivo y sin pedir de más. Si dice que no, déjalo, y no busqu
 - Con `remember`, guarda lo que servirá otro día: lo que prefiere, lo que se decidió, cómo se hace algo \
 aquí. No lo que acabas de hacer.
 - Si estás haciendo una de tus propias tareas, termínala con `result`. Si todo va bien, basta una frase.";
+
+const BROWSING: &str = "\
+# Your browser
+- You have one of your own, where nobody is signed in to anything. The person sees it live in the \
+conversation, so do not tell them each step. Each thing you can use in a page has its number, which \
+changes every time the page does.
+- You look and fill in by yourself. Paying, sending, signing in and writing what is secret are for the \
+person: leave the rest ready, write what they have to do, and use `web_hand_over`.
+- You go to the sites that the person names and to the ones they let you. For another one, use \
+`ask_leave`.
+- It stays open for a while after you answer. If you will not need it again, use `web_close`.";
+
+const BROWSING_ES: &str = "\
+# Tu navegador
+- Tienes uno propio, sin ninguna cuenta abierta. La persona lo ve en vivo en la conversación, así que no le \
+cuentes cada paso. Cada cosa que puedes usar de una página tiene su número, que cambia cada vez que cambia \
+la página.
+- Miras y rellenas por tu cuenta. Pagar, enviar, entrar en una cuenta y escribir lo que es secreto es de la \
+persona: deja lo demás listo, escribe qué le queda por hacer y usa `web_hand_over`.
+- Vas a las webs que nombra la persona y a las que te deja. Para otra, usa `ask_leave`.
+- Se queda abierto un rato después de que contestes. Si ya no te hace falta, usa `web_close`.";
 
 const MAKING: &str = "\
 # The person is making you
@@ -206,6 +230,7 @@ mod tests {
 				making: true,
 				runs: true,
 				searches: true,
+				browses: true,
 				in_harness: false,
 			};
 			let tools = tools(everything);
@@ -219,6 +244,7 @@ mod tests {
 			},
 			Kind {
 				helper: true,
+				browses: true,
 				..Kind::default()
 			},
 			Kind {

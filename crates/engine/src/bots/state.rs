@@ -9,14 +9,16 @@ use std::{
 use chrono::{DateTime, Local};
 
 use super::{
-	Ability, Asked, Brings, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Inside, Job,
-	Keeps, Leave, Line, Measure, Memory, Mind, NewBot, NewJob, Owner, Piece, Point, Power, Ran,
-	Request, Run, Said, Snag, Source, Steps, Talk, Tells, Turn, Verdict, View, Voice, What, Why,
-	clock::Clock, in_harness::InHarness, keep, may,
+	Ability, Asked, Brings, Browser, Chart, Choices, Control, Did, Face, Friend, Go, Heard, Inside,
+	Job, Keeps, Leave, Line, Measure, Memory, Mind, NewBot, NewJob, Owner, Piece, Point, Power,
+	Ran, Request, Run, Said, Snag, Source, Steps, Talk, Tells, Turn, Verdict, View, Voice, What,
+	Why, clock::Clock, in_harness::InHarness, keep, may,
 };
 use crate::{
 	Agent, Bot, BotId, BotState, JobId, LineId, ProjectId, QuestionId, Role, Start, TaskId, Update,
-	Written, engine::State,
+	Written,
+	browser::{Hands, Page},
+	engine::State,
 };
 
 /// What the window asks about the bots.
@@ -308,6 +310,7 @@ impl State {
 				}
 				self.bots.later.remove(&bot);
 				self.change_queued(bot);
+				self.change_browser(bot, |browser| browser.awaited = false);
 				self.end_turn(bot, now);
 			}
 			BotCommand::Think { bot, role } => {
@@ -339,26 +342,17 @@ impl State {
 			BotCommand::SkipJob { bot, job } => self.change_job(bot, job, |job| {
 				job.next = job.next.and_then(|at| next(job, at.max(now)));
 			}),
-			BotCommand::Control { bot, control } => {
-				let has = self.inside(bot).browser.is_some();
-				if has {
-					if let Some(mind) = self.bots.mind.clone() {
-						mind.control(bot, control == Control::Person);
-					}
-					self.change_inside(bot, |inside| {
-						if let Some(browser) = &mut inside.browser {
-							browser.control = control;
-						}
-					});
-				}
-			}
+			BotCommand::Control { bot, control } => self.give_browser(bot, control),
 			BotCommand::Go { bot, to } => {
 				let inside = self.inside(bot);
-				let browser = inside.browser.as_ref();
-				if browser.is_some_and(|browser| browser.control == Control::Person)
-					&& let Some(mind) = self.bots.mind.clone()
+				if let Some(browser) = &inside.browser
+					&& browser.control == Control::Person
 				{
-					mind.go(bot, to);
+					match to {
+						Go::Back => browser.page.back(),
+						Go::Forward => browser.page.forward(),
+						Go::Reload => browser.page.reload(),
+					}
 				}
 			}
 			BotCommand::Keep(keeps) => self.change_memory(|memory| memory.set_keeps(keeps)),
@@ -399,6 +393,55 @@ impl State {
 		change(Arc::make_mut(inside));
 		let inside = inside.clone();
 		self.tell(Update::Bot(bot, inside));
+	}
+
+	fn change_browser(&mut self, bot: BotId, change: impl FnOnce(&mut Browser)) {
+		if self.inside(bot).browser.is_some() {
+			self.change_inside(bot, |inside| {
+				if let Some(browser) = &mut inside.browser {
+					change(browser);
+				}
+			});
+		}
+	}
+
+	/// Gives the browser of a bot to the person, or back to the bot.
+	fn give_browser(&mut self, bot: BotId, control: Control) {
+		let inside = self.inside(bot);
+		let Some(browser) = &inside.browser else {
+			return;
+		};
+		if browser.control == control {
+			return;
+		}
+		// Where they leave it is somewhere the bot can go on.
+		let left_in = (control == Control::Bot).then(|| browser.page.sight().address);
+		browser.page.give(match control {
+			Control::Bot => Hands::Bot,
+			Control::Person => Hands::Person,
+		});
+		self.change_browser(bot, |browser| {
+			browser.control = control;
+			browser.left_in = left_in;
+		});
+		self.go_on_with_browser(bot);
+	}
+
+	fn go_on_with_browser(&mut self, bot: BotId) {
+		let inside = self.inside(bot);
+		let ready = (inside.browser.as_ref())
+			.is_some_and(|browser| browser.awaited && browser.control == Control::Bot);
+		if ready {
+			self.change_browser(bot, |browser| browser.awaited = false);
+			self.give_turn(bot, Why::Browser, "".into());
+		}
+	}
+
+	pub(super) fn forget_browser(&mut self, bot: BotId, page: &Arc<Page>) {
+		let inside = self.inside(bot);
+		if (inside.browser.as_ref()).is_some_and(|browser| Arc::ptr_eq(&browser.page, page)) {
+			self.change_inside(bot, |inside| inside.browser = None);
+		}
 	}
 
 	fn change_bot(&mut self, id: BotId, change: impl FnOnce(&mut Bot)) {
@@ -1181,15 +1224,30 @@ impl State {
 				text,
 			} => self.ask_other_bot(bot, other, about, text, now),
 			Heard::Browser(browser) => {
-				let first = browser.is_some()
-					&& self.bots.turns[&bot]
-						.pieces
-						.iter()
-						.all(|piece| !matches!(&**piece, Piece::Browser(_)));
-				self.change_inside(bot, |inside| inside.browser = browser);
-				if first {
+				let inside = self.inside(bot);
+				let known = (inside.browser.as_ref())
+					.is_some_and(|known| Arc::ptr_eq(&known.page, &browser.page));
+				if !known {
+					self.change_inside(bot, |inside| inside.browser = Some(browser));
+				}
+				let mut pieces = self.bots.turns[&bot].pieces.iter();
+				if !pieces.any(|piece| matches!(&**piece, Piece::Browser(_))) {
 					self.add_piece(bot, Piece::Browser(Steps::default()), now);
 				}
+			}
+			Heard::NeedsBrowser => {
+				self.change_browser(bot, |browser| browser.awaited = true);
+				// They may have given it back before this was heard.
+				self.go_on_with_browser(bot);
+			}
+			Heard::GivesBrowser => {
+				if self.inside(bot).browser.is_some() {
+					self.give_browser(bot, Control::Person);
+					self.change_browser(bot, |browser| browser.awaited = true);
+					let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
+					turn.asks = true;
+				}
+				self.end_turn(bot, now);
 			}
 			Heard::Model { agent, name } => {
 				let turn = self.bots.turns.get_mut(&bot).expect("it is this turn");
@@ -1198,8 +1256,7 @@ impl State {
 			}
 			Heard::Done => {
 				let turn = &self.bots.turns[&bot];
-				let is_answer = matches!(turn.why, Why::Person | Why::Answer(_));
-				if is_answer && turn.pieces.is_empty() {
+				if turn.why.is_talk() && turn.pieces.is_empty() {
 					// The person would wait for an answer that does not come.
 					self.fail_turn(bot, Snag::Other, String::new(), now);
 				} else {
@@ -1275,7 +1332,7 @@ impl State {
 			.bots
 			.turns
 			.get(&bot)
-			.is_some_and(|turn| matches!(turn.why, Why::Person | Why::Answer(_)))
+			.is_some_and(|turn| turn.why.is_talk())
 		{
 			self.put_turn(bot, now);
 		}
@@ -1332,7 +1389,7 @@ impl State {
 				}
 				self.settle(bot, news, now);
 			}
-			Why::Person | Why::Answer(_) => self.settle(bot, true, now),
+			Why::Person | Why::Answer(_) | Why::Browser => self.settle(bot, true, now),
 		}
 		self.start_queued();
 	}
@@ -1401,7 +1458,7 @@ impl State {
 			.unwrap_or(turn.before.1);
 		}
 		let open = self.bots.open == Some(bot);
-		if asks.is_some() || news && !open {
+		if turn.asks || news && !open {
 			let question = asks.map(|id| (id, options(&said)));
 			let brings = turn.brings.unwrap_or_else(|| Brings {
 				title: last.clone(),
@@ -1417,7 +1474,7 @@ impl State {
 		self.change_bot(bot, |bot| {
 			bot.last = last;
 			bot.changed_at = now;
-			bot.state = if asks.is_some() {
+			bot.state = if turn.asks {
 				BotState::Waiting
 			} else if news && !open {
 				BotState::News

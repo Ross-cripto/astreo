@@ -570,6 +570,8 @@ fn who_plans_and_who_reviews_is_not_who_writes() {
 	let plan = serde_json::json!({ "parts": [{ "what": "Print the recipes" }], "files": files });
 	fs::write(account.join("plan"), plan.to_string()).unwrap();
 	let who = || fs::read_to_string(account.join("who")).unwrap_or_default();
+	// It may be told something else right after, so that is not always the end.
+	let writes_again = || who().matches("opus xhigh\nsonnet high\n").count();
 
 	trial.say("PLAN");
 	trial.until_state(&TaskState::Waiting(Need::Plan));
@@ -588,9 +590,7 @@ fn who_plans_and_who_reviews_is_not_who_writes() {
 		task,
 		ReviewCommand::ApprovePlan { version },
 	));
-	trial.until("who writes it", |_| {
-		who().ends_with("opus xhigh\nsonnet high\n")
-	});
+	trial.until("who writes it", |_| writes_again() == 1);
 	trial.until_state(&REVIEW);
 
 	trial.send(Command::Agents(AgentRequest::Add("reviewer".into())));
@@ -605,11 +605,8 @@ fn who_plans_and_who_reviews_is_not_who_writes() {
 		Part::Text(" look at it".into()),
 	]));
 	trial.until("the review", |_| who().ends_with("opus xhigh\n"));
-	trial.until_state(&REVIEW);
 	trial.say("thanks");
-	trial.until("who writes", |_| {
-		who().ends_with("opus xhigh\nsonnet high\n")
-	});
+	trial.until("who writes", |_| writes_again() == 2);
 
 	// Another day they can be chosen before anybody works.
 	wait_for(trial.engine.take().unwrap().close());

@@ -5,11 +5,12 @@ use std::{sync::Arc, time::SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::{
-	Ability, Browser, Go, Line, Measure, Piece, Power, Run, Schedule, Snag, Tells, Verdict, View,
+	Ability, Browser, Line, Measure, Piece, Power, Run, Schedule, Snag, Tells, Verdict, View,
 };
 use crate::{
 	Agent, BotId, JobId, LineId, Project, ProjectId, TaskId, Written,
 	agent::Quota,
+	browser::Page,
 	engine::{Back, State},
 	reach::Source,
 };
@@ -38,12 +39,6 @@ pub trait Mind: Send + Sync {
 
 	/// Ends, and waits until nothing that it started is running.
 	fn close(&self) {}
-
-	/// Gives the person the browser of a bot, or the bot its browser back.
-	fn control(&self, _bot: BotId, _person: bool) {}
-
-	/// Moves the browser of a bot for the person, who has the control of it.
-	fn go(&self, _bot: BotId, _to: Go) {}
 }
 
 /// Something for a bot to do, with all it has to know about itself.
@@ -77,6 +72,15 @@ pub enum Why {
 	Bot(BotId),
 	/// Another bot answers what this one asked.
 	Answer(BotId),
+	/// The person gives back the browser that it needs to go on.
+	Browser,
+}
+
+impl Why {
+	/// It is part of what it speaks with the person, who waits for what it says.
+	pub(crate) fn is_talk(&self) -> bool {
+		matches!(self, Self::Person | Self::Answer(_) | Self::Browser)
+	}
 }
 
 /// What a bot says back. Each can be written as JSON, for the tools a model is given.
@@ -159,9 +163,14 @@ pub enum Heard {
 		about: String,
 		text: String,
 	},
-	/// Its browser, each time it changes, or nothing once it is closed.
+	/// The page that its browser has open, each time it is going to do something in it.
 	#[serde(skip)]
-	Browser(Option<Browser>),
+	Browser(Browser),
+	/// It can't go on until the person gives its browser back.
+	NeedsBrowser,
+	/// It gives its browser to the person, for what only they do, and its turn ends. When they give it
+	/// back, another one begins.
+	GivesBrowser,
 	/// Who it thinks with, and the name of the model, or nothing while it is not known.
 	Model { agent: Agent, name: String },
 	/// It has finished.
@@ -244,6 +253,13 @@ impl Voice {
 		let bot = self.bot;
 		self.back
 			.apply(move |state| state.bot_spent(bot, agent, tokens, quota));
+	}
+
+	/// Its browser has been closed, also when it has no turn.
+	pub(crate) fn closed_browser(&self, page: Arc<Page>) {
+		let bot = self.bot;
+		self.back
+			.apply(move |state| state.forget_browser(bot, &page));
 	}
 
 	/// Opens a task in a project, if the bot may. `text` is what its agent is asked, and its first

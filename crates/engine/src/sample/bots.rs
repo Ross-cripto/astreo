@@ -8,16 +8,17 @@ use std::{
 
 use chrono::{DateTime, Local, NaiveTime};
 
-use super::{MINUTE, PDF, data};
+use super::{MINUTE, PDF, data, web};
 use crate::{
 	Agent, Bot, BotId, BotShape, BotState, CodeLine, CodeText, Data, JobId, ProjectId, QuestionId,
 	Span, TaskId, Token, World,
 	bots::{
-		Ability, Asked, Brings, Browser, Chart, Choices, Control, Day, Did, Figure, Finding,
-		Friend, Heard, Hour, Inside, Job, Keeps, Kept, Leave, Measure, Memory, NewJob, Owner,
-		Picture, Piece, Point, Power, Ran, Request, Row, Run, Said, Schedule, Source, Steps, Talk,
-		Tells, View, What,
+		Ability, Asked, Brings, Browser, Chart, Choices, Day, Did, Figure, Finding, Friend, Heard,
+		Hour, Inside, Job, Keeps, Kept, Leave, Measure, Memory, NewJob, Owner, Picture, Piece,
+		Point, Power, Ran, Request, Row, Run, Said, Schedule, Source, Steps, Talk, Tells, View,
+		What,
 	},
+	browser::Page,
 };
 
 const HELPER: BotId = BotId(1);
@@ -103,12 +104,12 @@ pub fn bot_scene(scene: BotScene, now: SystemTime) -> (Data, BotId) {
 		}
 		BotScene::Browser => {
 			talk(&mut all, COMPASS, browser_talk(&clock));
-			browse(&mut all, flights());
+			browse(&mut all, web::flights());
 			COMPASS
 		}
 		BotScene::Beside => {
 			talk(&mut all, COMPASS, beside(&clock));
-			browse(&mut all, payment());
+			browse(&mut all, web::payment());
 			COMPASS
 		}
 		BotScene::Making => {
@@ -126,9 +127,9 @@ fn talk(all: &mut Data, bot: BotId, said: Vec<Said>) {
 	all.bots.talks.insert(bot, Arc::new(Talk { said }));
 }
 
-fn browse(all: &mut Data, browser: Browser) {
+fn browse(all: &mut Data, page: Arc<Page>) {
 	if let Some(inside) = all.bots.insides.get_mut(&COMPASS) {
-		Arc::make_mut(inside).browser = Some(browser);
+		Arc::make_mut(inside).browser = Some(Browser::new(page));
 	}
 }
 
@@ -667,30 +668,6 @@ fn beside(clock: &Times) -> Vec<Said> {
 	said
 }
 
-fn flights() -> Browser {
-	Browser {
-		host: "vuelasur.example".into(),
-		path: "/madrid-lisboa".into(),
-		picture: png(include_bytes!("bots/vuelos.png")),
-		size: (1360, 784),
-		title: "La web de la aerolínea, con los vuelos de ida".into(),
-		pointer: Some((1197.5, 443.2)),
-		control: Control::Bot,
-	}
-}
-
-fn payment() -> Browser {
-	Browser {
-		host: "vuelasur.example".into(),
-		path: "/pago".into(),
-		picture: png(include_bytes!("bots/pago.png")),
-		size: (1320, 1552),
-		title: "La página de pago de la aerolínea".into(),
-		pointer: None,
-		control: Control::Person,
-	}
-}
-
 fn making(clock: &Times) -> Vec<Said> {
 	let weekly = NewJob {
 		name: "Contar la semana".into(),
@@ -879,7 +856,7 @@ fn compass(clock: &Times) -> Inside {
 			tasks: Vec::new(),
 			at: clock.today(8, 2),
 		}),
-		browser: Some(flights()),
+		browser: Some(Browser::new(web::flights())),
 		..Inside::default()
 	}
 }
@@ -967,15 +944,7 @@ fn watch(clock: &Times) -> Inside {
 				at: clock.today(9, 20),
 			},
 		],
-		browser: Some(Browser {
-			host: "tienda.example".into(),
-			path: "/carrito".into(),
-			picture: png(include_bytes!("bots/tienda.png")),
-			size: (1320, 1552),
-			title: "El carrito de la tienda".into(),
-			pointer: None,
-			control: Control::Bot,
-		}),
+		browser: Some(Browser::new(web::shop())),
 		..Inside::default()
 	}
 }

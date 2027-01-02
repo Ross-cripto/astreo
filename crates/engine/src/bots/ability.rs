@@ -27,7 +27,7 @@ pub enum Power {
 
 impl Power {
 	/// Whether a yes to this is also a yes to `other`.
-	fn covers(&self, other: &Self) -> bool {
+	pub(crate) fn covers(&self, other: &Self) -> bool {
 		match (self, other) {
 			(Self::Browse { host: given }, Self::Browse { host: wanted }) => {
 				let (given, wanted) = (plain_host(given), plain_host(wanted));
@@ -117,6 +117,14 @@ pub fn may(abilities: &[Ability], once: &[Power], today: &[Power], power: &Power
 		verdict = Verdict::YesOnce;
 	}
 	verdict
+}
+
+/// Whether the person said that it is not its thing, which no other yes changes.
+pub(crate) fn is_never(abilities: &[Ability], power: &Power) -> bool {
+	abilities.iter().any(|ability| {
+		let covers = (ability.power.as_ref()).is_some_and(|given| given.covers(power));
+		ability.leave == Leave::Never && covers
+	})
 }
 
 #[cfg(test)]

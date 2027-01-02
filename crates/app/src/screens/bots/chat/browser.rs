@@ -5,193 +5,134 @@ use std::sync::Arc;
 
 use astreo_engine::{
 	BotId,
-	bots::{BotCommand, Browser, Control, Go, Picture},
+	bots::{BotCommand, Browser, Control, Go},
 };
-use astreo_ui::{
-	ActiveTheme, Button, ButtonKind, IconName, TextExt, button, dot, icon_button, piece, rich,
-};
+use astreo_ui::{ActiveTheme, Button, ButtonKind, IconName, button, dot, icon_button, piece, rich};
 use gpui::{
-	App, Context, Div, Entity, Hsla, Image, ImageFormat, LineJoin, PathBuilder, PathStyle, Render,
-	RenderImage, Rgba, Role, Stateful, StrokeOptions, Subscription, Task, Window, black, canvas,
-	div, img, point, prelude::*, px, relative, rgb, white,
+	App, Context, Corners, Div, Entity, Hsla, Image, ImageFormat, Pixels, Render, Rgba, Role,
+	Stateful, Subscription, Window, div, prelude::*, px, rgb, white,
 };
 
-use super::{face::flat, inner_line};
-use crate::{AppState, Changed, text::bots as text};
+use super::face::flat;
+use crate::{
+	AppState, Changed,
+	browser::{Fit, Mark, PageEvent, PageView, address_in_two},
+	text::bots as text,
+};
 
-/// The page of the browser. The picture of before stays until the new one can be painted, so a
-/// page that changes does not blink.
+/// How big the page is in the conversation, where it is a detail.
+const SMALL: f32 = 0.8;
+
+/// The page of the browser, in the conversation or beside it.
 pub(super) struct Page {
 	bot: BotId,
 	state: Entity<AppState>,
-	picture: Option<Picture>,
-	shown: Option<Arc<RenderImage>>,
-	/// How big the pointer is drawn, next to its size in the panel.
-	pointer: f32,
-	_reading: Option<Task<()>>,
+	view: Option<(Entity<PageView>, Subscription)>,
+	beside: bool,
 	_subscription: Subscription,
 }
 
 impl Page {
-	pub(super) fn new(bot: BotId, state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-		let subscription = cx.subscribe(&state, move |this: &mut Self, _, event, cx| match event {
-			Changed::Bot(id) if *id == bot => this.look(cx),
-			Changed::World => cx.notify(),
-			_ => {}
-		});
-		cx.on_release(|this, cx| {
-			if let Some(shown) = this.shown.take() {
-				cx.drop_image(shown, None);
-			}
-		})
-		.detach();
+	pub(super) fn new(
+		bot: BotId,
+		state: Entity<AppState>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
+		let subscription = cx.subscribe_in(
+			&state,
+			window,
+			move |this: &mut Self, _, event, window, cx| match event {
+				Changed::Bot(id) if *id == bot => this.follow(window, cx),
+				// Its name or its colour may be others.
+				Changed::World => this.mark(cx),
+				_ => {}
+			},
+		);
 		let mut this = Self {
 			bot,
 			state,
-			picture: None,
-			shown: None,
-			pointer: 0.8,
-			_reading: None,
+			view: None,
+			beside: false,
 			_subscription: subscription,
 		};
-		this.look(cx);
+		this.follow(window, cx);
 		this
 	}
 
-	pub(super) fn set_pointer(&mut self, pointer: f32, cx: &mut Context<Self>) {
-		if self.pointer != pointer {
-			self.pointer = pointer;
+	pub(super) fn set_beside(&mut self, beside: bool, cx: &mut Context<Self>) {
+		if self.beside != beside {
+			self.beside = beside;
+			self.fit(cx);
 			cx.notify();
 		}
 	}
 
-	fn look(&mut self, cx: &mut Context<Self>) {
-		cx.notify();
+	/// Shows the page there is now, which is another each time the browser is opened.
+	fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let inside = self.state.read(cx).inside(self.bot);
-		let picture = inside.browser.as_ref().map(|browser| &browser.picture);
-		if picture == self.picture.as_ref() {
+		let now = inside.browser.as_ref().map(|browser| browser.page.clone());
+		let shown = self.view.as_ref().map(|(view, _)| view.read(cx).page());
+		if now.as_ref().map(Arc::as_ptr) == shown.map(Arc::as_ptr) {
 			return;
 		}
-		self.picture = picture.cloned();
-		let Some(picture) = self.picture.clone() else {
-			self._reading = None;
-			self.show(None, cx);
+		self.view = now.map(|page| {
+			let view = cx.new(|cx| PageView::new(page, window, cx));
+			// The address is told outside of the page.
+			let subscription = cx.subscribe(&view, |_, _, _: &PageEvent, cx| cx.notify());
+			(view, subscription)
+		});
+		self.fit(cx);
+		self.mark(cx);
+		cx.notify();
+	}
+
+	fn fit(&self, cx: &mut Context<Self>) {
+		let fit = match self.beside {
+			true => Fit::Fill,
+			false => Fit::Small(SMALL),
+		};
+		if let Some((view, _)) = &self.view {
+			view.update(cx, |view, cx| view.set_fit(fit, cx));
+		}
+	}
+
+	pub(super) fn set_corners(&self, bottom: Pixels, cx: &mut App) {
+		if let Some((view, _)) = &self.view {
+			view.update(cx, |view, _| {
+				view.set_corners(Corners {
+					bottom_left: bottom,
+					bottom_right: bottom,
+					..Corners::default()
+				});
+			});
+		}
+	}
+
+	fn mark(&self, cx: &mut Context<Self>) {
+		let Some(bot) = self.state.read(cx).world.bot(self.bot).cloned() else {
 			return;
 		};
-		let svgs = cx.svg_renderer();
-		let read = cx.background_spawn(async move {
-			let bytes = match picture {
-				Picture::File(path) => std::fs::read(path).ok()?,
-				Picture::Bytes(bytes) => bytes.to_vec(),
-			};
-			image(bytes).to_image_data(svgs).ok()
-		});
-		self._reading = Some(cx.spawn(async move |this, cx| {
-			let image = read.await;
-			this.update(cx, |this, cx| this.show(image, cx)).ok();
-		}));
-	}
-
-	fn show(&mut self, image: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
-		if let Some(before) = std::mem::replace(&mut self.shown, image) {
-			cx.drop_image(before, None);
-		}
-		cx.notify();
-	}
-
-	fn pointer(&self, browser: &Browser, cx: &App) -> Option<Div> {
-		let (x, y) = browser.pointer?;
-		if browser.control == Control::Person {
-			return None;
-		}
-		let bot = self.state.read(cx).world.bot(self.bot)?.clone();
-		let (width, height) = (browser.size.0.max(1) as f32, browser.size.1.max(1) as f32);
 		let flat = flat(bot.color);
-		let (scale, color) = (self.pointer, rgb(flat));
-		let arrow = canvas(
-			|_, _, _| {},
-			move |bounds, _, window, _| {
-				let at = |x: f32, y: f32| bounds.origin + point(px(x * scale), px(y * scale));
-				let corners = [at(2., 2.), at(7.5, 18.), at(10.5, 11.5), at(17., 9.)];
-				let edge = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
-					line_width: 1.8 * scale,
-					line_join: LineJoin::Round,
-					..StrokeOptions::default()
-				}));
-				for (mut path, color) in [(PathBuilder::fill(), Hsla::from(color)), (edge, white())]
-				{
-					path.add_polygon(&corners, true);
-					// Without its arrow, the name still says where it is.
-					if let Ok(path) = path.build() {
-						window.paint_path(path, color);
-					}
-				}
-			},
-		);
-		Some(
-			div()
-				.absolute()
-				.left(relative(x / width))
-				.top(relative(y / height))
-				.flex()
-				.items_start()
-				.child(
-					div()
-						.flex_none()
-						.w(px(20. * scale))
-						.h(px(22. * scale))
-						.child(arrow.size_full()),
-				)
-				.child(
-					div()
-						.flex_none()
-						.mt(px(15. * scale))
-						.ml(px(-3. * scale))
-						.px(px(8. * scale))
-						.h(px(22. * scale))
-						.rounded(px(6. * scale))
-						.bg(color)
-						.text_color(ink_on(flat))
-						.type_size(13. * scale, 22. * scale)
-						.weight(600.)
-						.whitespace_nowrap()
-						.child(bot.name.clone()),
-				),
-		)
+		let mark = Mark {
+			name: bot.name.clone().into(),
+			color: rgb(flat).into(),
+			ink: ink_on(flat),
+		};
+		if let Some((view, _)) = &self.view {
+			view.update(cx, |view, cx| view.set_bot(mark, cx));
+		}
 	}
 }
 
 impl Render for Page {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let inside = self.state.read(cx).inside(self.bot);
-		let Some(browser) = inside.browser.as_ref() else {
-			return div().into_any_element();
-		};
-		let (width, height) = (browser.size.0.max(1) as f32, browser.size.1.max(1) as f32);
-		let ring = (browser.control == Control::Person).then(|| {
-			div()
-				.absolute()
-				.inset_0()
-				.shadow(inner_line(cx.theme().accent, 2.))
-		});
+	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+		let view = self.view.as_ref().map(|(view, _)| view.clone());
 		div()
 			.relative()
 			.size_full()
 			.overflow_hidden()
-			.child(
-				div()
-					.id("page")
-					.role(Role::Image)
-					.aria_label(browser.title.clone())
-					.relative()
-					.w_full()
-					.aspect_ratio(width / height)
-					.bg(black().opacity(0.1))
-					.children(self.shown.clone().map(|page| img(page).size_full()))
-					.children(self.pointer(browser, cx)),
-			)
-			.children(ring)
-			.into_any_element()
+			.children(view)
 	}
 }
 
@@ -225,11 +166,17 @@ pub(super) fn live_dot(cx: &App) -> Stateful<Div> {
 /// The address of the page, cut at its end when it does not fit.
 pub(super) fn address(browser: &Browser, quiet: bool, cx: &App) -> Div {
 	let theme = cx.theme();
-	let host = if quiet { theme.text_2 } else { theme.text_1 };
+	let color = if quiet { theme.text_2 } else { theme.text_1 };
+	let (host, path) = address_in_two(&browser.page.sight().address);
 	div().min_w_0().truncate().child(rich([
-		piece(browser.host.clone()).color(host),
-		piece(browser.path.clone()).color(theme.text_3),
+		piece(host).color(color),
+		piece(path).color(theme.text_3),
 	]))
+}
+
+/// Only where it comes from.
+pub(super) fn host(browser: &Browser) -> String {
+	address_in_two(&browser.page.sight().address).0
 }
 
 /// Takes the browser from the bot, or gives it back.

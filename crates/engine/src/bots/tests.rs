@@ -7,7 +7,10 @@ use std::{
 use async_channel::Receiver;
 
 use super::*;
-use crate::{Bot, BotState, Command, Data, Engine, LineId, Project, ProjectId, Update};
+use crate::{
+	Bot, BotState, Command, Data, Engine, LineId, Project, ProjectId, Update,
+	browser::{Hands, Page, Sight},
+};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -729,53 +732,81 @@ fn a_turn_that_was_stopped_says_nothing_more() {
 	assert_eq!(said(&open), first);
 }
 
-/// Writes down where the browser was sent, and shows one as soon as it has to think.
-struct Sent(async_channel::Sender<Go>);
-
-impl Mind for Sent {
-	fn think(&self, _turn: Turn, voice: Voice) {
-		voice.tell(Heard::Browser(Some(Browser {
-			host: "example.com".into(),
-			path: "/".into(),
-			picture: Picture::Bytes(Arc::from([])),
-			size: (1280, 800),
-			title: String::new(),
-			pointer: None,
-			control: Control::Bot,
-		})));
-		voice.tell(Heard::Done);
-	}
-
-	fn go(&self, _bot: BotId, to: Go) {
-		self.0.try_send(to).unwrap();
-	}
+/// A page that is at some place, and no browser moves.
+fn page() -> Arc<Page> {
+	let sight = Sight {
+		address: "https://shop.example/pay".into(),
+		..Sight::default()
+	};
+	Page::still(&[], 1., Hands::Bot, sight)
 }
 
 #[test]
-fn the_person_moves_a_browser_only_with_its_control() {
+fn a_bot_that_needs_its_browser_goes_on_when_the_person_gives_it_back() {
 	let mut open = Open::with_helper();
-	let (sent, moves) = async_channel::unbounded();
-	open.engine.set_mind(Arc::new(Sent(sent)));
-	open.send(BotCommand::Open(HELPER));
-	open.send(say("Mira esto"));
-	let control = |open: &Open| {
-		let inside = open.insides.get(&HELPER);
-		inside.and_then(|inside| Some(inside.browser.as_ref()?.control))
-	};
-	open.until(|open| control(open) == Some(Control::Bot));
-	let go = |to| BotCommand::Go { bot: HELPER, to };
-	let take = |control| BotCommand::Control {
+	let page = page();
+	let shows = || Heard::Browser(Browser::new(page.clone()));
+	let turns = open.mind([
+		vec![shows(), text("Paga tú."), Heard::GivesBrowser],
+		vec![shows(), text("Ya está pagado.")],
+		vec![shows(), Heard::NeedsBrowser, text("Lo tienes tú.")],
+		vec![text("Sigo.")],
+	]);
+	let give = |control| BotCommand::Control {
 		bot: HELPER,
 		control,
 	};
+	let browser = |open: &Open| open.insides[&HELPER].browser.clone().unwrap();
+	let rests = |open: &Open| open.bot(HELPER).state != BotState::Working;
+	open.send(BotCommand::Open(HELPER));
+	open.send(say("Compra esto"));
+	assert_eq!(turns.recv_blocking().unwrap().why, Why::Person);
+	open.until(|open| open.bot(HELPER).state == BotState::Waiting);
+	assert_eq!(browser(&open).control, Control::Person);
+	assert_eq!(page.hands(), Hands::Person);
+	assert_eq!(open.bot(HELPER).last, "Paga tú");
 
-	open.send(go(Go::Back));
-	open.send(take(Control::Person));
-	open.send(go(Go::Reload));
-	open.send(take(Control::Bot));
-	open.send(go(Go::Forward));
+	open.send(give(Control::Bot));
+	assert_eq!(turns.recv_blocking().unwrap().why, Why::Browser);
+	open.until(|open| open.bot(HELPER).last == "Ya está pagado" && rests(open));
+	assert_eq!(page.hands(), Hands::Bot);
+	let left = browser(&open).left_in;
+	assert_eq!(left.as_deref(), Some("https://shop.example/pay"));
+
+	// It was not waiting for it, so there is nothing to go on with.
+	open.send(give(Control::Person));
+	open.send(give(Control::Bot));
 	open.settle();
+	assert!(turns.is_empty() && rests(&open));
 
-	assert_eq!(moves.try_recv(), Ok(Go::Reload));
-	assert!(moves.is_empty());
+	// The person took it while it was at something.
+	open.send(give(Control::Person));
+	open.send(say("¿Cómo va?"));
+	assert_eq!(turns.recv_blocking().unwrap().why, Why::Person);
+	open.until(|open| open.bot(HELPER).last == "Lo tienes tú" && rests(open));
+	open.send(give(Control::Bot));
+	assert_eq!(turns.recv_blocking().unwrap().why, Why::Browser);
+	open.until(|open| open.bot(HELPER).last == "Sigo" && rests(open));
+}
+
+#[test]
+fn a_browser_that_ends_goes_away_and_another_one_does_not() {
+	let mut open = Open::with_helper();
+	let (old, new) = (page(), page());
+	open.mind([vec![
+		Heard::Browser(Browser::new(new.clone())),
+		text("Mira."),
+	]]);
+	open.send(say("Abre la tienda"));
+	open.until(|open| open.bot(HELPER).last == "Mira");
+	let forget = |open: &mut Open, page: Arc<Page>| {
+		let apply = crate::engine::Message::Apply(Box::new(move |state| {
+			state.forget_browser(HELPER, &page);
+		}));
+		open.engine.inbox.try_send(apply).unwrap();
+		open.settle();
+		open.insides[&HELPER].browser.is_some()
+	};
+	assert!(forget(&mut open, old));
+	assert!(!forget(&mut open, new));
 }

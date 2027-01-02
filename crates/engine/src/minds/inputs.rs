@@ -20,6 +20,8 @@ pub(super) struct Kind {
 	pub runs: bool,
 	/// The person lets agents look for things in the web, in all of its projects.
 	pub searches: bool,
+	/// There is a browser in this computer for it to have one of its own.
+	pub browses: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -210,8 +212,12 @@ pub(super) struct Ask {
 #[serde(deny_unknown_fields)]
 pub(super) struct Lets {
 	pub what: What,
-	/// The name or the number of the project.
-	pub project: String,
+	/// The name or the number of the project. For all but `browse`.
+	#[serde(default)]
+	pub project: Option<String>,
+	/// For `browse`: the site, such as "example.com".
+	#[serde(default)]
+	pub site: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -223,6 +229,8 @@ pub(super) enum What {
 	Run,
 	/// Open tasks in it for an agent to do.
 	OpenTasks,
+	/// Go to the pages of a site with your browser, and fill in what they have.
+	Browse,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -484,6 +492,70 @@ pub(super) struct RemoveGuardrail {
 	pub id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WebOpen {
+	/// What you are doing, in 3 to 6 words of the person's language: "Abro la web de Vuela Sur".
+	pub step: String,
+	/// The address, such as "https://example.com/flights".
+	pub address: String,
+}
+
+/// For what needs nothing more than being told.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WebStep {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WebPress {
+	/// What you are doing, in 3 to 6 words of the person's language: "Elijo el vuelo de las 9".
+	pub step: String,
+	/// Its number in the page as you saw it last.
+	pub part: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WebWrite {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The number of the field in the page as you saw it last.
+	pub part: usize,
+	/// It takes the place of what the field has.
+	pub text: String,
+	/// To press Enter after it, as in a search.
+	#[serde(default)]
+	pub enter: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WebChoose {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// The number of the list in the page as you saw it last.
+	pub part: usize,
+	/// The option, as the list says it.
+	pub option: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WebScroll {
+	/// What you are doing, in 3 to 6 words of the person's language.
+	pub step: String,
+	/// How many screens down, or up with a minus: 1, 0.5, -2.
+	pub screens: f64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Nothing {}
+
 /// What a model wrote, as one of the above. What is wrong with it is said for the model to correct.
 pub(super) fn read<T: DeserializeOwned>(input: Value) -> Result<T, String> {
 	serde_json::from_value(input).map_err(|error| format!("The input is not right: {error}."))
@@ -633,6 +705,46 @@ pub(super) fn tools(kind: Kind) -> Vec<Tool> {
 				 do and when. The person sees all it could do and says yes or no, and your turn ends.",
 			),
 		]);
+	}
+	if kind.browses {
+		tools.extend(web_tools());
+	}
+	tools
+}
+
+/// Each one that does something in the page answers with how the page is after it.
+fn web_tools() -> Vec<Tool> {
+	let mut tools = vec![
+		tool::<WebOpen>(
+			"web_open",
+			"Go to a page with your browser, which the person sees live. It answers with what the page says, where \
+			 each thing that can be used has its number: `[3] button \"Search\"`.",
+		),
+		tool::<WebStep>(
+			"web_look",
+			"See the page as it is now, with a picture of what is on screen.",
+		),
+		tool::<WebPress>("web_press", "Press a link, a button or a box of the page."),
+		tool::<WebWrite>("web_write", "Write in a field of the page."),
+		tool::<WebChoose>("web_choose", "Choose an option of a list of the page."),
+		tool::<WebScroll>(
+			"web_scroll",
+			"Move the page up or down, to see another part in the picture or for it to load more.",
+		),
+		tool::<WebStep>("web_back", "Go back to the page before."),
+		tool::<Nothing>(
+			"web_hand_over",
+			"Give the browser to the person for what only they do: paying, sending, signing in, or what the page \
+			 asks. Write first, as what you say, what they have to do. It ends your turn, and when they give it \
+			 back you go on.",
+		),
+		tool::<Nothing>(
+			"web_close",
+			"Close your browser, when it is of no more use.",
+		),
+	];
+	for tool in &mut tools {
+		tool.time = super::web::TIME;
 	}
 	tools
 }

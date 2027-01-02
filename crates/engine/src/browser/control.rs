@@ -48,9 +48,11 @@ pub struct Look {
 	pub text: String,
 	/// The page tried to send something and was stopped, for only the person does that.
 	pub stopped: bool,
-	/// What is on screen in PNG, with what only the person writes painted over.
-	pub picture: Vec<u8>,
 }
+
+/// What is on screen in PNG, one pixel for each of the page, with what only the person writes painted
+/// over.
+pub type Shot = Vec<u8>;
 
 /// What the bot touched last, to show it over the page.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,7 +80,15 @@ impl Page {
 }
 
 impl Reins {
+	/// What the page says.
 	pub fn look(&self) -> Result<Look, Refusal> {
+		let turn = self.turn()?;
+		let found = self.ask(turn, "astreoBot.look()")?;
+		self.seen(&found, turn)
+	}
+
+	/// The same, and how it looks.
+	pub fn look_well(&self) -> Result<(Look, Shot), Refusal> {
 		let turn = self.turn()?;
 		let found = self.ask(turn, "astreoBot.look()")?;
 		let picture = self.page.photo(None).ok_or(Refusal::Broken)?;
@@ -92,14 +102,19 @@ impl Reins {
 		let picture = cover(&picture, covered, scale).ok_or(Refusal::Broken)?;
 		// The person may have taken it meanwhile, and then this is theirs.
 		self.page.bot_turn(Some(turn))?;
-		let said = |name: &str| after[name].as_str().unwrap_or_default().to_owned();
-		Ok(Look {
+		Ok((self.seen(&after, turn)?, picture))
+	}
+
+	fn seen(&self, found: &Value, turn: u64) -> Result<Look, Refusal> {
+		let said = |name: &str| found[name].as_str().unwrap_or_default().to_owned();
+		let look = Look {
 			address: self.page.sight().address,
 			title: said("title"),
 			text: said("text"),
 			stopped: self.page.take_stopped(),
-			picture,
-		})
+		};
+		self.page.bot_turn(Some(turn))?;
+		Ok(look)
 	}
 
 	pub fn go(&self, address: &str) -> Result<(), Refusal> {
@@ -155,10 +170,10 @@ impl Reins {
 		}
 	}
 
-	/// Moves the page so many of its pixels down, or up.
+	/// Moves the page so many screens down, or up.
 	pub fn scroll(&self, down: f64) -> Result<(), Refusal> {
 		let turn = self.turn()?;
-		let script = format!("scrollBy({{top: {down}, behavior: 'instant'}})");
+		let script = format!("scrollBy({{top: innerHeight * {down}, behavior: 'instant'}})");
 		self.ask(turn, &script)?;
 		self.page.touched_by_bot(turn, None)
 	}
@@ -249,5 +264,5 @@ fn cover(picture: &[u8], parts: impl Iterator<Item = Area>, scale: f64) -> Optio
 			}
 		}
 	}
-	frame::to_png(&frame)
+	frame::to_png(&frame::reduced(&frame, scale.round() as usize))
 }

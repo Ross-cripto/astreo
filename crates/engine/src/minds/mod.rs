@@ -10,6 +10,7 @@ mod place;
 mod run;
 mod scene;
 mod seat;
+mod web;
 mod words;
 
 #[cfg(test)]
@@ -27,6 +28,7 @@ use std::{
 
 use place::Nest;
 use seat::{Bring, Idle, Key, Note, Seat, Times};
+use web::{Opener, Web};
 
 use crate::{
 	BotId, ProjectId,
@@ -38,6 +40,8 @@ pub struct Minds {
 	/// The folder of Astreo.
 	data: PathBuf,
 	bring: Bring,
+	/// How each one opens its browser.
+	browse: Option<Opener>,
 	times: Times,
 	idle: Arc<Idle>,
 	seats: Mutex<Seats>,
@@ -52,13 +56,20 @@ struct Seats {
 impl Minds {
 	/// `data` is the folder of Astreo.
 	pub fn new(data: impl Into<PathBuf>) -> Self {
-		Self::with(data.into(), Arc::new(place::bring), Times::default())
+		let browse: Opener = Arc::new(web::open);
+		Self::with(
+			data.into(),
+			Arc::new(place::bring),
+			Some(browse),
+			Times::default(),
+		)
 	}
 
-	fn with(data: PathBuf, bring: Bring, times: Times) -> Self {
+	fn with(data: PathBuf, bring: Bring, browse: Option<Opener>, times: Times) -> Self {
 		Self {
 			data,
 			bring,
+			browse,
 			times,
 			idle: Arc::default(),
 			seats: Mutex::default(),
@@ -71,10 +82,15 @@ impl Minds {
 		};
 		let (notes, _) = seats.of.entry(key).or_insert_with(|| {
 			let (own, notes) = mpsc::channel();
+			let nest = Nest::new(&self.data, key.0, key.1);
+			// Where a harness is made there is nothing to look for in the web.
+			let browse = self.browse.clone().filter(|_| key.1.is_none());
+			let web = browse.map(|browse| Arc::new(Web::new(nest.clone(), browse)));
 			let seat = Seat::new(
 				key,
-				Nest::new(&self.data, key.0, key.1),
+				nest,
 				self.bring.clone(),
+				web,
 				self.times,
 				self.idle.clone(),
 				own.clone(),

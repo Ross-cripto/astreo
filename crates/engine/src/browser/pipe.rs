@@ -80,7 +80,7 @@ struct CastParams<'a> {
 
 impl Line {
 	/// Of no browser.
-	#[cfg(feature = "sample")]
+	#[cfg(any(test, feature = "sample"))]
 	pub fn to_nobody() -> Self {
 		Self {
 			out: mpsc::channel().0,
