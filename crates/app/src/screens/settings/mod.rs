@@ -14,6 +14,8 @@ mod memory;
 mod notices;
 mod permissions;
 mod secrets;
+#[cfg(test)]
+mod tests;
 mod usage;
 
 use std::{cell::Cell, rc::Rc};
